@@ -75,6 +75,16 @@ def build_v2_feature_dataset(
         ledger_rows = validate_availability_ledger(availability_ledger)
         for ledger_row in ledger_rows:
             ledger_by_match.setdefault(ledger_row.match_id, []).append(ledger_row)
+        ledger_keys = {
+            (row.match_id, row.version_id)
+            for rows_for_match in ledger_by_match.values()
+            for row in rows_for_match
+        }
+        orphaned_scores = set(score_versions) - ledger_keys
+        if orphaned_scores:
+            raise ValueError(
+                f"score snapshots have no matching availability entries: {sorted(orphaned_scores)}"
+            )
 
     timestamped = [row for row in records if row.date_precision == "timestamp" and row.kickoff_utc is not None]
     legacy_rows = [to_feature_match_record(row) for row in timestamped]
@@ -103,15 +113,15 @@ def build_v2_feature_dataset(
                 )
                 if visible is None:
                     continue
-                if len(ledger_by_match.get(historical.match_id, ())) > 1:
-                    score_snapshot = score_versions.get((historical.match_id, visible.version_id))
-                    if score_snapshot is None:
-                        raise ValueError(
-                            f"missing score snapshot for visible result version "
-                            f"{historical.match_id!r}/{visible.version_id!r}"
-                        )
+                score_snapshot = score_versions.get((historical.match_id, visible.version_id))
+                if score_snapshot is not None:
                     historical_home_goals = score_snapshot.home_goals
                     historical_away_goals = score_snapshot.away_goals
+                elif len(ledger_by_match.get(historical.match_id, ())) > 1:
+                    raise ValueError(
+                        f"missing score snapshot for visible result version "
+                        f"{historical.match_id!r}/{visible.version_id!r}"
+                    )
                 else:
                     historical_home_goals = historical.home_goals
                     historical_away_goals = historical.away_goals
