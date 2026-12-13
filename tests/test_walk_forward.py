@@ -1,0 +1,83 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.evaluation.walk_forward import (
+    FixtureContext,
+    generate_walk_forward_forecasts,
+)
+
+
+BASE = datetime(2024, 1, 1, tzinfo=timezone.utc)
+
+
+def match(match_id, day, home_goals=1, away_goals=0):
+    kickoff = BASE + timedelta(days=day)
+    return MatchRecord(
+        match_id=match_id,
+        kickoff_utc=kickoff,
+        competition="League",
+        home_team=f"Home {match_id}",
+        away_team=f"Away {match_id}",
+        home_goals=home_goals,
+        away_goals=away_goals,
+        source="test",
+        retrieved_at_utc=kickoff + timedelta(days=1),
+    )
+
+
+def test_walk_forward_uses_only_strictly_prior_matches_and_hides_target_score():
+    history = [match("m1", 1), match("m2", 2), match("same-time", 3)]
+    fixtures = [match("target", 3, 4, 3), match("later", 4)]
+
+    def predictor(prior, fixture):
+        assert isinstance(fixture, FixtureContext)
+        assert not hasattr(fixture, "home_goals")
+        assert not hasattr(fixture, "away_goals")
+        assert all(row.kickoff_utc < fixture.kickoff_utc for row in prior)
+        return {"over_2_5": 0.25}
+
+    results = generate_walk_forward_forecasts(history, fixtures, predictor=predictor)
+    assert [row.match_id for row in results] == ["target", "later"]
+    assert results[0].training_rows == 2
+    assert results[0].actual_home_goals == 4
+    assert results[1].training_rows == 3
+
+
+def test_same_kickoff_fixtures_do_not_leak_into_each_other():
+    history = [match("prior", 1)]
+    fixtures = [match("b", 2), match("a", 2)]
+    seen = []
+
+    def predictor(prior, fixture):
+        seen.append((fixture.match_id, tuple(row.match_id for row in prior)))
+        return {"home": 0.4, "draw": 0.3, "away": 0.3}
+
+    generate_walk_forward_forecasts(history, fixtures, predictor=predictor)
+    assert seen == [("a", ("prior",)), ("b", ("prior",))]
+
+
+def test_insufficient_prior_history_fails_closed():
+    with pytest.raises(ValueError, match="prior rows"):
+        generate_walk_forward_forecasts(
+            [match("later-history", 5)],
+            [match("target", 3)],
+            predictor=lambda prior, fixture: {"over": 0.5},
+        )
+
+
+def test_duplicate_ids_and_invalid_minimum_are_rejected():
+    with pytest.raises(ValueError, match="duplicate"):
+        generate_walk_forward_forecasts(
+            [match("duplicate", 1), match("duplicate", 2)],
+            [match("target", 3)],
+            predictor=lambda prior, fixture: {"over": 0.5},
+        )
+    with pytest.raises(ValueError, match="positive integer"):
+        generate_walk_forward_forecasts(
+            [match("prior", 1)],
+            [match("target", 2)],
+            predictor=lambda prior, fixture: {"over": 0.5},
+            minimum_training_rows=0,
+        )
