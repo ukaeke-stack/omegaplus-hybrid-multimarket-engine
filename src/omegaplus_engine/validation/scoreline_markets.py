@@ -101,6 +101,8 @@ def scoreline_market_probabilities(
         key = str(line).replace(".", "_")
         probabilities[f"total_over_{key}"] = sum(p for goals, p in total_goals.items() if goals > line)
         probabilities[f"total_under_{key}"] = sum(p for goals, p in total_goals.items() if goals < line)
+        if line.is_integer():
+            probabilities[f"total_push_{key}"] = total_goals.get(int(line), 0.0)
     for side, distribution in (("home", home_goals), ("away", away_goals)):
         for line in team_lines:
             key = str(line).replace(".", "_")
@@ -110,5 +112,9 @@ def scoreline_market_probabilities(
             probabilities[f"{side}_team_under_{key}"] = sum(
                 p for goals, p in enumerate(distribution) if goals < line
             )
+            if line.is_integer():
+                probabilities[f"{side}_team_push_{key}"] = (
+                    distribution[int(line)] if int(line) < len(distribution) else 0.0
+                )
     correct["other"] = max(0.0, 1.0 - sum(correct.values()))
     return {"probabilities": probabilities, "correct_score": correct}
