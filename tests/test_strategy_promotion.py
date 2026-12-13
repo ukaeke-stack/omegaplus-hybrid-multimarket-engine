@@ -86,7 +86,12 @@ def shadow(**overrides):
 def research():
     return {
         "candidate_ids": [CANDIDATE],
-        "ranking": [{"candidate_id": CANDIDATE, "rank": 1}],
+        "ranking": [{
+            "candidate_id": CANDIDATE,
+            "rank": 1,
+            "beats_benchmark_on_both_metrics_with_adjusted_intervals": True,
+            "familywise_adjusted_confidence_level": 0.995,
+        }],
         "evidence_fingerprint": RESEARCH_EVIDENCE_FP,
         "promotion_eligible": False,
     }
@@ -149,3 +154,20 @@ def test_invalid_policy_thresholds_are_rejected():
             maximum_competition_brier_degradation=0.1,
             minimum_familywise_confidence_level=1.0,
         )
+
+
+
+def test_candidate_rank_alone_cannot_bypass_failed_research_comparison():
+    weak_research = research()
+    weak_research["ranking"][0]["beats_benchmark_on_both_metrics_with_adjusted_intervals"] = False
+    result = assess_promotion_eligibility(CANDIDATE, weak_research, holdout(), shadow(), policy())
+    assert result["eligible_for_human_promotion_review"] is False
+    assert "research_did_not_demonstrate_adjusted_improvement_on_both_metrics" in result["reasons"]
+
+
+def test_research_confidence_must_meet_the_promotion_policy():
+    weak_research = research()
+    weak_research["ranking"][0]["familywise_adjusted_confidence_level"] = 0.95
+    result = assess_promotion_eligibility(CANDIDATE, weak_research, holdout(), shadow(), policy())
+    assert result["eligible_for_human_promotion_review"] is False
+    assert "research_familywise_confidence_below_policy" in result["reasons"]
