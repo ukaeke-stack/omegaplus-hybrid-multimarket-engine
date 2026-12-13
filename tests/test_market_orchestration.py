@@ -64,3 +64,52 @@ def test_rejects_bad_calibrator_output():
             predictor_result=PREDICTOR, market_contracts={"match_winner": CONTRACTS["match_winner"]},
             readiness_reports={"match_winner": REPORTS["match_winner"]},
             calibrators={"match_winner": lambda values: [0.8, 0.3, 0.2]})
+
+
+def test_model_wrapper_uses_existing_predictor(monkeypatch):
+    from datetime import timedelta
+    from types import SimpleNamespace
+    import omegaplus_engine.evaluation.model_predictors as predictors
+    from omegaplus_engine.evaluation.market_orchestration import orchestrate_model_fixture
+
+    captured = {}
+    def factory(model_name, **kwargs):
+        def predict(history, context):
+            captured["model"] = model_name
+            captured["history"] = history
+            captured["context"] = context
+            return {
+                "home_win": 0.5, "draw": 0.25, "away_win": 0.25,
+                "_model": model_name, "_training_rows": len(history),
+                "_fit_cutoff_utc": context.kickoff_utc,
+            }
+        return predict
+    monkeypatch.setattr(predictors, "make_model_predictor", factory)
+    kickoff = WHEN + timedelta(days=1)
+    fixture = dict(FIXTURE, kickoff_utc=kickoff)
+    history = [SimpleNamespace(kickoff_utc=WHEN)]
+    result = orchestrate_model_fixture(
+        fixture=fixture, eligible_history=history, generated_at_utc=WHEN,
+        model_name="hybrid",
+        market_contracts={"match_winner": CONTRACTS["match_winner"]},
+        readiness_reports={"match_winner": REPORTS["match_winner"]},
+    )
+    assert captured["model"] == "hybrid"
+    assert captured["history"] == tuple(history)
+    assert captured["context"].kickoff_utc == kickoff
+    assert result["forecasts"]["match_winner"]["probabilities"]["home"] == 0.5
+
+
+def test_model_wrapper_rejects_history_after_cutoff():
+    from datetime import timedelta
+    from types import SimpleNamespace
+    from omegaplus_engine.evaluation.market_orchestration import orchestrate_model_fixture
+    kickoff = WHEN + timedelta(days=1)
+    with pytest.raises(ValueError, match="at or after prediction cutoff"):
+        orchestrate_model_fixture(
+            fixture=dict(FIXTURE, kickoff_utc=kickoff),
+            eligible_history=[SimpleNamespace(kickoff_utc=kickoff)],
+            generated_at_utc=WHEN, model_name="hybrid",
+            market_contracts={"match_winner": CONTRACTS["match_winner"]},
+            readiness_reports={"match_winner": REPORTS["match_winner"]},
+        )
