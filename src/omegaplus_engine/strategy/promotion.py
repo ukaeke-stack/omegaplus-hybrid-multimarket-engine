@@ -128,8 +128,8 @@ def assess_promotion_evidence(
     for fold in folds:
         if isinstance(fold, dict):
             values = fold.get("training_match_ids", [])
-            if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
-                reasons.append("rolling fold training fixture ledger is invalid")
+            if not isinstance(values, list) or not values or any(not isinstance(value, str) or not value for value in values):
+                reasons.append("rolling fold training fixture ledger is missing or invalid")
                 continue
             training_ids.update(values)
 
@@ -187,6 +187,12 @@ def assess_promotion_evidence(
         if calibration is None or calibration > policy.maximum_expected_calibration_error:
             reasons.append(f"{label} candidate calibration error exceeds policy or is unavailable")
         if label == "holdout":
+            seal_id = evidence.get("holdout_seal_id")
+            access_count = evidence.get("holdout_access_count")
+            if not isinstance(seal_id, str) or not seal_id.strip():
+                reasons.append("protected holdout seal identifier is missing")
+            if access_count != 1 or isinstance(access_count, bool):
+                reasons.append("protected holdout must be opened exactly once")
             for metric in ("brier_score", "log_loss"):
                 upper = _upper_interval(evidence, metric)
                 if upper is None or upper >= 0:
