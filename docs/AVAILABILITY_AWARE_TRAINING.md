@@ -6,32 +6,43 @@ The ordinary kickoff-ordered feature builder prevents same-time fixture leakage,
 but canonical score columns alone cannot prove when a result became available.
 This builder joins canonical fixture identity to the immutable result ledger.
 
-## API
+## APIs
 
-`build_availability_aware_v2_feature_dataset(records, result_versions,
-training_as_of_utc=...)` returns the familiar `FeatureExample` records plus
-explicit exclusion counters.
+- `build_available_training_history(..., training_as_of_utc=...)` materializes
+  final, timestamped `MatchRecord` rows observed before a model-fit cutoff.
+  It can safely feed the existing expected-goals estimator. Canonical score
+  columns are never used as a fallback.
+- `build_availability_aware_v2_feature_dataset(...)` creates supervised
+  examples whose target labels and historical form features obey result
+  availability constraints.
+
+## Temporal rules
 
 - **Training labels:** a fixture is trainable only when its latest provider
-  revision at the declared training cutoff is `final`. Scores come from that
-  immutable revision, never from the canonical fixture's score columns.
-- **Pre-match history:** a prior fixture contributes only if its kickoff is
-  strictly earlier than the target and its final result was recorded by the
+  revision at the declared training cutoff is `final`.
+- **Pre-match history:** a historical fixture contributes only if its kickoff
+  is strictly earlier than the target and its final result was recorded by the
   engine no later than the target kickoff.
-- **Late observations:** a delayed result feed is excluded from earlier
-  feature vectors even if the fixture itself happened earlier.
-- **Corrections:** a correction observed after the target kickoff does not
-  rewrite the feature vector for that target.
+- **Late observations:** delayed results are excluded from earlier feature
+  vectors even if the fixture itself happened earlier.
+- **Corrections:** a correction observed after target kickoff cannot rewrite
+  that target's historical feature vector.
 - **Voids/provisionals:** void results and unsettled results are not training
   labels. Provisional or unavailable historical results do not contribute to
   rolling team form.
 - **Provider identity:** result lookup uses the canonical row's exact source.
-  Provider reconciliation and authority ranking remain explicit separate tasks.
+  Provider reconciliation and authority ranking remain separate tasks.
+
+## Performance
+
+`ResultVersionIndex` validates the ledger once and supports provider-scoped
+as-of lookups using binary search. Reuse one index for a dataset build rather
+than revalidating and scanning the entire revision ledger for each fixture.
 
 ## Interpretation limits
 
-This builder provides temporal availability controls; it does not prove that
-the underlying provider data is complete, accurate, correctly licensed, or
-representative. Training cutoff and provider source must be recorded with every
-model dataset artifact. Calibration, chronological validation, and source
-coverage audits remain mandatory before model approval.
+These controls provide temporal availability safeguards; they do not prove
+that provider data is complete, accurate, correctly licensed, or representative.
+Record the training cutoff and provider source with every model dataset artifact.
+Calibration, chronological validation, and source coverage audits remain
+mandatory before model approval.
