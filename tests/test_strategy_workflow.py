@@ -52,7 +52,7 @@ def run(registry, *, models=None, minimum_total_samples=1):
         fit_cutoff_utc=BASE + timedelta(days=4),
         holdout_id="sealed-holdout-v1",
         policy_version="research-policy-v1",
-        evaluated_at_utc=BASE + timedelta(days=13),
+        evaluated_at_utc=datetime(2027, 1, 1, tzinfo=UTC),
         champion=candidate("poisson_decay") if models else StrategyCandidate(
             "over_2_5", "dixon_coles_decay",
             {"half_life_days": 90, "prior_strength": 8, "rho": -0.05},
