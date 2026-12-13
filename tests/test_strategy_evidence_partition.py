@@ -18,6 +18,7 @@ FROZEN = datetime(2025, 1, 1, tzinfo=UTC)
 CANDIDATE = "strategy_candidate_a"
 BENCHMARK = "champion_v1"
 MARKET = "over_2_5_goals"
+ARTIFACT_FP = "sha256:" + "7" * 64
 RESEARCH_FP = "sha256:" + "1" * 64
 HOLDOUT_FP = "sha256:" + "2" * 64
 SHADOW_FP = "sha256:" + "3" * 64
@@ -41,7 +42,7 @@ def policy():
 
 def holdout(**overrides):
     values = dict(
-        candidate_id=CANDIDATE, market_id=MARKET, benchmark_id=BENCHMARK,
+        candidate_id=CANDIDATE, candidate_artifact_fingerprint=ARTIFACT_FP, market_id=MARKET, benchmark_id=BENCHMARK,
         research_dataset_fingerprint=RESEARCH_FP,
         protected_dataset_fingerprint=HOLDOUT_FP,
         evidence_fingerprint="sha256:" + "5" * 64,
@@ -63,7 +64,7 @@ def holdout(**overrides):
 
 def shadow(**overrides):
     values = dict(
-        candidate_id=CANDIDATE, market_id=MARKET, benchmark_id=BENCHMARK,
+        candidate_id=CANDIDATE, candidate_artifact_fingerprint=ARTIFACT_FP, market_id=MARKET, benchmark_id=BENCHMARK,
         evidence_fingerprint="sha256:" + "6" * 64,
         forecast_dataset_fingerprint=SHADOW_FP,
         research_dataset_fingerprint=RESEARCH_FP,
@@ -81,6 +82,7 @@ def shadow(**overrides):
 def research():
     return {
         "market_id": MARKET,
+        "candidate_artifact_fingerprint": ARTIFACT_FP,
         "candidate_ids": [CANDIDATE],
         "ranking": [{
             "candidate_id": CANDIDATE, "rank": 1,

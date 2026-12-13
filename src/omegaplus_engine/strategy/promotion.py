@@ -78,6 +78,7 @@ class IndependentValidationEvidence:
     """Paired candidate-versus-benchmark evidence from a sealed holdout."""
 
     candidate_id: str
+    candidate_artifact_fingerprint: str
     market_id: str
     benchmark_id: str
     research_dataset_fingerprint: str
@@ -98,6 +99,7 @@ class IndependentValidationEvidence:
         for name in ("candidate_id", "market_id", "benchmark_id"):
             if not isinstance(getattr(self, name), str) or not getattr(self, name).strip():
                 raise ValueError(f"{name} must be non-empty")
+        _fingerprint(self.candidate_artifact_fingerprint, "candidate_artifact_fingerprint")
         _fingerprint(self.research_dataset_fingerprint, "research_dataset_fingerprint")
         _fingerprint(self.protected_dataset_fingerprint, "protected_dataset_fingerprint")
         _fingerprint(self.evidence_fingerprint, "evidence_fingerprint")
@@ -143,6 +145,7 @@ class ProspectiveShadowEvidence:
     """Immutable, prospective shadow-run summary for a frozen candidate."""
 
     candidate_id: str
+    candidate_artifact_fingerprint: str
     market_id: str
     benchmark_id: str
     evidence_fingerprint: str
@@ -162,7 +165,7 @@ class ProspectiveShadowEvidence:
         for name in ("candidate_id", "market_id", "benchmark_id"):
             if not isinstance(getattr(self, name), str) or not getattr(self, name).strip():
                 raise ValueError(f"{name} must be non-empty")
-        for name in ("evidence_fingerprint", "forecast_dataset_fingerprint", "research_dataset_fingerprint"):
+        for name in ("candidate_artifact_fingerprint", "evidence_fingerprint", "forecast_dataset_fingerprint", "research_dataset_fingerprint"):
             _fingerprint(getattr(self, name), name)
         if self.forecast_dataset_fingerprint == self.research_dataset_fingerprint:
             raise ValueError("shadow forecast dataset must be distinct from research dataset")
@@ -248,6 +251,14 @@ def assess_promotion_eligibility(
         reasons.append("research_market_identity_missing")
     elif holdout.market_id != research_market or shadow.market_id != research_market:
         reasons.append("market_identity_mismatch_across_research_holdout_and_shadow")
+    research_artifact = research_evidence.get("candidate_artifact_fingerprint")
+    try:
+        _fingerprint(research_artifact, "candidate_artifact_fingerprint")
+    except ValueError:
+        reasons.append("research_candidate_artifact_fingerprint_missing_or_invalid")
+    if (holdout.candidate_artifact_fingerprint != research_artifact
+            or shadow.candidate_artifact_fingerprint != research_artifact):
+        reasons.append("candidate_artifact_identity_mismatch_across_evidence")
     if research_evidence.get("promotion_eligible") is not False:
         reasons.append("research_stage_must_not_authorize_promotion")
     try:
