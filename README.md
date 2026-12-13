@@ -47,6 +47,10 @@ An OpenLigaDB adapter is available for one league-season at a time. The source i
 
 See [the OpenLigaDB source assessment](docs/OPENLIGADB_SOURCE_ASSESSMENT.md).
 
+A provider-neutral [timestamped market-odds contract](docs/MARKET_ODDS_CONTRACT.md)
+is also in place. It validates bookmaker prices and selects historical quotes
+by quote time, but no odds feed is connected yet.
+
 ## Principles
 
 - Never train on information that would not have been available at prediction time.
