@@ -78,6 +78,8 @@ def test_rejects_missing_pair_or_forecast_after_kickoff():
     bad[-1] = HistoricalGoalForecast(
         item.match_id, results[-1].kickoff_utc,
         item.model_fit_cutoff_utc, item.home_expected_goals, item.away_expected_goals,
+        source=item.source, source_record_id=item.source_record_id,
+        archive_retrieved_at_utc=item.archive_retrieved_at_utc,
     )
     with pytest.raises(ValueError, match="before kickoff"):
         evaluate_archived_scoreline_forecasts(
