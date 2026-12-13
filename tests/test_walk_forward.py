@@ -42,7 +42,7 @@ def test_walk_forward_uses_only_strictly_prior_matches_and_hides_target_score():
     assert [row.match_id for row in results] == ["target", "later"]
     assert results[0].training_rows == 2
     assert results[0].actual_home_goals == 4
-    assert results[1].training_rows == 3
+    assert results[1].training_rows == 4
 
 
 def test_same_kickoff_fixtures_do_not_leak_into_each_other():
@@ -80,4 +80,36 @@ def test_duplicate_ids_and_invalid_minimum_are_rejected():
             [match("target", 2)],
             predictor=lambda prior, fixture: {"over": 0.5},
             minimum_training_rows=0,
+        )
+
+
+def test_prior_validation_fixtures_expand_history_only_after_result_available():
+    history = [match("prior", 1)]
+    fixtures = [match("first", 2), match("second", 3)]
+    seen = []
+
+    def predictor(prior, fixture):
+        seen.append((fixture.match_id, tuple(row.match_id for row in prior)))
+        return {"over_2_5": 0.5}
+
+    generate_walk_forward_forecasts(history, fixtures, predictor=predictor)
+    assert seen == [
+        ("first", ("prior",)),
+        ("second", ("prior", "first")),
+    ]
+
+
+def test_naive_retrieval_timestamp_is_rejected():
+    bad = match("bad", 1)
+    bad = MatchRecord(
+        match_id=bad.match_id, kickoff_utc=bad.kickoff_utc,
+        competition=bad.competition, home_team=bad.home_team,
+        away_team=bad.away_team, home_goals=bad.home_goals,
+        away_goals=bad.away_goals, source=bad.source,
+        retrieved_at_utc=bad.retrieved_at_utc.replace(tzinfo=None),
+    )
+    with pytest.raises(ValueError, match="timezone-naive retrieval"):
+        generate_walk_forward_forecasts(
+            [bad], [match("target", 2)],
+            predictor=lambda prior, fixture: {"over_2_5": 0.5},
         )
