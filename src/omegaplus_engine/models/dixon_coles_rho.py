@@ -90,7 +90,17 @@ def fit_dixon_coles_rho(
         model_cutoff = _utc(forecast.model_fit_cutoff_utc, "model_fit_cutoff_utc")
         if not (model_cutoff <= generated < kickoff):
             raise ValueError(f"forecast {forecast.match_id} was not generated after its fit cutoff and before kickoff")
-        if not (kickoff < cutoff and retrieved < cutoff):
+        if (not isinstance(forecast.source, str) or not forecast.source.strip()
+                or not isinstance(forecast.source_record_id, str) or not forecast.source_record_id.strip()):
+            raise ValueError(f"forecast {forecast.match_id} is missing source provenance")
+        if forecast.archive_retrieved_at_utc is None:
+            raise ValueError(f"forecast {forecast.match_id} is missing archive retrieval provenance")
+        archive_retrieved = _utc(forecast.archive_retrieved_at_utc, "archive_retrieved_at_utc")
+        if not (generated <= archive_retrieved < kickoff):
+            raise ValueError(f"forecast {forecast.match_id} archive must be retrieved after generation and before kickoff")
+        if not (generated <= archive_retrieved < kickoff):
+            raise ValueError(f"forecast {forecast.match_id} archive must be retrieved after generation and before kickoff")
+        if not (kickoff < cutoff and retrieved < cutoff and archive_retrieved < cutoff):
             continue
         home = _validate_rate(forecast.home_expected_goals, "home_expected_goals")
         away = _validate_rate(forecast.away_expected_goals, "away_expected_goals")
