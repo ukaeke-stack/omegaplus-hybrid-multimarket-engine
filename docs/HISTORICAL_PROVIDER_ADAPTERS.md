@@ -29,3 +29,18 @@ from bulk-import time, or enable any provider automatically.
 
 Availability sidecars remain separate from canonical result imports. They are
 joined by the exact `(match_id, version_id)` key during strict evaluation.
+
+
+## Registered availability evidence ingestion
+
+`import_registered_availability` is the controlled persistence path for an
+availability sidecar. It requires the provider ID to exist in the source
+registry and the source to be enabled. It writes a normalized ledger and a
+manifest containing the original sidecar SHA-256, normalized ledger SHA-256,
+row count, ingestion timestamp, provider identity, and evidence-method counts.
+
+This is deliberately separate from canonical match ingestion. Registry
+enablement is an operational permission, not a legal review or an authenticity
+finding. The manifest proves which bytes were imported; it does not prove that
+an archive URL is genuine, complete, or accurately timestamped. Those claims
+still require independent evidence review.
