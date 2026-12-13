@@ -32,12 +32,12 @@ def evaluate_registered_experiment(
     normalized_folds = tuple(folds)
     if len(normalized_folds) != len(manifest.evaluation_windows) or not normalized_folds:
         raise ValueError("fold count must match the non-empty pre-registered evaluation windows")
-    if normalized_folds[0].fit_cutoff_utc != manifest.fit_cutoff_utc.astimezone(timezone.utc):
-        raise ValueError("first fold fit cutoff must match the frozen manifest cutoff")
     for index, (fold, window) in enumerate(zip(normalized_folds, manifest.evaluation_windows)):
         start, end = (value.astimezone(timezone.utc) for value in window)
         if fold.evaluation_start_utc != start or fold.evaluation_end_utc != end:
             raise ValueError(f"fold {index} does not match its pre-registered evaluation window")
+        if fold.fit_cutoff_utc != manifest.fold_fit_cutoffs_utc[index]:
+            raise ValueError(f"fold {index} fit cutoff does not match its pre-registered cutoff")
         if evaluated_at < end:
             raise ValueError(f"evaluation timestamp precedes fold {index} evaluation end")
     expected_keys = {"league_prevalence"} | ({"champion"} if champion is not None else set())
