@@ -60,6 +60,19 @@ class ExperimentRegistry:
                 comparison_json TEXT NOT NULL,
                 UNIQUE(experiment_id, fold_index, benchmark_id)
             );
+            CREATE TABLE IF NOT EXISTS experiment_evaluation_artifacts (
+                artifact_id TEXT PRIMARY KEY,
+                experiment_id TEXT NOT NULL UNIQUE REFERENCES experiments(experiment_id),
+                evidence_fingerprint TEXT NOT NULL,
+                evidence_json TEXT NOT NULL,
+                recorded_at_utc TEXT NOT NULL
+            );
+            CREATE TRIGGER IF NOT EXISTS experiment_evaluation_artifacts_no_update
+                BEFORE UPDATE ON experiment_evaluation_artifacts
+                BEGIN SELECT RAISE(ABORT, 'evaluation artifacts are append-only'); END;
+            CREATE TRIGGER IF NOT EXISTS experiment_evaluation_artifacts_no_delete
+                BEFORE DELETE ON experiment_evaluation_artifacts
+                BEGIN SELECT RAISE(ABORT, 'evaluation artifacts are append-only'); END;
             CREATE TRIGGER IF NOT EXISTS experiment_fold_comparisons_no_update
                 BEFORE UPDATE ON experiment_fold_comparisons
                 BEGIN SELECT RAISE(ABORT, 'fold comparisons are append-only'); END;
@@ -160,6 +173,12 @@ class ExperimentRegistry:
                     ).fetchone()[0]
                     if actual != expected:
                         raise ValueError(f"evaluation requires {expected} fold comparisons; found {actual}")
+                    artifact = self._connection.execute(
+                        "SELECT 1 FROM experiment_evaluation_artifacts WHERE experiment_id = ?",
+                        (experiment_id,),
+                    ).fetchone()
+                    if artifact is None:
+                        raise ValueError("evaluation requires a persisted complete evidence artifact")
                 if status not in _ALLOWED_TRANSITIONS[previous]:
                     raise ValueError(f"invalid experiment transition: {previous} -> {status}")
                 event_id = self._append_event_locked(experiment_id, status, actor.strip(), note.strip(), occurred)
@@ -231,6 +250,54 @@ class ExperimentRegistry:
                 self._connection.execute("ROLLBACK")
                 raise
 
+    def record_evaluation_artifact(
+        self, experiment_id: str, evidence: dict[str, Any], *, recorded_at_utc: datetime
+    ) -> str:
+        """Persist the complete match-level evaluation output exactly once."""
+        if not isinstance(experiment_id, str) or not experiment_id.strip():
+            raise ValueError("experiment_id must be non-empty")
+        if not isinstance(evidence, dict):
+            raise ValueError("evidence must be a dictionary")
+        fingerprint = evidence.get("evidence_fingerprint")
+        if not isinstance(fingerprint, str) or not fingerprint.startswith("sha256:"):
+            raise ValueError("evidence must include a SHA-256 evidence_fingerprint")
+        recorded = _timestamp(recorded_at_utc)
+        encoded = json.dumps(evidence, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        artifact_id = "evaluation_" + hashlib.sha256(
+            json.dumps({"experiment_id": experiment_id, "evidence": evidence},
+                       sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        ).hexdigest()[:24]
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                current = self._connection.execute(
+                    "SELECT status FROM experiment_events WHERE experiment_id = ? ORDER BY rowid DESC LIMIT 1",
+                    (experiment_id,),
+                ).fetchone()
+                if current is None:
+                    raise KeyError(f"unknown experiment_id: {experiment_id}")
+                if current["status"] != "proposed":
+                    raise ValueError("evaluation artifacts can only be recorded while experiment is proposed")
+                existing = self._connection.execute(
+                    "SELECT artifact_id, evidence_json FROM experiment_evaluation_artifacts WHERE experiment_id = ?",
+                    (experiment_id,),
+                ).fetchone()
+                if existing is not None:
+                    if existing["evidence_json"] != encoded:
+                        raise ValueError("conflicting evaluation artifact already exists")
+                    self._connection.execute("COMMIT")
+                    return existing["artifact_id"]
+                self._connection.execute(
+                    "INSERT INTO experiment_evaluation_artifacts "
+                    "(artifact_id, experiment_id, evidence_fingerprint, evidence_json, recorded_at_utc) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (artifact_id, experiment_id, fingerprint, encoded, recorded),
+                )
+                self._connection.execute("COMMIT")
+                return artifact_id
+            except Exception:
+                self._connection.execute("ROLLBACK")
+                raise
     @staticmethod
     def _event_id(experiment_id: str, status: str, actor: str, note: str, occurred: str) -> str:
         payload = {"experiment_id": experiment_id, "status": status, "actor": actor,
@@ -259,6 +326,10 @@ class ExperimentRegistry:
                 "SELECT comparison_id, comparison_json FROM experiment_fold_comparisons "
                 "WHERE experiment_id = ? ORDER BY fold_index, benchmark_id", (experiment_id,)
             ).fetchall()
+            artifact = self._connection.execute(
+                "SELECT artifact_id, evidence_fingerprint, evidence_json, recorded_at_utc "
+                "FROM experiment_evaluation_artifacts WHERE experiment_id = ?", (experiment_id,)
+            ).fetchone()
         return {"experiment_id": row["experiment_id"], "candidate_id": row["candidate_id"],
                 "market_id": row["market_id"], "manifest": json.loads(row["manifest_json"]),
                 "created_at_utc": row["created_at_utc"],
@@ -267,7 +338,14 @@ class ExperimentRegistry:
                 "fold_comparisons": [
                     {"comparison_id": item["comparison_id"], **json.loads(item["comparison_json"])}
                     for item in comparisons
-                ]}
+                ],
+                "evaluation_artifact": (
+                    {"artifact_id": artifact["artifact_id"],
+                     "evidence_fingerprint": artifact["evidence_fingerprint"],
+                     "recorded_at_utc": artifact["recorded_at_utc"],
+                     "evidence": json.loads(artifact["evidence_json"])}
+                    if artifact is not None else None
+                )}
 
     def list_experiments(self, *, market_id: str | None = None, status: str | None = None) -> list[dict[str, Any]]:
         """List experiments in deterministic creation order."""
