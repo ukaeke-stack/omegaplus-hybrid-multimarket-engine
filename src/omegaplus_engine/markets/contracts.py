@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Mapping, Protocol, runtime_checkable
 
-from omegaplus_engine.markets.registry import MarketStatus, get_market
+from omegaplus_engine.markets.registry import MARKET_REGISTRY, MarketStatus, get_market
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,7 +20,7 @@ class PredictionRequest:
     def __post_init__(self) -> None:
         if not self.match_id.strip():
             raise ValueError("match_id must not be empty")
-        if self.market_id not in __import__("omegaplus_engine.markets.registry", fromlist=["MARKET_REGISTRY"]).MARKET_REGISTRY:
+        if self.market_id not in MARKET_REGISTRY:
             raise KeyError(f"Unknown market_id: {self.market_id}")
         _require_aware(self.kickoff_utc, "kickoff_utc")
 
