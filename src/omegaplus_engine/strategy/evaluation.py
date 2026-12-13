@@ -327,7 +327,9 @@ def evaluate_rolling_origin(
             "evaluation_start_utc": fold.evaluation_start_utc.isoformat().replace("+00:00", "Z"),
             "evaluation_end_utc": fold.evaluation_end_utc.isoformat().replace("+00:00", "Z"),
             "training_sample_size": len(training),
+            "training_match_ids": sorted(row.match_id for row in training),
             "evaluation_sample_size": len(evaluation),
+            "evaluation_match_ids": sorted(row.match_id for row in evaluation),
             "metrics": {
                 name: {
                     **_scores(rows),
