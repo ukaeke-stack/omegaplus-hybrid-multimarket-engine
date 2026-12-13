@@ -55,7 +55,7 @@ def manifest():
             (BASE + timedelta(days=9), BASE + timedelta(days=15)),
             (BASE + timedelta(days=16), BASE + timedelta(days=23)),
         ),
-        benchmark_ids=("league_prevalence", "champion"),
+        benchmark_ids=("league_prevalence", candidate("dixon_coles_decay").candidate_id),
         metric_names=("brier_score", "log_loss"), holdout_id="sealed-holdout-v1",
         policy_version="research-policy-v1",
         fold_fit_cutoffs_utc=(
@@ -77,7 +77,7 @@ def test_registered_evaluation_persists_complete_evidence_and_retries():
     item = manifest()
     registry.register(item, created_at_utc=BASE)
     args = dict(
-        benchmark_id_map={"league_prevalence": "league_prevalence", "champion": "champion"},
+        benchmark_id_map=benchmark_map(),
         evaluated_at_utc=BASE + timedelta(days=24), champion=candidate("dixon_coles_decay"),
         bootstrap_iterations=200,
     )
@@ -125,8 +125,7 @@ def test_registered_evaluation_rejects_unregistered_fold_fit_cutoff():
     with pytest.raises(ValueError, match="fit cutoff does not match"):
         evaluate_registered_experiment(
             registry, item, records(), invalid_folds,
-            benchmark_id_map={"league_prevalence": "league_prevalence",
-                              "champion": "champion"},
+            benchmark_id_map=benchmark_map(),
             evaluated_at_utc=BASE + timedelta(days=24),
             champion=candidate("dixon_coles_decay"),
             bootstrap_iterations=200,
@@ -241,6 +240,37 @@ def test_registered_cohort_rejects_champion_reuse_as_a_candidate():
             benchmark_id_map=benchmark_map(),
             evaluated_at_utc=datetime.now(UTC) + timedelta(seconds=10),
             champion=first, bootstrap_iterations=200,
+        )
+    assert registry.list_experiments() == []
+    registry.close()
+
+
+
+def test_registered_single_candidate_rejects_benchmark_identity_spoofing():
+    registry = ExperimentRegistry()
+    item = manifest()
+    with pytest.raises(ValueError, match="champion benchmark ID must match"):
+        evaluate_registered_experiment(
+            registry, item, records(), folds(),
+            benchmark_id_map={"league_prevalence": "league_prevalence", "champion": "spoofed"},
+            evaluated_at_utc=datetime.now(UTC) + timedelta(seconds=10),
+            champion=champion(), bootstrap_iterations=200,
+        )
+    assert registry.list_experiments() == []
+    registry.close()
+
+
+def test_registered_single_candidate_rejects_self_comparison():
+    registry = ExperimentRegistry()
+    item = manifest()
+    same_candidate = item.candidate
+    with pytest.raises(ValueError, match="champion must be distinct"):
+        evaluate_registered_experiment(
+            registry, item, records(), folds(),
+            benchmark_id_map={"league_prevalence": "league_prevalence",
+                              "champion": same_candidate.candidate_id},
+            evaluated_at_utc=datetime.now(UTC) + timedelta(seconds=10),
+            champion=same_candidate, bootstrap_iterations=200,
         )
     assert registry.list_experiments() == []
     registry.close()
