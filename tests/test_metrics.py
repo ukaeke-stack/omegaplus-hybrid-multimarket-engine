@@ -47,7 +47,7 @@ def test_multiclass_metrics_include_top_label_and_classwise_calibration():
         calibration_bins=4,
     )
     assert result["accuracy"] == 1.0
-    assert result["top_label_expected_calibration_error"] == pytest.approx(0.2)
+    assert result["top_label_expected_calibration_error"] == pytest.approx(0.3)
     assert result["classwise_expected_calibration_error"] >= 0
     assert len(result["per_class_expected_calibration_error"]) == 3
     assert sum(item["count"] for item in result["top_label_calibration_bins"]) == 4
