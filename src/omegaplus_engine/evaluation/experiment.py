@@ -61,6 +61,8 @@ def run_validation_experiment(
             raise ValueError(f"candidate {name!r} has unsupported keys: {sorted(config)}")
         if model_name not in ("poisson", "dixon_coles", "hybrid"):
             raise ValueError(f"candidate {name!r} has an unsupported model_name")
+        if model_name == "poisson" and "rho" in raw_config:
+            raise ValueError("rho is not configurable for the independent Poisson reference")
         if model_name != "hybrid" and "dixon_coles_weight" in raw_config:
             raise ValueError("dixon_coles_weight is only valid for hybrid candidates")
 
