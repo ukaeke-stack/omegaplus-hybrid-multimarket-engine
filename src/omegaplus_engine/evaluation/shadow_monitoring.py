@@ -98,3 +98,66 @@ def build_shadow_monitoring_report(
             "unresolved_records": sum(item["coverage"]["unresolved_records"] for item in reports),
         },
     }
+
+
+def build_registry_shadow_monitoring_report(
+    registry: Any, forecast_ids: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """Build a monitoring report directly from immutable registry records.
+
+    When forecast_ids is omitted, all registered forecasts are included. The
+    latest linked settlement (including a result correction) supplies the
+    scored outcome. A settled lifecycle event without a settlement ledger row
+    remains unresolved rather than being silently scored.
+    """
+    if forecast_ids is None:
+        ids = tuple(registry.list_forecast_ids())
+    else:
+        ids = tuple(forecast_ids)
+    if any(not isinstance(item, str) or not item.strip() for item in ids):
+        raise ValueError("forecast_ids must contain non-empty strings")
+    if len(set(ids)) != len(ids):
+        raise ValueError("forecast_ids must not contain duplicates")
+
+    records = []
+    for forecast_id in ids:
+        forecast = registry.get_forecast(forecast_id)
+        settlements = tuple(registry.list_forecast_settlements(forecast_id))
+        state = forecast["current_state"]
+        winning_selection = None
+        if state == "settled":
+            if settlements:
+                latest = max(
+                    settlements,
+                    key=lambda row: (row["created_at_utc"], row["settlement_id"]),
+                )
+                settlement_status = "settled"
+                winning_selection = latest["winning_selection"]
+            else:
+                settlement_status = "unresolved"
+        elif state == "voided":
+            if settlements:
+                raise ValueError(
+                    f"{forecast_id}: voided lifecycle conflicts with settlement ledger records"
+                )
+            settlement_status = "voided"
+        elif state in {"generated", "shadowed"}:
+            if settlements:
+                raise ValueError(
+                    f"{forecast_id}: settlement ledger records conflict with non-settled lifecycle"
+                )
+            settlement_status = "unsettled"
+        else:
+            raise ValueError(f"{forecast_id}: unsupported registry lifecycle state {state!r}")
+
+        records.append({
+            "market_id": forecast["market_id"],
+            "model_version": forecast["model_version"],
+            "outcomes": forecast["outcomes"],
+            "raw_probabilities": forecast["raw_probabilities"],
+            "probabilities": forecast["probabilities"],
+            "winning_selection": winning_selection,
+            "settlement_status": settlement_status,
+        })
+
+    return build_shadow_monitoring_report(records)
