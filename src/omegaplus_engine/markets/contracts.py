@@ -37,6 +37,7 @@ class Prediction:
     dataset_fingerprint: str
     feature_version: str
     status: str = "experimental"
+    probability_kind: str = "categorical"
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -53,6 +54,12 @@ class Prediction:
             raise ValueError("dataset_fingerprint and feature_version must not be empty")
         if not self.probabilities:
             raise ValueError("probabilities must not be empty")
+        if self.probability_kind not in {"categorical", "binary", "event_set"}:
+            raise ValueError("probability_kind must be categorical, binary or event_set")
+        if self.probability_kind == "categorical" and len(self.probabilities) < 2:
+            raise ValueError("categorical distributions require at least two outcomes")
+        if self.probability_kind == "binary" and len(self.probabilities) != 2:
+            raise ValueError("binary distributions require exactly two outcomes")
         total = 0.0
         for label, raw_probability in self.probabilities.items():
             if not label.strip():
@@ -61,8 +68,10 @@ class Prediction:
             if not math.isfinite(probability) or not 0.0 <= probability <= 1.0:
                 raise ValueError(f"Probability for {label!r} must be finite and in [0, 1]")
             total += probability
-        if len(self.probabilities) > 1 and not math.isclose(total, 1.0, rel_tol=0.0, abs_tol=1e-6):
-            raise ValueError("Categorical probability distributions must sum to 1")
+        if self.probability_kind in {"categorical", "binary"} and not math.isclose(
+            total, 1.0, rel_tol=0.0, abs_tol=1e-6
+        ):
+            raise ValueError(f"{self.probability_kind} probability distributions must sum to 1")
 
 
 @runtime_checkable
