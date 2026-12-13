@@ -118,6 +118,9 @@ def test_dixon_coles_is_scored_only_with_archived_pre_match_forecasts():
             model_fit_cutoff_utc=row.kickoff_utc - timedelta(days=1),
             home_expected_goals=1.4,
             away_expected_goals=1.1,
+            source="archive-provider",
+            source_record_id=f"forecast-{row.match_id}",
+            archive_retrieved_at_utc=row.kickoff_utc - timedelta(minutes=30),
         ))
     result = evaluate_goal_models_walk_forward(
         rows, [EvaluationWindow(START, END)],
