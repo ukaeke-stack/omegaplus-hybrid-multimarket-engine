@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Sequence
 
 from omegaplus_engine.data.availability import ResultAvailability, validate_availability_ledger, version_visible_at
-from omegaplus_engine.data.schema_v2 import CanonicalMatchV2, to_feature_match_record
+from omegaplus_engine.data.schema_v2 import CanonicalMatchV2, CanonicalResultVersion, to_feature_match_record, validate_result_versions
 from omegaplus_engine.data.team_mapping import TeamMapping
 from omegaplus_engine.features.pre_match import build_team_form_features
 
@@ -44,6 +44,7 @@ def build_v2_feature_dataset(
     window: int = 5,
     availability_ledger: Sequence[ResultAvailability] | None = None,
     require_result_availability: bool = False,
+    result_versions: Sequence[CanonicalResultVersion] | None = None,
 ) -> FeatureDataset:
     """Build one pre-match example per timestamped fixture.
 
@@ -54,10 +55,9 @@ def build_v2_feature_dataset(
     availability is at or before the target kickoff. Retrieval timestamps are
     never used as a substitute. Strict mode requires a ledger.
 
-    CanonicalMatchV2 currently has no result-version identifier. Therefore this
-    adapter rejects multiple ledger versions for one match rather than risk
-    pairing a visible older version with the canonical row's potentially
-    corrected score. Version-specific score binding is a separate schema step.
+    When multiple ledger versions exist, result_versions must provide the
+    score snapshot for each version. This prevents a corrected final score
+    from being substituted into a forecast made before that correction.
     Alias resolution is scoped by provider and competition.
     """
     if not records:
@@ -69,16 +69,12 @@ def build_v2_feature_dataset(
     if isinstance(window, bool) or not isinstance(window, int) or window < 1:
         raise ValueError("window must be a positive integer")
 
-    ledger_by_match: dict[str, ResultAvailability] = {}
+    ledger_by_match: dict[str, list[ResultAvailability]] = {}
+    score_versions = validate_result_versions(result_versions or ())
     if availability_ledger is not None:
         ledger_rows = validate_availability_ledger(availability_ledger)
         for ledger_row in ledger_rows:
-            if ledger_row.match_id in ledger_by_match:
-                raise ValueError(
-                    "multiple result versions per match are not yet supported by "
-                    "CanonicalMatchV2; version-specific score binding is required"
-                )
-            ledger_by_match[ledger_row.match_id] = ledger_row
+            ledger_by_match.setdefault(ledger_row.match_id, []).append(ledger_row)
 
     timestamped = [row for row in records if row.date_precision == "timestamp" and row.kickoff_utc is not None]
     legacy_rows = [to_feature_match_record(row) for row in timestamped]
@@ -101,13 +97,27 @@ def build_v2_feature_dataset(
                 continue
             if availability_ledger is not None:
                 visible = version_visible_at(
-                    (ledger_by_match[historical.match_id],)
-                    if historical.match_id in ledger_by_match else (),
+                    ledger_by_match.get(historical.match_id, ()),
                     match_id=historical.match_id,
                     cutoff_utc=target.kickoff_utc,
                 )
                 if visible is None:
                     continue
+                if len(ledger_by_match.get(historical.match_id, ())) > 1:
+                    score_snapshot = score_versions.get((historical.match_id, visible.version_id))
+                    if score_snapshot is None:
+                        raise ValueError(
+                            f"missing score snapshot for visible result version "
+                            f"{historical.match_id!r}/{visible.version_id!r}"
+                        )
+                    historical_home_goals = score_snapshot.home_goals
+                    historical_away_goals = score_snapshot.away_goals
+                else:
+                    historical_home_goals = historical.home_goals
+                    historical_away_goals = historical.away_goals
+            else:
+                historical_home_goals = historical.home_goals
+                historical_away_goals = historical.away_goals
             history.append(type(historical)(
                 match_id=historical.match_id,
                 kickoff_utc=historical.kickoff_utc,
@@ -120,8 +130,8 @@ def build_v2_feature_dataset(
                     historical.away_team, provider=historical_source.source,
                     competition=historical_source.competition_id,
                 ),
-                home_goals=historical.home_goals,
-                away_goals=historical.away_goals,
+                home_goals=historical_home_goals,
+                away_goals=historical_away_goals,
                 source=historical.source,
                 retrieved_at_utc=historical.retrieved_at_utc,
             ))
