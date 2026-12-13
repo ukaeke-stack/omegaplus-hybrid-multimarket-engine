@@ -52,6 +52,8 @@ def test_wfd_pipeline_preserves_date_precision_and_row_licences(tmp_path):
     assert records[1].kickoff_utc is not None
     assert records[0].upstream_licence == "CC0"
     assert records[1].upstream_licence == "CC BY 4.0"
+    assert records[0].source_row_number == 2
+    assert records[1].source_row_number == 3
     assert manifest["row_licence_audit"]["training_eligible_row_count"] == 1
     assert manifest["row_licence_audit"]["training_review_required_row_count"] == 1
     assert manifest["source_sha256"] == digest
