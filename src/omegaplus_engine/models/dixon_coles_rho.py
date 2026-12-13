@@ -22,6 +22,9 @@ class HistoricalGoalForecast:
     model_fit_cutoff_utc: datetime
     home_expected_goals: float
     away_expected_goals: float
+    source: str | None = None
+    source_record_id: str | None = None
+    archive_retrieved_at_utc: datetime | None = None
 
 
 def _utc(value: datetime, field: str) -> datetime:

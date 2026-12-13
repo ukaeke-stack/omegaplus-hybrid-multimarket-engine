@@ -52,3 +52,13 @@ Timestamps must be ISO-8601 and include a timezone. Scores must be non-negative 
 - Store credentials in deployment secrets, never in Git.
 
 See [the architecture and validation plan](docs/ENGINE_ARCHITECTURE.md), the [multimarket catalogue and release gates](docs/MULTIMARKET_CATALOG_AND_GATES.md), and the [market definitions in code](src/omegaplus_engine/markets/catalog.py).
+
+## Archived expected-goals forecasts
+
+The archived forecast importer is available as `omegaplus_engine.data.archived_forecasts.load_archived_forecasts_csv`. Its CSV contract requires:
+
+`match_id,forecast_generated_at_utc,model_fit_cutoff_utc,home_expected_goals,away_expected_goals,source,source_record_id,archive_retrieved_at_utc`
+
+All timestamps must be timezone-aware ISO-8601 values. The model-fit cutoff cannot follow forecast generation, and the archive retrieval timestamp cannot precede generation. Expected-goals rates must be finite and positive. Fixture kickoff ordering is checked later when forecasts are paired with canonical match results.
+
+The importer preserves source, source-record ID, and archive retrieval timestamp on each forecast. These fields improve auditability but do not prove that a provider archive is authentic or that the model's underlying features were available at the recorded fit cutoff. Preserve original provider files and verify their provenance independently.
