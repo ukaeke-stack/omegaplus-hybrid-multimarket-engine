@@ -179,6 +179,8 @@ def run_strategy_candidate(
     """Fit and execute a supported candidate for one fixture."""
     if not isinstance(candidate, StrategyCandidate):
         raise ValueError("candidate must be a StrategyCandidate")
+    if candidate.market_id != "over_2_5":
+        raise ValueError("this runner currently supports only the over_2_5 market contract")
     if candidate.strategy_family not in {"poisson_decay", "dixon_coles_decay"}:
         raise ValueError("candidate family is not yet executable by this runner")
     parameters = dict(candidate.parameters)
