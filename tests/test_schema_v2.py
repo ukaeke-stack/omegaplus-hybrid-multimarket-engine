@@ -57,9 +57,9 @@ def test_v2_rejects_missing_upstream_license():
 def test_wfd_adapter_records_convert_to_v2_without_provenance_loss(tmp_path):
     content = (
         "competition_id,competition_name,country,season,round,date,home_team,away_team,"
-        "home_goals,away_goals,upstream_source,upstream_source_url,upstream_licence\\n"
+        "home_goals,away_goals,upstream_source,upstream_source_url,upstream_licence\n"
         "eng1,Example League,England,2024-25,1,2024-08-01,Home FC,Away FC,2,1,"
-        "Open source,https://example.org/match,CC0\\n"
+        "Open source,https://example.org/match,CC0\n"
     )
     path = tmp_path / "wfd.csv"
     path.write_text(content, encoding="utf-8")
