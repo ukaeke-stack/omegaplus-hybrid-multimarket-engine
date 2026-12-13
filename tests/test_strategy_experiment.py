@@ -38,6 +38,7 @@ def manifest():
     return ExperimentManifest(
         candidate=candidate(), dataset_fingerprint="sha256:fixture-set-v1",
         feature_version="features-v1", fit_cutoff_utc=cutoff,
+        fold_fit_cutoffs_utc=(cutoff, BASE + timedelta(days=15)),
         evaluation_windows=(
             (BASE + timedelta(days=9), BASE + timedelta(days=15)),
             (BASE + timedelta(days=16), BASE + timedelta(days=23)),
