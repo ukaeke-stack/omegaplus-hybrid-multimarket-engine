@@ -58,6 +58,7 @@ def test_evaluates_archived_dixon_coles_forecasts_across_supported_markets():
     assert report["markets"]["over_2_5"]["metrics"]["sample_size"] == 12
     assert report["markets"]["over_2_5"]["market_lifecycle"] == "research"
     assert report["markets"]["over_1_5"]["market_lifecycle"] == "planned"
+    assert report["markets"]["correct_score"]["market_lifecycle"] == "planned"
     assert "corners" in report["scope"]["excluded"]
 
 
