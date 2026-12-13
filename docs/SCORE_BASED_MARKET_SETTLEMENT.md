@@ -1,7 +1,10 @@
 # Score-based market settlement adapters
 
-This module derives a standard win/loss winning selection from an independently
-verified match score and an exact bookmaker quote snapshot.
+This module derives a standard win/loss winning selection from a caller-supplied
+match score and an exact bookmaker quote snapshot. The caller must authenticate
+the result through the trusted provider-verification pipeline before settlement;
+this adapter carries provenance fields but does not verify signatures or establish
+provider authority.
 
 ## Supported market contracts
 
