@@ -19,18 +19,14 @@ _GRAMMAR: dict[str, dict[str, tuple[float | int, ...]]] = {
         "prior_strength": (4, 8, 12),
         "rho": (-0.10, -0.05, 0.0),
     },
-    "poisson_dc_blend": {
-        "half_life_days": (60, 90, 120),
-        "prior_strength": (4, 8),
-        "rho": (-0.10, -0.05, 0.0),
-        "poisson_weight": (0.25, 0.5, 0.75),
-    },
 }
+
+_MAX_CANDIDATES = 150
+_SUPPORTED_MARKETS = {"over_2_5"}
 
 _HYPOTHESES = {
     "poisson_decay": "Venue-split Poisson rates with alternative recency decay and shrinkage.",
     "dixon_coles_decay": "Time-decayed Dixon-Coles scoreline model with low-score dependence adjustment.",
-    "poisson_dc_blend": "Blend independent Poisson and Dixon-Coles scoreline distributions.",
 }
 
 
@@ -64,8 +60,11 @@ def generate_candidates(
     parameter dimensions. The function rejects a grid larger than the budget
     rather than silently truncating potentially important combinations.
     """
-    if isinstance(max_candidates, bool) or not isinstance(max_candidates, int) or max_candidates < 1:
-        raise ValueError("max_candidates must be a positive integer")
+    if market_id not in _SUPPORTED_MARKETS:
+        raise ValueError(f"unsupported market_id: {market_id}")
+    if (isinstance(max_candidates, bool) or not isinstance(max_candidates, int)
+            or not 1 <= max_candidates <= _MAX_CANDIDATES):
+        raise ValueError(f"max_candidates must be an integer from 1 to {_MAX_CANDIDATES}")
     families = tuple(strategy_families or tuple(sorted(_GRAMMAR)))
     if not families or len(set(families)) != len(families):
         raise ValueError("strategy_families must be non-empty and unique")
