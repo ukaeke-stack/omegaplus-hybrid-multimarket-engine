@@ -7,7 +7,7 @@ from typing import Sequence
 
 from omegaplus_engine.data.feature_dataset import FeatureExample
 from omegaplus_engine.data.ingest import MatchRecord
-from omegaplus_engine.data.result_versions import ResultVersion, result_as_of, validate_result_ledger
+from omegaplus_engine.data.result_versions import ResultVersion, ResultVersionIndex
 from omegaplus_engine.data.schema_v2 import CanonicalMatchV2
 from omegaplus_engine.data.team_mapping import TeamMapping
 from omegaplus_engine.features.pre_match import build_team_form_features
@@ -25,10 +25,100 @@ class AvailabilityAwareDataset:
     training_as_of_utc: datetime
 
 
+@dataclass(frozen=True, slots=True)
+class AvailableTrainingHistory:
+    records: tuple[MatchRecord, ...]
+    input_fixtures: int
+    date_only_excluded: int
+    future_fixtures_excluded: int
+    missing_or_provisional_excluded: int
+    void_excluded: int
+    training_as_of_utc: datetime
+
+
 def _as_utc(value: datetime, field: str) -> datetime:
     if value.tzinfo is None or value.utcoffset() is None:
         raise ValueError(f"{field} must be timezone-aware")
     return value.astimezone(timezone.utc)
+
+
+def _validate_records(records: Sequence[CanonicalMatchV2], window: int | None = None) -> None:
+    if not records:
+        raise ValueError("records must not be empty")
+    if len({row.match_id for row in records}) != len(records):
+        raise ValueError("duplicate match_id values are not allowed")
+    if window is not None and (
+        isinstance(window, bool) or not isinstance(window, int) or window < 1
+    ):
+        raise ValueError("window must be a positive integer")
+
+
+def build_available_training_history(
+    records: Sequence[CanonicalMatchV2],
+    result_versions: Sequence[ResultVersion],
+    *,
+    training_as_of_utc: datetime,
+    team_mapping: TeamMapping | None = None,
+) -> AvailableTrainingHistory:
+    """Materialize final MatchRecords actually observed before a model-fit cutoff.
+
+    This is the safe adapter for estimators that consume MatchRecord histories.
+    A fixture is included only when its kickoff precedes the fit cutoff and a
+    final result revision was recorded by that cutoff. Canonical score columns
+    are never used as a fallback label.
+    """
+    cutoff = _as_utc(training_as_of_utc, "training_as_of_utc")
+    _validate_records(records)
+    index = ResultVersionIndex(result_versions)
+    mapping = team_mapping or TeamMapping()
+    selected: list[MatchRecord] = []
+    date_only = future = unsettled = void = 0
+
+    for fixture in records:
+        if fixture.date_precision != "timestamp" or fixture.kickoff_utc is None:
+            date_only += 1
+            continue
+        kickoff = _as_utc(fixture.kickoff_utc, "kickoff_utc")
+        if kickoff >= cutoff:
+            future += 1
+            continue
+        result = index.as_of(
+            match_id=fixture.match_id, source=fixture.source, as_of_utc=cutoff
+        )
+        if result is None or result.status == "provisional":
+            unsettled += 1
+            continue
+        if result.status == "void":
+            void += 1
+            continue
+        selected.append(MatchRecord(
+            match_id=fixture.match_id,
+            kickoff_utc=kickoff,
+            competition=fixture.competition_name,
+            home_team=mapping.resolve(
+                fixture.home_team, provider=fixture.source,
+                competition=fixture.competition_id,
+            ),
+            away_team=mapping.resolve(
+                fixture.away_team, provider=fixture.source,
+                competition=fixture.competition_id,
+            ),
+            home_goals=result.home_goals,
+            away_goals=result.away_goals,
+            source=fixture.source,
+            retrieved_at_utc=result.recorded_at_utc,
+        ))
+
+    selected.sort(key=lambda row: (row.kickoff_utc, row.match_id))
+    return AvailableTrainingHistory(
+        records=tuple(selected),
+        input_fixtures=len(records),
+        date_only_excluded=date_only,
+        future_fixtures_excluded=future,
+        missing_or_provisional_excluded=unsettled,
+        void_excluded=void,
+        training_as_of_utc=cutoff,
+    )
 
 
 def build_availability_aware_v2_feature_dataset(
@@ -52,14 +142,8 @@ def build_availability_aware_v2_feature_dataset(
     intentionally outside this builder.
     """
     cutoff = _as_utc(training_as_of_utc, "training_as_of_utc")
-    if not records:
-        raise ValueError("records must not be empty")
-    if len({row.match_id for row in records}) != len(records):
-        raise ValueError("duplicate match_id values are not allowed")
-    if isinstance(window, bool) or not isinstance(window, int) or window < 1:
-        raise ValueError("window must be a positive integer")
-
-    ledger = validate_result_ledger(result_versions)
+    _validate_records(records, window)
+    index = ResultVersionIndex(result_versions)
     timestamped = [
         row for row in records
         if row.date_precision == "timestamp" and row.kickoff_utc is not None
@@ -70,11 +154,8 @@ def build_availability_aware_v2_feature_dataset(
     missing_count = 0
 
     for fixture in timestamped:
-        observed = result_as_of(
-            ledger,
-            match_id=fixture.match_id,
-            source=fixture.source,
-            as_of_utc=cutoff,
+        observed = index.as_of(
+            match_id=fixture.match_id, source=fixture.source, as_of_utc=cutoff
         )
         if observed is not None and observed.status == "void":
             void_count += 1
@@ -91,7 +172,6 @@ def build_availability_aware_v2_feature_dataset(
             continue
         target_kickoff = _as_utc(target.kickoff_utc, "kickoff_utc")
         if target_kickoff > cutoff:
-            # A future fixture cannot have a legitimate settled training label.
             missing_count += 1
             continue
 
@@ -100,8 +180,7 @@ def build_availability_aware_v2_feature_dataset(
             historical_kickoff = _as_utc(historical.kickoff_utc, "kickoff_utc")
             if historical_kickoff >= target_kickoff:
                 continue
-            result = result_as_of(
-                ledger,
+            result = index.as_of(
                 match_id=historical.match_id,
                 source=historical.source,
                 as_of_utc=target_kickoff,
