@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import date, datetime, timezone
 
 from omegaplus_engine.data.fixture_reconciliation import reconcile_provider_fixtures
@@ -69,6 +70,17 @@ def test_kickoff_outside_tolerance_is_conflict():
         tolerance_minutes=180,
     )
     assert result[0].status == "kickoff_conflict"
+    assert result[0].canonical_match_id == "canonical-1"
+
+
+def test_score_disagreement_is_reported_not_silently_accepted():
+    canonical = match("canonical-1")
+    incoming = replace(
+        match("provider-1", "H FC", "A FC", provider="provider"),
+        home_goals=2,
+    )
+    result = run([canonical], [incoming])
+    assert result[0].status == "result_conflict"
     assert result[0].canonical_match_id == "canonical-1"
 
 
