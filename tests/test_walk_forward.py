@@ -145,7 +145,9 @@ def test_strict_walk_forward_uses_public_availability_not_bulk_retrieval_time():
 
     result = generate_walk_forward_forecasts(
         [prior], [target], predictor=predictor,
-        availability_ledger=ledger, require_result_availability=True,
+        availability_ledger=ledger,
+        result_versions=[CanonicalResultVersion("prior", "v1", 3, 0)],
+        require_result_availability=True,
     )
     assert result[0].training_rows == 1
     assert observed == [(("prior", 3),)]
@@ -198,6 +200,21 @@ def test_strict_walk_forward_requires_snapshot_for_visible_corrected_version():
             availability_ledger=ledger, require_result_availability=True,
         )
 
+
+
+def test_strict_walk_forward_requires_snapshot_even_for_single_version():
+    ledger = [
+        availability_row(
+            "prior", "v1", BASE + timedelta(days=1),
+            BASE + timedelta(days=30),
+        )
+    ]
+    with pytest.raises(ValueError, match="missing score snapshot"):
+        generate_walk_forward_forecasts(
+            [match("prior", 1)], [match("target", 3)],
+            predictor=lambda rows, fixture: {"over_2_5": 0.5},
+            availability_ledger=ledger, require_result_availability=True,
+        )
 
 def test_strict_walk_forward_requires_availability_ledger():
     with pytest.raises(ValueError, match="requires availability_ledger"):

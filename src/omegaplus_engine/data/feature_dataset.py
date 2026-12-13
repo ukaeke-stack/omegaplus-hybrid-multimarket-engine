@@ -117,6 +117,11 @@ def build_v2_feature_dataset(
                 if score_snapshot is not None:
                     historical_home_goals = score_snapshot.home_goals
                     historical_away_goals = score_snapshot.away_goals
+                elif require_result_availability:
+                    raise ValueError(
+                        f"strict result-availability mode requires an exact score snapshot "
+                        f"for visible result version {historical.match_id!r}/{visible.version_id!r}"
+                    )
                 elif len(ledger_by_match.get(historical.match_id, ())) > 1:
                     raise ValueError(
                         f"missing score snapshot for visible result version "

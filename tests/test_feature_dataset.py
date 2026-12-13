@@ -100,7 +100,12 @@ def test_availability_ledger_excludes_results_not_public_by_forecast_cutoff():
         availability("late", 10),
     ]
     dataset = build_v2_feature_dataset(
-        rows, availability_ledger=ledger, require_result_availability=True
+        rows, availability_ledger=ledger,
+        result_versions=[
+            CanonicalResultVersion("visible", "v1", 2, 0),
+            CanonicalResultVersion("late", "v1", 8, 0),
+        ],
+        require_result_availability=True
     )
     target = next(item for item in dataset.examples if item.match_id == "target")
     assert target.features["home_team"]["overall"]["matches"] == 1
@@ -114,6 +119,19 @@ def test_strict_availability_mode_requires_a_ledger():
             require_result_availability=True,
         )
 
+
+
+def test_strict_feature_builder_requires_snapshot_even_for_single_version():
+    rows = [
+        match("history", 1, "Home FC", "Other", 2, 0),
+        match("target", 10, "Home FC", "Away FC", 1, 2),
+    ]
+    with pytest.raises(ValueError, match="requires an exact score snapshot"):
+        build_v2_feature_dataset(
+            rows,
+            availability_ledger=[availability("history", 1, version="v1")],
+            require_result_availability=True,
+        )
 
 def test_feature_builder_fails_closed_on_multiple_unbound_result_versions():
     rows = [
