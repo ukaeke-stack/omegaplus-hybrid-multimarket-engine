@@ -77,7 +77,7 @@ def main(argv: list[str] | None = None) -> int:
         destination = Path(args.output)
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_text(
-            json.dumps([asdict(item) for item in report], indent=2, sort_keys=True) + "\\n",
+            json.dumps([asdict(item) for item in report], indent=2, sort_keys=True) + "\n",
             encoding="utf-8",
         )
     except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
