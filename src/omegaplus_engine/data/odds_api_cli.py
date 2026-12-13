@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from datetime import datetime
 
 from omegaplus_engine.data.odds_api_adapter import OddsApiHistoricalSnapshotAdapter
+from omegaplus_engine.data.ingest import load_matches_csv
 from omegaplus_engine.data.odds_pipeline import import_registered_odds_snapshot
 
 
@@ -21,6 +23,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--registry", required=True)
     parser.add_argument("--cache", required=True, help="Raw response cache path")
     parser.add_argument("--output", required=True, help="Normalized quote output directory")
+    parser.add_argument(
+        "--matches",
+        help="Canonical match CSV; enables strict provider-event crosswalking",
+    )
+    parser.add_argument(
+        "--team-aliases",
+        help="Optional JSON object mapping provider team names to canonical names",
+    )
     parser.add_argument("--timeout", type=float, default=30.0)
     return parser
 
@@ -37,8 +47,20 @@ def main(argv: list[str] | None = None) -> int:
             args.cache,
             timeout=args.timeout,
         )
+        canonical_matches = load_matches_csv(args.matches) if args.matches else None
+        aliases = None
+        if args.team_aliases:
+            aliases = json.loads(
+                open(args.team_aliases, encoding="utf-8").read()
+            )
+            if not isinstance(aliases, dict):
+                raise ValueError("--team-aliases must contain a JSON object")
         count, quotes_path, manifest_path = import_registered_odds_snapshot(
-            adapter, args.registry, args.output
+            adapter,
+            args.registry,
+            args.output,
+            canonical_matches=canonical_matches,
+            team_aliases=aliases,
         )
     except (OSError, RuntimeError, ValueError) as exc:
         print(f"Historical odds import failed: {exc}", file=sys.stderr)
