@@ -6,13 +6,14 @@ aliases. Provider event IDs are not assumed to be globally stable.
 
 Possible outcomes:
 
-- `matched`: exactly one candidate meets the identity criteria.
-- `ambiguous`: multiple canonical fixtures meet those criteria.
+- `matched`: unique identity, compatible known kickoff and identical full-time score.
+- `ambiguous`: multiple canonical fixtures meet the identity criteria.
 - `unresolved_team_identity`: one or both provider names have no reviewed alias.
 - `home_away_conflict`: the same teams appear only in reversed home/away order.
 - `kickoff_conflict`: identity is otherwise unique, but both known kickoff
   timestamps differ by more than the configured tolerance.
-- `unmatched`: no candidate meets the required identity criteria.
+- `result_conflict`: fixture identity is unique but full-time scores disagree.
+- `unmatched`: no canonical fixture meets the required identity criteria.
 
 ## Example
 
@@ -34,11 +35,12 @@ for item in report:
 ```
 
 A date-only source can be matched on its recorded UTC calendar date but cannot
-validate kickoff time. The algorithm does not fuzzy-match teams, infer
+validate kickoff time. A result conflict is an audit finding, not permission
+to overwrite either score; preserve both source records and investigate
+correction history. The algorithm does not fuzzy-match teams, infer
 competition equivalence, auto-correct reversed fixtures, or merge records.
-Review every non-matched status and retain source rows and provenance. A
-`matched` result is a structural reconciliation candidate, not proof that
-the source data is true or that scores agree.
+Review every non-matched status. A `matched` result is a structural
+reconciliation candidate, not proof that the source data is true.
 
 The current function assumes competition IDs and season labels already share
 a common controlled vocabulary. Cross-provider competition reconciliation is
