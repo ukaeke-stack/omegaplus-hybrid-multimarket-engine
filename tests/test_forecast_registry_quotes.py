@@ -44,7 +44,7 @@ def test_persists_exact_quote_snapshot_for_forecast(tmp_path):
         forecast_id, rows, expected_selections=("over", "under")
     )
     assert registry.attach_quote_snapshot(
-        forecast_id, rows, expected_selections=("home", "draw", "away")
+        forecast_id, rows, expected_selections=("over", "under")
     ) == snapshot_id
     linked = registry.list_quote_snapshots(forecast_id)
     assert len(linked) == 1
@@ -57,7 +57,7 @@ def test_rejects_quotes_retrieved_after_forecast_cutoff(tmp_path):
             for s, o in (("over", 2.1), ("under", 1.8))]
     with pytest.raises(ValueError, match="not fully available"):
         registry.attach_quote_snapshot(
-            forecast_id, rows, expected_selections=("home", "draw", "away")
+            forecast_id, rows, expected_selections=("over", "under")
         )
 
 
@@ -66,19 +66,19 @@ def test_rejects_incomplete_or_mixed_timestamp_snapshot(tmp_path):
     rows = [quote("over", 2.1)]
     with pytest.raises(ValueError, match="exactly one"):
         registry.attach_quote_snapshot(
-            forecast_id, rows, expected_selections=("home", "draw", "away")
+            forecast_id, rows, expected_selections=("over", "under")
         )
     rows = [quote("over", 2.1), quote("under", 1.8, quoted=T - timedelta(minutes=4))]
     with pytest.raises(ValueError, match="exact bookmaker snapshot"):
         registry.attach_quote_snapshot(
-            forecast_id, rows, expected_selections=("home", "draw", "away")
+            forecast_id, rows, expected_selections=("over", "under")
         )
 
 
 def test_rejects_market_or_fixture_mismatch(tmp_path):
     registry, forecast_id = stored_registry(tmp_path)
-    rows = [quote(s, o, market="over_2_5")
-            for s, o in (("over", 1.8), ("under", 2.0))]
+    rows = [quote(s, o, market="match_result_1x2")
+            for s, o in (("home", 1.8), ("draw", 2.0), ("away", 3.0))]
     with pytest.raises(ValueError, match="fixture and market"):
         registry.attach_quote_snapshot(
             forecast_id, rows, expected_selections=("over", "under")
@@ -88,12 +88,12 @@ def test_rejects_market_or_fixture_mismatch(tmp_path):
 def test_rejects_in_play_quotes(tmp_path):
     registry, forecast_id = stored_registry(tmp_path)
     rows = [MarketQuote(
-        match_id="fx-1", source="feed-a", bookmaker="book-a", market="match_winner",
+        match_id="fx-1", source="feed-a", bookmaker="book-a", market="over_2_5",
         selection=s, period="full_time", line=None, decimal_odds=Decimal(o),
         quote_phase="in_play", quoted_at_utc=T - timedelta(minutes=5),
         retrieved_at_utc=T - timedelta(minutes=5),
     ) for s, o in (("over", "2.1"), ("under", "1.8"))]
     with pytest.raises(ValueError, match="in-play"):
         registry.attach_quote_snapshot(
-            forecast_id, rows, expected_selections=("home", "draw", "away")
+            forecast_id, rows, expected_selections=("over", "under")
         )
