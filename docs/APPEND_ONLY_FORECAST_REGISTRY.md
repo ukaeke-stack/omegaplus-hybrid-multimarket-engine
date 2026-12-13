@@ -31,9 +31,8 @@ research registry, not a production betting feed.
 This implementation uses Python's standard-library SQLite adapter for durable
 local persistence and tests. It is not yet a hosted multi-user database,
 concurrent distributed writer, or operational production service. Bookmaker
-quote snapshot foreign-key linkage, result-version verification, settlement
-rule execution, retention controls, and database migrations for a hosted
-backend remain separate integration work. Event payloads record evidence
+result-source authentication, provider adapters, retention controls, and
+database migrations for a hosted backend remain separate integration work. Event payloads record evidence
 references supplied by the caller; they do not prove those references valid.
 
 ## Bookmaker snapshot linkage
@@ -64,7 +63,8 @@ previously archived for that forecast. The supplied quote rows must match the
 archived prices and selection set. The market-specific score settlement adapter
 determines the winning selection; unsupported payout structures remain rejected.
 Each correction produces a separate settlement record, allowing historical
-settlement changes to be audited.
+settlement changes to be audited. The first settlement row and its lifecycle
+event are committed in one SQLite write transaction.
 
 The `source_verified` flag is an explicit caller assertion, not independent
 verification by this library. Evidence references are stored but not fetched
