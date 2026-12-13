@@ -203,3 +203,13 @@ def test_authorizations_versions_and_events_are_immutable():
     with pytest.raises(sqlite3.IntegrityError, match="immutable"):
         registry._connection.execute("UPDATE promotion_authorizations SET payload_json='{}'")
     registry.close()
+
+
+
+def test_authorization_market_allowlist_rejects_invalid_and_duplicate_values():
+    with pytest.raises(ValueError, match="non-empty market IDs"):
+        authorization(allowed_market_ids=("over_2_5", ""))
+    with pytest.raises(ValueError, match="must not contain duplicates"):
+        authorization(allowed_market_ids=("over_2_5", "over_2_5"))
+    with pytest.raises(ValueError, match="iterable of market IDs"):
+        authorization(allowed_market_ids=None)
