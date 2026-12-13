@@ -75,7 +75,13 @@ def fit_expected_goals_model(history: Iterable[MatchRecord], *, fit_cutoff_utc: 
     """
     if fit_cutoff_utc.tzinfo is None or fit_cutoff_utc.utcoffset() is None:
         raise ValueError("fit_cutoff_utc must be timezone-aware")
-    if isinstance(prior_strength, bool) or not math.isfinite(float(prior_strength)) or prior_strength <= 0:
+    if isinstance(prior_strength, bool):
+        raise ValueError("prior_strength must be finite and positive")
+    try:
+        strength = float(prior_strength)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("prior_strength must be finite and positive") from exc
+    if not math.isfinite(strength) or strength <= 0:
         raise ValueError("prior_strength must be finite and positive")
     cutoff = fit_cutoff_utc.astimezone(timezone.utc)
     rows = [r for r in history if r.kickoff_utc < cutoff]
@@ -98,7 +104,7 @@ def fit_expected_goals_model(history: Iterable[MatchRecord], *, fit_cutoff_utc: 
         ass[0] += r.away_goals; ass[1] += r.home_goals; ass[2] += 1
     comp_rates = {c: (v[0] / v[2], v[1] / v[2]) for c, v in comp_totals.items() if v[0] > 0 and v[1] > 0}
     return ExpectedGoalsModel(
-        fit_cutoff_utc=cutoff, prior_strength=float(prior_strength),
+        fit_cutoff_utc=cutoff, prior_strength=strength,
         global_home_goals=global_home, global_away_goals=global_away,
         competition_rates=comp_rates,
         team_home={k: RateStats(v[2], v[0], v[1]) for k, v in home_stats.items()},
