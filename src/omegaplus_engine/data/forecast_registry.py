@@ -1,0 +1,207 @@
+"""SQLite-backed append-only registry for shadow market forecasts.
+
+This is a local persistence adapter, not a production database service. Forecast
+rows and lifecycle events are immutable; corrections are represented by new
+event records and never rewrite the original probabilities.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Mapping
+
+
+def _utc(value: Any, field: str) -> datetime:
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"{field} must be timezone-aware")
+    return value.astimezone(timezone.utc)
+
+
+def _json(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _identity(*parts: str) -> str:
+    return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()
+
+
+class ForecastRegistry:
+    """Append-only SQLite registry with idempotent forecast insertion."""
+
+    def __init__(self, database: str | Path):
+        self.database = str(database)
+        if self.database != ":memory:":
+            Path(self.database).parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as connection:
+            connection.executescript("""
+                PRAGMA foreign_keys = ON;
+                CREATE TABLE IF NOT EXISTS forecast_records (
+                    forecast_id TEXT PRIMARY KEY,
+                    fixture_id TEXT NOT NULL,
+                    market_id TEXT NOT NULL,
+                    model_version TEXT NOT NULL,
+                    generated_at_utc TEXT NOT NULL,
+                    kickoff_utc TEXT NOT NULL,
+                    outcomes_json TEXT NOT NULL,
+                    raw_probabilities_json TEXT NOT NULL,
+                    probabilities_json TEXT NOT NULL,
+                    calibration_applied INTEGER NOT NULL CHECK (calibration_applied IN (0,1)),
+                    readiness_status TEXT NOT NULL CHECK (readiness_status = 'shadow_candidate'),
+                    production_eligible INTEGER NOT NULL CHECK (production_eligible = 0),
+                    model_metadata_json TEXT NOT NULL,
+                    created_at_utc TEXT NOT NULL,
+                    UNIQUE(fixture_id, market_id, model_version, generated_at_utc)
+                );
+                CREATE TABLE IF NOT EXISTS forecast_events (
+                    event_id TEXT PRIMARY KEY,
+                    forecast_id TEXT NOT NULL REFERENCES forecast_records(forecast_id),
+                    event_type TEXT NOT NULL CHECK (event_type IN ('shadowed','settled','voided')),
+                    occurred_at_utc TEXT NOT NULL,
+                    payload_json TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_forecast_fixture_market
+                    ON forecast_records(fixture_id, market_id, generated_at_utc);
+                CREATE INDEX IF NOT EXISTS idx_forecast_events
+                    ON forecast_events(forecast_id, occurred_at_utc);
+            """)
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.database)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        return connection
+
+    def register_bundle(
+        self, bundle: Mapping[str, Any], *, model_version: str,
+        kickoff_utc: datetime,
+    ) -> tuple[str, ...]:
+        """Persist every eligible market in a shadow bundle; exact retries are safe."""
+        if not isinstance(bundle, Mapping) or not isinstance(bundle.get("fixture"), Mapping):
+            raise ValueError("bundle must contain fixture metadata")
+        if bundle.get("production_approved") is not False:
+            raise ValueError("production-approved bundles are not accepted by the shadow registry")
+        if not isinstance(model_version, str) or not model_version.strip():
+            raise ValueError("model_version must be non-empty")
+        fixture_id = bundle["fixture"].get("fixture_id")
+        if not isinstance(fixture_id, str) or not fixture_id.strip():
+            raise ValueError("fixture.fixture_id must be non-empty")
+        generated = _utc(datetime.fromisoformat(str(bundle.get("generated_at_utc"))), "generated_at_utc")
+        kickoff = _utc(kickoff_utc, "kickoff_utc")
+        if generated >= kickoff:
+            raise ValueError("forecast generation must precede fixture kickoff")
+        forecasts = bundle.get("forecasts")
+        if not isinstance(forecasts, Mapping):
+            raise ValueError("bundle.forecasts must be a mapping")
+        metadata = bundle.get("model_metadata", {})
+        if not isinstance(metadata, Mapping):
+            raise ValueError("model_metadata must be a mapping")
+        created = datetime.now(timezone.utc).isoformat()
+        ids: list[str] = []
+        with self._connect() as connection:
+            for market_id, forecast in forecasts.items():
+                if not isinstance(market_id, str) or not market_id.strip() or not isinstance(forecast, Mapping):
+                    raise ValueError("each forecast requires a market ID and mapping")
+                if forecast.get("readiness_status") != "shadow_candidate" or forecast.get("production_eligible") is not False:
+                    raise ValueError(f"{market_id}: only non-production shadow candidates may be stored")
+                outcomes = forecast.get("outcomes")
+                raw = forecast.get("raw_probabilities")
+                calibrated = forecast.get("probabilities")
+                if not isinstance(outcomes, list) or len(outcomes) < 2 or len(set(outcomes)) != len(outcomes):
+                    raise ValueError(f"{market_id}: outcomes must be a unique list of at least two labels")
+                for name, distribution in (("raw_probabilities", raw), ("probabilities", calibrated)):
+                    if not isinstance(distribution, Mapping) or set(distribution) != set(outcomes):
+                        raise ValueError(f"{market_id}: {name} must match declared outcomes")
+                    values = list(distribution.values())
+                    if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 1 for v in values):
+                        raise ValueError(f"{market_id}: {name} contains an invalid probability")
+                    if abs(sum(values) - 1.0) > 1e-6:
+                        raise ValueError(f"{market_id}: {name} must sum to one")
+                generated_text = generated.isoformat()
+                forecast_id = _identity(fixture_id, market_id, model_version, generated_text)
+                row = (
+                    forecast_id, fixture_id, market_id, model_version, generated_text,
+                    kickoff.isoformat(), _json(outcomes), _json(raw), _json(calibrated),
+                    int(bool(forecast.get("calibration_applied"))), "shadow_candidate", 0,
+                    _json(dict(metadata)), created,
+                )
+                existing = connection.execute(
+                    "SELECT * FROM forecast_records WHERE forecast_id = ?", (forecast_id,)
+                ).fetchone()
+                if existing is not None:
+                    expected = row[:13]
+                    actual = tuple(existing[key] for key in (
+                        "forecast_id","fixture_id","market_id","model_version","generated_at_utc",
+                        "kickoff_utc","outcomes_json","raw_probabilities_json","probabilities_json",
+                        "calibration_applied","readiness_status","production_eligible","model_metadata_json"
+                    ))
+                    if actual != expected:
+                        raise ValueError("forecast identity collision with different immutable content")
+                else:
+                    connection.execute("""
+                        INSERT INTO forecast_records (
+                            forecast_id,fixture_id,market_id,model_version,generated_at_utc,
+                            kickoff_utc,outcomes_json,raw_probabilities_json,probabilities_json,
+                            calibration_applied,readiness_status,production_eligible,
+                            model_metadata_json,created_at_utc
+                        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    """, row)
+                ids.append(forecast_id)
+        return tuple(ids)
+
+    def append_event(
+        self, forecast_id: str, event_type: str, *, occurred_at_utc: datetime,
+        payload: Mapping[str, Any] | None = None, event_id: str | None = None,
+    ) -> str:
+        """Append a lifecycle event after validating the current derived state."""
+        if event_type not in {"shadowed", "settled", "voided"}:
+            raise ValueError("event_type must be shadowed, settled, or voided")
+        occurred = _utc(occurred_at_utc, "occurred_at_utc")
+        data = dict(payload or {})
+        if event_type == "settled" and not data:
+            raise ValueError("settled events require settlement evidence payload")
+        if event_id is None:
+            event_id = _identity(forecast_id, event_type, occurred.isoformat(), _json(data))
+        with self._connect() as connection:
+            record = connection.execute(
+                "SELECT kickoff_utc FROM forecast_records WHERE forecast_id = ?", (forecast_id,)
+            ).fetchone()
+            if record is None:
+                raise KeyError(f"unknown forecast_id: {forecast_id}")
+            if occurred < datetime.fromisoformat(record["kickoff_utc"]):
+                raise ValueError("lifecycle events cannot precede fixture kickoff")
+            events = connection.execute(
+                "SELECT event_type, occurred_at_utc FROM forecast_events WHERE forecast_id = ? ORDER BY occurred_at_utc,event_id",
+                (forecast_id,),
+            ).fetchall()
+            state = events[-1]["event_type"] if events else "generated"
+            allowed = {"generated": {"shadowed","settled","voided"}, "shadowed": {"settled","voided"}}
+            if event_type not in allowed.get(state, set()):
+                raise ValueError(f"invalid lifecycle transition: {state} -> {event_type}")
+            connection.execute(
+                "INSERT INTO forecast_events(event_id,forecast_id,event_type,occurred_at_utc,payload_json) VALUES(?,?,?,?,?)",
+                (event_id, forecast_id, event_type, occurred.isoformat(), _json(data)),
+            )
+        return event_id
+
+    def get_forecast(self, forecast_id: str) -> dict[str, Any]:
+        with self._connect() as connection:
+            row = connection.execute("SELECT * FROM forecast_records WHERE forecast_id = ?", (forecast_id,)).fetchone()
+            if row is None:
+                raise KeyError(f"unknown forecast_id: {forecast_id}")
+            events = connection.execute(
+                "SELECT event_id,event_type,occurred_at_utc,payload_json FROM forecast_events WHERE forecast_id = ? ORDER BY occurred_at_utc,event_id",
+                (forecast_id,),
+            ).fetchall()
+        result = dict(row)
+        for field in ("outcomes_json","raw_probabilities_json","probabilities_json","model_metadata_json"):
+            result[field.removesuffix("_json")] = json.loads(result.pop(field))
+        result["events"] = [
+            {"event_id": e["event_id"], "event_type": e["event_type"],
+             "occurred_at_utc": e["occurred_at_utc"], "payload": json.loads(e["payload_json"])}
+            for e in events
+        ]
+        result["current_state"] = events[-1]["event_type"] if events else "generated"
+        return result
