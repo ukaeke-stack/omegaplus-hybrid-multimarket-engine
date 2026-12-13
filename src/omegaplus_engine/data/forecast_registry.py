@@ -365,6 +365,7 @@ class ForecastRegistry:
         if not rows:
             raise ValueError("quotes are required")
         with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
             forecast = connection.execute(
                 "SELECT fixture_id,market_id,kickoff_utc,generated_at_utc,outcomes_json FROM forecast_records WHERE forecast_id = ?",
                 (forecast_id,),
@@ -448,12 +449,21 @@ class ForecastRegistry:
                 outcome.settled_at_utc.astimezone(timezone.utc).isoformat(),
                 datetime.now(timezone.utc).isoformat(),
             ))
-        if prior_settlements == 0:
-            self.append_event(
-                forecast_id, "settled", occurred_at_utc=outcome.settled_at_utc,
-                payload={"result_version_id": result_version_id, "settlement_id": settlement_id,
-                         "winning_selection": outcome.winning_selection},
-            )
+            if prior_settlements == 0:
+                event_payload = {
+                    "result_version_id": result_version_id,
+                    "settlement_id": settlement_id,
+                    "winning_selection": outcome.winning_selection,
+                }
+                event_id = _identity(
+                    forecast_id, "settled", outcome.settled_at_utc.astimezone(timezone.utc).isoformat(),
+                    _json(event_payload),
+                )
+                connection.execute(
+                    "INSERT INTO forecast_events(event_id,forecast_id,event_type,occurred_at_utc,payload_json) VALUES(?,?,?,?,?)",
+                    (event_id, forecast_id, "settled",
+                     outcome.settled_at_utc.astimezone(timezone.utc).isoformat(), _json(event_payload)),
+                )
         return settlement_id
 
     def list_result_versions(self, fixture_id: str) -> tuple[dict[str, Any], ...]:
