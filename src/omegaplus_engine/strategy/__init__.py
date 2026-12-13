@@ -7,6 +7,9 @@ from omegaplus_engine.strategy.contracts import ExperimentManifest, FoldComparis
 from omegaplus_engine.strategy.generator import generate_candidates
 from omegaplus_engine.strategy.registry import ExperimentRegistry
 from omegaplus_engine.strategy.experiment import evaluate_registered_cohort, evaluate_registered_experiment
+from omegaplus_engine.strategy.evidence_partition import (
+    FixturePartitionManifest, assess_registered_promotion_eligibility_with_partitions,
+)
 from omegaplus_engine.strategy.workflow import run_registered_candidate_cohort
 from omegaplus_engine.strategy.promotion import (
     IndependentValidationEvidence, PromotionPolicy, ProspectiveShadowEvidence,
@@ -20,6 +23,7 @@ __all__ = [
     "DecayedGoalRateModel", "EvaluationFold", "ExperimentManifest", "ExperimentRegistry", "FoldComparison",
     "StrategyCandidate", "IndependentValidationEvidence", "PromotionPolicy",
     "evaluate_registered_cohort", "evaluate_registered_experiment", "run_registered_candidate_cohort",
+    "FixturePartitionManifest", "assess_registered_promotion_eligibility_with_partitions",
     "ProspectiveShadowEvidence", "assess_promotion_eligibility",
     "evaluate_candidate_cohort", "evaluate_rolling_origin",
     "fit_decayed_goal_rate_model", "generate_candidates",

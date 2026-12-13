@@ -69,6 +69,11 @@ class StrategyCandidate:
     def parameters_json(self) -> str:
         return self._parameters_json
 
+    @property
+    def artifact_fingerprint(self) -> str:
+        """SHA-256 of the frozen candidate manifest, including declared code version."""
+        return "sha256:" + _digest(self.to_dict())
+
     def to_dict(self) -> dict[str, Any]:
         return {"candidate_id": self.candidate_id, "market_id": self.market_id,
                 "strategy_family": self.strategy_family, "parameters": json.loads(self._parameters_json),

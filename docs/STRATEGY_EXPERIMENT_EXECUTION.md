@@ -7,3 +7,12 @@ Freeze the candidate, dataset fingerprint, feature version, fit cutoff, chronolo
 The orchestration stores one immutable comparison for every fold/benchmark pair and a complete match-level evidence artifact containing forecasts, outcomes, calibration diagnostics, metrics, paired intervals and the evaluator fingerprint. Only after all evidence is persisted does it append the evaluated lifecycle event. The result remains research-only and is never promotion-eligible.
 
 Use the same evaluated_at_utc when retrying a partially completed operation. The registry accepts identical retries and rejects conflicting replacements. Keep the final holdout outside the supplied folds; this function does not open it or authorize promotion.
+
+
+## Registry-bound promotion review
+
+Promotion assessment must use `assess_registered_promotion_eligibility_with_partitions`, not caller-assembled research dictionaries. It loads an evaluated experiment and its immutable evidence artifact from the registry, verifies the artifact identity, frozen candidate manifest, market and dataset fingerprint, then requires exact equality between fixture IDs in the manifest and the training/evaluation IDs persisted by the rolling-origin evaluator.
+
+The partition manifest includes research training IDs, research evaluation IDs, protected holdout IDs, prospective shadow forecast IDs and settled shadow IDs. Rolling-origin training and evaluation IDs may overlap across different folds; both research sets must remain disjoint from the protected holdout and shadow sets. The wrapper only qualifies evidence for human review and never authorizes promotion or deployment.
+
+Candidate artifact fingerprints bind the canonical candidate manifest, including its declared code version and parameters. They do not independently attest to executable binary contents or upstream data provenance.
