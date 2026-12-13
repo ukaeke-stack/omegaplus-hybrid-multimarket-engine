@@ -70,9 +70,9 @@ def test_rejects_overlapping_test_windows():
         calibration_probabilities=second.calibration_probabilities,
         test_labels=second.test_labels,
         test_probabilities=second.test_probabilities,
-        calibration_end_utc=second.calibration_end_utc,
-        test_start_utc=first.test_start_utc,
-        test_end_utc=first.test_end_utc,
+        calibration_end_utc=first.test_start_utc + timedelta(days=3),
+        test_start_utc=first.test_start_utc + timedelta(days=4),
+        test_end_utc=first.test_end_utc + timedelta(days=4),
     )
     with pytest.raises(ValueError, match="chronological and non-overlapping"):
         evaluate_market_calibration_rolling_origin("over_2_5", [first, overlapping])
