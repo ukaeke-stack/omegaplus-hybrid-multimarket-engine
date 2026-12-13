@@ -11,3 +11,21 @@ The engine now defines a provider-neutral `HistoricalMatchAdapter` protocol and 
 ## Adding a real network provider
 
 A network adapter must be added only after selecting a provider and reviewing its API terms, historical depth, coverage, rate limits, stable fixture identifiers, score finality, timezone semantics, and permitted storage. Credentials must be supplied through runtime secrets and never committed. The adapter must normalize to canonical records and preserve the provider's retrieval timestamp. This repository currently has no verified live provider integration and no imported historical dataset.
+
+
+## Result-availability evidence sidecar
+
+`AvailabilityCsvAdapter` loads the exact versioned CSV schema defined by
+`read_availability_ledger`. It checks that every row names the adapter's
+declared provider ID and that every evidence reference is an absolute HTTPS
+URL. It rejects empty files and malformed ledger schemas.
+
+This is a structural and provenance-consistency check, not proof that the
+referenced page is authentic or that its timestamp is correct. Reviewers must
+verify the referenced provider/archive evidence independently and preserve the
+underlying capture, retrieval time, source identity, and file hash. The adapter
+does not scrape remote pages, invent publication timestamps, infer availability
+from bulk-import time, or enable any provider automatically.
+
+Availability sidecars remain separate from canonical result imports. They are
+joined by the exact `(match_id, version_id)` key during strict evaluation.
