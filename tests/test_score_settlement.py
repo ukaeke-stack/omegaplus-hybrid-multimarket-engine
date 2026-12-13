@@ -33,7 +33,7 @@ def quotes(market, selections, *, line=None, period="full_time"):
 
 
 def test_settles_match_winner():
-    outcome = settle_score_based_market(quotes("match_winner", ["home", "draw", "away"]), result())
+    outcome = settle_score_based_market(quotes("match_result_1x2", ["home", "draw", "away"]), result())
     assert outcome.winning_selection == "home"
 
 
@@ -46,7 +46,7 @@ def test_settles_double_chance():
 
 def test_settles_over_under_half_line():
     outcome = settle_score_based_market(
-        quotes("over_under_goals", ["over", "under"], line=Decimal("2.5")), result()
+        quotes("over_2_5", ["over", "under"], line=Decimal("2.5")), result()
     )
     assert outcome.winning_selection == "over"
 
@@ -60,7 +60,7 @@ def test_settles_btts():
 
 def test_settles_first_half_market_from_first_half_score():
     outcome = settle_score_based_market(
-        quotes("match_winner", ["home", "draw", "away"], period="first_half"), result()
+        quotes("half_time_result", ["home", "draw", "away"], period="first_half"), result()
     )
     assert outcome.winning_selection == "home"
 
@@ -75,14 +75,14 @@ def test_settles_correct_score_and_requires_actual_score_selection():
 def test_rejects_integer_total_line_because_push_is_possible():
     with pytest.raises(ValueError, match="integer lines can push"):
         settle_score_based_market(
-            quotes("over_under_goals", ["over", "under"], line=Decimal("2")), result()
+            quotes("over_2_5", ["over", "under"], line=Decimal("2")), result()
         )
 
 
 def test_rejects_unmatched_result_fixture():
     with pytest.raises(ValueError, match="IDs must match"):
         settle_score_based_market(
-            quotes("match_winner", ["home", "draw", "away"]),
+            quotes("match_result_1x2", ["home", "draw", "away"]),
             result(match_id="different-fixture"),
         )
 
@@ -94,13 +94,13 @@ def test_rejects_unsupported_market_instead_of_guessing():
 
 def test_rejects_incomplete_market_selection_set():
     with pytest.raises(ValueError, match="requires selections"):
-        settle_score_based_market(quotes("match_winner", ["home", "away"]), result())
+        settle_score_based_market(quotes("match_result_1x2", ["home", "away"]), result())
 
 
 def test_rejects_mixed_quote_snapshots():
-    rows = list(quotes("match_winner", ["home", "draw", "away"]))
+    rows = list(quotes("match_result_1x2", ["home", "draw", "away"]))
     rows[1] = MarketQuote(
-        match_id="fixture-1", source="feed", bookmaker="book", market="match_winner",
+        match_id="fixture-1", source="feed", bookmaker="book", market="match_result_1x2",
         selection="draw", period="full_time", line=None, decimal_odds=Decimal("2.0"),
         quote_phase="snapshot", quoted_at_utc=T + timedelta(seconds=1),
         retrieved_at_utc=T + timedelta(minutes=1),
@@ -133,7 +133,7 @@ def test_rejects_first_half_score_above_full_time_score():
 
 
 def test_rejects_settlement_before_quote_snapshot():
-    rows = quotes("match_winner", ["home", "draw", "away"])
+    rows = quotes("match_result_1x2", ["home", "draw", "away"])
     with pytest.raises(ValueError, match="cannot precede the quote snapshot"):
         settle_score_based_market(
             rows,
@@ -219,5 +219,49 @@ def test_rejects_generic_team_total_ids_without_catalogue_line_identity(market):
     with pytest.raises(ValueError, match="not catalogue contracts"):
         settle_score_based_market(
             quotes(market, ["over", "under"], line=Decimal("1.5")),
+            result(),
+        )
+
+
+
+@pytest.mark.parametrize(
+    ("market", "line"),
+    [
+        ("over_1_5", Decimal("2.5")),
+        ("over_3_5", Decimal("1.5")),
+    ],
+)
+def test_total_goals_market_id_must_match_catalogue_line(market, line):
+    with pytest.raises(ValueError, match="catalogue contract for line"):
+        settle_score_based_market(
+            quotes(market, ["over", "under"], line=line),
+            result(),
+        )
+
+
+def test_rejects_generic_total_goals_market_identifier():
+    with pytest.raises(ValueError, match="not a catalogue market ID"):
+        settle_score_based_market(
+            quotes("over_under_goals", ["over", "under"], line=Decimal("2.5")),
+            result(),
+        )
+
+
+def test_full_time_match_result_cannot_be_settled_from_first_half_period():
+    with pytest.raises(ValueError, match="requires period=full_time"):
+        settle_score_based_market(
+            quotes("match_result_1x2", ["home", "draw", "away"], period="first_half"),
+            result(),
+        )
+
+
+def test_double_chance_is_restricted_to_full_time_catalogue_contract():
+    with pytest.raises(ValueError, match="requires full_time"):
+        settle_score_based_market(
+            quotes(
+                "double_chance",
+                ["home_or_draw", "home_or_away", "draw_or_away"],
+                period="first_half",
+            ),
             result(),
         )
