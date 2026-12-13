@@ -1,8 +1,7 @@
-"""Rolling-origin comparison of unweighted and time-decayed goal models.
+"""Rolling-origin comparison of goal models with optional Dixon-Coles correction.
 
-The evaluator refits both estimators at each window boundary, then derives
-market probabilities from independent Poisson rates for fixtures in that
-window. It uses only results available before the boundary for fitting.
+All models are evaluated on identical held-out fixtures. Dixon-Coles rho is
+available only when archived pre-match expected-goals forecasts are supplied.
 """
 from __future__ import annotations
 
@@ -10,6 +9,11 @@ from datetime import datetime, timezone
 from typing import Sequence
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.models.dixon_coles import dixon_coles_score_model
+from omegaplus_engine.models.dixon_coles_rho import (
+    HistoricalGoalForecast,
+    fit_dixon_coles_rho,
+)
 from omegaplus_engine.models.expected_goals import fit_expected_goals_model
 from omegaplus_engine.models.poisson import poisson_goal_model
 from omegaplus_engine.models.time_decay import fit_time_weighted_expected_goals_model
@@ -39,17 +43,20 @@ def evaluate_goal_models_walk_forward(
     prior_strength: float = 8.0,
     minimum_history: int = 100,
     minimum_evaluation: int = 30,
+    historical_goal_forecasts: Sequence[HistoricalGoalForecast] = (),
+    minimum_rho_history: int = 50,
 ) -> dict:
-    """Compare unweighted and time-decayed expected-goals models out of sample.
+    """Compare unweighted and time-decayed rates, plus Dixon-Coles when eligible.
 
-    Both models are fitted independently at each window start. Their fit
-    routines enforce kickoff and result-retrieval cutoffs. Test fixtures are
-    never included in training for their own evaluation window.
+    HistoricalGoalForecast entries must be genuine archived forecasts generated
+    before their own fixtures. At each window boundary rho is re-estimated using
+    only forecast/result pairs available before that boundary.
     """
     if not records or not windows:
         raise ValueError("records and windows must not be empty")
     for name, value in (("minimum_history", minimum_history),
-                        ("minimum_evaluation", minimum_evaluation)):
+                        ("minimum_evaluation", minimum_evaluation),
+                        ("minimum_rho_history", minimum_rho_history)):
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
             raise ValueError(f"{name} must be a positive integer")
 
@@ -110,15 +117,29 @@ def evaluate_goal_models_walk_forward(
                 records, fit_cutoff_utc=start, half_life_days=half_life_days,
                 prior_strength=prior_strength,
             )
-            labels_1x2, probs_1x2 = [], {"unweighted": [], "time_decayed": []}
-            labels_o25, probs_o25 = [], {"unweighted": [], "time_decayed": []}
-            labels_btts, probs_btts = [], {"unweighted": [], "time_decayed": []}
+            model_names = ["unweighted", "time_decayed"]
+            models = {"unweighted": unweighted, "time_decayed": weighted}
+            rho_fit = None
+            rho_error = None
+            if historical_goal_forecasts:
+                try:
+                    rho_fit = fit_dixon_coles_rho(
+                        historical_goal_forecasts, records,
+                        fit_cutoff_utc=start, minimum_matches=minimum_rho_history,
+                    )
+                    model_names.append("dixon_coles")
+                except ValueError as exc:
+                    rho_error = str(exc)
+
+            labels_1x2, probs_1x2 = [], {name: [] for name in model_names}
+            labels_o25, probs_o25 = [], {name: [] for name in model_names}
+            labels_btts, probs_btts = [], {name: [] for name in model_names}
             for fixture in evaluation:
                 labels_1x2.append(_outcome(fixture))
                 labels_o25.append(int(fixture.over_2_5))
                 labels_btts.append(int(fixture.home_goals > 0 and fixture.away_goals > 0))
-                for name, model in (("unweighted", unweighted), ("time_decayed", weighted)):
-                    rates = model.predict(
+                for name in ("unweighted", "time_decayed"):
+                    rates = models[name].predict(
                         home_team=fixture.home_team,
                         away_team=fixture.away_team,
                         competition=fixture.competition,
@@ -132,8 +153,26 @@ def evaluate_goal_models_walk_forward(
                     probs_o25[name].append(market["over_2_5"])
                     probs_btts[name].append(market["both_teams_to_score"])
 
+                if rho_fit is not None:
+                    # Keep the expected-goals input model fixed across comparisons:
+                    # Dixon-Coles changes score dependence, not the rate estimator.
+                    rates = unweighted.predict(
+                        home_team=fixture.home_team,
+                        away_team=fixture.away_team,
+                        competition=fixture.competition,
+                    )
+                    dc = dixon_coles_score_model(
+                        rates["home_expected_goals"], rates["away_expected_goals"],
+                        rho=rho_fit["rho"],
+                    )["probabilities"]
+                    probs_1x2["dixon_coles"].append([
+                        dc["home_win"], dc["draw"], dc["away_win"]
+                    ])
+                    probs_o25["dixon_coles"].append(dc["over_2_5"])
+                    probs_btts["dixon_coles"].append(dc["both_teams_to_score"])
+
             model_reports = {}
-            for name in ("unweighted", "time_decayed"):
+            for name in model_names:
                 model_reports[name] = {
                     "one_x_two": multiclass_metrics(labels_1x2, probs_1x2[name]),
                     "over_2_5": binary_classification_metrics(labels_o25, probs_o25[name]),
@@ -146,19 +185,27 @@ def evaluate_goal_models_walk_forward(
                 "time_decayed_training_rows": weighted.training_rows,
                 "time_decayed_effective_sample_size": round(weighted.effective_sample_size, 6),
                 "models": model_reports,
-                "time_decayed_minus_unweighted": {
-                    market: {
-                        metric: model_reports["time_decayed"][market][metric]
-                        - model_reports["unweighted"][market][metric]
-                        for metric in metrics
-                    }
-                    for market, metrics in (
-                        ("one_x_two", ("log_loss", "brier_score")),
-                        ("over_2_5", ("log_loss", "brier_score")),
-                        ("both_teams_to_score", ("log_loss", "brier_score")),
-                    )
-                },
             })
+            if rho_fit is not None:
+                report["dixon_coles_rho"] = rho_fit
+                report["dixon_coles_rate_baseline"] = "unweighted_expected_goals"
+            elif historical_goal_forecasts:
+                report["dixon_coles_status"] = "not_scored_insufficient_or_invalid_rho_history"
+                report["dixon_coles_reason"] = rho_error
+            else:
+                report["dixon_coles_status"] = "not_scored_no_archived_pre_match_forecasts"
+
+            report["comparisons_vs_unweighted"] = {
+                name: {
+                    market: {
+                        metric: model_reports[name][market][metric]
+                        - model_reports["unweighted"][market][metric]
+                        for metric in ("log_loss", "brier_score")
+                    }
+                    for market in ("one_x_two", "over_2_5", "both_teams_to_score")
+                }
+                for name in model_names if name != "unweighted"
+            }
         reports.append(report)
 
     return {
@@ -167,13 +214,13 @@ def evaluate_goal_models_walk_forward(
         "window_count": len(reports),
         "windows": reports,
         "interpretation": {
-            "negative_time_decayed_minus_unweighted": "time-decayed model scored better on that metric",
-            "positive_time_decayed_minus_unweighted": "unweighted model scored better on that metric",
+            "negative_metric_delta": "comparison model scored better than unweighted baseline",
+            "positive_metric_delta": "unweighted baseline scored better than comparison model",
         },
         "limitations": [
-            "Independent Poisson assumptions may misrepresent low-score dependence.",
-            "The evaluator does not tune the half-life; tuning must use training/validation windows only.",
-            "Only supplied historical records and their retrieval timestamps are audited.",
-            "This comparison does not establish profitability or bookmaker-market value.",
+            "Dixon-Coles requires genuine archived pre-match expected-goals forecasts; it is not inferred retrospectively.",
+            "Dixon-Coles currently uses the unweighted expected-goals estimator to isolate the low-score correction effect.",
+            "Only supplied historical records and forecast timestamps are audited; source authenticity requires separate verification.",
+            "No profitability, market value, or predictive superiority claim follows from this evaluation framework.",
         ],
     }
