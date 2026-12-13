@@ -10,6 +10,9 @@ UTC = timezone.utc
 def row(**overrides):
     values = {
         "match_id": "m-1",
+        "source": "archive-provider",
+        "source_record_id": "forecast-m-1",
+        "archive_retrieved_at_utc": "2025-01-01T10:01:00Z",
         "forecast_generated_at_utc": "2025-01-01T10:00:00Z",
         "model_fit_cutoff_utc": "2024-12-31T00:00:00Z",
         "home_expected_goals": "1.45",
@@ -22,6 +25,9 @@ def row(**overrides):
 def test_parses_archived_forecast_without_modifying_rates_or_times():
     result = parse_forecast_rows([row()])[0]
     assert result.match_id == "m-1"
+    assert result.source == "archive-provider"
+    assert result.source_record_id == "forecast-m-1"
+    assert result.archive_retrieved_at_utc == datetime(2025, 1, 1, 10, 1, tzinfo=UTC)
     assert result.forecast_generated_at_utc == datetime(2025, 1, 1, 10, tzinfo=UTC)
     assert result.model_fit_cutoff_utc == datetime(2024, 12, 31, tzinfo=UTC)
     assert result.home_expected_goals == 1.45
@@ -38,6 +44,7 @@ def test_rejects_missing_provenance_and_duplicate_match_ids():
 @pytest.mark.parametrize("field,value", [
     ("forecast_generated_at_utc", "2025-01-01T10:00:00"),
     ("model_fit_cutoff_utc", "2025-01-02T00:00:00Z"),
+    ("archive_retrieved_at_utc", "2025-01-01T09:59:00Z"),
     ("home_expected_goals", "nan"),
     ("away_expected_goals", "0"),
 ])
