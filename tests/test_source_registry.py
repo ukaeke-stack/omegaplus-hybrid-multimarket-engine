@@ -87,3 +87,22 @@ def test_invalid_metadata_url_is_rejected(tmp_path):
     }]), encoding="utf-8")
     with pytest.raises(ValueError, match="absolute HTTP"):
         load_source_registry(path)
+
+
+def test_terms_review_date_must_be_a_string(tmp_path):
+    path = tmp_path / "sources.json"
+    path.write_text(json.dumps([{
+        "source_id": "demo", "provider_name": "Demo Provider",
+        "source_type": "public_dataset", "terms_reviewed_on": 20261213,
+    }]), encoding="utf-8")
+    with pytest.raises(ValueError, match="ISO date string"):
+        load_source_registry(path)
+
+
+def test_repository_registry_keeps_all_sources_disabled():
+    from pathlib import Path
+
+    registry_path = Path(__file__).parents[1] / "config" / "data-sources.json"
+    registry = load_source_registry(registry_path)
+    assert registry
+    assert enabled_sources(registry) == ()
