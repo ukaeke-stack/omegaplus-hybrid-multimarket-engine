@@ -100,7 +100,12 @@ def test_availability_ledger_excludes_results_not_public_by_forecast_cutoff():
         availability("late", 10),
     ]
     dataset = build_v2_feature_dataset(
-        rows, availability_ledger=ledger, require_result_availability=True
+        rows, availability_ledger=ledger,
+        result_versions=[
+            CanonicalResultVersion("visible", "v1", 2, 0),
+            CanonicalResultVersion("late", "v1", 8, 0),
+        ],
+        require_result_availability=True
     )
     target = next(item for item in dataset.examples if item.match_id == "target")
     assert target.features["home_team"]["overall"]["matches"] == 1
