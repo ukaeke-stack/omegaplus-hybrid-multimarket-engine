@@ -552,8 +552,10 @@ class ForecastRegistry:
             raise ValueError("event_type must be shadowed, settled, or voided")
         occurred = _utc(occurred_at_utc, "occurred_at_utc")
         data = dict(payload or {})
-        if event_type == "settled" and not data:
-            raise ValueError("settled events require settlement evidence payload")
+        if event_type == "settled":
+            raise ValueError(
+                "settled events must be created through settle_forecast so quote and result evidence are linked"
+            )
         if event_id is None:
             event_id = _identity(forecast_id, event_type, occurred.isoformat(), _json(data))
         with self._connect() as connection:
