@@ -108,6 +108,16 @@ timestamps are authentic. See
 
 A deterministic, explicit alias crosswalk resolves provider-specific team labels to reviewed canonical team IDs. It rejects conflicting aliases and leaves unknown names unresolved; it does not use fuzzy matching or infer club identity. See [the team identity crosswalk guide](docs/TEAM_IDENTITY_CROSSWALK.md). No production alias dataset is bundled.
 
+## Fixture and market coverage audit
+
+Run the expected-vs-observed audit using an independently reviewed fixture inventory and provider observations:
+
+```bash
+omegaplus-audit-fixture-market-coverage --inventory data/expected-fixtures.json --observations data/provider-observations.json --markets 1x2 over_under_2_5 btts corners cards --output reports/fixture-market-coverage.json
+```
+
+The report identifies missing fixtures/results, per-market gaps, unresolved identities and provider conflicts. It does not generate an expected schedule or certify source authority. See [the CLI guide](docs/FIXTURE_MARKET_COVERAGE_CLI.md).
+
 ## Principles
 
 - Never train on information that would not have been available at prediction time.
