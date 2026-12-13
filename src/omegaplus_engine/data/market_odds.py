@@ -46,7 +46,7 @@ class MarketQuote:
             value = getattr(self, field)
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{field} must be a non-empty string")
-        if self.quote_phase not in QUOTE_PHASES:
+        if not isinstance(self.quote_phase, str) or self.quote_phase not in QUOTE_PHASES:
             raise ValueError(f"quote_phase must be one of {sorted(QUOTE_PHASES)}")
         if not isinstance(self.decimal_odds, Decimal) or not self.decimal_odds.is_finite():
             raise ValueError("decimal_odds must be a finite Decimal")
@@ -60,11 +60,16 @@ class MarketQuote:
             value = getattr(self, field)
             if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
                 raise ValueError(f"{field} must be timezone-aware")
-        if self.retrieved_at_utc.astimezone(timezone.utc) < self.quoted_at_utc.astimezone(timezone.utc):
+        if (
+            self.retrieved_at_utc.astimezone(timezone.utc)
+            < self.quoted_at_utc.astimezone(timezone.utc)
+        ):
             raise ValueError("retrieved_at_utc cannot precede quoted_at_utc")
 
 
-def _parse_decimal(value: str, field: str, line_number: int, *, optional: bool = False) -> Decimal | None:
+def _parse_decimal(
+    value: str, field: str, line_number: int, *, optional: bool = False
+) -> Decimal | None:
     if optional and not value.strip():
         return None
     try:
@@ -99,6 +104,8 @@ def parse_market_quote_rows(rows: Iterable[dict[str, str]]) -> list[MarketQuote]
             )
         line = _parse_decimal(values["line"], "line", line_number, optional=True)
         odds = _parse_decimal(values["decimal_odds"], "decimal_odds", line_number)
+        if odds is None:
+            raise ValueError(f"line {line_number}: decimal_odds is required")
         quote = MarketQuote(
             match_id=values["match_id"],
             source=values["source"],
@@ -156,7 +163,10 @@ def select_quotes_as_of(
     if cutoff_utc.tzinfo is None or cutoff_utc.utcoffset() is None:
         raise ValueError("cutoff_utc must be timezone-aware")
     cutoff = cutoff_utc.astimezone(timezone.utc)
-    phases = allowed_phases or {"opening", "snapshot", "closing"}
+    phases = (
+        {"opening", "snapshot", "closing"}
+        if allowed_phases is None else allowed_phases
+    )
     unknown = phases - QUOTE_PHASES
     if unknown:
         raise ValueError(f"unknown quote phases: {sorted(unknown)}")
@@ -173,7 +183,10 @@ def select_quotes_as_of(
         previous = latest.get(key)
         if previous is None or quote.quoted_at_utc > previous.quoted_at_utc:
             latest[key] = quote
-        elif quote.quoted_at_utc == previous.quoted_at_utc and quote.decimal_odds != previous.decimal_odds:
+        elif (
+            quote.quoted_at_utc == previous.quoted_at_utc
+            and quote.decimal_odds != previous.decimal_odds
+        ):
             raise ValueError("conflicting odds at the same quote timestamp")
     return tuple(sorted(
         latest.values(),
