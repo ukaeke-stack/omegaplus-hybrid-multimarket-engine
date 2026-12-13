@@ -1,13 +1,13 @@
 """Explicit registry for historical football data sources.
 
-No provider is enabled by default. A source must be reviewed and configured
-before ingestion so provenance and permitted use remain auditable.
+No provider is enabled by default. Enabling a source requires explicit licence,
+attribution, commercial-use and redistribution metadata to be reviewed.
 """
-
 from __future__ import annotations
-
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
+from urllib.parse import urlparse
 import json
 
 
@@ -20,14 +20,42 @@ class DataSource:
     documentation_url: str | None = None
     notes: str = ""
     enabled: bool = False
+    publisher: str | None = None
+    dataset_url: str | None = None
+    license_id: str | None = None
+    attribution: str | None = None
+    commercial_use_allowed: bool | None = None
+    redistribution_policy: str | None = None
+    terms_reviewed_on: str | None = None
 
     def __post_init__(self) -> None:
-        if not self.source_id.strip():
-            raise ValueError("source_id cannot be empty")
-        if not self.provider_name.strip():
-            raise ValueError("provider_name cannot be empty")
+        for field in ("source_id", "provider_name", "source_type"):
+            value = getattr(self, field)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{field} must be a non-empty string")
         if self.source_type not in {"official_api", "licensed_feed", "public_dataset", "manual"}:
             raise ValueError(f"unsupported source_type: {self.source_type}")
+        for field in ("terms_url", "documentation_url", "dataset_url"):
+            value = getattr(self, field)
+            if value is not None:
+                parsed = urlparse(value)
+                if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                    raise ValueError(f"{field} must be an absolute HTTP(S) URL")
+        if self.terms_reviewed_on is not None:
+            try:
+                date.fromisoformat(self.terms_reviewed_on)
+            except ValueError as exc:
+                raise ValueError("terms_reviewed_on must be an ISO date") from exc
+        if self.enabled:
+            required = ("license_id", "attribution", "redistribution_policy", "terms_reviewed_on")
+            missing = [
+                field for field in required
+                if not isinstance(getattr(self, field), str) or not getattr(self, field).strip()
+            ]
+            if self.commercial_use_allowed is None:
+                missing.append("commercial_use_allowed")
+            if missing:
+                raise ValueError("enabled source requires reviewed licence metadata: " + ", ".join(missing))
 
 
 def load_source_registry(path: str | Path) -> dict[str, DataSource]:
@@ -36,7 +64,6 @@ def load_source_registry(path: str | Path) -> dict[str, DataSource]:
     payload = json.loads(source_path.read_text(encoding="utf-8"))
     if not isinstance(payload, list):
         raise ValueError("source registry must be a JSON array")
-
     registry: dict[str, DataSource] = {}
     for index, item in enumerate(payload, start=1):
         if not isinstance(item, dict):
@@ -50,6 +77,4 @@ def load_source_registry(path: str | Path) -> dict[str, DataSource]:
 
 def enabled_sources(registry: dict[str, DataSource]) -> tuple[DataSource, ...]:
     """Return enabled sources in stable identifier order."""
-    return tuple(
-        registry[key] for key in sorted(registry) if registry[key].enabled
-    )
+    return tuple(registry[key] for key in sorted(registry) if registry[key].enabled)
