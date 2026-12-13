@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import math
+import random
 from typing import Iterable, Sequence
 
 from omegaplus_engine.data.ingest import MatchRecord
@@ -76,17 +77,61 @@ def _candidate_probability(candidate: StrategyCandidate, training: list[MatchRec
     return prediction
 
 
+def _row_loss(row: dict, metric: str) -> float:
+    probability, outcome = row["probability"], row["outcome"]
+    if metric == "brier_score":
+        return (probability - outcome) ** 2
+    epsilon = 1e-15
+    return -(outcome * math.log(max(epsilon, probability))
+             + (1 - outcome) * math.log(max(epsilon, 1 - probability)))
+
+
 def _scores(rows: list[dict]) -> dict[str, float]:
     if not rows:
         raise ValueError("cannot score an empty forecast set")
-    epsilon = 1e-15
-    brier = sum((row["probability"] - row["outcome"]) ** 2 for row in rows) / len(rows)
-    log_loss = -sum(
-        row["outcome"] * math.log(max(epsilon, row["probability"]))
-        + (1 - row["outcome"]) * math.log(max(epsilon, 1 - row["probability"]))
-        for row in rows
-    ) / len(rows)
-    return {"sample_size": len(rows), "brier_score": brier, "log_loss": log_loss}
+    return {
+        "sample_size": len(rows),
+        "brier_score": sum(_row_loss(row, "brier_score") for row in rows) / len(rows),
+        "log_loss": sum(_row_loss(row, "log_loss") for row in rows) / len(rows),
+    }
+
+
+def _percentile(sorted_values: list[float], quantile: float) -> float:
+    position = (len(sorted_values) - 1) * quantile
+    lower = math.floor(position)
+    upper = math.ceil(position)
+    if lower == upper:
+        return sorted_values[lower]
+    fraction = position - lower
+    return sorted_values[lower] * (1 - fraction) + sorted_values[upper] * fraction
+
+
+def _paired_bootstrap_interval(candidate_rows: list[dict], benchmark_rows: list[dict],
+                               metric: str, *, iterations: int, confidence_level: float,
+                               seed: int) -> dict:
+    """Percentile interval for paired per-fixture loss differences (candidate - benchmark)."""
+    if len(candidate_rows) != len(benchmark_rows) or not candidate_rows:
+        raise ValueError("paired bootstrap requires equally sized non-empty forecast sets")
+    if [row["match_id"] for row in candidate_rows] != [row["match_id"] for row in benchmark_rows]:
+        raise ValueError("paired bootstrap forecasts must contain identical fixtures in identical order")
+    differences = [
+        _row_loss(candidate_row, metric) - _row_loss(benchmark_row, metric)
+        for candidate_row, benchmark_row in zip(candidate_rows, benchmark_rows)
+    ]
+    rng = random.Random(seed)
+    n = len(differences)
+    means = []
+    for _ in range(iterations):
+        means.append(sum(differences[rng.randrange(n)] for _ in range(n)) / n)
+    means.sort()
+    alpha = 1.0 - confidence_level
+    return {
+        "lower": _percentile(means, alpha / 2),
+        "upper": _percentile(means, 1 - alpha / 2),
+        "method": "paired_nonparametric_percentile_bootstrap",
+        "iterations": iterations,
+        "confidence_level": confidence_level,
+    }
 
 
 def evaluate_rolling_origin(
@@ -97,6 +142,9 @@ def evaluate_rolling_origin(
     champion: StrategyCandidate | None = None,
     minimum_total_samples: int = 1,
     minimum_samples_per_fold: int = 1,
+    bootstrap_iterations: int = 2000,
+    confidence_level: float = 0.95,
+    bootstrap_seed: int = 1729,
 ) -> dict:
     """Evaluate candidate, prevalence baseline and optional champion on identical fixtures.
 
@@ -114,6 +162,12 @@ def evaluate_rolling_origin(
         raise ValueError("minimum_total_samples must be a positive integer")
     if isinstance(minimum_samples_per_fold, bool) or not isinstance(minimum_samples_per_fold, int) or minimum_samples_per_fold < 1:
         raise ValueError("minimum_samples_per_fold must be a positive integer")
+    if isinstance(bootstrap_iterations, bool) or not isinstance(bootstrap_iterations, int) or bootstrap_iterations < 100:
+        raise ValueError("bootstrap_iterations must be an integer of at least 100")
+    if isinstance(confidence_level, bool) or not isinstance(confidence_level, (int, float)) or not 0.5 < confidence_level < 1:
+        raise ValueError("confidence_level must be between 0.5 and 1.0")
+    if isinstance(bootstrap_seed, bool) or not isinstance(bootstrap_seed, int):
+        raise ValueError("bootstrap_seed must be an integer")
     normalized_folds = tuple(folds)
     if not normalized_folds or any(not isinstance(fold, EvaluationFold) for fold in normalized_folds):
         raise ValueError("at least one valid EvaluationFold is required")
@@ -200,6 +254,16 @@ def evaluate_rolling_origin(
                 metrics["candidate"]["brier_score"] - metrics[benchmark]["brier_score"],
             "log_loss_delta_candidate_minus_benchmark":
                 metrics["candidate"]["log_loss"] - metrics[benchmark]["log_loss"],
+            "brier_score_delta_confidence_interval": _paired_bootstrap_interval(
+                all_rows["candidate"], all_rows[benchmark], "brier_score",
+                iterations=bootstrap_iterations, confidence_level=float(confidence_level),
+                seed=bootstrap_seed,
+            ),
+            "log_loss_delta_confidence_interval": _paired_bootstrap_interval(
+                all_rows["candidate"], all_rows[benchmark], "log_loss",
+                iterations=bootstrap_iterations, confidence_level=float(confidence_level),
+                seed=bootstrap_seed + 1,
+            ),
         }
     forecast_rows = [
         {
