@@ -105,7 +105,7 @@ def test_registry_unknown_experiment_is_rejected():
 def test_registry_event_retry_is_idempotent():
     registry = ExperimentRegistry()
     item = manifest()
-    registry.register(item)
+    registry.register(item, created_at_utc=datetime(2024, 1, 1, tzinfo=UTC))
     event_time = datetime(2024, 2, 1, tzinfo=UTC)
     first = registry.record_event(
         item.experiment_id, "evaluated", actor="runner", note="Evaluation complete",
@@ -123,7 +123,7 @@ def test_registry_event_retry_is_idempotent():
 def test_registry_rejects_out_of_order_lifecycle_timestamps():
     registry = ExperimentRegistry()
     item = manifest()
-    registry.register(item)
+    registry.register(item, created_at_utc=datetime(2024, 1, 1, tzinfo=UTC))
     registry.record_event(
         item.experiment_id, "evaluated", actor="runner", note="Evaluation complete",
         occurred_at_utc=datetime(2024, 2, 1, tzinfo=UTC),
