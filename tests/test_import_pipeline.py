@@ -130,3 +130,27 @@ def test_registered_availability_import_rejects_disabled_source(tmp_path):
         import_registered_availability(
             AvailabilityCsvAdapter("demo", source), registry, tmp_path / "out"
         )
+
+
+def test_registered_availability_import_rejects_ingestion_before_evidence_retrieval(tmp_path):
+    source = tmp_path / "availability.csv"
+    write_availability_ledger([ResultAvailability(
+        match_id="m1",
+        version_id="v1",
+        result_available_at_utc=datetime(2025, 8, 1, 17, tzinfo=timezone.utc),
+        retrieved_at_utc=datetime(2025, 8, 2, 9, tzinfo=timezone.utc),
+        availability_method="archived_observation",
+        evidence_ref="https://archive.example/m1/v1",
+        provider="demo",
+    )], source)
+    registry = tmp_path / "sources.json"
+    _registry(registry, enabled=True)
+
+    with pytest.raises(ValueError, match="cannot precede evidence retrieval"):
+        import_registered_availability(
+            AvailabilityCsvAdapter("demo", source),
+            registry,
+            tmp_path / "out",
+            ingested_at_utc=datetime(2025, 8, 1, tzinfo=timezone.utc),
+        )
+    assert not (tmp_path / "out" / "result-availability.csv").exists()
