@@ -108,3 +108,19 @@ def test_timestamp_v2_record_bridges_to_existing_feature_contract():
     assert legacy.kickoff_utc == timestamped.kickoff_utc
     assert legacy.competition == timestamped.competition_name
     assert legacy.over_2_5 is True
+
+
+def test_v2_round_trip_preserves_optional_source_row_number(tmp_path):
+    original = record(source_row_number=17)
+    path = tmp_path / "with-source-row.csv"
+
+    write_v2_snapshot([original], path)
+    loaded = read_v2_snapshot(path)[0]
+
+    assert loaded.source_row_number == 17
+    assert canonical_v2_sha256([original]) == canonical_v2_sha256([loaded])
+
+
+def test_v2_rejects_invalid_source_row_number():
+    with pytest.raises(ValueError, match="source_row_number"):
+        record(source_row_number=1)
