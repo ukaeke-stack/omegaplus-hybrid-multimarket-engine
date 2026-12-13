@@ -97,6 +97,10 @@ not inflate coverage. It is a coverage diagnostic, not proof that source
 timestamps are authentic. See
 [the coverage-report guide](docs/AVAILABILITY_COVERAGE_REPORT.md).
 
+## Provider team identity reconciliation
+
+A deterministic, explicit alias crosswalk resolves provider-specific team labels to reviewed canonical team IDs. It rejects conflicting aliases and leaves unknown names unresolved; it does not use fuzzy matching or infer club identity. See [the team identity crosswalk guide](docs/TEAM_IDENTITY_CROSSWALK.md). No production alias dataset is bundled.
+
 ## Principles
 
 - Never train on information that would not have been available at prediction time.
