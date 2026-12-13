@@ -39,7 +39,7 @@ def scoreline_market_probabilities(
             except (TypeError, ValueError, OverflowError) as exc:
                 raise ValueError(f"score_matrix[{i}][{j}] must be a finite probability") from exc
             if not math.isfinite(value) or value < 0 or value > 1:
-                raise ValueError(f"score_matrix[{i}][{j}] must be in [0, 1]")
+                raise ValueError(f"score_matrix[{i}][{j}] must be a finite probability in [0, 1]")
             values.append(value)
         matrix.append(values)
     mass = sum(sum(row) for row in matrix)
