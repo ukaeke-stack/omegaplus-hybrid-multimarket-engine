@@ -63,7 +63,7 @@ def holdout(**overrides):
 
 def shadow(**overrides):
     values = dict(
-        candidate_id=CANDIDATE, benchmark_id=BENCHMARK,
+        candidate_id=CANDIDATE, market_id="over_2_5_goals", benchmark_id=BENCHMARK,
         evidence_fingerprint="sha256:" + "6" * 64,
         forecast_dataset_fingerprint=SHADOW_FP,
         research_dataset_fingerprint=RESEARCH_FP,
@@ -81,6 +81,7 @@ def shadow(**overrides):
 def research():
     return {
         "market_id": MARKET,
+        "market_id": "over_2_5_goals",
         "candidate_ids": [CANDIDATE],
         "ranking": [{"candidate_id": CANDIDATE, "rank": 1, "beats_benchmark_on_both_metrics_with_adjusted_intervals": True, "familywise_adjusted_confidence_level": 0.995}],
         "evidence_fingerprint": "sha256:" + "4" * 64,
@@ -150,5 +151,6 @@ def test_shadow_forecasts_cannot_reuse_holdout_fixture_ids():
     with pytest.raises(ValueError, match="fixture leakage"):
         replace(
             valid,
-            shadow_forecast_ids=valid.shadow_forecast_ids[:-1] + ("holdout-0",),
+            shadow_forecast_ids=("holdout-0",) + valid.shadow_forecast_ids[1:],
+            shadow_settled_ids=("holdout-0",) + valid.shadow_settled_ids[1:],
         )
