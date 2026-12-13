@@ -8,9 +8,9 @@ from pathlib import Path
 
 from omegaplus_engine.data.adapters import AvailabilityCsvAdapter, HistoricalMatchAdapter
 from omegaplus_engine.data.availability import write_availability_ledger
-from omegaplus_engine.data.manifest import sha256_file
 from omegaplus_engine.data.manifest import (
     build_import_manifest,
+    sha256_file,
     verify_import_manifest,
     write_import_manifest,
 )
@@ -106,14 +106,19 @@ def import_registered_availability(
         raise FileNotFoundError(adapter.path)
 
     records = adapter.fetch_availability()
+    ingested = ingested_at_utc or datetime.now(timezone.utc)
+    if ingested.tzinfo is None or ingested.utcoffset() is None:
+        raise ValueError("ingested_at_utc must include a timezone")
+    ingested = ingested.astimezone(timezone.utc)
+    latest_retrieval = max(row.retrieved_at_utc.astimezone(timezone.utc) for row in records)
+    if ingested < latest_retrieval:
+        raise ValueError("ingested_at_utc cannot precede evidence retrieval timestamps")
+
     destination = Path(output_dir)
     destination.mkdir(parents=True, exist_ok=True)
     ledger_path = write_availability_ledger(
         records, destination / "result-availability.csv"
     )
-    ingested = ingested_at_utc or datetime.now(timezone.utc)
-    if ingested.tzinfo is None or ingested.utcoffset() is None:
-        raise ValueError("ingested_at_utc must include a timezone")
     manifest = {
         "manifest_version": 1,
         "artifact_type": "result_availability_ledger",
@@ -124,7 +129,7 @@ def import_registered_availability(
         "normalized_ledger_file": ledger_path.name,
         "normalized_ledger_sha256": sha256_file(ledger_path),
         "row_count": len(records),
-        "ingested_at_utc": ingested.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "ingested_at_utc": ingested.isoformat().replace("+00:00", "Z"),
         "availability_method_counts": {
             method: sum(row.availability_method == method for row in records)
             for method in sorted({row.availability_method for row in records})
