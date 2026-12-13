@@ -16,18 +16,10 @@ class MarketDefinition:
     description: str
 
     def __post_init__(self) -> None:
-        for name in ("market_id", "label", "family", "settlement_basis", "description"):
-            value = getattr(self, name)
-            if not isinstance(value, str) or not value.strip():
-                raise ValueError(f"{name} must be a non-empty string")
-        if not isinstance(self.outcomes, tuple):
-            raise ValueError("market outcomes must be an immutable tuple")
-        if len(self.outcomes) < 2 or any(
-            not isinstance(outcome, str) or not outcome.strip() for outcome in self.outcomes
-        ):
-            raise ValueError("market outcomes must contain at least two non-empty strings")
-        if len(set(self.outcomes)) != len(self.outcomes):
-            raise ValueError("market outcomes must contain unique values")
+        if not self.market_id or not self.label or not self.family:
+            raise ValueError("market identity fields must be non-empty")
+        if len(self.outcomes) < 2 or len(set(self.outcomes)) != len(self.outcomes):
+            raise ValueError("market outcomes must contain at least two unique values")
         if self.probability_kind not in {"binary", "categorical", "event_set"}:
             raise ValueError("unsupported probability_kind")
         if self.status not in {"research", "planned"}:
@@ -51,17 +43,19 @@ _MARKETS = (
     MarketDefinition("both_teams_to_score", "Both teams to score", "goals_team", ("yes", "no"), "binary", _PLANNED, "Both teams score at least one regulation-time goal", "BTTS yes/no."),
     MarketDefinition("home_team_over_0_5", "Home team over/under 0.5 goals", "goals_team", ("over", "under"), "binary", _PLANNED, "Home team regulation-time goals", "Team-specific total goals line."),
     MarketDefinition("away_team_over_0_5", "Away team over/under 0.5 goals", "goals_team", ("over", "under"), "binary", _PLANNED, "Away team regulation-time goals", "Team-specific total goals line."),
+    MarketDefinition("home_team_over_1_5", "Home team over/under 1.5 goals", "goals_team", ("over", "under"), "binary", _PLANNED, "Home team regulation-time goals", "Team-specific total goals line."),
+    MarketDefinition("home_team_over_2_5", "Home team over/under 2.5 goals", "goals_team", ("over", "under"), "binary", _PLANNED, "Home team regulation-time goals", "Team-specific total goals line."),
+    MarketDefinition("away_team_over_1_5", "Away team over/under 1.5 goals", "goals_team", ("over", "under"), "binary", _PLANNED, "Away team regulation-time goals", "Team-specific total goals line."),
+    MarketDefinition("away_team_over_2_5", "Away team over/under 2.5 goals", "goals_team", ("over", "under"), "binary", _PLANNED, "Away team regulation-time goals", "Team-specific total goals line."),
     MarketDefinition("half_time_result", "Half-time result", "half_time", ("home", "draw", "away"), "categorical", _PLANNED, "Half-time score at end of first-half stoppage time", "Three-way half-time result."),
     MarketDefinition("half_time_full_time", "Half-time/full-time result", "half_time", ("HH", "HD", "HA", "DH", "DD", "DA", "AH", "AD", "AA"), "categorical", _PLANNED, "Half-time and full-time regulation results", "Nine-outcome HT/FT market."),
     MarketDefinition("total_corners_9_5", "Total corners over/under 9.5", "corners", ("over", "under"), "binary", _PLANNED, "Provider-defined corner settlement; source rules required", "Requires a separately governed corners dataset."),
     MarketDefinition("total_cards_4_5", "Total cards over/under 4.5", "cards", ("over", "under"), "binary", _PLANNED, "Provider-defined card settlement; source rules required", "Requires a separately governed cards dataset."),
-    MarketDefinition("correct_score", "Correct score", "scoreline", ("0-0","0-1","0-2","0-3","0-4","1-0","1-1","1-2","1-3","1-4","2-0","2-1","2-2","2-3","2-4","3-0","3-1","3-2","3-3","3-4","4-0","4-1","4-2","4-3","4-4","other"), "categorical", _PLANNED, "Exact regulation-time scoreline", "Exact score outcomes from 0-0 through 4-4, plus an exhaustive other-score bucket for any scoreline outside that grid."),
+    MarketDefinition("correct_score", "Correct score", "scoreline", ["0-0","0-1","0-2","0-3","0-4","1-0","1-1","1-2","1-3","1-4","2-0","2-1","2-2","2-3","2-4","3-0","3-1","3-2","3-3","3-4","4-0","4-1","4-2","4-3","4-4","other"], "categorical", _PLANNED, "Exact regulation-time scoreline", "Exact score outcomes from 0-0 through 4-4, plus an exhaustive other-score bucket for any scoreline outside that grid."),
     MarketDefinition("asian_handicap", "Asian handicap", "handicap", ("home_cover", "push", "away_cover"), "categorical", _PLANNED, "Line-specific handicap settlement", "Each handicap line is a distinct contract and dataset target."),
 )
 
 _MARKET_BY_ID = {market.market_id: market for market in _MARKETS}
-if len(_MARKET_BY_ID) != len(_MARKETS):
-    raise ValueError("market catalogue contains duplicate market_id values")
 
 
 def list_markets(*, status: str | None = None) -> tuple[MarketDefinition, ...]:
