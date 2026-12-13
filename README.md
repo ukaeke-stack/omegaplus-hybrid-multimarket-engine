@@ -55,7 +55,11 @@ licence identifier, attribution text, commercial-use decision, redistribution
 policy and terms-review date. Unknown rights are not treated as permission.
 See [data-source registry governance](docs/DATA_SOURCE_REGISTRY_GOVERNANCE.md).
 
-## Dataset release provenance\n\nEach downloaded artifact must have a separate, deterministic release manifest recording its exact source release, UTC retrieval time, raw SHA-256, byte size, observed row count, date and competition/season coverage, normalization version, and release-specific attribution/licence evidence. Manifest files are create-only to prevent silent overwrite. This does not authenticate source claims or grant data rights. See [dataset release provenance](docs/DATASET_RELEASE_PROVENANCE.md).\n\n## Optional OpenLigaDB import
+## Dataset release provenance
+
+Each downloaded artifact must have a separate, deterministic release manifest recording its exact source release, UTC retrieval time, raw SHA-256, byte size, observed row count, date and competition/season coverage, normalization version, and release-specific attribution/licence evidence. Manifest files are create-only to prevent silent overwrite. This does not authenticate source claims or grant data rights. See [dataset release provenance](docs/DATASET_RELEASE_PROVENANCE.md).
+
+## Optional OpenLigaDB import
 
 An OpenLigaDB adapter is available for one league-season at a time. The source is registered but disabled by default. Review its ODbL obligations and the validation limitations before enabling it. The adapter archives and reuses its raw API response; it does not create historical publication-time evidence.
 
@@ -107,6 +111,16 @@ timestamps are authentic. See
 ## Provider team identity reconciliation
 
 A deterministic, explicit alias crosswalk resolves provider-specific team labels to reviewed canonical team IDs. It rejects conflicting aliases and leaves unknown names unresolved; it does not use fuzzy matching or infer club identity. See [the team identity crosswalk guide](docs/TEAM_IDENTITY_CROSSWALK.md). No production alias dataset is bundled.
+
+## Fixture and market coverage audit
+
+Run the expected-vs-observed audit using an independently reviewed fixture inventory and provider observations:
+
+```bash
+omegaplus-audit-fixture-market-coverage --inventory data/expected-fixtures.json --observations data/provider-observations.json --markets 1x2 over_under_2_5 btts corners cards --output reports/fixture-market-coverage.json
+```
+
+The report identifies missing fixtures/results, per-market gaps, unresolved identities and provider conflicts. It does not generate an expected schedule or certify source authority. See [the CLI guide](docs/FIXTURE_MARKET_COVERAGE_CLI.md).
 
 ## Principles
 
