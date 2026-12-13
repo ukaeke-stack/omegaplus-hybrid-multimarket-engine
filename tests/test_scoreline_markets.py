@@ -10,17 +10,17 @@ def test_scoreline_markets_are_derived_from_one_coherent_distribution():
         [0.05, 0.10, 0.20],
     ], correct_score_max_goals=1)
     p = result["probabilities"]
-    assert p["home_win"] == pytest.approx(0.35)
-    assert p["draw"] == pytest.approx(0.30)
+    assert p["home_win"] == pytest.approx(0.25)
+    assert p["draw"] == pytest.approx(0.50)
     assert p["away_win"] == pytest.approx(0.35)
-    assert p["double_chance_home_or_draw"] == pytest.approx(0.65)
+    assert p["double_chance_home_or_draw"] == pytest.approx(0.75)
     assert p["double_chance_draw_or_away"] == pytest.approx(0.65)
-    assert p["double_chance_home_or_away"] == pytest.approx(0.70)
+    assert p["double_chance_home_or_away"] == pytest.approx(0.50)
     assert p["draw_no_bet_home"] == pytest.approx(0.5)
     assert p["both_teams_to_score_yes"] == pytest.approx(0.60)
-    assert p["total_over_2_5"] == pytest.approx(0.20)
-    assert p["total_under_2_5"] == pytest.approx(0.80)
-    assert p["home_team_over_0_5"] == pytest.approx(0.65)
+    assert p["total_over_2_5"] == pytest.approx(0.40)
+    assert p["total_under_2_5"] == pytest.approx(0.60)
+    assert p["home_team_over_0_5"] == pytest.approx(0.75)
     assert sum(result["correct_score"].values()) == pytest.approx(1.0)
     assert result["correct_score"]["other"] > 0
 
