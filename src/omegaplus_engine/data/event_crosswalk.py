@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Iterable, Mapping
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.schema_v2 import CanonicalMatchV2
 from omegaplus_engine.data.market_odds import MarketQuote
 
 
@@ -72,7 +73,7 @@ def _team_key(name: str, aliases: Mapping[str, str]) -> str:
 
 def build_event_crosswalk(
     events: Iterable[ProviderEvent],
-    canonical_matches: Iterable[MatchRecord],
+    canonical_matches: Iterable[MatchRecord | CanonicalMatchV2],
     *,
     team_aliases: Mapping[str, str] | None = None,
     kickoff_tolerance: timedelta = timedelta(minutes=15),
@@ -96,6 +97,13 @@ def build_event_crosswalk(
 
     indexed: list[tuple[MatchRecord, str, str]] = []
     for match in matches:
+        if (
+            getattr(match, "date_precision", "timestamp") != "timestamp"
+            or match.kickoff_utc is None
+        ):
+            raise ValueError(
+                "date-only canonical records cannot be used for odds event matching"
+            )
         indexed.append((
             match,
             normalize_team_name(match.home_team),
