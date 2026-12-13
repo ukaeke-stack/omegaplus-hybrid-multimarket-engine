@@ -38,10 +38,14 @@ class DataSource:
         for field in ("terms_url", "documentation_url", "dataset_url"):
             value = getattr(self, field)
             if value is not None:
+                if not isinstance(value, str):
+                    raise ValueError(f"{field} must be a string URL")
                 parsed = urlparse(value)
                 if parsed.scheme not in {"http", "https"} or not parsed.netloc:
                     raise ValueError(f"{field} must be an absolute HTTP(S) URL")
         if self.terms_reviewed_on is not None:
+            if not isinstance(self.terms_reviewed_on, str):
+                raise ValueError("terms_reviewed_on must be an ISO date string")
             try:
                 date.fromisoformat(self.terms_reviewed_on)
             except ValueError as exc:
