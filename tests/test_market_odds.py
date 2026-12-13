@@ -18,7 +18,10 @@ T0 = datetime(2025, 8, 1, 14, tzinfo=UTC)
 RETRIEVED = T0 + timedelta(seconds=5)
 
 
-def quote(selection="over", odds="1.90", quoted=T0, phase="snapshot", line="2.5", bookmaker="book-a"):
+def quote(
+    selection="over", odds="1.90", quoted=T0, phase="snapshot",
+    line="2.5", bookmaker="book-a",
+):
     return MarketQuote(
         match_id="m1",
         source="licensed-feed",
