@@ -140,3 +140,24 @@ def test_rejects_settlement_before_quote_snapshot():
             result(settled_at_utc=T - timedelta(seconds=1)),
         )
 
+
+
+@pytest.mark.parametrize(
+    ("home_goals", "away_goals"),
+    [(2, 1), (1, 2), (2, 2), (0, 0)],
+)
+def test_rejects_combined_team_total_books_for_every_score(home_goals, away_goals):
+    with pytest.raises(ValueError, match="separate home-team and away-team"):
+        settle_score_based_market(
+            quotes(
+                "team_total_goals",
+                ["home_over", "home_under", "away_over", "away_under"],
+                line=Decimal("1.5"),
+            ),
+            result(
+                full_time_home_goals=home_goals,
+                full_time_away_goals=away_goals,
+                first_half_home_goals=0,
+                first_half_away_goals=0,
+            ),
+        )
