@@ -1,8 +1,8 @@
 # Canonical match schema v2
 
-Schema v2 is additive. The existing v1 MatchRecord, CSV importer, snapshots, and
-manifests remain unchanged, so existing datasets and model code are not silently
-reinterpreted.
+Schema v2 is additive. The existing v1 MatchRecord contract, CSV importer,
+snapshots, and manifests remain unchanged, so existing datasets and model code
+are not silently reinterpreted.
 
 ## New contract
 
@@ -15,11 +15,29 @@ reinterpreted.
 - Round-trip parsing validates the schema, timestamps, scores, required provenance,
   duplicate IDs, and date/kickoff consistency.
 
-## Compatibility and current limitation
+## Feature-pipeline bridge
 
-This is a parallel v2 data contract, not an automatic conversion of v1 records.
-Existing v1 data remains readable using the v1 importer. V2 records are not yet fed
-into training or backtesting; that requires downstream feature and validation code
-to consume dates with unknown kickoff time without pretending they have precise
-pre-match timing. Date-only records must not be used for kickoff-sensitive features
-or time-ordered leakage controls until a defensible ordering policy is defined.
+The v2 module exposes `to_feature_match_record()` as a deliberately narrow bridge
+to the existing kickoff-ordered feature pipeline. It accepts only records whose
+date precision is `timestamp` and whose kickoff timestamp is timezone-aware.
+It preserves the match identity, competition, teams, result, source, and UTC
+timestamps when creating the legacy feature record.
+
+Date-only records are rejected. Assigning them an invented kickoff time would
+create false temporal ordering and could leak information across pre-match
+feature cutoffs. Such records remain valid canonical historical data, but they
+are not eligible for kickoff-sensitive rolling features or timestamp-based
+chronological splits.
+
+## Remaining integration work
+
+This bridge does not itself build a training dataset, resolve team aliases,
+establish provider licence eligibility, or run model backtests. A future feature
+dataset builder must explicitly filter or report date-only exclusions, apply
+reviewed team mappings, construct each target's features using strictly earlier
+completed matches, and split on verified kickoff timestamps. The caller must
+also keep the training-licence allowlist explicit; canonical inclusion does not
+imply permission to train.
+
+The v1 pipeline remains operational and unchanged. V2 records are not
+automatically mixed into v1 imports or training.
