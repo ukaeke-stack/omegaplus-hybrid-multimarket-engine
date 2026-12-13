@@ -196,3 +196,64 @@ def test_crosswalk_does_not_truncate_kickoff_delta_beyond_tolerance():
 
     assert result.mapped == ()
     assert result.unmatched_provider_event_ids == ("provider-1",)
+
+
+def test_crosswalk_accepts_timestamped_canonical_v2_record():
+    from datetime import date
+
+    from omegaplus_engine.data.schema_v2 import CanonicalMatchV2
+
+    canonical = CanonicalMatchV2(
+        match_id="canonical-v2-1",
+        competition_id="eng1",
+        competition_name="Premier League",
+        country="England",
+        season="2025-26",
+        round=None,
+        match_date=date(2025, 8, 1),
+        kickoff_utc=KICKOFF,
+        date_precision="timestamp",
+        home_team="Manchester United",
+        away_team="Arsenal",
+        home_goals=2,
+        away_goals=1,
+        source="world_football_database_v1",
+        retrieved_at_utc=RETRIEVED,
+        upstream_source="Open source",
+        upstream_source_url="https://example.org/match",
+        upstream_licence="CC0",
+    )
+
+    result = build_event_crosswalk([event()], [canonical])
+
+    assert result.mapped[0].canonical_match_id == "canonical-v2-1"
+
+
+def test_crosswalk_rejects_date_only_canonical_v2_record():
+    from datetime import date
+
+    from omegaplus_engine.data.schema_v2 import CanonicalMatchV2
+
+    canonical = CanonicalMatchV2(
+        match_id="date-only-1",
+        competition_id="eng1",
+        competition_name="Premier League",
+        country="England",
+        season="2025-26",
+        round=None,
+        match_date=date(2025, 8, 1),
+        kickoff_utc=None,
+        date_precision="date",
+        home_team="Manchester United",
+        away_team="Arsenal",
+        home_goals=2,
+        away_goals=1,
+        source="world_football_database_v1",
+        retrieved_at_utc=RETRIEVED,
+        upstream_source="Open source",
+        upstream_source_url="https://example.org/match",
+        upstream_licence="CC0",
+    )
+
+    with pytest.raises(ValueError, match="date-only canonical records"):
+        build_event_crosswalk([event()], [canonical])
