@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -351,6 +351,43 @@ class ForecastRegistry:
                     ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """, row)
         return version_id
+
+    def register_signed_result_version(
+        self, result: Any, *, revision: int, raw_payload: bytes, signature: str,
+        provider_id: str, provider_secret: bytes, retrieved_at_utc: datetime,
+        now_utc: datetime | None = None, max_age: timedelta | None = None,
+        correction_of: str | None = None,
+    ) -> str:
+        """Verify provider-signed bytes inside the registry before appending a result.
+
+        Unlike register_result_version(), this method does not trust a caller's
+        source_verified boolean or evidence reference.
+        """
+        from omegaplus_engine.data.result_evidence import verify_signed_score_result
+
+        if max_age is None:
+            max_age = timedelta(hours=24)
+        evidence = verify_signed_score_result(
+            result=result,
+            raw_payload=raw_payload,
+            signature=signature,
+            provider_id=provider_id,
+            provider_record_id=getattr(result, "settlement_record_id", ""),
+            provider_secret=provider_secret,
+            retrieved_at_utc=retrieved_at_utc,
+            now_utc=now_utc,
+            max_age=max_age,
+        )
+        if provider_id != result.settlement_source:
+            raise ValueError("provider_id must match result settlement_source")
+        evidence_ref = (
+            f"hmac-sha256:{evidence.provider_id}:{evidence.record_id}:"
+            f"{evidence.payload_sha256}"
+        )
+        return self.register_result_version(
+            result, revision=revision, source_verified=True,
+            evidence_ref=evidence_ref, correction_of=correction_of,
+        )
 
     def settle_forecast(
         self, forecast_id: str, result_version_id: str, quotes: Any, *,

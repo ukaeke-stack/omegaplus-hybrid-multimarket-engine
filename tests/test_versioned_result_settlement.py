@@ -41,7 +41,7 @@ def setup_registry(tmp_path):
 def score(home=2, away=1, *, source_id="result-feed-77", settled_at=None):
     return MatchScoreResult(
         match_id="fx-1", full_time_home_goals=home, full_time_away_goals=away,
-        first_half_home_goals=1, first_half_away_goals=0,
+        first_half_home_goals=min(1, home), first_half_away_goals=min(0, away),
         settled_at_utc=settled_at or T + timedelta(hours=3),
         settlement_source="verified-provider", settlement_record_id=source_id,
     )
@@ -178,3 +178,59 @@ def test_rejects_quote_retrieval_timestamp_different_from_archived_snapshot(tmp_
         registry.settle_forecast(
             forecast_id, result_id, altered, expected_selections=("home", "draw", "away")
         )
+
+
+def _signed_score_payload(result, secret):
+    import hashlib
+    import hmac
+    import json
+
+    payload = {
+        "match_id": result.match_id,
+        "full_time_home_goals": result.full_time_home_goals,
+        "full_time_away_goals": result.full_time_away_goals,
+        "first_half_home_goals": result.first_half_home_goals,
+        "first_half_away_goals": result.first_half_away_goals,
+        "settled_at_utc": result.settled_at_utc.isoformat(),
+        "settlement_source": result.settlement_source,
+        "settlement_record_id": result.settlement_record_id,
+    }
+    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    signature = "sha256=" + hmac.new(secret, raw, hashlib.sha256).hexdigest()
+    return raw, signature
+
+
+def test_signed_result_ingestion_verifies_payload_before_ledger_write(tmp_path):
+    registry, _, _ = setup_registry(tmp_path)
+    secret = b"test-provider-secret-material-at-least-32-bytes"
+    parsed = score()
+    raw, signature = _signed_score_payload(parsed, secret)
+
+    result_id = registry.register_signed_result_version(
+        parsed, revision=1, raw_payload=raw, signature=signature,
+        provider_id="verified-provider", provider_secret=secret,
+        retrieved_at_utc=T + timedelta(hours=3, minutes=1),
+        now_utc=T + timedelta(hours=3, minutes=2),
+    )
+    stored = registry.list_result_versions("fx-1")
+    assert len(stored) == 1
+    assert stored[0]["result_version_id"] == result_id
+    assert bool(stored[0]["source_verified"]) is True
+    assert stored[0]["evidence_ref"].startswith("hmac-sha256:verified-provider:result-feed-77:")
+
+
+def test_signed_result_ingestion_rejects_tampering_without_ledger_write(tmp_path):
+    registry, _, _ = setup_registry(tmp_path)
+    secret = b"test-provider-secret-material-at-least-32-bytes"
+    parsed = score()
+    raw, signature = _signed_score_payload(parsed, secret)
+    tampered = raw.replace(b'"full_time_home_goals":2', b'"full_time_home_goals":3')
+
+    with pytest.raises(ValueError, match="HMAC signature"):
+        registry.register_signed_result_version(
+            parsed, revision=1, raw_payload=tampered, signature=signature,
+            provider_id="verified-provider", provider_secret=secret,
+            retrieved_at_utc=T + timedelta(hours=3, minutes=1),
+            now_utc=T + timedelta(hours=3, minutes=2),
+        )
+    assert registry.list_result_versions("fx-1") == ()

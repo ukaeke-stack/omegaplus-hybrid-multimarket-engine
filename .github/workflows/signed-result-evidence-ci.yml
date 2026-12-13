@@ -1,0 +1,24 @@
+name: Signed Result Evidence CI
+
+on:
+  push:
+    branches: ["feature/signed-result-evidence-verification"]
+  pull_request:
+    branches: ["feature/versioned-results-settlement-ledger"]
+
+permissions:
+  contents: read
+
+jobs:
+  signed-result-evidence:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install package and test dependencies
+        run: python -m pip install -e ".[dev]"
+      - name: Run signed result evidence tests
+        run: pytest -q tests/test_result_evidence.py
