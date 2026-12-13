@@ -16,6 +16,9 @@ import threading
 from typing import Mapping
 
 from omegaplus_engine.strategy.contracts import StrategyCandidate
+from omegaplus_engine.strategy.evidence_partition import FixturePartitionManifest, assess_registered_promotion_eligibility_with_partitions
+from omegaplus_engine.strategy.promotion import IndependentValidationEvidence, PromotionPolicy, ProspectiveShadowEvidence
+from omegaplus_engine.strategy.registry import ExperimentRegistry
 
 
 def _utc(value: datetime, name: str) -> datetime:
@@ -233,6 +236,51 @@ class ChampionRegistry:
         authorization_id: str,
         occurred_at_utc: datetime,
     ) -> dict:
+        """Reject caller-assembled assessments; use registry-bound evidence instead."""
+        raise PermissionError(
+            "direct assessment mappings are disabled; use promote_from_registered_evidence"
+        )
+
+    def promote_from_registered_evidence(
+        self,
+        candidate: StrategyCandidate,
+        *,
+        experiment_registry: ExperimentRegistry,
+        experiment_id: str,
+        holdout: IndependentValidationEvidence,
+        shadow: ProspectiveShadowEvidence,
+        policy: PromotionPolicy,
+        partitions: FixturePartitionManifest,
+        authorization_id: str,
+        occurred_at_utc: datetime,
+    ) -> dict:
+        """Verify registered research and independent partitions before champion update."""
+        if not isinstance(candidate, StrategyCandidate):
+            raise ValueError("candidate must be a StrategyCandidate")
+        assessment = assess_registered_promotion_eligibility_with_partitions(
+            experiment_registry, experiment_id, holdout, shadow, policy, partitions,
+        )
+        if assessment.get("eligible_for_human_promotion_review") is not True:
+            raise PermissionError("candidate has not passed the research, holdout, and shadow evidence gate")
+        if assessment.get("candidate_id") != candidate.candidate_id:
+            raise ValueError("verified assessment candidate does not match the proposed champion")
+        if assessment.get("candidate_artifact_fingerprint") != candidate.artifact_fingerprint:
+            raise ValueError("verified assessment does not bind the exact candidate artifact")
+        if assessment.get("experiment_id") != experiment_id:
+            raise ValueError("verified assessment does not match the requested experiment")
+        return self._promote_verified(
+            candidate, assessment, authorization_id=authorization_id,
+            occurred_at_utc=occurred_at_utc,
+        )
+
+    def _promote_verified(
+        self,
+        candidate: StrategyCandidate,
+        assessment: Mapping,
+        *,
+        authorization_id: str,
+        occurred_at_utc: datetime,
+    ) -> dict:
         """Advance the champion pointer only under an active pre-authorized policy.
 
         The assessment must come from the independent holdout/shadow evidence gate.
@@ -249,9 +297,23 @@ class ChampionRegistry:
             raise PermissionError("candidate has not passed the research, holdout, and shadow evidence gate")
         if assessment.get("promotion_eligible") is not False or assessment.get("deployment_authorized") is not False:
             raise PermissionError("assessment must remain a non-deployment evidence decision")
+        if assessment.get("fixture_partition_verified") is not True:
+            raise PermissionError("fixture-level evidence partition verification is required")
+        if assessment.get("candidate_artifact_fingerprint") != candidate.artifact_fingerprint:
+            raise ValueError("assessment does not bind the exact candidate artifact")
+        for field in ("experiment_id", "research_artifact_id", "research_artifact_fingerprint",
+                      "fixture_partition_fingerprint"):
+            if not isinstance(assessment.get(field), str) or not assessment[field].strip():
+                raise ValueError(f"verified assessment is missing {field}")
+        assessment_payload = dict(assessment)
         assessment_fingerprint = _fingerprint(
-            assessment.get("assessment_fingerprint"), "assessment_fingerprint"
+            assessment_payload.pop("assessment_fingerprint", None), "assessment_fingerprint"
         )
+        expected_fingerprint = "sha256:" + hashlib.sha256(
+            json.dumps(assessment_payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        ).hexdigest()
+        if assessment_fingerprint != expected_fingerprint:
+            raise ValueError("verified assessment fingerprint does not match its contents")
         occurred = _utc(occurred_at_utc, "occurred_at_utc")
         candidate_payload = candidate.to_dict()
         candidate_json = json.dumps(candidate_payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
