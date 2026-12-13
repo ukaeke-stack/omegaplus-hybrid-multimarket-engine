@@ -132,7 +132,7 @@ def generate_walk_forward_forecasts(
                 require_result_availability or len(versions) > 1
             ):
                 raise ValueError(
-                    f"missing exact score snapshot for visible result version "
+                    f"missing score snapshot (exact version binding required) for visible result version "
                     f"{row.match_id!r}/{visible.version_id!r}"
                 )
             prior_rows.append(MatchRecord(
