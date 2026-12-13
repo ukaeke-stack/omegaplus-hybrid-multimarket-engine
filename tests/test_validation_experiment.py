@@ -69,7 +69,7 @@ def test_experiment_rejects_unknown_configuration_keys():
 
 
 def test_validation_experiment_passes_strict_availability_to_walk_forward():
-    history = [record("h1", 1, "A", "B", 2, 0)]
+    history = [record("h1", 1, "A", "B", 2, 1)]
     validation = [record("v1", 3, "A", "B", 1, 0)]
     ledger = [ResultAvailability(
         match_id="h1",
