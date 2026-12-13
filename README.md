@@ -62,3 +62,11 @@ The archived forecast importer is available as `omegaplus_engine.data.archived_f
 All timestamps must be timezone-aware ISO-8601 values. The model-fit cutoff cannot follow forecast generation, and the archive retrieval timestamp cannot precede generation. Expected-goals rates must be finite and positive. Fixture kickoff ordering is checked later when forecasts are paired with canonical match results.
 
 The importer preserves source, source-record ID, and archive retrieval timestamp on each forecast. These fields improve auditability but do not prove that a provider archive is authentic or that the model's underlying features were available at the recorded fit cutoff. Preserve original provider files and verify their provenance independently.
+
+## Bookmaker odds comparison (standard win/loss markets)
+
+`omegaplus_engine.markets.odds_analysis.bookmaker_fair_probabilities` accepts decimal odds keyed by canonical, mutually exclusive outcomes. It converts each price to an implied probability and removes the aggregate overround by proportional normalization. The resulting fair probabilities sum to one.
+
+`compare_model_to_bookmaker` requires a complete model probability distribution with exactly the same outcomes. It reports model probability, normalized bookmaker probability, probability edge, and expected net return per unit stake at the quoted decimal odds.
+
+**Scope and limitations:** proportional de-vigging is a simple baseline, not a guarantee of true market probabilities; margin may not be distributed proportionally. Expected net return assumes an ordinary win/loss contract with no push, void, dead-heat, or partial settlement. Asian handicaps and other settlement-sensitive markets require dedicated contract logic. These calculations do not establish model calibration, positive long-run returns, or a betting recommendation.
