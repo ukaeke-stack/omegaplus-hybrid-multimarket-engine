@@ -53,8 +53,6 @@ class FixturePartitionManifest:
             object.__setattr__(self, field, _ids(getattr(self, field), field))
         forecast = set(self.shadow_forecast_ids)
         settled = set(self.shadow_settled_ids)
-        if not settled.issubset(forecast):
-            raise ValueError("shadow_settled_ids must be a subset of shadow_forecast_ids")
         partitions = {
             "research_training": set(self.research_training_ids),
             "protected_holdout": set(self.protected_holdout_ids),
@@ -69,6 +67,8 @@ class FixturePartitionManifest:
                         f"fixture leakage between {left_name} and {right_name}: "
                         f"{len(overlap)} overlapping fixture IDs"
                     )
+        if not settled.issubset(forecast):
+            raise ValueError("shadow_settled_ids must be a subset of shadow_forecast_ids")
 
     def fingerprint(self) -> str:
         payload = {
