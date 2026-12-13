@@ -3,19 +3,31 @@ import math
 import pytest
 
 from omegaplus_engine.models.dixon_coles import dixon_coles_probabilities
+from omegaplus_engine.models.poisson import poisson_pmf
 
 
 def test_zero_rho_reduces_to_independent_poisson():
-    from omegaplus_engine.models.multimarket_poisson import poisson_multimarket_probabilities
-
-    dc = dixon_coles_probabilities(1.45, 1.10, rho=0.0)
-    independent = poisson_multimarket_probabilities(1.45, 1.10)
-    for market in ("home_win", "draw", "away_win", "btts_yes", "over_2_5"):
-        assert math.isclose(
-            dc["probabilities"][market],
-            independent["probabilities"][market],
-            abs_tol=2e-8,
-        )
+    home_rate, away_rate = 1.45, 1.10
+    result = dixon_coles_probabilities(home_rate, away_rate, rho=0.0)
+    home = [poisson_pmf(home_rate, h) for h in range(40)]
+    away = [poisson_pmf(away_rate, a) for a in range(40)]
+    mass = sum(home) * sum(away)
+    expected = {"home_win": 0.0, "draw": 0.0, "away_win": 0.0, "btts_yes": 0.0, "over_2_5": 0.0}
+    for h, ph in enumerate(home):
+        for a, pa in enumerate(away):
+            probability = ph * pa / mass
+            if h > a:
+                expected["home_win"] += probability
+            elif h == a:
+                expected["draw"] += probability
+            else:
+                expected["away_win"] += probability
+            if h > 0 and a > 0:
+                expected["btts_yes"] += probability
+            if h + a > 2:
+                expected["over_2_5"] += probability
+    for market, value in expected.items():
+        assert math.isclose(result["probabilities"][market], value, abs_tol=2e-8)
 
 
 def test_market_probabilities_are_coherent():
@@ -26,7 +38,7 @@ def test_market_probabilities_are_coherent():
         assert math.isclose(p[f"over_{line}"] + p[f"under_{line}"], 1.0, abs_tol=1e-8)
 
 
-def test_rho_changes_only_low_score_cells_before_normalization():
+def test_rho_changes_score_distribution():
     zero = dixon_coles_probabilities(1.4, 1.1, rho=0.0)
     adjusted = dixon_coles_probabilities(1.4, 1.1, rho=-0.1)
     assert zero["top_correct_scores"] != adjusted["top_correct_scores"]
