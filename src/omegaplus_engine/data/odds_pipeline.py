@@ -23,10 +23,9 @@ def import_registered_odds_snapshot(
         raise ValueError(f"source_id is not registered: {adapter.source_id}")
     if not source.enabled:
         raise ValueError(f"source is disabled: {adapter.source_id}")
+    quotes = adapter.fetch_quotes()
     if not adapter.path.is_file():
         raise ValueError("adapter must expose its cached raw response file")
-
-    quotes = adapter.fetch_quotes()
     if not quotes:
         raise ValueError("adapter returned no market quotes")
     if any(not isinstance(quote, MarketQuote) for quote in quotes):
