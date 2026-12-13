@@ -34,7 +34,7 @@ def test_temperature_scaler_is_immutable_and_does_not_change_input():
 def test_temperature_one_preserves_probabilities():
     scaler = TemperatureScaler(temperature=1.0, class_count=3, calibration_sample_size=20)
     rows = [[0.7, 0.2, 0.1], [0.05, 0.15, 0.8]]
-    assert scaler.transform(rows) == pytest.approx(rows)
+    transformed = scaler.transform(rows)\n    for actual, expected in zip(transformed, rows, strict=True):\n        assert actual == pytest.approx(expected)
 
 
 def test_temperature_scaler_requires_minimum_calibration_sample():
