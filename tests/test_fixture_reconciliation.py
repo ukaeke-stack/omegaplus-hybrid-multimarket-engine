@@ -6,6 +6,7 @@ from omegaplus_engine.data.competition_identity import (
 )
 from omegaplus_engine.data.fixture_reconciliation import reconcile_provider_fixtures
 from omegaplus_engine.data.schema_v2 import CanonicalMatchV2
+from omegaplus_engine.data.season_identity import SeasonAlias, SeasonIdentityCrosswalk
 from omegaplus_engine.data.team_identity import TeamAlias, TeamIdentityCrosswalk
 
 
@@ -140,4 +141,54 @@ def test_unknown_competition_alias_is_quarantined():
         competition_crosswalk=competition_crosswalk(),
     )
     assert result[0].status == "unresolved_competition_identity"
+    assert result[0].canonical_match_id is None
+
+
+
+def season_crosswalk():
+    from datetime import date
+    return SeasonIdentityCrosswalk([
+        SeasonAlias("canonical", "league-canonical", "2024-25",
+                    "league-canonical:2024-25", "2024-25",
+                    date(2024, 8, 1), date(2025, 6, 30)),
+        SeasonAlias("provider", "league-canonical", "2024/25",
+                    "league-canonical:2024-25", "2024-25",
+                    date(2024, 8, 1), date(2025, 6, 30)),
+    ])
+
+
+def test_provider_season_labels_reconcile_through_reviewed_aliases():
+    from dataclasses import replace
+    canonical = replace(match("canonical-1"), competition_name="League")
+    incoming = replace(
+        match("provider-1", "H FC", "A FC", provider="provider"),
+        competition_name="Provider League",
+        season="2024/25",
+    )
+    result = reconcile_provider_fixtures(
+        [canonical], [incoming], provider="provider",
+        canonical_provider="canonical", crosswalk=crosswalk(),
+        competition_crosswalk=competition_crosswalk(),
+        season_crosswalk=season_crosswalk(),
+    )
+    assert result[0].status == "matched"
+    assert result[0].canonical_match_id == "canonical-1"
+
+
+def test_unmapped_or_out_of_window_season_is_quarantined():
+    from dataclasses import replace
+    incoming = replace(
+        match("provider-1", "H FC", "A FC", provider="provider"),
+        competition_name="Provider League",
+        season="2024/25",
+        match_date=date(2025, 7, 1),
+        kickoff_utc=datetime(2025, 7, 1, 15, tzinfo=timezone.utc),
+    )
+    result = reconcile_provider_fixtures(
+        [match("canonical-1")], [incoming], provider="provider",
+        canonical_provider="canonical", crosswalk=crosswalk(),
+        competition_crosswalk=competition_crosswalk(),
+        season_crosswalk=season_crosswalk(),
+    )
+    assert result[0].status == "unresolved_season_identity"
     assert result[0].canonical_match_id is None
