@@ -160,16 +160,25 @@ def evaluate_settled_market_snapshots(
         settlements_by_key[key] = row
 
     output: list[MarketEvaluationRow] = []
+    seen_links: set[tuple[object, ...]] = set()
+    scoring_groups: dict[tuple[object, ...], dict[str, list]] = {}
     matched_links = 0
     missing_probability = 0
     missing_settlement = 0
     missing_both = 0
     for link in link_rows:
+        forecast_at = _aware(link.forecast_generated_at_utc, "forecast_generated_at_utc")
+        link_retrieved_at = _aware(link.retrieved_at_utc, "link retrieved_at_utc")
+        if link_retrieved_at > forecast_at:
+            raise ValueError("linked quote snapshot was retrieved after forecast generation")
         key = (
             link.match_id, link.forecast_source_record_id, link.quote_source,
             link.bookmaker, link.market, link.period, link.line, link.quote_phase,
             _aware(link.quoted_at_utc, "link quoted_at_utc"),
         )
+        if key in seen_links:
+            raise ValueError(f"duplicate forecast/quote link: {key}")
+        seen_links.add(key)
         forecast = forecasts_by_key.get(key)
         settlement_key = _snapshot_key(
             link.match_id, link.quote_source, link.bookmaker, link.market,
@@ -185,14 +194,32 @@ def evaluate_settled_market_snapshots(
         if settlement is None:
             missing_settlement += 1
             continue
+        if _aware(settlement.settled_at_utc, "settled_at_utc") < forecast_at:
+            raise ValueError("settlement cannot precede forecast generation")
 
         quotes = {quote.selection: quote for quote in link.quotes}
+        if len(quotes) != len(link.quotes):
+            raise ValueError("linked quote snapshot contains duplicate selections")
+        for quote in link.quotes:
+            quote_key = _snapshot_key(
+                quote.match_id, quote.source, quote.bookmaker, quote.market,
+                quote.period, quote.line, quote.quote_phase, quote.quoted_at_utc,
+            )
+            if quote_key != settlement_key:
+                raise ValueError("linked quote does not match the declared snapshot identity")
+            if _aware(quote.retrieved_at_utc, "quote retrieved_at_utc") > forecast_at:
+                raise ValueError("quote was retrieved after forecast generation")
         probabilities = dict(forecast.probabilities)
         if set(quotes) != set(probabilities):
             raise ValueError("quote selections and model probability selections must match exactly")
         if settlement.winning_selection not in quotes:
             raise ValueError("winning_selection is not present in the linked quote snapshot")
         matched_links += 1
+        score_key = (link.quote_source, link.bookmaker, link.market, link.period, link.line)
+        score_group = scoring_groups.setdefault(score_key, {"labels": [], "outcomes": [], "probabilities": []})
+        score_group["labels"] = sorted(quotes)
+        score_group["outcomes"].append(settlement.winning_selection)
+        score_group["probabilities"].append(probabilities)
         for selection in sorted(quotes):
             quote: MarketQuote = quotes[selection]
             probability = probabilities[selection]
@@ -226,8 +253,21 @@ def evaluate_settled_market_snapshots(
 
     snapshot_count = len(link_rows)
     matched_ids = sorted({row.match_id for row in output})
+    market_metrics = []
+    for score_key, group in sorted(scoring_groups.items(), key=lambda item: tuple(str(x) for x in item[0])):
+        market_metrics.append({
+            "identity": {
+                "quote_source": score_key[0], "bookmaker": score_key[1],
+                "market": score_key[2], "period": score_key[3],
+                "line": str(score_key[4]) if score_key[4] is not None else None,
+            },
+            **multiclass_probability_metrics(
+                group["outcomes"], group["probabilities"], labels=group["labels"]
+            ),
+        })
     return {
         "rows": tuple(output),
+        "market_probability_metrics": tuple(market_metrics),
         "coverage": {
             "linked_quote_snapshots": snapshot_count,
             "matched_settled_snapshots": matched_links,
