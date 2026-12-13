@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Iterable
 
+from omegaplus_engine.data.competition_identity import CompetitionIdentityCrosswalk
 from omegaplus_engine.data.schema_v2 import CanonicalMatchV2
 from omegaplus_engine.data.team_identity import TeamIdentityCrosswalk
 
@@ -28,6 +29,17 @@ def _teams(record: CanonicalMatchV2, provider: str, crosswalk: TeamIdentityCross
     return home.canonical_team_id, away.canonical_team_id
 
 
+def _competition_id(
+    record: CanonicalMatchV2,
+    provider: str,
+    crosswalk: CompetitionIdentityCrosswalk | None,
+) -> str | None:
+    if crosswalk is None:
+        return record.competition_id
+    result = crosswalk.resolve(provider, record.competition_name)
+    return result.canonical_competition_id if result.status == "matched" else None
+
+
 def reconcile_provider_fixtures(
     canonical_records: Iterable[CanonicalMatchV2],
     provider_records: Iterable[CanonicalMatchV2],
@@ -35,13 +47,14 @@ def reconcile_provider_fixtures(
     provider: str,
     canonical_provider: str,
     crosswalk: TeamIdentityCrosswalk,
+    competition_crosswalk: CompetitionIdentityCrosswalk | None = None,
     kickoff_tolerance: timedelta = timedelta(minutes=180),
 ) -> tuple[FixtureReconciliation, ...]:
-    """Match provider fixtures to canonical records without fuzzy acceptance.
+    """Match fixtures using reviewed identities; never fuzzy-match or auto-merge.
 
-    Competition ID, season, UTC match date and explicit team IDs must agree.
-    Reversed home/away order, kickoff differences and score disagreements are
-    reported separately. Date-only records cannot validate kickoff time.
+    When supplied, competition_crosswalk resolves provider competition names
+    into a shared canonical ID. Without it, legacy exact competition_id
+    comparison is retained. Season labels still require an exact shared value.
     """
     if kickoff_tolerance < timedelta(0):
         raise ValueError("kickoff_tolerance cannot be negative")
@@ -55,15 +68,23 @@ def reconcile_provider_fixtures(
     indexed: dict[tuple, list[CanonicalMatchV2]] = {}
     reversed_indexed: dict[tuple, list[CanonicalMatchV2]] = {}
     for row in canonical:
+        competition_id = _competition_id(row, canonical_provider, competition_crosswalk)
         teams = _teams(row, canonical_provider, crosswalk)
-        if teams is None:
+        if competition_id is None or teams is None:
             continue
-        base = (row.competition_id, row.season, row.match_date)
+        base = (competition_id, row.season, row.match_date)
         indexed.setdefault((*base, *teams), []).append(row)
         reversed_indexed.setdefault((*base, teams[1], teams[0]), []).append(row)
 
     results = []
     for row in sorted(incoming, key=lambda item: item.match_id):
+        competition_id = _competition_id(row, provider, competition_crosswalk)
+        if competition_id is None:
+            results.append(FixtureReconciliation(
+                row.match_id, "unresolved_competition_identity", None, 0,
+                "Competition name has no reviewed provider alias.",
+            ))
+            continue
         teams = _teams(row, provider, crosswalk)
         if teams is None:
             results.append(FixtureReconciliation(
@@ -71,7 +92,7 @@ def reconcile_provider_fixtures(
                 "One or both team names lack an explicit provider alias.",
             ))
             continue
-        base = (row.competition_id, row.season, row.match_date)
+        base = (competition_id, row.season, row.match_date)
         candidates = indexed.get((*base, *teams), [])
         if len(candidates) > 1:
             results.append(FixtureReconciliation(
