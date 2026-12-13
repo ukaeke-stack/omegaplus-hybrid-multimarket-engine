@@ -55,8 +55,8 @@ def evaluate_archived_scoreline_forecasts(
 
     result_by_id = {row.match_id: row for row in results}
     forecast_by_id = {row.match_id: row for row in forecasts}
-    if set(forecast_by_id) - set(result_by_id):
-        raise ValueError("every archived forecast must have a paired result record")
+    if set(forecast_by_id) != set(result_by_id):
+        raise ValueError("every archived forecast and supplied result must have a paired record")
 
     calibration_forecasts = []
     for forecast in forecasts:
