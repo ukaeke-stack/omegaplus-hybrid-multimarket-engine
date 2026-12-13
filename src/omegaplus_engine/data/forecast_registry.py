@@ -170,7 +170,6 @@ class ForecastRegistry:
         self, forecast_id: str, quotes: Any, *, expected_selections: list[str] | tuple[str, ...],
     ) -> str:
         """Persist one complete, exact bookmaker snapshot available at forecast time."""
-        from decimal import Decimal
         from omegaplus_engine.data.market_odds import MarketQuote
 
         rows = tuple(quotes)
