@@ -66,12 +66,12 @@ def test_joins_forecast_quotes_and_settlement_on_exact_snapshot_identity():
     assert home.won is True
     assert home.realized_net_return_per_unit == Decimal("1.0")
     assert home.expected_net_return_per_unit == pytest.approx(0.0)
+    assert result["market_probability_metrics"][0]["observations"] == 1
+    assert result["market_probability_metrics"][0]["accuracy"] == pytest.approx(1.0)
 
 
 def test_reports_missing_probability_and_settlement_coverage_separately():
-    result = evaluate_settled_market_snapshots(
-        [link(), link()], [model()], [settlement()]
-    ) if False else evaluate_settled_market_snapshots([link()], [], [])
+    result = evaluate_settled_market_snapshots([link()], [], [])
     assert result["coverage"]["missing_both_snapshots"] == 1
     assert result["coverage"]["selection_rows"] == 0
 
@@ -119,3 +119,22 @@ def test_does_not_join_different_bookmaker_or_quote_time():
     result = evaluate_settled_market_snapshots([link()], [wrong], [settlement()])
     assert result["coverage"]["missing_model_probability_snapshots"] == 1
     assert result["coverage"]["selection_rows"] == 0
+
+def test_rejects_quote_retrieved_after_forecast_cutoff():
+    late_quote = MarketQuote(
+        match_id="m1", source="feed", bookmaker="book", market="match_winner",
+        selection="home", period="full_time", line=None,
+        decimal_odds=Decimal("2.0"), quote_phase="snapshot",
+        quoted_at_utc=T - timedelta(hours=1),
+        retrieved_at_utc=T - timedelta(minutes=10),
+    )
+    late_link = ForecastQuoteLink(
+        match_id="m1", forecast_generated_at_utc=T - timedelta(minutes=20),
+        forecast_source="archive", forecast_source_record_id="f1",
+        quote_source="feed", bookmaker="book", market="match_winner",
+        period="full_time", line=None, quote_phase="snapshot",
+        quoted_at_utc=T - timedelta(hours=1),
+        retrieved_at_utc=T - timedelta(minutes=10), quotes=(late_quote,),
+    )
+    with pytest.raises(ValueError, match="retrieved after"):
+        evaluate_settled_market_snapshots([late_link], [model()], [settlement()])
