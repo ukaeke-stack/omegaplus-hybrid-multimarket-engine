@@ -8,7 +8,7 @@ from omegaplus_engine.validation.walk_forward import (
 
 UTC = timezone.utc
 START = datetime(2025, 2, 1, tzinfo=UTC)
-END = datetime(2025, 3, 1, tzinfo=UTC)
+END = datetime(2025, 4, 1, tzinfo=UTC)
 
 
 def outcome(mid, kickoff, over, available=None):
