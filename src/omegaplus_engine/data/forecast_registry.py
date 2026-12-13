@@ -177,6 +177,8 @@ class ForecastRegistry:
                 (forecast_id,),
             ).fetchall()
             state = events[-1]["event_type"] if events else "generated"
+            if events and occurred <= datetime.fromisoformat(events[-1]["occurred_at_utc"]):
+                raise ValueError("lifecycle event timestamps must increase strictly")
             allowed = {"generated": {"shadowed","settled","voided"}, "shadowed": {"settled","voided"}}
             if event_type not in allowed.get(state, set()):
                 raise ValueError(f"invalid lifecycle transition: {state} -> {event_type}")
