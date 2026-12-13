@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from typing import Sequence
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.markets.catalog import get_market
 from omegaplus_engine.models.dixon_coles import dixon_coles_score_model
 from omegaplus_engine.models.dixon_coles_rho import (
     HistoricalGoalForecast,
@@ -199,6 +200,32 @@ def evaluate_goal_models_walk_forward(
                 "away_team_over_1_5": ("away_team_over_1_5", lambda row: int(row.away_goals > 1)),
                 "away_team_over_2_5": ("away_team_over_2_5", lambda row: int(row.away_goals > 2)),
             }
+            scoreline_market_ids = {
+                "over_0_5": "over_0_5",
+                "over_1_5": "over_1_5",
+                "over_2_5": "over_2_5",
+                "over_3_5": "over_3_5",
+                "over_4_5": "over_4_5",
+                "btts": "both_teams_to_score",
+                "home_team_over_0_5": "home_team_over_0_5",
+                "home_team_over_1_5": "home_team_over_1_5",
+                "home_team_over_2_5": "home_team_over_2_5",
+                "away_team_over_0_5": "away_team_over_0_5",
+                "away_team_over_1_5": "away_team_over_1_5",
+                "away_team_over_2_5": "away_team_over_2_5",
+                "correct_score": "correct_score",
+            }
+            scoreline_market_contracts = {}
+            for report_key, market_id in scoreline_market_ids.items():
+                definition = get_market(market_id)
+                scoreline_market_contracts[report_key] = {
+                    "market_id": definition.market_id,
+                    "probability_kind": definition.probability_kind,
+                    "outcomes": list(definition.outcomes),
+                    "lifecycle_status": definition.status,
+                    "settlement_basis": definition.settlement_basis,
+                }
+
             for name in model_names:
                 scoreline_report = {}
                 for market_name, (probability_key, outcome_fn) in scoreline_binary_markets.items():
@@ -228,6 +255,7 @@ def evaluate_goal_models_walk_forward(
                 "time_decayed_training_rows": weighted.training_rows,
                 "time_decayed_effective_sample_size": round(weighted.effective_sample_size, 6),
                 "models": model_reports,
+                "scoreline_market_contracts": scoreline_market_contracts,
             })
             if rho_fit is not None:
                 report["dixon_coles_rho"] = rho_fit

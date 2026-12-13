@@ -51,6 +51,17 @@ def test_refits_and_compares_both_goal_models_across_all_supported_markets():
             "correct_score"} <= set(score_markets)
     assert score_markets["correct_score"]["class_count"] == 26
     assert score_markets["correct_score"]["sample_size"] == 32
+    contracts = window["scoreline_market_contracts"]
+    assert set(contracts) == set(score_markets)
+    assert contracts["btts"]["market_id"] == "both_teams_to_score"
+    assert contracts["home_team_over_1_5"]["market_id"] == "home_team_over_1_5"
+    assert contracts["correct_score"]["outcomes"][-1] == "other"
+    assert contracts["over_2_5"]["lifecycle_status"] == "research"
+    assert all(
+        item["lifecycle_status"] == "planned"
+        for key, item in contracts.items()
+        if key != "over_2_5"
+    )
     assert window["time_decayed_effective_sample_size"] > 0
 
 
