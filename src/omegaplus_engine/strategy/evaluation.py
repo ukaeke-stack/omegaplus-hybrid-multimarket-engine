@@ -265,6 +265,8 @@ def evaluate_rolling_origin(
         all_rows["champion"] = []
     all_rows["league_prevalence"] = []
     fold_results = []
+    training_fixture_ids: set[str] = set()
+    evaluation_fixture_ids: set[str] = set()
 
     for fold in ordered:
         cutoff = fold.fit_cutoff_utc
@@ -275,6 +277,7 @@ def evaluate_rolling_origin(
         ]
         if not training:
             raise ValueError(f"fold {fold.fold_id} has no leakage-safe training rows")
+        training_fixture_ids.update(row.match_id for row in training)
         evaluation = [
             row for row in records
             if fold.evaluation_start_utc <= row.kickoff_utc.astimezone(timezone.utc)
@@ -282,6 +285,7 @@ def evaluate_rolling_origin(
         ]
         if len(evaluation) < minimum_samples_per_fold:
             raise ValueError(f"fold {fold.fold_id} has fewer than minimum_samples_per_fold")
+        evaluation_fixture_ids.update(row.match_id for row in evaluation)
         overall_prevalence = sum(row.over_2_5 for row in training) / len(training)
         competition_outcomes: dict[str, list[int]] = {}
         for training_row in training:
@@ -387,6 +391,8 @@ def evaluate_rolling_origin(
         "metrics": metrics,
         "paired_deltas": paired,
         "forecast_rows": forecast_rows,
+        "training_fixture_ids": sorted(training_fixture_ids),
+        "evaluation_fixture_ids": sorted(evaluation_fixture_ids),
         "sample_size": total,
     }
     fingerprint = hashlib.sha256(
