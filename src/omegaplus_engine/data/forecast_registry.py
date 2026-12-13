@@ -241,6 +241,9 @@ class ForecastRegistry:
                 raise KeyError(f"unknown forecast_id: {forecast_id}")
             if record["fixture_id"] != first.match_id or record["market_id"] != first.market:
                 raise ValueError("quote snapshot fixture and market must match the forecast")
+            catalogue_market = get_market(record["market_id"])
+            if catalogue_market.status != "research" or set(expected) != set(catalogue_market.outcomes):
+                raise ValueError("expected quote selections must match the enabled market catalogue")
             decision = datetime.fromisoformat(record["generated_at_utc"])
             quoted = _utc(first.quoted_at_utc, "quoted_at_utc")
             retrieved = _utc(first.retrieved_at_utc, "retrieved_at_utc")
