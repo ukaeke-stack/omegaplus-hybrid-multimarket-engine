@@ -4,7 +4,7 @@
 
 The first statistical baseline is an independent Poisson goal model. It accepts explicit home and away expected-goals rates and returns 1X2, Over 2.5, Under 2.5, and BTTS probabilities.
 
-It is a mathematical baseline, not a trained model. Its expected-goals inputs are not yet estimated by a validated feature pipeline.
+A train-only, shrinkage-based expected-goals estimator and versioned JSON model serialization are implemented. These are engineering components, not evidence of predictive skill. The expected-goals inputs and model still require validation on real, independently verified historical data.
 
 ## Required feature timing
 
@@ -19,9 +19,14 @@ Every predictor must carry an availability timestamp. A feature is eligible for 
 5. Tune only on the validation period.
 6. Report final test results once, with fixture count and date coverage.
 7. Compare against simple competition-average and market-implied baselines.
-8. Report Brier score, log loss, calibration, precision/recall at declared thresholds, and coverage.
-9. Segment results by competition, season, and market; show uncertainty intervals where sample size permits.
-10. Run prospective shadow predictions before deployment.
+8. For binary markets, report log loss, Brier score, calibration bins and expected calibration error, plus precision/recall at a threshold fixed on validation data.
+9. For multiclass markets, report log loss, multiclass Brier score and accuracy. Report ROC-AUC only where the class definition and sample support make it meaningful.
+10. Segment results by competition, season, and market; show uncertainty intervals where sample size permits.
+11. Run prospective shadow predictions before deployment.
+
+## Metric implementation
+
+The validation.metrics module provides dependency-free binary and multiclass probability metrics. It validates probability ranges and class-vector sums, reports sample sizes, and makes undefined precision/recall explicit as null. Calibration bins are descriptive diagnostics, not a replacement for reliability plots or uncertainty intervals. Thresholds must be selected using validation data and frozen before the test period.
 
 ## Promotion gates
 
