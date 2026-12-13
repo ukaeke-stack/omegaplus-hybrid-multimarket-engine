@@ -44,3 +44,17 @@ def test_integer_goal_totals_are_not_misclassified_as_over_or_under_half_lines()
     p = result["probabilities"]
     assert p["total_over_0_5"] + p["total_under_0_5"] == pytest.approx(1.0)
     assert p["total_over_1_5"] + p["total_under_1_5"] == pytest.approx(1.0)
+
+
+def test_whole_goal_lines_report_push_probability_separately():
+    result = scoreline_market_probabilities(
+        [[0.1, 0.2, 0.1], [0.1, 0.2, 0.1], [0.1, 0.05, 0.05]],
+        totals_lines=(2.0,),
+        team_goal_lines=(1.0,),
+    )
+    p = result["probabilities"]
+    assert p["total_over_2_0"] == pytest.approx(0.05)
+    assert p["total_under_2_0"] == pytest.approx(0.65)
+    assert p["total_push_2_0"] == pytest.approx(0.30)
+    assert p["total_over_2_0"] + p["total_under_2_0"] + p["total_push_2_0"] == pytest.approx(1.0)
+    assert p["home_team_push_1_0"] == pytest.approx(0.40)
