@@ -21,10 +21,10 @@ class GoalLineSettlement:
 
     def __post_init__(self) -> None:
         values = (self.win_fraction, self.push_fraction, self.loss_fraction)
-        if any(not math.isfinite(value) or value < 0 or value > 1 for value in values):
-            raise ValueError("settlement fractions must be finite values in [0, 1]")
         if any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in values):
             raise ValueError("settlement fractions must be numeric")
+        if any(not math.isfinite(value) or value < 0 or value > 1 for value in values):
+            raise ValueError("settlement fractions must be finite values in [0, 1]")
         if not math.isclose(sum(values), 1.0, rel_tol=0.0, abs_tol=1e-12):
             raise ValueError("win, push and loss fractions must sum to 1")
 
