@@ -4,16 +4,18 @@ import pytest
 
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.contracts import StrategyCandidate
-from omegaplus_engine.strategy.evaluation import EvaluationFold, evaluate_rolling_origin
+from omegaplus_engine.strategy.evaluation import (
+    EvaluationFold, evaluate_candidate_cohort, evaluate_rolling_origin,
+)
 
 UTC = timezone.utc
 BASE = datetime(2025, 1, 1, tzinfo=UTC)
 
 
-def record(mid, day, home, away, hg, ag, *, retrieved_day=None):
+def record(mid, day, home, away, hg, ag, *, retrieved_day=None, competition="League"):
     kickoff = BASE + timedelta(days=day)
     available = kickoff + timedelta(hours=2) if retrieved_day is None else BASE + timedelta(days=retrieved_day)
-    return MatchRecord(mid, kickoff, "League", home, away, hg, ag, "test-source", available)
+    return MatchRecord(mid, kickoff, competition, home, away, hg, ag, "test-source", available)
 
 
 def candidate(family="poisson_decay"):
@@ -61,7 +63,7 @@ def test_evaluator_scores_candidate_and_benchmarks_on_identical_fixtures():
     )
     assert result["evidence_fingerprint"].startswith("sha256:")
     interval = result["paired_deltas"]["champion"]["brier_score_delta_confidence_interval"]
-    assert interval["method"] == "paired_nonparametric_percentile_bootstrap"
+    assert interval["method"] == "paired_stratified_circular_moving_block_bootstrap"
     assert interval["iterations"] == 2000
     assert interval["lower"] <= interval["upper"]
     repeated = evaluate_rolling_origin(
@@ -112,3 +114,68 @@ def test_evaluator_validates_bootstrap_configuration():
         evaluate_rolling_origin(candidate(), dataset(), folds(), bootstrap_iterations=50)
     with pytest.raises(ValueError, match="confidence_level"):
         evaluate_rolling_origin(candidate(), dataset(), folds(), confidence_level=1.0)
+
+
+
+def test_evaluator_reports_calibration_and_competition_segments():
+    result = evaluate_rolling_origin(candidate(), dataset(), folds())
+    diagnostics = result["metrics"]["candidate"]["calibration"]
+    assert diagnostics["bin_count"] == 10
+    assert 0 <= diagnostics["expected_calibration_error"] <= 1
+    assert 0 <= diagnostics["maximum_calibration_error"] <= 1
+    assert sum(item["sample_size"] for item in diagnostics["reliability_bins"]) == 13
+    assert result["metrics"]["candidate"]["by_competition"]["League"]["sample_size"] == 13
+    assert all("calibration" in item for item in result["metrics"]["candidate"]["by_competition"].values())
+
+
+def test_candidate_cohort_uses_familywise_adjusted_intervals_and_never_promotes():
+    first = candidate()
+    second = StrategyCandidate(
+        market_id="over_2_5",
+        strategy_family="poisson_decay",
+        parameters={"half_life_days": 180, "prior_strength": 8},
+        code_version="test:evaluator",
+        hypothesis="Longer decay half-life comparison.",
+    )
+    result = evaluate_candidate_cohort(
+        (first, second), dataset(), folds(),
+        champion=candidate("dixon_coles_decay"),
+        bootstrap_iterations=500,
+    )
+    assert result["comparison_count"] == 8
+    assert result["familywise_adjusted_confidence_level"] == pytest.approx(0.99375)
+    assert len(result["ranking"]) == 2
+    assert result["ranking"][0]["rank"] == 1
+    assert all(item["research_status"] == "candidate_research_rank_only" for item in result["ranking"])
+    assert result["promotion_eligible"] is False
+    assert result["evidence_fingerprint"].startswith("sha256:")
+    for evaluation in result["candidate_evaluations"]:
+        interval = evaluation["paired_deltas"]["champion"]["brier_score_delta_confidence_interval"]
+        assert interval["confidence_level"] == pytest.approx(0.99375)
+
+
+def test_candidate_cohort_rejects_duplicate_candidates():
+    item = candidate()
+    with pytest.raises(ValueError, match="duplicate"):
+        evaluate_candidate_cohort((item, item), dataset(), folds())
+
+
+
+def test_prevalence_baseline_uses_competition_history_not_global_pool():
+    rows = dataset()
+    # Make the training history for this competition all unders, while the other
+    # competition's training outcomes remain mixed.
+    rows[0] = record("1", 1, "A", "B", 0, 0, competition="Cup")
+    rows[1] = record("2", 2, "B", "C", 1, 0, competition="Cup")
+    rows[2] = record("3", 3, "C", "A", 0, 1, competition="Cup")
+    rows[3] = record("4", 4, "A", "B", 1, 0, competition="Cup")
+    rows[4] = record("5", 5, "B", "C", 0, 0, competition="Cup")
+    rows[5] = record("6", 6, "C", "A", 1, 0, competition="Cup")
+    rows[8] = record("9", 9, "A", "B", 2, 1, competition="Cup")
+    result = evaluate_rolling_origin(
+        candidate(), rows,
+        (EvaluationFold("cup", BASE + timedelta(days=8), BASE + timedelta(days=9),
+                        BASE + timedelta(days=10)),),
+    )
+    baseline = result["forecast_rows"][0]["league_prevalence"]
+    assert baseline == 0.0
