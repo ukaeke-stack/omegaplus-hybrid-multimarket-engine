@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
+import math
 import json
 from typing import Any, Mapping
 
@@ -139,3 +140,47 @@ class ExperimentManifest:
 
     def to_dict(self) -> dict[str, Any]:
         return json.loads(self._manifest_json)
+
+
+
+@dataclass(frozen=True, slots=True)
+class FoldComparison:
+    """Candidate-versus-benchmark metrics over one identical temporal fold."""
+
+    fold_index: int
+    benchmark_id: str
+    sample_size: int
+    candidate_log_loss: float
+    candidate_brier_score: float
+    benchmark_log_loss: float
+    benchmark_brier_score: float
+    evaluated_at_utc: datetime
+
+    def __post_init__(self) -> None:
+        if isinstance(self.fold_index, bool) or not isinstance(self.fold_index, int) or self.fold_index < 0:
+            raise ValueError("fold_index must be a non-negative integer")
+        _non_empty(self.benchmark_id, "benchmark_id")
+        if isinstance(self.sample_size, bool) or not isinstance(self.sample_size, int) or self.sample_size <= 0:
+            raise ValueError("sample_size must be a positive integer")
+        _utc(self.evaluated_at_utc, "evaluated_at_utc")
+        for field_name in (
+            "candidate_log_loss", "candidate_brier_score",
+            "benchmark_log_loss", "benchmark_brier_score",
+        ):
+            value = getattr(self, field_name)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+                raise ValueError(f"{field_name} must be finite and non-negative")
+            if field_name.endswith("brier_score") and value > 1:
+                raise ValueError(f"{field_name} must be between 0 and 1")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "fold_index": self.fold_index,
+            "benchmark_id": self.benchmark_id,
+            "sample_size": self.sample_size,
+            "candidate_log_loss": self.candidate_log_loss,
+            "candidate_brier_score": self.candidate_brier_score,
+            "benchmark_log_loss": self.benchmark_log_loss,
+            "benchmark_brier_score": self.benchmark_brier_score,
+            "evaluated_at_utc": _utc(self.evaluated_at_utc, "evaluated_at_utc"),
+        }
