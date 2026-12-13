@@ -3,10 +3,17 @@ name: Score Settlement Adapter CI
 on:
   push:
     branches:
-      - feature/score-based-market-settlement-adapters
+      - fix/score-result-chronology-validation
+      - fix/market-evaluation-selection-contract-groups
+      - fix/team-total-goals-separate-market-settlement
+      - feature/separate-team-total-settlement-contracts
   pull_request:
     branches:
-      - feature/score-based-market-settlement-adapters
+      - fix/correct-score-other-bucket-settlement
+      - fix/score-result-chronology-validation
+      - fix/market-evaluation-selection-contract-groups
+      - fix/team-total-goals-separate-market-settlement
+      - feature/separate-team-total-settlement-contracts
 
 jobs:
   test:
