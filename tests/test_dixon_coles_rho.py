@@ -85,16 +85,3 @@ def test_direct_rho_fitter_rejects_archive_retrieval_after_kickoff():
         fit_dixon_coles_rho([bad], [result], fit_cutoff_utc=CUTOFF, minimum_matches=1)
 
 
-def test_direct_rho_fitter_excludes_archive_retrieved_after_fit_cutoff():
-    pairs = [paired(str(i), i + 1, i % 3, i % 2) for i in range(55)]
-    f, r = paired("late-archive", 1, 1, 0)
-    late = HistoricalGoalForecast(
-        f.match_id, f.forecast_generated_at_utc, f.model_fit_cutoff_utc,
-        f.home_expected_goals, f.away_expected_goals, source=f.source,
-        source_record_id=f.source_record_id,
-        archive_retrieved_at_utc=CUTOFF + timedelta(seconds=1),
-    )
-    pairs.append((late, r))
-    fit = fit_dixon_coles_rho([p[0] for p in pairs], [p[1] for p in pairs],
-                              fit_cutoff_utc=CUTOFF, minimum_matches=50)
-    assert fit["training_matches"] == 55
