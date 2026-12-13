@@ -75,7 +75,10 @@ class OpenLigaDBSeasonAdapter:
         transport: Callable[[str, float, str], bytes] | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
-        if not isinstance(league_shortcut, str) or not re.fullmatch(r"[A-Za-z0-9_-]{2,20}", league_shortcut):
+        if (
+            not isinstance(league_shortcut, str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{2,20}", league_shortcut)
+        ):
             raise ValueError("league_shortcut must contain 2-20 letters, digits, '_' or '-'")
         if isinstance(season, bool) or not isinstance(season, int) or not 1900 <= season <= 2200:
             raise ValueError("season must be an integer between 1900 and 2200")
@@ -98,8 +101,12 @@ class OpenLigaDBSeasonAdapter:
                 envelope = json.loads(self.path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError) as exc:
                 raise ValueError(f"cached OpenLigaDB response is unreadable: {self.path}") from exc
-            if not isinstance(envelope, dict) or envelope.get("request_url") != self.request_url:
-                raise ValueError("cached OpenLigaDB response does not match requested league-season")
+            if (
+                not isinstance(envelope, dict)
+                or envelope.get("provider") != SOURCE_ID
+                or envelope.get("request_url") != self.request_url
+            ):
+                raise ValueError("cached OpenLigaDB response does not match provider and league-season")
             retrieved = _parse_utc(envelope.get("retrieved_at_utc"), "retrieved_at_utc")
             payload = envelope.get("payload")
         else:
@@ -140,6 +147,8 @@ class OpenLigaDBSeasonAdapter:
             if not isinstance(item, Mapping):
                 raise ValueError(f"OpenLigaDB match row {index} must be an object")
             match_id = _required_nonnegative_int(item.get("matchID"), "matchID")
+            if match_id <= 0:
+                raise ValueError("OpenLigaDB field matchID must be a positive integer")
             stable_id = f"openligadb:{match_id}"
             if stable_id in seen_ids:
                 raise ValueError(f"OpenLigaDB returned duplicate matchID {match_id}")
