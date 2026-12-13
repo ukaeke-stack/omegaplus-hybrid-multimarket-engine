@@ -106,7 +106,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         from omegaplus_engine.data.competition_identity import CompetitionIdentityCrosswalk
         from omegaplus_engine.data.team_identity import TeamIdentityCrosswalk
-        records = read_v2_snapshot(args.matches)
+        records = read_v2_snapshot(args.matches, allow_duplicate_match_ids=True)
         report = audit_historical_dataset(
             records,
             provider=args.provider,
