@@ -237,7 +237,7 @@ def test_registered_cohort_rejects_champion_reuse_as_a_candidate():
             dataset_fingerprint="sha256:duplicate-champion-v1",
             feature_version="features-v1", holdout_id="sealed",
             policy_version="cohort-policy-v1",
-            benchmark_id_map=benchmark_map(),
+            benchmark_id_map={"league_prevalence": "league_prevalence", "champion": first.candidate_id},
             evaluated_at_utc=datetime.now(UTC) + timedelta(seconds=10),
             champion=first, bootstrap_iterations=200,
         )
