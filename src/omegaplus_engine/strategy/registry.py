@@ -200,14 +200,6 @@ class ExperimentRegistry:
                 window_end = manifest["evaluation_windows"][comparison.fold_index]["end_utc"]
                 if evaluated < window_end:
                     raise ValueError("comparison was recorded before its evaluation window ends")
-                current = self._connection.execute(
-                    "SELECT status FROM experiment_events WHERE experiment_id = ? ORDER BY rowid DESC LIMIT 1",
-                    (experiment_id,),
-                ).fetchone()
-                if current is None:
-                    raise ValueError("registered experiment has no lifecycle event")
-                if current["status"] != "proposed":
-                    raise ValueError("fold comparisons can only be recorded while experiment is proposed")
                 existing = self._connection.execute(
                     "SELECT comparison_id, comparison_json FROM experiment_fold_comparisons "
                     "WHERE experiment_id = ? AND fold_index = ? AND benchmark_id = ?",
@@ -218,6 +210,14 @@ class ExperimentRegistry:
                         raise ValueError("conflicting fold comparison already exists")
                     self._connection.execute("COMMIT")
                     return existing["comparison_id"]
+                current = self._connection.execute(
+                    "SELECT status FROM experiment_events WHERE experiment_id = ? ORDER BY rowid DESC LIMIT 1",
+                    (experiment_id,),
+                ).fetchone()
+                if current is None:
+                    raise ValueError("registered experiment has no lifecycle event")
+                if current["status"] != "proposed":
+                    raise ValueError("fold comparisons can only be recorded while experiment is proposed")
                 self._connection.execute(
                     "INSERT INTO experiment_fold_comparisons "
                     "(comparison_id, experiment_id, fold_index, benchmark_id, sample_size, comparison_json) "
