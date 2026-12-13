@@ -8,7 +8,7 @@ from omegaplus_engine.validation.one_x_two_walk_forward import EvaluationWindow
 
 UTC = timezone.utc
 START = datetime(2025, 1, 1, tzinfo=UTC)
-END = datetime(2025, 2, 1, tzinfo=UTC)
+END = datetime(2025, 2, 2, tzinfo=UTC)
 
 
 def match(mid, day, home, away, hg, ag, retrieved_hours=2):
