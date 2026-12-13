@@ -129,3 +129,8 @@ def test_non_strict_audit_reports_gaps_without_hiding_them():
 
     assert audit.complete is False
     assert audit.missing_score_snapshot_count == 1
+
+
+def test_strict_bundle_audit_rejects_empty_evidence():
+    with pytest.raises(ValueError, match="availability_versions=0"):
+        audit_result_version_bundle([canonical()], [], [])
