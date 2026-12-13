@@ -51,6 +51,9 @@ def test_workflow_registers_before_evaluation_and_persists_all_comparisons():
     for experiment_id in result["experiment_ids"]:
         stored = registry.get(experiment_id)
         assert stored["status"] == "evaluated"
+        assert stored["manifest"]["fold_fit_cutoffs_utc"] == [
+            "2025-01-05T00:00:00Z", "2025-01-09T00:00:00Z"
+        ]
         assert len(stored["fold_comparisons"]) == 4
         assert [event["status"] for event in stored["events"]] == ["proposed", "evaluated"]
     registry.close()
