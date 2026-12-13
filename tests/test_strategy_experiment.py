@@ -1,5 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.contracts import ExperimentManifest, StrategyCandidate
 from omegaplus_engine.strategy.evaluation import EvaluationFold
@@ -18,6 +20,17 @@ def candidate(family="poisson_decay"):
         market_id="over_2_5", strategy_family=family, parameters=params,
         code_version="test:registered-experiment", hypothesis="Verify durable experiment orchestration.",
     )
+
+
+def champion():
+    return candidate("dixon_coles_decay")
+
+
+def benchmark_map():
+    return {
+        "league_prevalence": "league_prevalence",
+        "champion": champion().candidate_id,
+    }
 
 
 def records():
