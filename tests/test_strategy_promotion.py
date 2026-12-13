@@ -14,6 +14,7 @@ FROZEN = datetime(2025, 1, 1, tzinfo=UTC)
 CANDIDATE = "strategy_candidate_a"
 BENCHMARK = "champion_v1"
 MARKET = "over_2_5_goals"
+ARTIFACT_FP = "sha256:" + "7" * 64
 RESEARCH_FP = "sha256:" + "1" * 64
 HOLDOUT_FP = "sha256:" + "2" * 64
 SHADOW_FP = "sha256:" + "3" * 64
@@ -41,6 +42,7 @@ def policy():
 def holdout(**overrides):
     values = dict(
         candidate_id=CANDIDATE,
+        candidate_artifact_fingerprint=ARTIFACT_FP,
         market_id=MARKET,
         benchmark_id=BENCHMARK,
         research_dataset_fingerprint=RESEARCH_FP,
@@ -67,6 +69,7 @@ def holdout(**overrides):
 def shadow(**overrides):
     values = dict(
         candidate_id=CANDIDATE,
+        candidate_artifact_fingerprint=ARTIFACT_FP,
         market_id=MARKET,
         benchmark_id=BENCHMARK,
         evidence_fingerprint=SHADOW_EVIDENCE_FP,
@@ -89,6 +92,7 @@ def shadow(**overrides):
 def research():
     return {
         "market_id": MARKET,
+        "candidate_artifact_fingerprint": ARTIFACT_FP,
         "candidate_ids": [CANDIDATE],
         "ranking": [{
             "candidate_id": CANDIDATE,
@@ -223,3 +227,20 @@ def test_malformed_ranking_values_fail_closed_without_type_errors():
     assert "research_ranking_candidate_ids_must_be_unique" in result["reasons"]
     assert "research_ranking_positions_must_be_unique_and_contiguous" in result["reasons"]
     assert "research_candidate_manifest_does_not_match_ranking" in result["reasons"]
+
+
+
+def test_candidate_artifact_hash_must_match_across_research_holdout_and_shadow():
+    result = assess_promotion_eligibility(
+        CANDIDATE, research(), holdout(), shadow(candidate_artifact_fingerprint="sha256:" + "8" * 64), policy()
+    )
+    assert result["eligible_for_human_promotion_review"] is False
+    assert "candidate_artifact_identity_mismatch_across_evidence" in result["reasons"]
+
+
+def test_missing_research_candidate_artifact_hash_fails_closed():
+    research_data = research()
+    research_data.pop("candidate_artifact_fingerprint")
+    result = assess_promotion_eligibility(CANDIDATE, research_data, holdout(), shadow(), policy())
+    assert result["eligible_for_human_promotion_review"] is False
+    assert "research_candidate_artifact_fingerprint_missing_or_invalid" in result["reasons"]
