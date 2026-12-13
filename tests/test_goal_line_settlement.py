@@ -64,7 +64,7 @@ def test_quarter_line_stake_fractions_always_sum_to_one():
         (2, 2.25, "over", "2.00", "-0.50"),
         (2, 2.25, "under", "2.00", "0.50"),
         (3, 2.25, "over", "2.00", "0.50"),
-        (3, 2.75, "over", "2.00", "0.00"),
+        (3, 2.75, "over", "2.00", "0.50"),
     ],
 )
 def test_net_return_accounts_for_win_push_and_loss_fractions(
