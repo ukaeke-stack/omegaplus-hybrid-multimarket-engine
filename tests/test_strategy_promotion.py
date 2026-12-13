@@ -214,3 +214,17 @@ def test_market_identity_must_match_research_holdout_and_shadow():
     )
     assert result["eligible_for_human_promotion_review"] is False
     assert "market_identity_mismatch_across_research_holdout_and_shadow" in result["reasons"]
+
+
+
+def test_malformed_ranking_rows_fail_closed_without_type_errors():
+    research_data = research()
+    research_data["ranking"] = [
+        {"candidate_id": [CANDIDATE], "rank": [1]},
+    ]
+    research_data["candidate_ids"] = [[CANDIDATE]]
+    result = assess_promotion_eligibility(CANDIDATE, research_data, holdout(), shadow(), policy())
+    assert result["eligible_for_human_promotion_review"] is False
+    assert "research_ranking_candidate_ids_must_be_unique" in result["reasons"]
+    assert "research_ranking_positions_must_be_unique_and_contiguous" in result["reasons"]
+    assert "research_candidate_manifest_does_not_match_ranking" in result["reasons"]
