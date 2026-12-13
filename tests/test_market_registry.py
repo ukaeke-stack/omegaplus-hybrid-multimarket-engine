@@ -30,7 +30,7 @@ def test_request_requires_aware_kickoff():
 def test_experimental_binary_prediction_is_valid():
     prediction = Prediction(
         match_id="fixture-1", market_id="over_2_5",
-        probabilities={"yes": 0.61}, generated_at_utc=NOW,
+        probabilities={"yes": 0.61, "no": 0.39}, generated_at_utc=NOW,
         model_id="over25-poisson", model_version="0.1",
         fit_cutoff_utc=NOW - timedelta(days=1),
         dataset_fingerprint="sha256:abc", feature_version="features-v1",
