@@ -41,7 +41,7 @@ def setup_registry(tmp_path):
 def score(home=2, away=1, *, source_id="result-feed-77", settled_at=None):
     return MatchScoreResult(
         match_id="fx-1", full_time_home_goals=home, full_time_away_goals=away,
-        first_half_home_goals=1, first_half_away_goals=0,
+        first_half_home_goals=min(1, home), first_half_away_goals=min(0, away),
         settled_at_utc=settled_at or T + timedelta(hours=3),
         settlement_source="verified-provider", settlement_record_id=source_id,
     )
