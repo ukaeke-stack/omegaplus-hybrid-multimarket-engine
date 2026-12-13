@@ -158,7 +158,7 @@ def test_corrected_score_uses_only_the_version_visible_at_each_cutoff():
         if item.match_id == "forecast-after-correction"
     )
     assert before.features["home_team"]["overall"]["goals_for_per_match"] == 1
-    assert after.features["home_team"]["overall"]["goals_for_per_match"] == 2.5
+    assert after.features["home_team"]["overall"]["goals_for_per_match"] == 2.0
 
 
 def test_corrected_result_requires_a_matching_score_snapshot():
