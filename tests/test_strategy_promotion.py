@@ -42,6 +42,8 @@ def valid_evidence_sets():
             "champion_candidate_id": "champion-a",
             "market_id": "over_2_5",
             "status": status,
+            **({"holdout_seal_id": "sealed-test-holdout-v1", "holdout_access_count": 1}
+               if status == "protected_holdout_evaluation" else {}),
             "evidence_fingerprint": "sha256:" + fingerprint * 64,
             "sample_size": 3,
             "forecast_rows": [{"match_id": f"{prefix}-{i}"} for i in range(3)],
@@ -110,3 +112,12 @@ def test_promotion_gate_rejects_holdout_regression_and_low_calibration_quality()
     assert result["eligible_for_automatic_promotion"] is False
     assert any("rolling candidate calibration error" in reason for reason in result["reasons"])
     assert any("protected holdout does not demonstrate improvement in brier_score" in reason for reason in result["reasons"])
+
+
+
+def test_promotion_gate_rejects_reopened_holdout():
+    rolling, holdout, shadow = valid_evidence_sets()
+    holdout["holdout_access_count"] = 2
+    result = assess_promotion_evidence(rolling, holdout, shadow, policy=small_policy())
+    assert result["eligible_for_automatic_promotion"] is False
+    assert "protected holdout must be opened exactly once" in result["reasons"]
