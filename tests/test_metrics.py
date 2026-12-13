@@ -37,3 +37,34 @@ def test_multiclass_metrics():
     assert result["accuracy"] == 1.0
     assert result["log_loss"] == pytest.approx(-math.log(0.8) / 2 - math.log(0.7) / 2)
     assert result["brier_score"] == pytest.approx(0.10)
+
+
+def test_multiclass_metrics_include_top_label_and_classwise_calibration():
+    result = multiclass_metrics(
+        [0, 2, 1, 1],
+        [[0.8, 0.1, 0.1], [0.1, 0.2, 0.7],
+         [0.2, 0.7, 0.1], [0.2, 0.6, 0.2]],
+        calibration_bins=4,
+    )
+    assert result["accuracy"] == 1.0
+    assert result["top_label_expected_calibration_error"] == pytest.approx(0.3)
+    assert result["classwise_expected_calibration_error"] >= 0
+    assert len(result["per_class_expected_calibration_error"]) == 3
+    assert sum(item["count"] for item in result["top_label_calibration_bins"]) == 4
+    assert result["calibration_note"].startswith("Descriptive only")
+
+
+def test_multiclass_perfect_confidence_is_well_calibrated():
+    result = multiclass_metrics(
+        [0, 1, 2],
+        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+    )
+    assert result["top_label_expected_calibration_error"] == 0.0
+    assert result["classwise_expected_calibration_error"] == 0.0
+
+
+@pytest.mark.parametrize("calibration_bins", [0, -1, True, 1.5])
+def test_multiclass_rejects_invalid_calibration_bin_count(calibration_bins):
+    with pytest.raises(ValueError, match="calibration_bins"):
+        multiclass_metrics([0, 1], [[0.8, 0.2], [0.2, 0.8]],
+                           calibration_bins=calibration_bins)
