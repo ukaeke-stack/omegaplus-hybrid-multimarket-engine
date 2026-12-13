@@ -5,7 +5,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from omegaplus_engine.data.adapters_wfd import WorldFootballDatabaseCsvAdapter
-from omegaplus_engine.data.schema_v2 import from_wfd_record, read_v2_snapshot, write_v2_snapshot
+from omegaplus_engine.data.schema_v2 import (
+    canonical_v2_sha256,
+    from_wfd_record,
+    read_v2_snapshot,
+    write_v2_snapshot,
+)
 from omegaplus_engine.data.source_registry import load_source_registry
 from omegaplus_engine.data.wfd_release import (
     build_wfd_release_manifest,
@@ -51,6 +56,8 @@ def import_registered_wfd_release(
     round_trip = read_v2_snapshot(snapshot_path)
     if len(round_trip) != len(canonical):
         raise ValueError("canonical v2 round-trip row count mismatch")
+    if canonical_v2_sha256(round_trip) != canonical_v2_sha256(canonical):
+        raise ValueError("canonical v2 round-trip content hash mismatch")
 
     manifest = build_wfd_release_manifest(
         source_path,
