@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
+from omegaplus_engine.data.availability import ResultAvailability
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.evaluation.experiment import run_validation_experiment
 
@@ -64,3 +65,29 @@ def test_experiment_rejects_unknown_configuration_keys():
         assert "unsupported keys" in str(exc)
     else:
         raise AssertionError("unknown candidate configuration key was accepted")
+
+
+
+def test_validation_experiment_passes_strict_availability_to_walk_forward():
+    history = [record("h1", 1, "A", "B", 2, 0)]
+    validation = [record("v1", 3, "A", "B", 1, 0)]
+    ledger = [ResultAvailability(
+        match_id="h1",
+        version_id="v1",
+        result_available_at_utc=BASE + timedelta(days=1, hours=2),
+        retrieved_at_utc=BASE + timedelta(days=30),
+        availability_method="archived_observation",
+        evidence_ref="https://archive.example/h1/v1",
+        provider="test-provider",
+    )]
+    result = run_validation_experiment(
+        history,
+        validation,
+        candidates={"poisson": {"model_name": "poisson"}},
+        market="over_2_5",
+        probability_key="over_2_5",
+        availability_ledger=ledger,
+        require_result_availability=True,
+    )
+    assert result["validation_observations"] == 1
+    assert result["selection_scope"] == "validation_only"
