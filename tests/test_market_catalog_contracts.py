@@ -70,7 +70,7 @@ def test_binary_probabilities_must_sum_to_one_and_have_both_outcomes():
                 dataset_fingerprint="sha256:test", feature_version="v1")
     with pytest.raises(ValueError, match="sum to 1"):
         Prediction(probabilities={"over": 0.7, "under": 0.2}, **base)
-    with pytest.raises(ValueError, match="every market outcome"):
+    with pytest.raises(ValueError, match="complete market outcome universe"):
         Prediction(probabilities={"over": 1.0}, **base)
 
 
