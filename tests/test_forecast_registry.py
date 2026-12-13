@@ -30,14 +30,14 @@ def test_registers_and_reopens_immutable_forecast(tmp_path):
     assert ids == registry.register_bundle(BUNDLE, model_version="hybrid-v1", kickoff_utc=NOW + timedelta(hours=2))
     reopened = ForecastRegistry(path).get_forecast(ids[0])
     assert reopened["raw_probabilities"] == BUNDLE["forecasts"]["over_2_5"]["raw_probabilities"]
-    assert reopened["probabilities"] == BUNDLE["forecasts"]["match_winner"]["probabilities"]
+    assert reopened["probabilities"] == BUNDLE["forecasts"]["over_2_5"]["probabilities"]
     assert reopened["current_state"] == "generated"
 
 
 def test_keeps_market_forecasts_separate(tmp_path):
     bundle = {**BUNDLE, "forecasts": {
         **BUNDLE["forecasts"],
-        "match_winner": {
+        "match_result_1x2": {
             "outcomes": ["home", "draw", "away"],
             "raw_probabilities": {"home": .5, "draw": .25, "away": .25},
             "probabilities": {"home": .5, "draw": .25, "away": .25},
@@ -106,7 +106,7 @@ def test_rejects_catalogue_outcome_mismatch(tmp_path):
 
 
 def test_rejects_planned_catalogue_market(tmp_path):
-    planned = {**BUNDLE, "forecasts": {"match_result_1x2": {
+    planned = {**BUNDLE, "forecasts": {"half_time_result": {
         "outcomes": ["home", "draw", "away"],
         "raw_probabilities": {"home": .5, "draw": .25, "away": .25},
         "probabilities": {"home": .5, "draw": .25, "away": .25},
