@@ -150,5 +150,5 @@ def test_shadow_forecasts_cannot_reuse_holdout_fixture_ids():
     with pytest.raises(ValueError, match="fixture leakage"):
         replace(
             valid,
-            shadow_forecast_ids=valid.shadow_forecast_ids[:-1] + ("holdout-0",),
+            shadow_forecast_ids=tuple("holdout-0" if value == "shadow-399" else value for value in valid.shadow_forecast_ids),
         )
