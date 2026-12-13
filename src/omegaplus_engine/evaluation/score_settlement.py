@@ -105,7 +105,7 @@ def _winning_selection(market: str, selection_ids: set[str], home: int, away: in
         if not score_selections:
             raise ValueError("correct_score requires at least one explicit score selection")
         for selection in score_selections:
-            if not re.fullmatch(r"\\d+-\\d+", selection):
+            if not re.fullmatch(r"\d+-\d+", selection):
                 raise ValueError("correct_score selections must use home-away notation, e.g. 2-1")
         winning = f"{home}-{away}"
         return winning if winning in score_selections else "other"
