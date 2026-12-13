@@ -238,17 +238,25 @@ def evaluate_goal_models_walk_forward(
             else:
                 report["dixon_coles_status"] = "not_scored_no_archived_pre_match_forecasts"
 
-            report["comparisons_vs_unweighted"] = {
-                name: {
-                    market: {
+            comparisons = {}
+            for name in model_names:
+                if name == "unweighted":
+                    continue
+                market_deltas = {}
+                for market in ("one_x_two", "over_2_5", "both_teams_to_score"):
+                    market_deltas[market] = {
                         metric: model_reports[name][market][metric]
                         - model_reports["unweighted"][market][metric]
                         for metric in ("log_loss", "brier_score")
                     }
-                    for market in ("one_x_two", "over_2_5", "both_teams_to_score")
-                }
-                for name in model_names if name != "unweighted"
-            }
+                for market, comparison in model_reports[name]["scoreline_markets"].items():
+                    baseline = model_reports["unweighted"]["scoreline_markets"][market]
+                    market_deltas[f"scoreline_markets.{market}"] = {
+                        metric: comparison[metric] - baseline[metric]
+                        for metric in ("log_loss", "brier_score")
+                    }
+                comparisons[name] = market_deltas
+            report["comparisons_vs_unweighted"] = comparisons
         reports.append(report)
 
     return {
