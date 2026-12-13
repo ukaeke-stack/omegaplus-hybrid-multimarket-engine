@@ -115,3 +115,46 @@ def orchestrate_fixture_markets(*, fixture: Mapping[str, Any], generated_at_utc:
             "No forecast is invented for probability keys missing from predictor output.",
         ],
     }
+
+
+def orchestrate_model_fixture(*, fixture: Mapping[str, Any], eligible_history: Sequence[Any],
+    generated_at_utc: datetime, model_name: str,
+    market_contracts: Mapping[str, Mapping[str, str]],
+    readiness_reports: Mapping[str, Mapping[str, Any]], rho: float = 0.0,
+    dixon_coles_weight: float = 0.5,
+    calibrators: Mapping[str, Calibration] | None = None) -> dict[str, Any]:
+    """Run the existing model predictor on caller-filtered prior match records.
+
+    The caller must prove that history is eligible at the fixture cutoff. This
+    wrapper checks kickoff chronology but cannot establish public result
+    availability; use strict walk-forward availability controls for backtests.
+    """
+    from omegaplus_engine.evaluation.model_predictors import make_model_predictor
+    from omegaplus_engine.evaluation.walk_forward import FixtureContext
+
+    cutoff = _aware_utc(fixture.get("kickoff_utc"), "fixture.kickoff_utc")
+    if not eligible_history:
+        raise ValueError("eligible_history must contain prior match records")
+    for row in eligible_history:
+        if _aware_utc(row.kickoff_utc, "history.kickoff_utc") >= cutoff:
+            raise ValueError("eligible_history contains a match at or after prediction cutoff")
+    context = FixtureContext(
+        match_id=fixture["fixture_id"], kickoff_utc=cutoff,
+        competition=fixture["competition"], home_team=fixture["home_team"],
+        away_team=fixture["away_team"],
+    )
+    predictor = make_model_predictor(model_name, rho=rho, dixon_coles_weight=dixon_coles_weight)
+    flat = predictor(tuple(eligible_history), context)
+    probabilities = {key: value for key, value in flat.items() if not key.startswith("_")}
+    metadata = {
+        "model": flat.get("_model", model_name),
+        "training_rows": flat.get("_training_rows"),
+        "fit_cutoff_utc": str(flat.get("_fit_cutoff_utc")),
+        "configuration": {"rho": rho, "dixon_coles_weight": dixon_coles_weight},
+    }
+    return orchestrate_fixture_markets(
+        fixture=fixture, generated_at_utc=generated_at_utc,
+        predictor_result={"probabilities": probabilities, "metadata": metadata},
+        market_contracts=market_contracts, readiness_reports=readiness_reports,
+        calibrators=calibrators,
+    )
