@@ -35,3 +35,25 @@ def test_generator_rejects_invalid_values_and_budget_overflow():
                             parameter_overrides={"poisson_decay": {"half_life_days": (0,)}})
     with pytest.raises(ValueError, match="exceeds max_candidates"):
         generate_candidates("over_2_5", "git:abc123", max_candidates=2)
+
+
+
+def test_generator_rejects_markets_without_an_evaluator_contract():
+    import pytest
+
+    with pytest.raises(ValueError, match="unsupported market_id"):
+        generate_candidates("both_teams_to_score", "git:abc123")
+
+
+def test_generator_excludes_unimplemented_blend_family():
+    import pytest
+
+    with pytest.raises(ValueError, match="unsupported strategy families"):
+        generate_candidates("over_2_5", "git:abc123", strategy_families=("poisson_dc_blend",))
+
+
+def test_generator_enforces_a_hard_candidate_ceiling():
+    import pytest
+
+    with pytest.raises(ValueError, match="max_candidates"):
+        generate_candidates("over_2_5", "git:abc123", max_candidates=151)
