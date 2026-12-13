@@ -16,7 +16,7 @@ A standalone, evidence-first football modelling platform. The first engineering 
 1. **Data foundation:** source register, canonical match schema, ingestion, deduplication, provenance, quality reports.
 2. **Historical coverage:** collect multiple seasons and competitions; reconcile fixtures and results; quantify missingness and source conflicts.
 3. **Leakage-safe evaluation:** chronological holdouts, season/competition stress tests, baselines, calibration and uncertainty.
-4. **Market models:** Over 2.5 first, then other markets only after separate validation.
+4. **Market models:** central multimarket catalogue; specialist model and independent validation for each market. Over 2.5 remains research-only until its gates pass.
 5. **Prospective tracking:** timestamped predictions, closing-line comparisons where available, settled outcomes, drift monitoring.
 6. **Application:** standalone API and web/mobile clients after the data and model gates pass.
 
@@ -51,4 +51,4 @@ Timestamps must be ISO-8601 and include a timezone. Scores must be non-negative 
 - Do not silently fill missing results, odds, lineups, or team identities.
 - Store credentials in deployment secrets, never in Git.
 
-See [the architecture and validation plan](docs/ENGINE_ARCHITECTURE.md).
+See [the architecture and validation plan](docs/ENGINE_ARCHITECTURE.md), the [multimarket catalogue and release gates](docs/MULTIMARKET_CATALOG_AND_GATES.md), and the [market definitions in code](src/omegaplus_engine/markets/catalog.py).
