@@ -99,15 +99,16 @@ def _winning_selection(market: str, selection_ids: set[str], home: int, away: in
         raise ValueError("team_total_goals must be settled as separate home and away two-way markets")
 
     if market == "correct_score":
-        if line is not None or not selection_ids:
-            raise ValueError("correct_score requires score selections and no line")
-        for selection in selection_ids:
+        if line is not None or "other" not in selection_ids:
+            raise ValueError("correct_score requires explicit score selections, an other bucket, and no line")
+        score_selections = selection_ids - {"other"}
+        if not score_selections:
+            raise ValueError("correct_score requires at least one explicit score selection")
+        for selection in score_selections:
             if not re.fullmatch(r"\d+-\d+", selection):
                 raise ValueError("correct_score selections must use home-away notation, e.g. 2-1")
         winning = f"{home}-{away}"
-        if winning not in selection_ids:
-            raise ValueError("correct_score quote book must include the actual score selection")
-        return winning
+        return winning if winning in score_selections else "other"
 
     raise ValueError(f"unsupported score-based market: {market!r}")
 
