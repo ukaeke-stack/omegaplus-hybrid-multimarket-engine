@@ -55,3 +55,16 @@ def test_provider_scoped_aliases():
 def test_competition_identity_must_match():
     result = reconcile_provider_records([match("a1", "a", competition="League A")], [match("b1", "b", competition="League B")])
     assert not result.matched
+
+def test_explicit_competition_aliases_reconcile_provider_labels():
+    from omegaplus_engine.data.competition_mapping import CompetitionMapping
+
+    competitions = CompetitionMapping()
+    competitions.add("Premier League", "EPL", provider="a")
+    competitions.add("English Premier League", "EPL", provider="b")
+    result = reconcile_provider_records(
+        [match("a1", "a", competition="Premier League")],
+        [match("b1", "b", competition="English Premier League")],
+        competition_mapping=competitions,
+    )
+    assert len(result.matched) == 1
