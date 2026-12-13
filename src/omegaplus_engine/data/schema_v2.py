@@ -73,6 +73,34 @@ class CanonicalMatchV2:
         return self.home_goals + self.away_goals >= 3
 
 
+
+@dataclass(frozen=True, slots=True)
+class CanonicalResultVersion:
+    """Immutable score snapshot bound to one evidenced result version."""
+
+    match_id: str
+    version_id: str
+    home_goals: int
+    away_goals: int
+
+    def __post_init__(self) -> None:
+        if not self.match_id.strip() or not self.version_id.strip():
+            raise ValueError("match_id and version_id must be non-empty")
+        if isinstance(self.home_goals, bool) or not isinstance(self.home_goals, int) or self.home_goals < 0:
+            raise ValueError("home_goals must be a non-negative integer")
+        if isinstance(self.away_goals, bool) or not isinstance(self.away_goals, int) or self.away_goals < 0:
+            raise ValueError("away_goals must be a non-negative integer")
+
+
+def validate_result_versions(records: Iterable[CanonicalResultVersion]) -> dict[tuple[str, str], CanonicalResultVersion]:
+    """Index unique score snapshots by their immutable match/version key."""
+    rows = tuple(records)
+    keys = [(row.match_id, row.version_id) for row in rows]
+    if len(keys) != len(set(keys)):
+        raise ValueError("duplicate (match_id, version_id) result score snapshots")
+    return {(row.match_id, row.version_id): row for row in rows}
+
+
 def to_feature_match_record(record: CanonicalMatchV2):
     """Bridge timestamp-verified v2 rows to the legacy rolling-feature contract.
 

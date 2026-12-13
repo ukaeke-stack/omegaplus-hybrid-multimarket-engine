@@ -10,7 +10,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Sequence
 
-from omegaplus_engine.data.schema_v2 import CanonicalMatchV2, to_feature_match_record
+from omegaplus_engine.data.availability import ResultAvailability, validate_availability_ledger, version_visible_at
+from omegaplus_engine.data.schema_v2 import CanonicalMatchV2, CanonicalResultVersion, to_feature_match_record, validate_result_versions
 from omegaplus_engine.data.team_mapping import TeamMapping
 from omegaplus_engine.features.pre_match import build_team_form_features
 
@@ -41,20 +42,49 @@ def build_v2_feature_dataset(
     *,
     team_mapping: TeamMapping | None = None,
     window: int = 5,
+    availability_ledger: Sequence[ResultAvailability] | None = None,
+    require_result_availability: bool = False,
+    result_versions: Sequence[CanonicalResultVersion] | None = None,
 ) -> FeatureDataset:
     """Build one pre-match example per timestamped fixture.
 
     The feature history is restricted to matches with kickoff strictly before
     the target kickoff. Equal-kickoff matches are excluded from each other's
-    histories because their within-time order is unknown. Alias resolution is
-    scoped by provider and competition; unresolved names remain unchanged.
+    histories because their within-time order is unknown. When an availability
+    ledger is supplied, a historical result is usable only if its evidenced
+    availability is at or before the target kickoff. Retrieval timestamps are
+    never used as a substitute. Strict mode requires a ledger.
+
+    When multiple ledger versions exist, result_versions must provide the
+    score snapshot for each version. This prevents a corrected final score
+    from being substituted into a forecast made before that correction.
+    Alias resolution is scoped by provider and competition.
     """
     if not records:
         raise ValueError("records must not be empty")
+    if require_result_availability and availability_ledger is None:
+        raise ValueError("strict result-availability mode requires availability_ledger")
     if len({row.match_id for row in records}) != len(records):
         raise ValueError("duplicate match_id values are not allowed")
     if isinstance(window, bool) or not isinstance(window, int) or window < 1:
         raise ValueError("window must be a positive integer")
+
+    ledger_by_match: dict[str, list[ResultAvailability]] = {}
+    score_versions = validate_result_versions(result_versions or ())
+    if availability_ledger is not None:
+        ledger_rows = validate_availability_ledger(availability_ledger)
+        for ledger_row in ledger_rows:
+            ledger_by_match.setdefault(ledger_row.match_id, []).append(ledger_row)
+        ledger_keys = {
+            (row.match_id, row.version_id)
+            for rows_for_match in ledger_by_match.values()
+            for row in rows_for_match
+        }
+        orphaned_scores = set(score_versions) - ledger_keys
+        if orphaned_scores:
+            raise ValueError(
+                f"score snapshots have no matching availability entries: {sorted(orphaned_scores)}"
+            )
 
     timestamped = [row for row in records if row.date_precision == "timestamp" and row.kickoff_utc is not None]
     legacy_rows = [to_feature_match_record(row) for row in timestamped]
@@ -75,6 +105,29 @@ def build_v2_feature_dataset(
         for historical_source, historical, _, _ in normalized:
             if historical.kickoff_utc >= target.kickoff_utc:
                 continue
+            if availability_ledger is not None:
+                visible = version_visible_at(
+                    ledger_by_match.get(historical.match_id, ()),
+                    match_id=historical.match_id,
+                    cutoff_utc=target.kickoff_utc,
+                )
+                if visible is None:
+                    continue
+                score_snapshot = score_versions.get((historical.match_id, visible.version_id))
+                if score_snapshot is not None:
+                    historical_home_goals = score_snapshot.home_goals
+                    historical_away_goals = score_snapshot.away_goals
+                elif len(ledger_by_match.get(historical.match_id, ())) > 1:
+                    raise ValueError(
+                        f"missing score snapshot for visible result version "
+                        f"{historical.match_id!r}/{visible.version_id!r}"
+                    )
+                else:
+                    historical_home_goals = historical.home_goals
+                    historical_away_goals = historical.away_goals
+            else:
+                historical_home_goals = historical.home_goals
+                historical_away_goals = historical.away_goals
             history.append(type(historical)(
                 match_id=historical.match_id,
                 kickoff_utc=historical.kickoff_utc,
@@ -87,8 +140,8 @@ def build_v2_feature_dataset(
                     historical.away_team, provider=historical_source.source,
                     competition=historical_source.competition_id,
                 ),
-                home_goals=historical.home_goals,
-                away_goals=historical.away_goals,
+                home_goals=historical_home_goals,
+                away_goals=historical_away_goals,
                 source=historical.source,
                 retrieved_at_utc=historical.retrieved_at_utc,
             ))
