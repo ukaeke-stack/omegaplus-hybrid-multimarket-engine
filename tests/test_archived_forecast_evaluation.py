@@ -51,13 +51,23 @@ def test_evaluates_archived_dixon_coles_forecasts_across_supported_markets():
     assert report["test_period"]["scored_fixtures"] == 12
     assert set(report["markets"]) == {
         "match_result_1x2", "correct_score", "over_0_5", "over_1_5",
-        "over_2_5", "over_3_5", "over_4_5", "btts_yes",
+        "over_2_5", "over_3_5", "over_4_5",
+        "under_0_5", "under_1_5", "under_2_5", "under_3_5", "under_4_5",
+        "btts_yes", "btts_no",
+        "double_chance_home_or_draw", "double_chance_draw_or_away", "double_chance_home_or_away",
         "home_team_over_0_5", "home_team_over_1_5", "home_team_over_2_5",
+        "home_team_under_0_5", "home_team_under_1_5", "home_team_under_2_5",
         "away_team_over_0_5", "away_team_over_1_5", "away_team_over_2_5",
+        "away_team_under_0_5", "away_team_under_1_5", "away_team_under_2_5",
     }
     assert report["markets"]["match_result_1x2"]["metrics"]["sample_size"] == 12
     assert report["markets"]["correct_score"]["metrics"]["class_count"] == 26
     assert report["markets"]["over_2_5"]["metrics"]["sample_size"] == 12
+    assert report["markets"]["under_2_5"]["metrics"]["sample_size"] == 12
+    assert report["markets"]["btts_no"]["metrics"]["sample_size"] == 12
+    assert report["markets"]["double_chance_home_or_draw"]["metrics"]["sample_size"] == 12
+    assert report["markets"]["double_chance_home_or_draw"]["market_lifecycle"] == "planned"
+    assert report["markets"]["home_team_under_1_5"]["metrics"]["sample_size"] == 12
     assert report["markets"]["over_2_5"]["market_lifecycle"] == "research"
     assert report["markets"]["over_1_5"]["market_lifecycle"] == "planned"
     assert report["markets"]["correct_score"]["market_lifecycle"] == "planned"
