@@ -186,3 +186,13 @@ def test_crosswalk_csv_records_mapped_and_unmatched_events(tmp_path):
 
     assert "mapped,the-odds-api,provider-1,canonical-1" in content
     assert "unmatched,,unmatched" in content
+
+
+def test_crosswalk_does_not_truncate_kickoff_delta_beyond_tolerance():
+    result = build_event_crosswalk(
+        [event(kickoff=KICKOFF + timedelta(minutes=15, microseconds=900000))],
+        [match()],
+    )
+
+    assert result.mapped == ()
+    assert result.unmatched_provider_event_ids == ("provider-1",)
