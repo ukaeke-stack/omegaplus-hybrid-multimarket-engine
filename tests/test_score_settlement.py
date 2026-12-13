@@ -147,7 +147,7 @@ def test_rejects_settlement_before_quote_snapshot():
     [(2, 1), (1, 2), (2, 2), (0, 0)],
 )
 def test_rejects_combined_team_total_books_for_every_score(home_goals, away_goals):
-    with pytest.raises(ValueError, match="separate home-team and away-team"):
+    with pytest.raises(ValueError, match="separate line-specific home-team and away-team"):
         settle_score_based_market(
             quotes(
                 "team_total_goals",
