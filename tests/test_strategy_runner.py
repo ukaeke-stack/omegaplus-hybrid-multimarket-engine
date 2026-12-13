@@ -84,3 +84,16 @@ def test_candidate_runner_rejects_unimplemented_blend_family():
 def test_invalid_half_life_is_rejected(half_life):
     with pytest.raises(ValueError, match="half_life_days"):
         fit_decayed_goal_rate_model(history(), fit_cutoff_utc=CUTOFF, half_life_days=half_life)
+
+
+def test_candidate_runner_rejects_market_mismatch():
+    candidate = StrategyCandidate(
+        market_id="match_result_1x2", strategy_family="poisson_decay",
+        parameters={"half_life_days": 60, "prior_strength": 8},
+        code_version="test:runner", hypothesis="Wrong market must not receive an over-goals probability.",
+    )
+    with pytest.raises(ValueError, match="only the over_2_5 market contract"):
+        run_strategy_candidate(
+            candidate, history(), fit_cutoff_utc=CUTOFF,
+            home_team="A", away_team="B", competition="League",
+        )
