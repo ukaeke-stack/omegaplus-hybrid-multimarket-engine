@@ -1,6 +1,9 @@
 from dataclasses import replace
 from datetime import date, datetime, timezone
 
+from omegaplus_engine.data.competition_identity import (
+    CompetitionAlias, CompetitionIdentityCrosswalk,
+)
 from omegaplus_engine.data.fixture_reconciliation import reconcile_provider_fixtures
 from omegaplus_engine.data.schema_v2 import CanonicalMatchV2
 from omegaplus_engine.data.team_identity import TeamAlias, TeamIdentityCrosswalk
@@ -98,3 +101,43 @@ def test_date_only_fixture_can_match_but_cannot_validate_kickoff():
         [match("provider-1", "H FC", "A FC", kickoff=None)],
     )
     assert result[0].status == "matched"
+
+
+
+def competition_crosswalk():
+    return CompetitionIdentityCrosswalk([
+        CompetitionAlias("canonical", "League", "league-canonical", "League"),
+        CompetitionAlias("provider", "Provider League", "league-canonical", "League"),
+    ])
+
+
+def test_provider_competition_ids_reconcile_through_reviewed_aliases():
+    from dataclasses import replace
+    canonical = match("canonical-1")
+    incoming = replace(
+        match("provider-1", "H FC", "A FC", provider="provider"),
+        competition_id="provider-specific-88",
+        competition_name="Provider League",
+    )
+    result = reconcile_provider_fixtures(
+        [canonical], [incoming], provider="provider",
+        canonical_provider="canonical", crosswalk=crosswalk(),
+        competition_crosswalk=competition_crosswalk(),
+    )
+    assert result[0].status == "matched"
+    assert result[0].canonical_match_id == "canonical-1"
+
+
+def test_unknown_competition_alias_is_quarantined():
+    from dataclasses import replace
+    incoming = replace(
+        match("provider-1", "H FC", "A FC", provider="provider"),
+        competition_name="Unknown Cup",
+    )
+    result = reconcile_provider_fixtures(
+        [match("canonical-1")], [incoming], provider="provider",
+        canonical_provider="canonical", crosswalk=crosswalk(),
+        competition_crosswalk=competition_crosswalk(),
+    )
+    assert result[0].status == "unresolved_competition_identity"
+    assert result[0].canonical_match_id is None
