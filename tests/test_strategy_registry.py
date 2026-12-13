@@ -100,3 +100,38 @@ def test_registry_unknown_experiment_is_rejected():
     with pytest.raises(KeyError, match="unknown experiment_id"):
         registry.get("missing")
     registry.close()
+
+
+def test_registry_event_retry_is_idempotent():
+    registry = ExperimentRegistry()
+    item = manifest()
+    registry.register(item)
+    event_time = datetime(2024, 2, 1, tzinfo=UTC)
+    first = registry.record_event(
+        item.experiment_id, "evaluated", actor="runner", note="Evaluation complete",
+        occurred_at_utc=event_time,
+    )
+    retry = registry.record_event(
+        item.experiment_id, "evaluated", actor="runner", note="Evaluation complete",
+        occurred_at_utc=event_time,
+    )
+    assert retry == first
+    assert len(registry.get(item.experiment_id)["events"]) == 2
+    registry.close()
+
+
+def test_registry_rejects_out_of_order_lifecycle_timestamps():
+    registry = ExperimentRegistry()
+    item = manifest()
+    registry.register(item)
+    registry.record_event(
+        item.experiment_id, "evaluated", actor="runner", note="Evaluation complete",
+        occurred_at_utc=datetime(2024, 2, 1, tzinfo=UTC),
+    )
+    with pytest.raises(ValueError, match="non-decreasing"):
+        registry.record_event(
+            item.experiment_id, "shadow", actor="runner", note="Shadow started",
+            occurred_at_utc=datetime(2024, 1, 31, tzinfo=UTC),
+        )
+    assert registry.get(item.experiment_id)["status"] == "evaluated"
+    registry.close()
