@@ -12,6 +12,9 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Mapping
+import math
+
+from omegaplus_engine.markets.catalog import get_market
 
 
 def _utc(value: Any, field: str) -> datetime:
@@ -152,18 +155,21 @@ class ForecastRegistry:
                     raise ValueError("each forecast requires a market ID and mapping")
                 if forecast.get("readiness_status") != "shadow_candidate" or forecast.get("production_eligible") is not False:
                     raise ValueError(f"{market_id}: only non-production shadow candidates may be stored")
+                market = get_market(market_id)
+                if market.status != "research":
+                    raise ValueError(f"{market_id}: catalogue market is not enabled for forecast generation")
                 outcomes = forecast.get("outcomes")
                 raw = forecast.get("raw_probabilities")
                 calibrated = forecast.get("probabilities")
-                if not isinstance(outcomes, list) or len(outcomes) < 2 or len(set(outcomes)) != len(outcomes):
-                    raise ValueError(f"{market_id}: outcomes must be a unique list of at least two labels")
+                if not isinstance(outcomes, list) or tuple(outcomes) != market.outcomes:
+                    raise ValueError(f"{market_id}: outcomes must exactly match the ordered market catalogue")
                 for name, distribution in (("raw_probabilities", raw), ("probabilities", calibrated)):
-                    if not isinstance(distribution, Mapping) or set(distribution) != set(outcomes):
-                        raise ValueError(f"{market_id}: {name} must match declared outcomes")
+                    if not isinstance(distribution, Mapping) or set(distribution) != set(market.outcomes):
+                        raise ValueError(f"{market_id}: {name} must match the complete catalogue outcome universe")
                     values = list(distribution.values())
-                    if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 1 for v in values):
+                    if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 0 <= v <= 1 for v in values):
                         raise ValueError(f"{market_id}: {name} contains an invalid probability")
-                    if abs(sum(values) - 1.0) > 1e-6:
+                    if market.probability_kind in {"binary", "categorical"} and abs(sum(values) - 1.0) > 1e-6:
                         raise ValueError(f"{market_id}: {name} must sum to one")
                 generated_text = generated.isoformat()
                 forecast_id = _identity(fixture_id, market_id, model_version, generated_text)
