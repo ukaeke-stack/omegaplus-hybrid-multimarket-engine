@@ -51,6 +51,16 @@ def test_refits_and_compares_both_goal_models_across_all_supported_markets():
             "correct_score"} <= set(score_markets)
     assert score_markets["correct_score"]["class_count"] == 26
     assert score_markets["correct_score"]["sample_size"] == 32
+    # Every market emitted by the scoreline adapter must have a directly
+    # comparable proper-score delta against the same unweighted baseline.
+    deltas = window["comparisons_vs_unweighted"]["time_decayed"]
+    assert set(deltas) == {
+        "one_x_two", "over_2_5", "both_teams_to_score",
+        *(f"scoreline_markets.{name}" for name in score_markets),
+    }
+    assert set(deltas["scoreline_markets.correct_score"]) == {
+        "log_loss", "brier_score"
+    }
     assert window["time_decayed_effective_sample_size"] > 0
 
 
