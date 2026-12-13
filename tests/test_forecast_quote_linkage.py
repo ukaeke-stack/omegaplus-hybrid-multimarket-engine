@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -85,7 +86,7 @@ def test_rejects_duplicate_expected_selections():
 
 
 def test_does_not_link_quotes_for_another_fixture():
-    rows = [MarketQuote(**{**q.__dict__, "match_id": "other"}) for q in book()]
+    rows = [replace(q, match_id="other") for q in book()]
     assert link_forecasts_to_quote_snapshots_as_of(
         [forecast()], rows, expected_selections=("home", "draw", "away")
     ) == ()
