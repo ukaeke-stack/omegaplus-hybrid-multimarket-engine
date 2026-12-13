@@ -109,7 +109,9 @@ class OpenLigaDBSeasonAdapter:
                 or envelope.get("provider") != SOURCE_ID
                 or envelope.get("request_url") != self.request_url
             ):
-                raise ValueError("cached OpenLigaDB response does not match provider and league-season")
+                raise ValueError(
+                    "cached OpenLigaDB response does not match provider and league-season"
+                )
             retrieved = _parse_utc(envelope.get("retrieved_at_utc"), "retrieved_at_utc")
             payload = envelope.get("payload")
         else:
@@ -209,5 +211,7 @@ class OpenLigaDBSeasonAdapter:
                 retrieved_at_utc=retrieved,
             ))
         if not records:
-            raise ValueError("OpenLigaDB season has no finished matches with explicit 90-minute scores")
+            raise ValueError(
+                "OpenLigaDB season has no finished matches with explicit 90-minute scores"
+            )
         return records
