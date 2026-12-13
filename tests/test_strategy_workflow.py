@@ -6,7 +6,10 @@ from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.evaluation import EvaluationFold
 from omegaplus_engine.strategy.registry import ExperimentRegistry
-from omegaplus_engine.strategy.workflow import run_registered_candidate_cohort
+from omegaplus_engine.strategy.workflow import (
+    generate_and_evaluate_registered_cohort,
+    run_registered_candidate_cohort,
+)
 
 UTC = timezone.utc
 BASE = datetime(2025, 1, 1, tzinfo=UTC)
@@ -101,5 +104,55 @@ def test_workflow_rejects_mixed_market_or_duplicate_candidates_before_registrati
     )
     with pytest.raises(ValueError, match="same market"):
         run(registry, models=(candidate(), invalid))
+    assert registry.list_experiments() == []
+    registry.close()
+
+
+def test_generated_workflow_is_deterministic_bounded_and_research_only():
+    kwargs = dict(
+        market_id="over_2_5", code_version="test:generated-cycle",
+        matches=records(), folds=folds(),
+        dataset_fingerprint="sha256:" + "b" * 64,
+        feature_version="features:v1",
+        fit_cutoff_utc=BASE + timedelta(days=4),
+        holdout_id="generated-holdout-v1",
+        policy_version="research-policy-v1",
+        evaluated_at_utc=datetime(2027, 1, 1, tzinfo=UTC),
+        strategy_families=("poisson_decay",),
+        max_candidates=20, bootstrap_iterations=100,
+    )
+    first_registry = ExperimentRegistry()
+    first = generate_and_evaluate_registered_cohort(
+        **kwargs, registry=first_registry,
+    )
+    second_registry = ExperimentRegistry()
+    second = generate_and_evaluate_registered_cohort(
+        **kwargs, registry=second_registry,
+    )
+    assert first["generated_candidate_count"] == 15
+    assert first["search_space_fingerprint"] == second["search_space_fingerprint"]
+    assert first["search_space"]["candidate_ids"] == second["search_space"]["candidate_ids"]
+    assert first["experiment_ids"] == second["experiment_ids"]
+    assert first["promotion_eligible"] is False
+    assert first["deployment_authorized"] is False
+    assert len(first_registry.list_experiments()) == 15
+    first_registry.close()
+    second_registry.close()
+
+
+def test_generated_workflow_rejects_candidate_budget_before_registry_writes():
+    registry = ExperimentRegistry()
+    with pytest.raises(ValueError, match="exceeds max_candidates"):
+        generate_and_evaluate_registered_cohort(
+            "over_2_5", "test:budget", records(), folds(), registry,
+            dataset_fingerprint="sha256:" + "c" * 64,
+            feature_version="features:v1",
+            fit_cutoff_utc=BASE + timedelta(days=4),
+            holdout_id="budget-holdout-v1",
+            policy_version="research-policy-v1",
+            evaluated_at_utc=datetime(2027, 1, 1, tzinfo=UTC),
+            strategy_families=("poisson_decay",),
+            max_candidates=14,
+        )
     assert registry.list_experiments() == []
     registry.close()
