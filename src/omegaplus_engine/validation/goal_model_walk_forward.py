@@ -160,8 +160,8 @@ def evaluate_goal_models_walk_forward(
                     probs_1x2[name].append([
                         market["home_win"], market["draw"], market["away_win"]
                     ])
-                    probs_o25[name].append(market["over_2_5"])
-                    probs_btts[name].append(market["both_teams_to_score"])
+                    probs_o25[name].append(market["total_over_2_5"])
+                    probs_btts[name].append(market["both_teams_to_score_yes"])
 
                 if rho_fit is not None:
                     # Keep the expected-goals input model fixed across comparisons:
@@ -181,8 +181,8 @@ def evaluate_goal_models_walk_forward(
                     probs_1x2["dixon_coles"].append([
                         dc["home_win"], dc["draw"], dc["away_win"]
                     ])
-                    probs_o25["dixon_coles"].append(dc["over_2_5"])
-                    probs_btts["dixon_coles"].append(dc["both_teams_to_score"])
+                    probs_o25["dixon_coles"].append(dc["total_over_2_5"])
+                    probs_btts["dixon_coles"].append(dc["both_teams_to_score_yes"])
 
             model_reports = {}
             scoreline_binary_markets = {
