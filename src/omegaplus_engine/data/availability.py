@@ -54,11 +54,7 @@ class ResultAvailability:
         if available > retrieved:
             raise ValueError("result_available_at_utc cannot be later than retrieved_at_utc")
         if self.result_finalized_at_utc is not None:
-            finalized = _utc(self.result_finalized_at_utc, "result_finalized_at_utc")
-            if finalized > available:
-                raise ValueError(
-                    "result_finalized_at_utc cannot be later than result_available_at_utc"
-                )
+            _utc(self.result_finalized_at_utc, "result_finalized_at_utc")
 
 
 @dataclass(frozen=True, slots=True)
