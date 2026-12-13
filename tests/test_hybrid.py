@@ -1,0 +1,56 @@
+from datetime import datetime, timedelta, timezone
+import math
+
+import pytest
+
+from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.models.dixon_coles import dixon_coles_probabilities
+from omegaplus_engine.models.hybrid import hybrid_multimarket_probabilities, predict_fixture_hybrid
+
+
+def test_zero_weight_equals_independent_component():
+    result = hybrid_multimarket_probabilities(1.4, 1.1, rho=-0.08, dixon_coles_weight=0)
+    independent = hybrid_multimarket_probabilities(1.4, 1.1, rho=0, dixon_coles_weight=0)
+    assert result["probabilities"] == independent["probabilities"]
+
+
+def test_full_weight_equals_dixon_coles_component():
+    hybrid = hybrid_multimarket_probabilities(1.4, 1.1, rho=-0.08, dixon_coles_weight=1)
+    dc_only = dixon_coles_probabilities(1.4, 1.1, rho=-0.08)
+    assert hybrid["probabilities"] == dc_only["probabilities"]
+
+
+def test_blended_market_probability_identities():
+    p = hybrid_multimarket_probabilities(1.5, 1.0, rho=-0.08, dixon_coles_weight=0.4)["probabilities"]
+    assert math.isclose(p["home_win"] + p["draw"] + p["away_win"], 1.0, abs_tol=2e-8)
+    assert math.isclose(p["btts_yes"] + p["btts_no"], 1.0, abs_tol=2e-8)
+    assert math.isclose(p["over_2_5"] + p["under_2_5"], 1.0, abs_tol=2e-8)
+
+
+@pytest.mark.parametrize("weight", [-0.1, 1.1, float("nan"), True])
+def test_invalid_blend_weight_rejected(weight):
+    with pytest.raises(ValueError):
+        hybrid_multimarket_probabilities(1.4, 1.1, dixon_coles_weight=weight)
+
+
+def test_fixture_fit_uses_only_pre_cutoff_history():
+    cutoff = datetime(2025, 1, 10, tzinfo=timezone.utc)
+    def record(i, day, home, away, hg, ag):
+        kickoff = datetime(2025, 1, day, tzinfo=timezone.utc)
+        return MatchRecord(str(i), kickoff, "League", home, away, hg, ag, "test", kickoff + timedelta(hours=3))
+    history = [
+        record(1, 1, "Alpha", "Beta", 2, 0),
+        record(2, 2, "Beta", "Alpha", 1, 1),
+        record(3, 3, "Alpha", "Beta", 1, 0),
+        record(4, 4, "Beta", "Alpha", 0, 2),
+        record(5, 11, "Alpha", "Beta", 8, 8),
+    ]
+    result = predict_fixture_hybrid(
+        history,
+        fit_cutoff_utc=cutoff,
+        home_team="Alpha",
+        away_team="Beta",
+        competition="League",
+    )
+    assert result["fit_metadata"]["training_rows"] == 4
+    assert result["fit_metadata"]["fit_cutoff_utc"].endswith("Z")
