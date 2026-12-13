@@ -42,12 +42,14 @@ def test_results_retrieved_after_cutoff_are_excluded():
 
 def test_rejects_forecast_generated_after_kickoff_or_model_fit_after_generation():
     forecast, result = paired("x", 1, 1, 0)
+    provenance = {"source": "archive-provider", "source_record_id": "forecast-x",
+                  "archive_retrieved_at_utc": result.kickoff_utc - timedelta(minutes=30)}
     bad = HistoricalGoalForecast("x", result.kickoff_utc + timedelta(seconds=1),
-                                 result.kickoff_utc, 1.4, 1.1)
+                                 result.kickoff_utc, 1.4, 1.1, **provenance)
     with pytest.raises(ValueError, match="before kickoff"):
         fit_dixon_coles_rho([bad], [result], fit_cutoff_utc=CUTOFF, minimum_matches=1)
     bad2 = HistoricalGoalForecast("x", result.kickoff_utc - timedelta(hours=1),
-                                  result.kickoff_utc, 1.4, 1.1)
+                                  result.kickoff_utc, 1.4, 1.1, **provenance)
     with pytest.raises(ValueError, match="fit cutoff"):
         fit_dixon_coles_rho([bad2], [result], fit_cutoff_utc=CUTOFF, minimum_matches=1)
 
