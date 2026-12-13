@@ -61,6 +61,7 @@ def test_registered_evaluation_persists_comparisons_and_complete_artifact():
         EvaluationFold("fold-2", BASE + timedelta(days=15), BASE + timedelta(days=16), BASE + timedelta(days=23)),
     )
     evaluated_at = BASE + timedelta(days=24)
+    registry.register(manifest, created_at_utc=BASE)
     result = evaluate_registered_experiment(
         registry, manifest, _records(), folds,
         benchmark_id_map={"league_prevalence": "league_prevalence", "champion": "champion"},
@@ -94,6 +95,7 @@ def test_registered_evaluation_rejects_window_or_benchmark_mismatch():
         EvaluationFold("fold-1", BASE + timedelta(days=8), BASE + timedelta(days=9), BASE + timedelta(days=15)),
         EvaluationFold("fold-2", BASE + timedelta(days=15), BASE + timedelta(days=16), BASE + timedelta(days=23)),
     )
+    registry.register(manifest, created_at_utc=BASE)
     with pytest.raises(ValueError, match="exactly the active evaluator benchmarks"):
         evaluate_registered_experiment(
             registry, manifest, _records(), folds,
