@@ -9,7 +9,7 @@ import sqlite3
 import threading
 from typing import Any
 
-from omegaplus_engine.strategy.contracts import ExperimentManifest
+from omegaplus_engine.strategy.contracts import ExperimentManifest, FoldComparison
 
 _ALLOWED_TRANSITIONS = {
     "proposed": {"evaluated", "rejected"}, "evaluated": {"shadow", "approved", "rejected"},
@@ -51,6 +51,21 @@ class ExperimentRegistry:
             );
             CREATE INDEX IF NOT EXISTS idx_experiment_events_order
                 ON experiment_events(experiment_id, occurred_at_utc, event_id);
+            CREATE TABLE IF NOT EXISTS experiment_fold_comparisons (
+                comparison_id TEXT PRIMARY KEY,
+                experiment_id TEXT NOT NULL REFERENCES experiments(experiment_id),
+                fold_index INTEGER NOT NULL CHECK(fold_index >= 0),
+                benchmark_id TEXT NOT NULL,
+                sample_size INTEGER NOT NULL CHECK(sample_size > 0),
+                comparison_json TEXT NOT NULL,
+                UNIQUE(experiment_id, fold_index, benchmark_id)
+            );
+            CREATE TRIGGER IF NOT EXISTS experiment_fold_comparisons_no_update
+                BEFORE UPDATE ON experiment_fold_comparisons
+                BEGIN SELECT RAISE(ABORT, 'fold comparisons are append-only'); END;
+            CREATE TRIGGER IF NOT EXISTS experiment_fold_comparisons_no_delete
+                BEFORE DELETE ON experiment_fold_comparisons
+                BEGIN SELECT RAISE(ABORT, 'fold comparisons are append-only'); END;
             CREATE TRIGGER IF NOT EXISTS experiments_no_update BEFORE UPDATE ON experiments
                 BEGIN SELECT RAISE(ABORT, 'experiment manifests are immutable'); END;
             CREATE TRIGGER IF NOT EXISTS experiments_no_delete BEFORE DELETE ON experiments
@@ -133,6 +148,18 @@ class ExperimentRegistry:
                 ).fetchone()
                 if occurred < previous_event["occurred_at_utc"]:
                     raise ValueError("event timestamps must be non-decreasing")
+                if status == "evaluated":
+                    experiment = self._connection.execute(
+                        "SELECT manifest_json FROM experiments WHERE experiment_id = ?", (experiment_id,)
+                    ).fetchone()
+                    frozen = json.loads(experiment["manifest_json"])
+                    expected = len(frozen["evaluation_windows"]) * len(frozen["benchmark_ids"])
+                    actual = self._connection.execute(
+                        "SELECT COUNT(*) FROM experiment_fold_comparisons WHERE experiment_id = ?",
+                        (experiment_id,),
+                    ).fetchone()[0]
+                    if actual != expected:
+                        raise ValueError(f"evaluation requires {expected} fold comparisons; found {actual}")
                 if status not in _ALLOWED_TRANSITIONS[previous]:
                     raise ValueError(f"invalid experiment transition: {previous} -> {status}")
                 event_id = self._append_event_locked(experiment_id, status, actor.strip(), note.strip(), occurred)
@@ -166,11 +193,19 @@ class ExperimentRegistry:
                 "SELECT event_id, status, actor, note, occurred_at_utc FROM experiment_events "
                 "WHERE experiment_id = ? ORDER BY rowid", (experiment_id,)
             ).fetchall()
+            comparisons = self._connection.execute(
+                "SELECT comparison_id, comparison_json FROM experiment_fold_comparisons "
+                "WHERE experiment_id = ? ORDER BY fold_index, benchmark_id", (experiment_id,)
+            ).fetchall()
         return {"experiment_id": row["experiment_id"], "candidate_id": row["candidate_id"],
                 "market_id": row["market_id"], "manifest": json.loads(row["manifest_json"]),
                 "created_at_utc": row["created_at_utc"],
                 "status": events[-1]["status"] if events else None,
-                "events": [dict(event) for event in events]}
+                "events": [dict(event) for event in events],
+                "fold_comparisons": [
+                    {"comparison_id": item["comparison_id"], **json.loads(item["comparison_json"])}
+                    for item in comparisons
+                ]}
 
     def list_experiments(self, *, market_id: str | None = None, status: str | None = None) -> list[dict[str, Any]]:
         """List experiments in deterministic creation order."""
