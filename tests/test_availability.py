@@ -91,3 +91,14 @@ def test_csv_reader_rejects_wrong_schema(tmp_path):
     path.write_text("match_id,retrieved_at_utc\\nm1,2026-01-01T00:00:00Z\\n")
     with pytest.raises(ValueError, match="schema"):
         read_availability_ledger(path)
+
+def test_finalization_time_is_validated_but_not_assumed_to_equal_availability():
+    row = ResultAvailability(
+        match_id="m-final", version_id="v1",
+        result_available_at_utc=BASE + timedelta(days=2),
+        retrieved_at_utc=BASE + timedelta(days=4),
+        result_finalized_at_utc=BASE + timedelta(days=3),
+        availability_method="provider_timestamp",
+        evidence_ref="provider:record:final", provider="provider-a",
+    )
+    assert row.result_finalized_at_utc > row.result_available_at_utc
