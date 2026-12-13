@@ -88,7 +88,7 @@ def test_ledger_csv_round_trip_preserves_provenance(tmp_path):
 
 def test_csv_reader_rejects_wrong_schema(tmp_path):
     path = tmp_path / "bad.csv"
-    path.write_text("match_id,retrieved_at_utc\\nm1,2026-01-01T00:00:00Z\\n")
+    path.write_text("match_id,retrieved_at_utc\nm1,2026-01-01T00:00:00Z\n")
     with pytest.raises(ValueError, match="schema"):
         read_availability_ledger(path)
 
