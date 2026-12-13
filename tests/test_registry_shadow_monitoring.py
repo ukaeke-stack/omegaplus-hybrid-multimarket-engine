@@ -31,7 +31,7 @@ def _bundle(fixture_id, market_id, outcomes, probabilities):
     }
 
 
-def _quotes(fixture_id, market_id, prices):
+def _quotes(fixture_id, market_id, prices, line=None):
     return tuple(
         MarketQuote(
             match_id=fixture_id,
@@ -40,7 +40,7 @@ def _quotes(fixture_id, market_id, prices):
             market=market_id,
             selection=selection,
             period="full_time",
-            line=None,
+            line=line,
             decimal_odds=Decimal(price),
             quote_phase="snapshot",
             quoted_at_utc=T - timedelta(minutes=5),
@@ -58,7 +58,7 @@ def test_registry_adapter_scores_settled_and_keeps_voided_unsettled_visible(tmp_
         model_version="hybrid-v1",
         kickoff_utc=KICKOFF,
     )[0]
-    over_quotes = _quotes("fx-over", "over_2_5", [("over", "2.0"), ("under", "1.9")])
+    over_quotes = _quotes("fx-over", "over_2_5", [("over", "2.0"), ("under", "1.9")], line=Decimal("2.5"))
     registry.attach_quote_snapshot(
         over_id, over_quotes, expected_selections=("over", "under")
     )
