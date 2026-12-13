@@ -2,7 +2,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from omegaplus_engine.data.availability import ResultAvailability
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.schema_v2 import CanonicalResultVersion
 from omegaplus_engine.evaluation.walk_forward import (
     FixtureContext,
     generate_walk_forward_forecasts,
@@ -114,9 +116,6 @@ def test_naive_retrieval_timestamp_is_rejected():
             predictor=lambda prior, fixture: {"over_2_5": 0.5},
         )
 
-
-from omegaplus_engine.data.availability import ResultAvailability
-from omegaplus_engine.data.schema_v2 import CanonicalResultVersion
 
 
 def availability_row(match_id, version, available_at, retrieved_at):
