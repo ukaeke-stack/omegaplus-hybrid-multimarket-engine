@@ -90,8 +90,14 @@ def test_lifecycle_is_append_only_and_terminal(tmp_path):
     record = registry.get_forecast(forecast_id)
     assert record["current_state"] == "shadowed"
     assert len(record["events"]) == 1
+    registry.append_event(
+        forecast_id, "voided", occurred_at_utc=shadow_at + timedelta(hours=3)
+    )
+    assert registry.get_forecast(forecast_id)["current_state"] == "voided"
     with pytest.raises(ValueError, match="invalid lifecycle"):
-        registry.append_event(forecast_id, "voided", occurred_at_utc=shadow_at + timedelta(hours=3))
+        registry.append_event(
+            forecast_id, "shadowed", occurred_at_utc=shadow_at + timedelta(hours=4)
+        )
 
 
 def test_rejects_missing_settlement_evidence(tmp_path):
