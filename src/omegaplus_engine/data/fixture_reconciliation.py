@@ -1,13 +1,11 @@
 """Conservative reconciliation of provider fixtures against canonical records."""
 from __future__ import annotations
-
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Iterable
-
+from omegaplus_engine.data.competition_identity import CompetitionIdentityCrosswalk
 from omegaplus_engine.data.schema_v2 import CanonicalMatchV2
 from omegaplus_engine.data.team_identity import TeamIdentityCrosswalk
-
 
 @dataclass(frozen=True, slots=True)
 class FixtureReconciliation:
@@ -17,16 +15,16 @@ class FixtureReconciliation:
     candidate_count: int
     detail: str
 
-
 def _teams(record: CanonicalMatchV2, provider: str, crosswalk: TeamIdentityCrosswalk):
     home = crosswalk.resolve(provider, record.home_team)
     away = crosswalk.resolve(provider, record.away_team)
-    if home.status != "matched" or away.status != "matched":
-        return None
-    if home.canonical_team_id == away.canonical_team_id:
+    if home.status != "matched" or away.status != "matched" or home.canonical_team_id == away.canonical_team_id:
         return None
     return home.canonical_team_id, away.canonical_team_id
 
+def _competition(record: CanonicalMatchV2, provider: str, crosswalk: CompetitionIdentityCrosswalk) -> str | None:
+    resolution = crosswalk.resolve(provider, record.competition_name, record.country)
+    return resolution.canonical_competition_id if resolution.status == "matched" else None
 
 def reconcile_provider_fixtures(
     canonical_records: Iterable[CanonicalMatchV2],
@@ -35,75 +33,65 @@ def reconcile_provider_fixtures(
     provider: str,
     canonical_provider: str,
     crosswalk: TeamIdentityCrosswalk,
+    competition_crosswalk: CompetitionIdentityCrosswalk,
     kickoff_tolerance: timedelta = timedelta(minutes=180),
 ) -> tuple[FixtureReconciliation, ...]:
-    """Match provider fixtures to canonical fixtures without fuzzy acceptance.
+    """Match fixtures by explicit canonical team and competition identities.
 
-    Competition ID, season, UTC match date and explicitly crosswalked team IDs
-    must agree. Reversed home/away order and kickoff discrepancies are reported
-    separately. Date-only records can match on date but cannot validate kickoff.
+    Provider-native competition IDs are not compared because their namespaces
+    may differ. Unknown competition labels remain a distinct unresolved state.
     """
     if kickoff_tolerance < timedelta(0):
         raise ValueError("kickoff_tolerance cannot be negative")
-    canonical = tuple(canonical_records)
-    incoming = tuple(provider_records)
+    canonical, incoming = tuple(canonical_records), tuple(provider_records)
     if len({r.match_id for r in canonical}) != len(canonical):
         raise ValueError("canonical records contain duplicate match_id values")
     if len({r.match_id for r in incoming}) != len(incoming):
         raise ValueError("provider records contain duplicate match_id values")
-
     indexed: dict[tuple, list[CanonicalMatchV2]] = {}
     reversed_indexed: dict[tuple, list[CanonicalMatchV2]] = {}
     for row in canonical:
         teams = _teams(row, canonical_provider, crosswalk)
-        if teams is None:
+        competition_id = _competition(row, canonical_provider, competition_crosswalk)
+        if teams is None or competition_id is None:
             continue
-        base = (row.competition_id, row.season, row.match_date)
+        base = (competition_id, row.season, row.match_date)
         indexed.setdefault((*base, *teams), []).append(row)
         reversed_indexed.setdefault((*base, teams[1], teams[0]), []).append(row)
-
     results = []
     for row in sorted(incoming, key=lambda item: item.match_id):
+        competition_id = _competition(row, provider, competition_crosswalk)
+        if competition_id is None:
+            results.append(FixtureReconciliation(row.match_id, "unresolved_competition_identity", None, 0,
+                "Competition label and country have no explicit provider crosswalk."))
+            continue
         teams = _teams(row, provider, crosswalk)
         if teams is None:
-            results.append(FixtureReconciliation(
-                row.match_id, "unresolved_team_identity", None, 0,
-                "One or both team names lack an explicit provider alias.",
-            ))
+            results.append(FixtureReconciliation(row.match_id, "unresolved_team_identity", None, 0,
+                "One or both team names lack an explicit provider alias."))
             continue
-        base = (row.competition_id, row.season, row.match_date)
+        base = (competition_id, row.season, row.match_date)
         candidates = indexed.get((*base, *teams), [])
         if len(candidates) > 1:
-            results.append(FixtureReconciliation(
-                row.match_id, "ambiguous", None, len(candidates),
-                "Multiple canonical fixtures share the same competition, season, date and teams.",
-            ))
+            results.append(FixtureReconciliation(row.match_id, "ambiguous", None, len(candidates),
+                "Multiple canonical fixtures share competition, season, date and team identities."))
             continue
         if not candidates:
             reversed_candidates = reversed_indexed.get((*base, *teams), [])
             if reversed_candidates:
-                results.append(FixtureReconciliation(
-                    row.match_id, "home_away_conflict", None, len(reversed_candidates),
-                    "Teams match only when home and away positions are reversed.",
-                ))
+                results.append(FixtureReconciliation(row.match_id, "home_away_conflict", None, len(reversed_candidates),
+                    "Teams match only when home and away positions are reversed."))
             else:
-                results.append(FixtureReconciliation(
-                    row.match_id, "unmatched", None, 0,
-                    "No canonical fixture matches competition, season, date and team identities.",
-                ))
+                results.append(FixtureReconciliation(row.match_id, "unmatched", None, 0,
+                    "No canonical fixture matches canonical competition, season, date and team identities."))
             continue
-
         candidate = candidates[0]
         if row.kickoff_utc is not None and candidate.kickoff_utc is not None:
             delta = abs(row.kickoff_utc - candidate.kickoff_utc)
             if delta > kickoff_tolerance:
-                results.append(FixtureReconciliation(
-                    row.match_id, "kickoff_conflict", candidate.match_id, 1,
-                    f"Kickoff timestamps differ by {int(delta.total_seconds() // 60)} minutes.",
-                ))
+                results.append(FixtureReconciliation(row.match_id, "kickoff_conflict", candidate.match_id, 1,
+                    f"Kickoff timestamps differ by {int(delta.total_seconds() // 60)} minutes."))
                 continue
-        results.append(FixtureReconciliation(
-            row.match_id, "matched", candidate.match_id, 1,
-            "Unique fixture identity match; kickoff compared only where both timestamps exist.",
-        ))
+        results.append(FixtureReconciliation(row.match_id, "matched", candidate.match_id, 1,
+            "Unique fixture identity match; kickoff compared only where both timestamps exist."))
     return tuple(results)
