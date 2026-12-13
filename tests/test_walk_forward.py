@@ -23,7 +23,7 @@ def match(match_id, day, home_goals=1, away_goals=0):
         home_goals=home_goals,
         away_goals=away_goals,
         source="test",
-        retrieved_at_utc=kickoff + timedelta(days=1),
+        retrieved_at_utc=kickoff + timedelta(hours=1),
     )
 
 
