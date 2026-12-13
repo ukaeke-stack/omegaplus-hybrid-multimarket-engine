@@ -90,7 +90,7 @@ def write_result_versions(
     destination.parent.mkdir(parents=True, exist_ok=True)
     with destination.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(
-            handle, fieldnames=RESULT_VERSION_COLUMNS, lineterminator="\\n"
+            handle, fieldnames=RESULT_VERSION_COLUMNS, lineterminator="\n"
         )
         writer.writeheader()
         for row in rows:
