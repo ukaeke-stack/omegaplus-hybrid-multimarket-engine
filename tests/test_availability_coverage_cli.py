@@ -47,7 +47,16 @@ def test_cli_reports_coverage_without_fabricating_missing_evidence(tmp_path):
             availability_method="archived_observation",
             evidence_ref="https://archive.example/m1/v1",
             provider="example",
-        )
+        ),
+        ResultAvailability(
+            match_id="orphan-match",
+            version_id="v1",
+            result_available_at_utc=datetime(2025, 8, 1, 18, tzinfo=timezone.utc),
+            retrieved_at_utc=NOW,
+            availability_method="provider_timestamp",
+            evidence_ref="https://archive.example/orphan-match/v1",
+            provider="example",
+        ),
     ], ledger)
 
     assert main([
@@ -60,5 +69,6 @@ def test_cli_reports_coverage_without_fabricating_missing_evidence(tmp_path):
     assert report["fixture_count"] == 2
     assert report["covered_fixture_count"] == 1
     assert report["missing_fixture_count"] == 1
+    assert report["orphan_fixture_count"] == 1
     assert report["coverage_rate"] == 0.5
     assert report["method_counts"] == {"archived_observation": 1}
