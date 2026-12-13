@@ -12,10 +12,10 @@ UTC = timezone.utc
 BASE = datetime(2025, 1, 1, tzinfo=UTC)
 
 
-def record(mid, day, home, away, hg, ag, *, retrieved_day=None):
+def record(mid, day, home, away, hg, ag, *, retrieved_day=None, competition="League"):
     kickoff = BASE + timedelta(days=day)
     available = kickoff + timedelta(hours=2) if retrieved_day is None else BASE + timedelta(days=retrieved_day)
-    return MatchRecord(mid, kickoff, "League", home, away, hg, ag, "test-source", available)
+    return MatchRecord(mid, kickoff, competition, home, away, hg, ag, "test-source", available)
 
 
 def candidate(family="poisson_decay"):
@@ -158,3 +158,24 @@ def test_candidate_cohort_rejects_duplicate_candidates():
     item = candidate()
     with pytest.raises(ValueError, match="duplicate"):
         evaluate_candidate_cohort((item, item), dataset(), folds())
+
+
+
+def test_prevalence_baseline_uses_competition_history_not_global_pool():
+    rows = dataset()
+    # Make the training history for this competition all unders, while the other
+    # competition's training outcomes remain mixed.
+    rows[0] = record("1", 1, "A", "B", 0, 0, competition="Cup")
+    rows[1] = record("2", 2, "B", "C", 1, 0, competition="Cup")
+    rows[2] = record("3", 3, "C", "A", 0, 1, competition="Cup")
+    rows[3] = record("4", 4, "A", "B", 1, 0, competition="Cup")
+    rows[4] = record("5", 5, "B", "C", 0, 0, competition="Cup")
+    rows[5] = record("6", 6, "C", "A", 1, 0, competition="Cup")
+    rows[8] = record("9", 9, "A", "B", 2, 1, competition="Cup")
+    result = evaluate_rolling_origin(
+        candidate(), rows,
+        (EvaluationFold("cup", BASE + timedelta(days=8), BASE + timedelta(days=9),
+                        BASE + timedelta(days=10)),),
+    )
+    baseline = result["forecast_rows"][0]["league_prevalence"]
+    assert baseline == 0.0
