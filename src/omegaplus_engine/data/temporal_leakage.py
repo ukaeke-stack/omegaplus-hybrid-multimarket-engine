@@ -5,7 +5,6 @@ import argparse
 import csv
 import json
 import sys
-from collections import Counter
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -145,7 +144,7 @@ def main(argv: list[str] | None = None) -> int:
         report = audit_temporal_leakage(args.matches, args.predictions, args.availability, args.odds)
         destination = Path(args.output)
         destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_text(json.dumps(asdict(report), indent=2, sort_keys=True) + "\\n", encoding="utf-8")
+        destination.write_text(json.dumps(asdict(report), indent=2, sort_keys=True) + "\n", encoding="utf-8")
     except (OSError, ValueError) as exc:
         print(f"Temporal leakage audit failed: {exc}", file=sys.stderr)
         return 2
