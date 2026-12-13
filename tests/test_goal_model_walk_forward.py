@@ -84,3 +84,40 @@ def test_fit_cutoff_excludes_same_day_fixtures_even_if_retrieved():
     rows = fixture_set()
     # The first day of the evaluation window is not eligible as training.
     assert all(row.kickoff_utc < START for row in rows if row.match_id.startswith("h"))
+
+
+def test_dixon_coles_is_scored_only_with_archived_pre_match_forecasts():
+    from omegaplus_engine.models.dixon_coles_rho import HistoricalGoalForecast
+
+    rows = fixture_set()
+    forecasts = []
+    for row in rows:
+        if row.kickoff_utc >= START:
+            continue
+        forecasts.append(HistoricalGoalForecast(
+            match_id=row.match_id,
+            forecast_generated_at_utc=row.kickoff_utc - timedelta(hours=1),
+            model_fit_cutoff_utc=row.kickoff_utc - timedelta(days=1),
+            home_expected_goals=1.4,
+            away_expected_goals=1.1,
+        ))
+    result = evaluate_goal_models_walk_forward(
+        rows, [EvaluationWindow(START, END)],
+        minimum_history=100, minimum_evaluation=30,
+        historical_goal_forecasts=forecasts, minimum_rho_history=50,
+    )
+    window = result["windows"][0]
+    assert set(window["models"]) == {"unweighted", "time_decayed", "dixon_coles"}
+    assert window["dixon_coles_rho"]["training_matches"] == 120
+    assert window["dixon_coles_rate_baseline"] == "unweighted_expected_goals"
+    assert "dixon_coles" in window["comparisons_vs_unweighted"]
+
+
+def test_dixon_coles_is_not_scored_without_forecast_archive():
+    result = evaluate_goal_models_walk_forward(
+        fixture_set(), [EvaluationWindow(START, END)],
+        minimum_history=100, minimum_evaluation=30,
+    )
+    window = result["windows"][0]
+    assert set(window["models"]) == {"unweighted", "time_decayed"}
+    assert window["dixon_coles_status"] == "not_scored_no_archived_pre_match_forecasts"
