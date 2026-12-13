@@ -1,5 +1,4 @@
-"""Reproducible provenance manifests for imported match datasets."""
-
+"""Reproducible provenance manifests and integrity verification."""
 from __future__ import annotations
 
 import hashlib
@@ -22,6 +21,25 @@ def sha256_file(path: str | Path) -> str:
     return digest.hexdigest()
 
 
+def canonical_records_sha256(records: list[MatchRecord]) -> str:
+    """Hash normalized record values in stable match-ID order."""
+    rows = []
+    for record in sorted(records, key=lambda item: item.match_id):
+        rows.append({
+            "match_id": record.match_id,
+            "kickoff_utc": record.kickoff_utc.isoformat(),
+            "competition": record.competition,
+            "home_team": record.home_team,
+            "away_team": record.away_team,
+            "home_goals": record.home_goals,
+            "away_goals": record.away_goals,
+            "source": record.source,
+            "retrieved_at_utc": record.retrieved_at_utc.isoformat(),
+        })
+    payload = json.dumps(rows, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 def build_import_manifest(
     source_path: str | Path,
     records: list[MatchRecord],
@@ -29,11 +47,7 @@ def build_import_manifest(
     source_id: str,
     ingested_at_utc: datetime | None = None,
 ) -> dict:
-    """Build provenance metadata; caller supplies the registered provider ID.
-
-    The manifest deliberately records no credentials and does not imply that a
-    provider is licensed or approved for a particular use.
-    """
+    """Build provenance metadata; no credentials or licensing claims are recorded."""
     if not source_id or not source_id.strip():
         raise ValueError("source_id must be a non-empty registered source identifier")
     ingested = ingested_at_utc or datetime.now(timezone.utc)
@@ -47,6 +61,7 @@ def build_import_manifest(
         "source_id": source_id.strip(),
         "source_file": Path(source_path).name,
         "source_sha256": sha256_file(source_path),
+        "canonical_records_sha256": canonical_records_sha256(records),
         "ingested_at_utc": ingested.isoformat().replace("+00:00", "Z"),
         "row_count": report.row_count,
         "unique_match_ids": report.unique_match_ids,
@@ -69,6 +84,28 @@ def build_import_manifest(
             "over_2_5_rate": report.over_2_5_rate,
         },
     }
+
+
+def verify_import_manifest(
+    manifest: dict,
+    source_path: str | Path,
+    records: list[MatchRecord],
+    *,
+    expected_source_id: str | None = None,
+) -> None:
+    """Raise ValueError if source bytes, normalized rows, or identity have changed."""
+    if manifest.get("manifest_version") != 1:
+        raise ValueError("unsupported manifest_version")
+    if manifest.get("schema_version") != SCHEMA_VERSION:
+        raise ValueError("manifest schema_version does not match")
+    if expected_source_id is not None and manifest.get("source_id") != expected_source_id:
+        raise ValueError("manifest source_id does not match expected source")
+    if manifest.get("source_sha256") != sha256_file(source_path):
+        raise ValueError("source file SHA-256 does not match manifest")
+    if manifest.get("row_count") != len(records):
+        raise ValueError("record row_count does not match manifest")
+    if manifest.get("canonical_records_sha256") != canonical_records_sha256(records):
+        raise ValueError("canonical record SHA-256 does not match manifest")
 
 
 def write_import_manifest(manifest: dict, path: str | Path) -> Path:
