@@ -88,12 +88,12 @@ def evaluate_rolling_market_origins(
         calibration_end = _utc(origin.calibration_end_utc, f"origins[{index}].calibration_end_utc")
         test_start = _utc(origin.test_start_utc, f"origins[{index}].test_start_utc")
         test_end = _utc(origin.test_end_utc, f"origins[{index}].test_end_utc")
+        if previous_test_end is not None and test_start <= previous_test_end:
+            raise ValueError("rolling test windows must be strictly chronological and non-overlapping")
         if calibration_end >= test_start:
             raise ValueError(f"origin {index} calibration must end before its test starts")
         if test_end < test_start:
             raise ValueError(f"origin {index} test_end_utc must not precede test_start_utc")
-        if previous_test_end is not None and test_start <= previous_test_end:
-            raise ValueError("rolling test windows must be strictly chronological and non-overlapping")
         _validate_market_rows(
             market_id, origin.calibration_labels, origin.calibration_probabilities,
             name=f"origin_{index}_calibration", width=width,
