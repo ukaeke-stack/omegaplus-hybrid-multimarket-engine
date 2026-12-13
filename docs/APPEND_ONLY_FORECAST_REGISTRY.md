@@ -1,0 +1,37 @@
+# Append-only forecast registry
+
+## Scope
+
+The registry persists forecasts emitted by the shadow-only orchestration layer.
+Each row is one fixture × market × model-version × generation-time record.
+Different markets remain separate records; a match-winner distribution cannot
+be reused as an Over/Under or other market forecast.
+
+## Immutability and idempotency
+
+- Raw and calibrated probability distributions are stored separately.
+- Forecast identity is deterministic over fixture, market, model version and
+  generation timestamp. Exact retries are idempotent.
+- Reusing an identity with different immutable content is rejected.
+- Forecast rows are never updated or deleted by this API.
+- Lifecycle changes are append-only events: shadowed, settled or voided.
+  Settled and voided are terminal in this initial lifecycle contract.
+- Settlement events require a non-empty evidence payload. The registry does
+  not independently verify the result source or settlement rules.
+
+## Temporal and safety gates
+
+Generation must be timezone-aware and strictly before kickoff. Only bundles
+explicitly marked not production-approved and per-market forecasts marked
+shadow_candidate / production_eligible=false are accepted. This is a shadow
+research registry, not a production betting feed.
+
+## Adapter boundary and limitations
+
+This implementation uses Python's standard-library SQLite adapter for durable
+local persistence and tests. It is not yet a hosted multi-user database,
+concurrent distributed writer, or operational production service. Bookmaker
+quote snapshot foreign-key linkage, result-version verification, settlement
+rule execution, retention controls, and database migrations for a hosted
+backend remain separate integration work. Event payloads record evidence
+references supplied by the caller; they do not prove those references valid.
