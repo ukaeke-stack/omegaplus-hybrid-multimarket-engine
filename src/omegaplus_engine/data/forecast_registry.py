@@ -66,6 +66,21 @@ class ForecastRegistry:
                     ON forecast_records(fixture_id, market_id, generated_at_utc);
                 CREATE INDEX IF NOT EXISTS idx_forecast_events
                     ON forecast_events(forecast_id, occurred_at_utc);
+                CREATE TABLE IF NOT EXISTS forecast_quote_snapshots (
+                    snapshot_id TEXT PRIMARY KEY,
+                    forecast_id TEXT NOT NULL REFERENCES forecast_records(forecast_id),
+                    source TEXT NOT NULL,
+                    bookmaker TEXT NOT NULL,
+                    market_id TEXT NOT NULL,
+                    period TEXT NOT NULL,
+                    line_text TEXT,
+                    quote_phase TEXT NOT NULL,
+                    quoted_at_utc TEXT NOT NULL,
+                    retrieved_at_utc TEXT NOT NULL,
+                    selections_json TEXT NOT NULL,
+                    odds_json TEXT NOT NULL,
+                    UNIQUE(forecast_id, source, bookmaker, market_id, period, line_text, quote_phase, quoted_at_utc)
+                );
             """)
 
     def _connect(self) -> sqlite3.Connection:
@@ -150,6 +165,99 @@ class ForecastRegistry:
                     """, row)
                 ids.append(forecast_id)
         return tuple(ids)
+
+    def attach_quote_snapshot(
+        self, forecast_id: str, quotes: Any, *, expected_selections: list[str] | tuple[str, ...],
+    ) -> str:
+        """Persist one complete, exact bookmaker snapshot available at forecast time."""
+        from decimal import Decimal
+        from omegaplus_engine.data.market_odds import MarketQuote
+
+        rows = tuple(quotes)
+        expected = tuple(expected_selections)
+        if len(expected) < 2 or len(set(expected)) != len(expected):
+            raise ValueError("expected_selections must contain at least two unique outcomes")
+        if len(rows) != len(expected) or any(not isinstance(row, MarketQuote) for row in rows):
+            raise ValueError("quotes must contain exactly one MarketQuote per expected selection")
+        first = rows[0]
+        identity = (
+            first.match_id, first.source, first.bookmaker, first.market, first.period,
+            first.line, first.quote_phase, first.quoted_at_utc,
+        )
+        if any((
+            row.match_id, row.source, row.bookmaker, row.market, row.period,
+            row.line, row.quote_phase, row.quoted_at_utc,
+        ) != identity for row in rows):
+            raise ValueError("all quotes must belong to one exact bookmaker snapshot")
+        selections = [row.selection for row in rows]
+        if len(set(selections)) != len(selections) or set(selections) != set(expected):
+            raise ValueError("quote snapshot must match the exact expected selection set")
+        if first.quote_phase == "in_play":
+            raise ValueError("in-play quote snapshots cannot be linked to pre-match forecasts")
+        if any(row.retrieved_at_utc != first.retrieved_at_utc for row in rows):
+            raise ValueError("all selections must share one retrieval timestamp")
+        with self._connect() as connection:
+            record = connection.execute(
+                "SELECT fixture_id,market_id,generated_at_utc FROM forecast_records WHERE forecast_id = ?",
+                (forecast_id,),
+            ).fetchone()
+            if record is None:
+                raise KeyError(f"unknown forecast_id: {forecast_id}")
+            if record["fixture_id"] != first.match_id or record["market_id"] != first.market:
+                raise ValueError("quote snapshot fixture and market must match the forecast")
+            decision = datetime.fromisoformat(record["generated_at_utc"])
+            quoted = _utc(first.quoted_at_utc, "quoted_at_utc")
+            retrieved = _utc(first.retrieved_at_utc, "retrieved_at_utc")
+            if quoted > decision or retrieved > decision:
+                raise ValueError("quote snapshot was not fully available at forecast generation time")
+            line_text = str(first.line) if first.line is not None else None
+            snapshot_id = _identity(
+                forecast_id, first.source, first.bookmaker, first.market, first.period,
+                line_text or "", first.quote_phase, quoted.isoformat(),
+            )
+            odds = {row.selection: str(row.decimal_odds) for row in rows}
+            existing = connection.execute(
+                "SELECT odds_json,selections_json,retrieved_at_utc FROM forecast_quote_snapshots WHERE snapshot_id = ?",
+                (snapshot_id,),
+            ).fetchone()
+            expected_values = (_json(sorted(expected)), _json(odds), retrieved.isoformat())
+            if existing is not None:
+                actual = (existing["selections_json"], existing["odds_json"], existing["retrieved_at_utc"])
+                if actual != expected_values:
+                    raise ValueError("quote snapshot identity collision with different immutable content")
+            else:
+                connection.execute("""
+                    INSERT INTO forecast_quote_snapshots (
+                        snapshot_id,forecast_id,source,bookmaker,market_id,period,line_text,
+                        quote_phase,quoted_at_utc,retrieved_at_utc,selections_json,odds_json
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+                """, (
+                    snapshot_id, forecast_id, first.source, first.bookmaker, first.market,
+                    first.period, line_text, first.quote_phase, quoted.isoformat(),
+                    retrieved.isoformat(), expected_values[0], expected_values[1],
+                ))
+        return snapshot_id
+
+    def list_quote_snapshots(self, forecast_id: str) -> tuple[dict[str, Any], ...]:
+        """Return immutable bookmaker snapshots linked to one forecast."""
+        with self._connect() as connection:
+            if connection.execute(
+                "SELECT 1 FROM forecast_records WHERE forecast_id = ?", (forecast_id,)
+            ).fetchone() is None:
+                raise KeyError(f"unknown forecast_id: {forecast_id}")
+            rows = connection.execute(
+                "SELECT * FROM forecast_quote_snapshots WHERE forecast_id = ? ORDER BY quoted_at_utc,snapshot_id",
+                (forecast_id,),
+            ).fetchall()
+        return tuple({
+            "snapshot_id": row["snapshot_id"], "source": row["source"],
+            "bookmaker": row["bookmaker"], "market_id": row["market_id"],
+            "period": row["period"], "line": row["line_text"],
+            "quote_phase": row["quote_phase"], "quoted_at_utc": row["quoted_at_utc"],
+            "retrieved_at_utc": row["retrieved_at_utc"],
+            "selections": json.loads(row["selections_json"]),
+            "decimal_odds": json.loads(row["odds_json"]),
+        } for row in rows)
 
     def append_event(
         self, forecast_id: str, event_type: str, *, occurred_at_utc: datetime,
