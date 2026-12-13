@@ -85,16 +85,15 @@ def test_missing_archive_provenance_is_rejected_by_direct_rho_fitter():
         fit_dixon_coles_rho([bad], [result], fit_cutoff_utc=CUTOFF, minimum_matches=1)
 
 
-def test_forecast_archive_retrieved_after_fit_cutoff_is_excluded():
-    pairs = [paired(str(i), i + 1, i % 3, i % 2) for i in range(55)]
-    late = paired("late-archive", 1, 1, 0)
-    f, r = late
-    pairs.append((HistoricalGoalForecast(
-        f.match_id, f.forecast_generated_at_utc, f.model_fit_cutoff_utc,
-        f.home_expected_goals, f.away_expected_goals, source=f.source,
-        source_record_id=f.source_record_id,
-        archive_retrieved_at_utc=CUTOFF + timedelta(seconds=1),
-    ), r))
-    fit = fit_dixon_coles_rho([p[0] for p in pairs], [p[1] for p in pairs],
-                              fit_cutoff_utc=CUTOFF, minimum_matches=50)
-    assert fit["training_matches"] == 55
+
+def test_forecast_archive_retrieved_before_generation_is_rejected():
+    forecast, result = paired("early-archive", 1, 1, 0)
+    bad = HistoricalGoalForecast(
+        forecast.match_id, forecast.forecast_generated_at_utc,
+        forecast.model_fit_cutoff_utc, forecast.home_expected_goals,
+        forecast.away_expected_goals, source=forecast.source,
+        source_record_id=forecast.source_record_id,
+        archive_retrieved_at_utc=forecast.forecast_generated_at_utc - timedelta(seconds=1),
+    )
+    with pytest.raises(ValueError, match="archive must be retrieved"):
+        fit_dixon_coles_rho([bad], [result], fit_cutoff_utc=CUTOFF, minimum_matches=1)
