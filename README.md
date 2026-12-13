@@ -55,7 +55,7 @@ licence identifier, attribution text, commercial-use decision, redistribution
 policy and terms-review date. Unknown rights are not treated as permission.
 See [data-source registry governance](docs/DATA_SOURCE_REGISTRY_GOVERNANCE.md).
 
-## Optional OpenLigaDB import
+## Dataset release provenance\n\nEach downloaded artifact must have a separate, deterministic release manifest recording its exact source release, UTC retrieval time, raw SHA-256, byte size, observed row count, date and competition/season coverage, normalization version, and release-specific attribution/licence evidence. Manifest files are create-only to prevent silent overwrite. This does not authenticate source claims or grant data rights. See [dataset release provenance](docs/DATASET_RELEASE_PROVENANCE.md).\n\n## Optional OpenLigaDB import
 
 An OpenLigaDB adapter is available for one league-season at a time. The source is registered but disabled by default. Review its ODbL obligations and the validation limitations before enabling it. The adapter archives and reuses its raw API response; it does not create historical publication-time evidence.
 
