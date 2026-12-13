@@ -82,7 +82,7 @@ def research():
     return {
         "market_id": MARKET,
         "candidate_ids": [CANDIDATE],
-        "ranking": [{"candidate_id": CANDIDATE, "rank": 1}],
+        "ranking": [{"candidate_id": CANDIDATE, "rank": 1, "beats_benchmark_on_both_metrics_with_adjusted_intervals": True, "familywise_adjusted_confidence_level": 0.995}],
         "evidence_fingerprint": "sha256:" + "4" * 64,
         "promotion_eligible": False,
     }
