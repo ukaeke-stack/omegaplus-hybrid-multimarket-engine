@@ -36,12 +36,12 @@ def build_shadow_monitoring_report(
         if not isinstance(model_version, str) or not model_version.strip():
             raise ValueError(f"record {index} requires a non-empty model_version")
         state = record.get("settlement_status")
-        if state not in _VALID_STATES:
+        if not isinstance(state, str) or state not in _VALID_STATES:
             raise ValueError(f"record {index} has an unsupported settlement_status")
         outcomes = record.get("outcomes")
         if (not isinstance(outcomes, (list, tuple)) or len(outcomes) < 2
-                or len(set(outcomes)) != len(outcomes)
-                or any(not isinstance(item, str) or not item for item in outcomes)):
+                or any(not isinstance(item, str) or not item for item in outcomes)
+                or len(set(outcomes)) != len(outcomes)):
             raise ValueError(f"record {index} requires at least two unique outcome labels")
         groups[(market_id, model_version)].append(record)
 
