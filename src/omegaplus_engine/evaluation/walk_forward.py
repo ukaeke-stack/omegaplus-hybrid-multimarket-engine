@@ -128,9 +128,11 @@ def generate_walk_forward_forecasts(
                 continue
             snapshot = score_versions.get((row.match_id, visible.version_id))
             versions = ledger_by_match.get(row.match_id, ())
-            if snapshot is None and len(versions) > 1:
+            if snapshot is None and (
+                require_result_availability or len(versions) > 1
+            ):
                 raise ValueError(
-                    f"missing score snapshot for visible result version "
+                    f"missing exact score snapshot for visible result version "
                     f"{row.match_id!r}/{visible.version_id!r}"
                 )
             prior_rows.append(MatchRecord(
