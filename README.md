@@ -101,6 +101,15 @@ timestamps are authentic. See
 
 A deterministic, explicit alias crosswalk resolves provider-specific team labels to reviewed canonical team IDs. It rejects conflicting aliases and leaves unknown names unresolved; it does not use fuzzy matching or infer club identity. See [the team identity crosswalk guide](docs/TEAM_IDENTITY_CROSSWALK.md). No production alias dataset is bundled.
 
+## Provider competition identity reconciliation
+
+Provider competition labels are not globally interchangeable. A strict,
+reviewed competition alias crosswalk now maps provider labels to internal
+competition IDs without fuzzy matching. Unknown names and conflicting aliases
+remain unresolved or fail validation. Season-label reconciliation remains a
+separate requirement. See
+[the competition identity crosswalk guide](docs/COMPETITION_IDENTITY_CROSSWALK.md).
+
 ## Cross-provider fixture reconciliation
 
 A conservative reconciliation component compares provider fixtures using competition ID, season, UTC match date and reviewed team aliases. It reports ambiguous matches, unresolved team names, reversed home/away order and kickoff conflicts without automatically merging records. Competition identifiers must already share a controlled vocabulary. See [the fixture reconciliation guide](docs/CROSS_PROVIDER_FIXTURE_RECONCILIATION.md).
