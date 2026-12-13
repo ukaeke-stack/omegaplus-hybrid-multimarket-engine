@@ -97,6 +97,7 @@ class ExperimentManifest:
         feature = _non_empty(self.feature_version, "feature_version")
         holdout = _non_empty(self.holdout_id, "holdout_id")
         policy = _non_empty(self.policy_version, "policy_version")
+        cutoff_datetime = self.fit_cutoff_utc.astimezone(timezone.utc)
         cutoff = _utc(self.fit_cutoff_utc, "fit_cutoff_utc")
         windows = []
         previous_end = None
@@ -108,7 +109,7 @@ class ExperimentManifest:
             start, end = pair[0].astimezone(timezone.utc), pair[1].astimezone(timezone.utc)
             if start >= end or (previous_end is not None and start < previous_end):
                 raise ValueError("evaluation windows must be ordered, non-empty, and non-overlapping")
-            if cutoff >= start:
+            if cutoff_datetime >= start:
                 raise ValueError("fit_cutoff_utc must be earlier than every evaluation window")
             previous_end = end
             windows.append({"start_utc": start_text, "end_utc": end_text})
