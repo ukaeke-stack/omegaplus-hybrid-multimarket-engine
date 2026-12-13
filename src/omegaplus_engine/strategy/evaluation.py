@@ -282,7 +282,16 @@ def evaluate_rolling_origin(
         ]
         if len(evaluation) < minimum_samples_per_fold:
             raise ValueError(f"fold {fold.fold_id} has fewer than minimum_samples_per_fold")
-        prevalence = sum(row.over_2_5 for row in training) / len(training)
+        overall_prevalence = sum(row.over_2_5 for row in training) / len(training)
+        competition_outcomes: dict[str, list[int]] = {}
+        for training_row in training:
+            competition_outcomes.setdefault(training_row.competition.strip().casefold(), []).append(
+                int(training_row.over_2_5)
+            )
+        prevalence_by_competition = {
+            key: sum(outcomes) / len(outcomes)
+            for key, outcomes in competition_outcomes.items()
+        }
         fold_rows: dict[str, list[dict]] = {name: [] for name in all_rows}
         for fixture in sorted(evaluation, key=lambda row: (row.kickoff_utc, row.match_id)):
             outcome = int(fixture.over_2_5)
@@ -301,6 +310,8 @@ def evaluate_rolling_origin(
                     "probability": _candidate_probability(champion, training, fold, fixture),
                     "outcome": outcome,
                 })
+            fixture_competition = fixture.competition.strip().casefold()
+            prevalence = prevalence_by_competition.get(fixture_competition, overall_prevalence)
             fold_rows["league_prevalence"].append({
                 "match_id": fixture.match_id,
                 "fold_id": fold.fold_id,
