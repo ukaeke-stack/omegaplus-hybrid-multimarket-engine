@@ -157,3 +157,87 @@ def test_historical_odds_snapshot_import_writes_hash_manifest(tmp_path):
     assert manifest["match_count"] == 1
     assert manifest["raw_response_sha256"]
     assert manifest["normalized_quotes_sha256"]
+
+
+def test_historical_odds_adapter_exposes_pre_match_provider_events(tmp_path):
+    adapter, _ = make_adapter(tmp_path)
+
+    events = adapter.fetch_events()
+
+    assert len(events) == 1
+    assert events[0].provider_event_id == "event-123"
+    assert events[0].home_team == "Home FC"
+    assert events[0].source == "the-odds-api"
+
+
+def test_odds_import_can_strictly_crosswalk_to_canonical_match_ids(tmp_path):
+    from omegaplus_engine.data.ingest import MatchRecord
+
+    adapter, _ = make_adapter(tmp_path)
+    registry = tmp_path / "registry.json"
+    registry.write_text(json.dumps([{
+        "source_id": "the-odds-api",
+        "provider_name": "The Odds API",
+        "source_type": "licensed_feed",
+        "enabled": True,
+    }]), encoding="utf-8")
+    canonical = MatchRecord(
+        match_id="canonical-epl-123",
+        kickoff_utc=datetime(2025, 8, 1, 15, tzinfo=UTC),
+        competition="Premier League",
+        home_team="Home FC",
+        away_team="Away FC",
+        home_goals=1,
+        away_goals=0,
+        source="wfd",
+        retrieved_at_utc=RETRIEVED,
+    )
+
+    count, csv_path, manifest_path = import_registered_odds_snapshot(
+        adapter,
+        registry,
+        tmp_path / "out",
+        canonical_matches=[canonical],
+    )
+
+    assert count == 2
+    normalized = csv_path.read_text(encoding="utf-8")
+    assert "canonical-epl-123" in normalized
+    assert "event-123" not in normalized
+    crosswalk = tmp_path / "out" / "event-crosswalk.csv"
+    assert crosswalk.is_file()
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["crosswalk_match_count"] == 1
+    assert manifest["canonical_crosswalk_sha256"]
+
+
+def test_odds_import_fails_closed_on_unmatched_canonical_fixture(tmp_path):
+    from omegaplus_engine.data.ingest import MatchRecord
+
+    adapter, _ = make_adapter(tmp_path)
+    registry = tmp_path / "registry.json"
+    registry.write_text(json.dumps([{
+        "source_id": "the-odds-api",
+        "provider_name": "The Odds API",
+        "source_type": "licensed_feed",
+        "enabled": True,
+    }]), encoding="utf-8")
+    canonical = MatchRecord(
+        match_id="different-fixture",
+        kickoff_utc=datetime(2025, 8, 1, 15, tzinfo=UTC),
+        competition="Premier League",
+        home_team="Different Home",
+        away_team="Different Away",
+        home_goals=0,
+        away_goals=0,
+        source="wfd",
+        retrieved_at_utc=RETRIEVED,
+    )
+
+    with pytest.raises(ValueError, match="without canonical fixture"):
+        import_registered_odds_snapshot(
+            adapter,
+            registry,
+            tmp_path / "out",
+            canonical_matches=[canonical],
+        )
