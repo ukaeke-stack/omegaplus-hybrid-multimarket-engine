@@ -38,12 +38,12 @@ def test_reports_each_market_separately_and_keeps_missingness_visible():
     report = build_shadow_monitoring_report(rows)
     assert report["production_approval"] is False
     assert len(report["market_groups"]) == 2
-    over, result = report["market_groups"]
-    assert over["market_id"] == "over_2_5"
+    by_market = {item["market_id"]: item for item in report["market_groups"]}
+    over = by_market["over_2_5"]
+    result = by_market["match_result_1x2"]
     assert over["coverage"]["forecast_records"] == 3
     assert over["coverage"]["scored_records"] == 2
     assert over["coverage"]["voided_records"] == 1
-    assert result["market_id"] == "match_result_1x2"
     assert result["coverage"]["scored_records"] == 1
     assert result["coverage"]["unresolved_records"] == 1
     assert result["coverage"]["unsettled_records"] == 1
