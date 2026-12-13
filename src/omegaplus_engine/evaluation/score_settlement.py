@@ -87,13 +87,21 @@ def _winning_selection(market: str, selection_ids: set[str], home: int, away: in
             raise ValueError("both_teams_to_score requires yes/no selections and no line")
         return "yes" if home > 0 and away > 0 else "no"
 
+    if market in {"home_team_total_goals", "away_team_total_goals"}:
+        if selection_ids != {"over", "under"}:
+            raise ValueError(
+                f"{market} requires exactly over and under selections"
+            )
+        threshold = _half_goal_line(line)
+        team_goals = home if market == "home_team_total_goals" else away
+        return "over" if Decimal(team_goals) > threshold else "under"
+
     if market == "team_total_goals":
         # Home-team and away-team totals are independent two-way markets.
-        # Combining their four selections into one quote book creates a
-        # non-mutually-exclusive outcome set and can report a false winner.
+        # Combining their four selections into one quote book is invalid.
         raise ValueError(
             "team_total_goals cannot be settled as one market; "
-            "use separate home-team and away-team two-way quote snapshots"
+            "use home_team_total_goals or away_team_total_goals snapshots"
         )
 
     if market == "correct_score":

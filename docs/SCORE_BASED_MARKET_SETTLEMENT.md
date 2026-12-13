@@ -12,11 +12,11 @@ verified match score and an exact bookmaker quote snapshot.
 - `correct_score`: explicit `home-away` score selections plus a mandatory `other` bucket for every unlisted score.
 - Periods: `full_time` and `first_half`, settled from separate score fields.
 
-Team-total markets are intentionally not collapsed into one four-outcome market:
-home and away team totals are separate two-way books and need separate quote
-snapshot identities. Asian handicap, draw-no-bet, integer totals, corners,
-cards, half-time result variants beyond first-half score, and other payout
-structures are not supported here.
+Team-total markets are settled as independent books: `home_team_total_goals` and `away_team_total_goals` each
+require their own exact two-selection (`over` / `under`) quote snapshot and half-goal line.
+The combined `team_total_goals` four-selection representation is rejected.
+Asian handicap, draw-no-bet, integer totals, corners, cards, half-time result
+variants beyond first-half score, and other payout structures are not supported here.
 
 Only standard win/loss settlement is emitted. Push, void, dead-heat, and split
 Asian payouts require their own settlement contracts. A score record's source

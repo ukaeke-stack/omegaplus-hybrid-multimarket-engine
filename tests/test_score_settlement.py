@@ -161,3 +161,36 @@ def test_rejects_combined_team_total_books_for_every_score(home_goals, away_goal
                 first_half_away_goals=0,
             ),
         )
+
+
+@pytest.mark.parametrize(
+    ("market", "home_goals", "away_goals", "expected"),
+    [
+        ("home_team_total_goals", 2, 0, "over"),
+        ("home_team_total_goals", 1, 3, "under"),
+        ("away_team_total_goals", 0, 2, "over"),
+        ("away_team_total_goals", 3, 1, "under"),
+    ],
+)
+def test_settles_home_and_away_team_totals_as_separate_two_way_markets(
+    market, home_goals, away_goals, expected
+):
+    outcome = settle_score_based_market(
+        quotes(market, ["over", "under"], line=Decimal("1.5")),
+        result(
+            full_time_home_goals=home_goals,
+            full_time_away_goals=away_goals,
+            first_half_home_goals=0,
+            first_half_away_goals=0,
+        ),
+    )
+    assert outcome.market == market
+    assert outcome.winning_selection == expected
+
+
+def test_team_total_market_rejects_non_two_way_selection_set():
+    with pytest.raises(ValueError, match="exactly over and under"):
+        settle_score_based_market(
+            quotes("home_team_total_goals", ["over", "under", "push"], line=Decimal("1.5")),
+            result(),
+        )
