@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import timezone
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Iterable, Protocol, Sequence
 
@@ -16,7 +16,7 @@ from omegaplus_engine.data.market_odds import MarketQuote
 
 class ForecastRecord(Protocol):
     match_id: str
-    forecast_generated_at_utc: object
+    forecast_generated_at_utc: datetime
     source: str
     source_record_id: str
 
@@ -67,7 +67,16 @@ def link_forecasts_to_quote_snapshots_as_of(
     quote_rows = tuple(quotes)
     results: list[ForecastQuoteLink] = []
     for forecast in forecasts:
-        decision_at = forecast.forecast_generated_at_utc.astimezone(timezone.utc)
+        decision_timestamp = forecast.forecast_generated_at_utc
+        if (
+            not isinstance(decision_timestamp, datetime)
+            or decision_timestamp.tzinfo is None
+            or decision_timestamp.utcoffset() is None
+        ):
+            raise ValueError("forecast_generated_at_utc must be timezone-aware")
+        if not isinstance(forecast.match_id, str) or not forecast.match_id.strip():
+            raise ValueError("forecast match_id must be a non-empty string")
+        decision_at = decision_timestamp.astimezone(timezone.utc)
         grouped: dict[tuple[object, ...], list[MarketQuote]] = defaultdict(list)
         for quote in quote_rows:
             if quote.match_id != forecast.match_id or quote.quote_phase == "in_play":
