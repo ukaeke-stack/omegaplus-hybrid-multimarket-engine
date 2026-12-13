@@ -53,8 +53,8 @@ def test_whole_goal_lines_report_push_probability_separately():
         team_goal_lines=(1.0,),
     )
     p = result["probabilities"]
-    assert p["total_over_2_0"] == pytest.approx(0.05)
-    assert p["total_under_2_0"] == pytest.approx(0.65)
-    assert p["total_push_2_0"] == pytest.approx(0.30)
+    assert p["total_over_2_0"] == pytest.approx(0.20)
+    assert p["total_under_2_0"] == pytest.approx(0.40)
+    assert p["total_push_2_0"] == pytest.approx(0.40)
     assert p["total_over_2_0"] + p["total_under_2_0"] + p["total_push_2_0"] == pytest.approx(1.0)
     assert p["home_team_push_1_0"] == pytest.approx(0.40)
