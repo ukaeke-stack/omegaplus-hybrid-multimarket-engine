@@ -357,7 +357,6 @@ class ForecastRegistry:
         expected_selections: list[str] | tuple[str, ...],
     ) -> str:
         """Settle one forecast against an already-linked quote snapshot and result version."""
-        from decimal import Decimal
         from omegaplus_engine.evaluation.score_settlement import (
             MatchScoreResult, settle_score_based_market,
         )
@@ -417,6 +416,20 @@ class ForecastRegistry:
             if outcome.winning_selection not in json.loads(forecast["outcomes_json"]):
                 raise ValueError("settled winning selection is not in the forecast outcome contract")
             settlement_id = _identity(forecast_id, result_version_id, snapshot_id)
+            prior_settlements = connection.execute(
+                "SELECT COUNT(*) AS n FROM forecast_settlements WHERE forecast_id = ?",
+                (forecast_id,),
+            ).fetchone()["n"]
+            if prior_settlements == 0:
+                latest_event = connection.execute(
+                    "SELECT event_type,occurred_at_utc FROM forecast_events WHERE forecast_id = ? ORDER BY occurred_at_utc DESC,event_id DESC LIMIT 1",
+                    (forecast_id,),
+                ).fetchone()
+                if latest_event is not None:
+                    if latest_event["event_type"] != "shadowed":
+                        raise ValueError("forecast lifecycle is not eligible for first settlement")
+                    if outcome.settled_at_utc <= datetime.fromisoformat(latest_event["occurred_at_utc"]):
+                        raise ValueError("result settlement must follow the latest forecast lifecycle event")
             existing = connection.execute(
                 "SELECT * FROM forecast_settlements WHERE settlement_id = ?", (settlement_id,)
             ).fetchone()
@@ -435,10 +448,6 @@ class ForecastRegistry:
                 outcome.settled_at_utc.astimezone(timezone.utc).isoformat(),
                 datetime.now(timezone.utc).isoformat(),
             ))
-            prior_settlements = connection.execute(
-                "SELECT COUNT(*) AS n FROM forecast_settlements WHERE forecast_id = ? AND settlement_id != ?",
-                (forecast_id, settlement_id),
-            ).fetchone()["n"]
         if prior_settlements == 0:
             self.append_event(
                 forecast_id, "settled", occurred_at_utc=outcome.settled_at_utc,
