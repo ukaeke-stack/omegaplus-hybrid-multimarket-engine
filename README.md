@@ -106,8 +106,8 @@ A deterministic, explicit alias crosswalk resolves provider-specific team labels
 Provider competition labels are not globally interchangeable. A strict,
 reviewed competition alias crosswalk now maps provider labels to internal
 competition IDs without fuzzy matching. Unknown names and conflicting aliases
-remain unresolved or fail validation. Season-label reconciliation remains a
-separate requirement. See
+remain unresolved or fail validation. Season aliases are competition-scoped and validated against reviewed date
+windows. See
 [the competition identity crosswalk guide](docs/COMPETITION_IDENTITY_CROSSWALK.md).
 
 ## Cross-provider fixture reconciliation
