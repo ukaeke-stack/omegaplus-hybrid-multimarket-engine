@@ -51,6 +51,7 @@ class PromotionPolicy:
     maximum_shadow_ece: float
     maximum_shadow_mce: float
     maximum_competition_brier_degradation: float
+    minimum_familywise_confidence_level: float
 
     def __post_init__(self) -> None:
         for name in (
@@ -67,6 +68,9 @@ class PromotionPolicy:
             "maximum_competition_brier_degradation",
         ):
             _probability(getattr(self, name), name)
+        level = self.minimum_familywise_confidence_level
+        if isinstance(level, bool) or not isinstance(level, (int, float)) or not 0.5 < level < 1:
+            raise ValueError("minimum_familywise_confidence_level must be between 0.5 and 1")
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +85,7 @@ class IndependentValidationEvidence:
     sample_size: int
     candidate_brier_delta_ci_upper: float
     candidate_log_loss_delta_ci_upper: float
+    familywise_confidence_level: float
     expected_calibration_error: float
     maximum_calibration_error: float
     competition_metrics: Mapping[str, Mapping[str, float | int]]
@@ -105,6 +110,9 @@ class IndependentValidationEvidence:
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
                 raise ValueError(f"{name} must be finite")
+        level = self.familywise_confidence_level
+        if isinstance(level, bool) or not isinstance(level, (int, float)) or not 0.5 < level < 1:
+            raise ValueError("familywise_confidence_level must be between 0.5 and 1")
         _probability(self.expected_calibration_error, "expected_calibration_error")
         _probability(self.maximum_calibration_error, "maximum_calibration_error")
         frozen = _aware(self.candidate_frozen_at_utc, "candidate_frozen_at_utc")
@@ -193,12 +201,22 @@ def assess_promotion_eligibility(
     ranked_ids = {row.get("candidate_id") for row in ranking if isinstance(row, Mapping)}
     if candidate_id not in ranked_ids:
         reasons.append("candidate_not_present_in_research_ranking")
+    if research_evidence.get("promotion_eligible") is not False:
+        reasons.append("research_stage_must_not_authorize_promotion")
+    try:
+        _fingerprint(research_evidence.get("evidence_fingerprint"), "research_evidence_fingerprint")
+    except ValueError:
+        reasons.append("research_evidence_fingerprint_missing_or_invalid")
     if holdout.candidate_id != candidate_id or shadow.candidate_id != candidate_id:
         reasons.append("candidate_identity_mismatch")
     if holdout.benchmark_id != shadow.benchmark_id:
         reasons.append("benchmark_identity_mismatch")
     if not holdout.protected_holdout:
         reasons.append("holdout_not_marked_protected")
+    if holdout.candidate_frozen_at_utc != shadow.candidate_frozen_at_utc:
+        reasons.append("holdout_and_shadow_candidate_versions_must_match")
+    if holdout.familywise_confidence_level < policy.minimum_familywise_confidence_level:
+        reasons.append("holdout_familywise_confidence_below_policy")
     if holdout.sample_size < policy.minimum_holdout_samples:
         reasons.append("insufficient_protected_holdout_samples")
     if holdout.candidate_brier_delta_ci_upper >= 0 or holdout.candidate_log_loss_delta_ci_upper >= 0:
