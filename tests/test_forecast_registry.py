@@ -87,8 +87,8 @@ def test_rejects_missing_settlement_evidence(tmp_path):
 
 
 def test_rejects_probability_distribution_mismatch(tmp_path):
-    bad = {**BUNDLE, "forecasts": {"bad": {
-        **BUNDLE["forecasts"]["match_winner"], "probabilities": {"home": .8, "draw": .8, "away": .1}
+    bad = {**BUNDLE, "forecasts": {"over_2_5": {
+        **BUNDLE["forecasts"]["over_2_5"], "probabilities": {"over": .8, "under": .8}
     }}}
     with pytest.raises(ValueError, match="must sum to one"):
         ForecastRegistry(tmp_path / "db.sqlite").register_bundle(
