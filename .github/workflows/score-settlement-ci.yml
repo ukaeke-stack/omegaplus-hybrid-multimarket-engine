@@ -6,7 +6,7 @@ on:
       - feature/score-based-market-settlement-adapters
   pull_request:
     branches:
-      - feature/score-based-market-settlement-adapters
+      - feature/settled-market-evaluation-dataset
 
 jobs:
   test:
