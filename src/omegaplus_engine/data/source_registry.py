@@ -35,6 +35,10 @@ class DataSource:
                 raise ValueError(f"{field} must be a non-empty string")
         if self.source_type not in {"official_api", "licensed_feed", "public_dataset", "manual"}:
             raise ValueError(f"unsupported source_type: {self.source_type}")
+        if type(self.enabled) is not bool:
+            raise ValueError("enabled must be a boolean")
+        if self.commercial_use_allowed is not None and type(self.commercial_use_allowed) is not bool:
+            raise ValueError("commercial_use_allowed must be a boolean or null")
         for field in ("terms_url", "documentation_url", "dataset_url"):
             value = getattr(self, field)
             if value is not None:
