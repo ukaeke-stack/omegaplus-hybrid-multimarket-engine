@@ -24,6 +24,7 @@ omegaplus-audit-result-versions = "omegaplus_engine.data.result_versions_cli:mai
 omegaplus-report-availability-coverage = "omegaplus_engine.data.availability_coverage_cli:main"
 omegaplus-audit-dataset-quality = "omegaplus_engine.data.dataset_quality:main"
 omegaplus-audit-temporal-leakage = "omegaplus_engine.data.temporal_leakage:main"
+omegaplus-backtest-multimarket = "omegaplus_engine.evaluation.backtest:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
