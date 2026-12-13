@@ -112,7 +112,7 @@ separate requirement. See
 
 ## Cross-provider fixture reconciliation
 
-A conservative reconciliation component compares provider fixtures using reviewed team aliases, optional reviewed competition aliases, season, UTC match date, kickoff tolerance and full-time score. It reports unresolved identities, ambiguity, reversed home/away order, kickoff conflicts and score conflicts without automatically merging records. Season labels still require a shared controlled vocabulary. See [the fixture reconciliation guide](docs/CROSS_PROVIDER_FIXTURE_RECONCILIATION.md).
+A conservative reconciliation component compares provider fixtures using reviewed team aliases, optional reviewed competition aliases, canonical season, UTC match date, kickoff tolerance and full-time score. It reports unresolved identities, ambiguity, reversed home/away order, kickoff conflicts and score conflicts without automatically merging records. Season aliases are competition-scoped and require reviewed date windows. See [the fixture reconciliation guide](docs/CROSS_PROVIDER_FIXTURE_RECONCILIATION.md).
 
 ## Principles
 
