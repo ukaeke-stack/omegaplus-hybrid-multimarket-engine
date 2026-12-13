@@ -1,0 +1,160 @@
+"""Deterministic score-based settlement adapters for supported football markets.
+
+Only full-time and first-half score outcomes are settled here. Half-goal lines
+avoid pushes; all other payout structures are explicitly rejected.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+from typing import Sequence
+
+from omegaplus_engine.data.market_odds import MarketQuote
+from omegaplus_engine.evaluation.market_evaluation import SettledMarketOutcome
+
+
+@dataclass(frozen=True, slots=True)
+class MatchScoreResult:
+    match_id: str
+    full_time_home_goals: int
+    full_time_away_goals: int
+    first_half_home_goals: int
+    first_half_away_goals: int
+    settled_at_utc: datetime
+    settlement_source: str
+    settlement_record_id: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.match_id, str) or not self.match_id.strip():
+            raise ValueError("match_id must be a non-empty string")
+        for name in (
+            "full_time_home_goals", "full_time_away_goals",
+            "first_half_home_goals", "first_half_away_goals",
+        ):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a non-negative integer")
+        if not isinstance(self.settled_at_utc, datetime) or self.settled_at_utc.tzinfo is None or self.settled_at_utc.utcoffset() is None:
+            raise ValueError("settled_at_utc must be timezone-aware")
+        if not isinstance(self.settlement_source, str) or not self.settlement_source.strip():
+            raise ValueError("settlement_source must be non-empty")
+        if not isinstance(self.settlement_record_id, str) or not self.settlement_record_id.strip():
+            raise ValueError("settlement_record_id must be non-empty")
+
+
+def _period_score(result: MatchScoreResult, period: str) -> tuple[int, int]:
+    if period == "full_time":
+        return result.full_time_home_goals, result.full_time_away_goals
+    if period == "first_half":
+        return result.first_half_home_goals, result.first_half_away_goals
+    raise ValueError("score-based settlement supports only full_time and first_half periods")
+
+
+def _half_goal_line(line: Decimal | None) -> Decimal:
+    if not isinstance(line, Decimal) or not line.is_finite():
+        raise ValueError("this market requires a finite Decimal half-goal line")
+    if line * 2 != (line * 2).to_integral_value() or line % 1 != Decimal("0.5"):
+        raise ValueError("only half-goal lines are supported; integer lines can push")
+    return line
+
+
+def _winning_selection(market: str, selection_ids: set[str], home: int, away: int, line: Decimal | None) -> str:
+    if market == "match_winner":
+        expected = {"home", "draw", "away"}
+        if selection_ids != expected:
+            raise ValueError("match_winner requires selections home, draw, away")
+        return "home" if home > away else "away" if away > home else "draw"
+
+    if market == "double_chance":
+        expected = {"home_or_draw", "home_or_away", "draw_or_away"}
+        if selection_ids != expected:
+            raise ValueError("double_chance requires home_or_draw, home_or_away, draw_or_away")
+        return "home_or_draw" if home > away else "draw_or_away" if away > home else "home_or_away"
+
+    if market == "over_under_goals":
+        expected = {"over", "under"}
+        if selection_ids != expected:
+            raise ValueError("over_under_goals requires over and under")
+        threshold = _half_goal_line(line)
+        return "over" if Decimal(home + away) > threshold else "under"
+
+    if market == "both_teams_to_score":
+        if line is not None or selection_ids != {"yes", "no"}:
+            raise ValueError("both_teams_to_score requires yes/no selections and no line")
+        return "yes" if home > 0 and away > 0 else "no"
+
+    if market == "team_total_goals":
+        expected = {"home_over", "home_under", "away_over", "away_under"}
+        if selection_ids != expected:
+            raise ValueError("team_total_goals requires home_over, home_under, away_over, away_under")
+        threshold = _half_goal_line(line)
+        if Decimal(home) > threshold:
+            return "home_over"
+        if Decimal(away) > threshold:
+            return "away_over"
+        # This market is two separate two-way books, not one four-way book.
+        # It therefore cannot be represented by a single winning selection.
+        raise ValueError("team_total_goals must be settled as separate home and away two-way markets")
+
+    if market == "correct_score":
+        if line is not None or not selection_ids:
+            raise ValueError("correct_score requires score selections and no line")
+        for selection in selection_ids:
+            if not re.fullmatch(r"\d+-\d+", selection):
+                raise ValueError("correct_score selections must use home-away notation, e.g. 2-1")
+        winning = f"{home}-{away}"
+        if winning not in selection_ids:
+            raise ValueError("correct_score quote book must include the actual score selection")
+        return winning
+
+    raise ValueError(f"unsupported score-based market: {market!r}")
+
+
+def settle_score_based_market(
+    quotes: Sequence[MarketQuote],
+    result: MatchScoreResult,
+) -> SettledMarketOutcome:
+    """Settle one complete two-or-more outcome market from a verified score.
+
+    The supplied quote snapshot defines exact market identity and selection
+    universe. All selections must be quoted at one timestamp by one bookmaker.
+    """
+    rows = tuple(quotes)
+    if len(rows) < 2:
+        raise ValueError("at least two selections are required")
+    first = rows[0]
+    if first.quote_phase == "in_play":
+        raise ValueError("in-play snapshots cannot be settled by this pre-match adapter")
+    if any(q.match_id != result.match_id for q in rows):
+        raise ValueError("quote and result fixture IDs must match")
+    identity = (
+        first.match_id, first.source, first.bookmaker, first.market,
+        first.period, first.line, first.quote_phase, first.quoted_at_utc,
+    )
+    if any((
+        q.match_id, q.source, q.bookmaker, q.market, q.period,
+        q.line, q.quote_phase, q.quoted_at_utc,
+    ) != identity for q in rows):
+        raise ValueError("all quotes must belong to one exact snapshot")
+    selections = [q.selection for q in rows]
+    if len(selections) != len(set(selections)):
+        raise ValueError("duplicate quote selections are not allowed")
+    home, away = _period_score(result, first.period)
+    winner = _winning_selection(first.market, set(selections), home, away, first.line)
+    return SettledMarketOutcome(
+        match_id=result.match_id,
+        quote_source=first.source,
+        bookmaker=first.bookmaker,
+        market=first.market,
+        period=first.period,
+        line=first.line,
+        quote_phase=first.quote_phase,
+        quoted_at_utc=first.quoted_at_utc,
+        settled_at_utc=result.settled_at_utc,
+        settlement_source=result.settlement_source,
+        settlement_record_id=result.settlement_record_id,
+        winning_selection=winner,
+        settlement_type="win_loss",
+    )
