@@ -1,0 +1,102 @@
+from datetime import datetime, timedelta, timezone
+import sqlite3
+
+import pytest
+
+from omegaplus_engine.strategy.contracts import ExperimentManifest, StrategyCandidate
+from omegaplus_engine.strategy.registry import ExperimentRegistry
+
+UTC = timezone.utc
+
+
+def candidate(**overrides):
+    values = {"market_id": "over_2_5", "strategy_family": "poisson_decay",
+              "parameters": {"half_life_days": 120, "prior_strength": 8.0},
+              "code_version": "git:abc123", "hypothesis": "Recent matches should carry more signal."}
+    values.update(overrides)
+    return StrategyCandidate(**values)
+
+
+def manifest(*, model=None):
+    fit = datetime(2024, 1, 1, tzinfo=UTC)
+    return ExperimentManifest(
+        candidate=model or candidate(), dataset_fingerprint="sha256:dataset-v1", feature_version="features-v1",
+        fit_cutoff_utc=fit, evaluation_windows=((fit + timedelta(days=1), fit + timedelta(days=31)),),
+        benchmark_ids=("league_base_rate", "champion_v1"), metric_names=("log_loss", "brier_score"),
+        holdout_id="sealed-2024-q1", policy_version="promotion-v1",
+    )
+
+
+def test_candidate_identity_is_deterministic_and_parameter_order_independent():
+    first = candidate(parameters={"a": 1, "b": 2})
+    second = candidate(parameters={"b": 2, "a": 1})
+    assert first.candidate_id == second.candidate_id
+    assert first.parameters_json == second.parameters_json
+
+
+def test_candidate_rejects_non_finite_parameters():
+    with pytest.raises(ValueError, match="finite JSON"):
+        candidate(parameters={"bad": float("nan")})
+
+
+def test_manifest_requires_timezone_aware_fit_cutoff():
+    fit = datetime(2024, 1, 1)
+    with pytest.raises(ValueError, match="timezone-aware"):
+        ExperimentManifest(candidate=candidate(), dataset_fingerprint="x", feature_version="v1",
+            fit_cutoff_utc=fit,
+            evaluation_windows=((datetime(2024, 1, 2, tzinfo=UTC), datetime(2024, 2, 1, tzinfo=UTC)),),
+            benchmark_ids=("base",), metric_names=("log_loss",), holdout_id="sealed", policy_version="v1")
+
+
+def test_manifest_rejects_fit_cutoff_after_evaluation_window_start():
+    fit = datetime(2024, 1, 10, tzinfo=UTC)
+    with pytest.raises(ValueError, match="earlier than every evaluation window"):
+        ExperimentManifest(candidate=candidate(), dataset_fingerprint="x", feature_version="v1",
+            fit_cutoff_utc=fit,
+            evaluation_windows=((fit - timedelta(days=1), fit + timedelta(days=1)),),
+            benchmark_ids=("base",), metric_names=("log_loss",), holdout_id="sealed", policy_version="v1")
+
+
+def test_registry_register_is_idempotent_and_starts_proposed(tmp_path):
+    registry = ExperimentRegistry(tmp_path / "experiments.sqlite")
+    item = manifest()
+    assert registry.register(item) == item.experiment_id
+    assert registry.register(item) == item.experiment_id
+    result = registry.get(item.experiment_id)
+    assert result["status"] == "proposed"
+    assert len(result["events"]) == 1
+    assert registry.list_experiments(market_id="over_2_5")[0]["experiment_id"] == item.experiment_id
+    registry.close()
+
+
+def test_registry_requires_human_approval_and_valid_transitions():
+    registry = ExperimentRegistry()
+    item = manifest()
+    registry.register(item)
+    with pytest.raises(ValueError, match="human approval"):
+        registry.record_event(item.experiment_id, "approved", actor="system", note="Looks good")
+    with pytest.raises(ValueError, match="invalid experiment transition"):
+        registry.record_event(item.experiment_id, "shadow", actor="researcher", note="Skip evaluation")
+    registry.record_event(item.experiment_id, "evaluated", actor="runner", note="Evaluation complete")
+    registry.record_event(item.experiment_id, "shadow", actor="runner", note="Shadow run started")
+    registry.record_event(item.experiment_id, "approved", actor="owner", note="Reviewed evidence", human_approval=True)
+    assert registry.get(item.experiment_id)["status"] == "approved"
+    registry.close()
+
+
+def test_registry_manifest_and_events_are_append_only():
+    registry = ExperimentRegistry()
+    item = manifest()
+    registry.register(item)
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        registry._connection.execute("UPDATE experiments SET market_id = 'match_result_1x2'")
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        registry._connection.execute("DELETE FROM experiment_events")
+    registry.close()
+
+
+def test_registry_unknown_experiment_is_rejected():
+    registry = ExperimentRegistry()
+    with pytest.raises(KeyError, match="unknown experiment_id"):
+        registry.get("missing")
+    registry.close()
