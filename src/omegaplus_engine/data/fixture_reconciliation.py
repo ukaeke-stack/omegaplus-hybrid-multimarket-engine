@@ -37,11 +37,11 @@ def reconcile_provider_fixtures(
     crosswalk: TeamIdentityCrosswalk,
     kickoff_tolerance: timedelta = timedelta(minutes=180),
 ) -> tuple[FixtureReconciliation, ...]:
-    """Match provider fixtures to canonical fixtures without fuzzy acceptance.
+    """Match provider fixtures to canonical records without fuzzy acceptance.
 
-    Competition ID, season, UTC match date and explicitly crosswalked team IDs
-    must agree. Reversed home/away order and kickoff discrepancies are reported
-    separately. Date-only records can match on date but cannot validate kickoff.
+    Competition ID, season, UTC match date and explicit team IDs must agree.
+    Reversed home/away order, kickoff differences and score disagreements are
+    reported separately. Date-only records cannot validate kickoff time.
     """
     if kickoff_tolerance < timedelta(0):
         raise ValueError("kickoff_tolerance cannot be negative")
@@ -76,7 +76,7 @@ def reconcile_provider_fixtures(
         if len(candidates) > 1:
             results.append(FixtureReconciliation(
                 row.match_id, "ambiguous", None, len(candidates),
-                "Multiple canonical fixtures share the same competition, season, date and teams.",
+                "Multiple canonical fixtures share competition, season, date and team identities.",
             ))
             continue
         if not candidates:
@@ -102,8 +102,16 @@ def reconcile_provider_fixtures(
                     f"Kickoff timestamps differ by {int(delta.total_seconds() // 60)} minutes.",
                 ))
                 continue
+        if (row.home_goals, row.away_goals) != (
+            candidate.home_goals, candidate.away_goals
+        ):
+            results.append(FixtureReconciliation(
+                row.match_id, "result_conflict", candidate.match_id, 1,
+                "Fixture identity is unique, but provider full-time scores disagree.",
+            ))
+            continue
         results.append(FixtureReconciliation(
             row.match_id, "matched", candidate.match_id, 1,
-            "Unique fixture identity match; kickoff compared only where both timestamps exist.",
+            "Unique fixture identity, compatible kickoff and identical full-time score.",
         ))
     return tuple(results)
