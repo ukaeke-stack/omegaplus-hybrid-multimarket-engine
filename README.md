@@ -50,7 +50,9 @@ See [the OpenLigaDB source assessment](docs/OPENLIGADB_SOURCE_ASSESSMENT.md).
 A provider-neutral [timestamped market-odds contract](docs/MARKET_ODDS_CONTRACT.md)
 is also in place. It validates bookmaker prices and selects historical quotes
 by quote time. A The Odds API historical snapshot adapter is implemented but
-disabled pending subscription, coverage and terms review. See
+disabled pending subscription, coverage and terms review. It can also reconcile
+provider event IDs against canonical results using an explicit strict
+crosswalk. See
 [the provider integration notes](docs/THE_ODDS_API_HISTORICAL_INTEGRATION.md).
 
 ## Principles
