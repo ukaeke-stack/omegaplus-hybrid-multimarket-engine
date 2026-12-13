@@ -193,7 +193,6 @@ def evaluate_registered_cohort(
                         evaluated_at_utc=evaluated_at,
                     ),
                 ))
-        ranking_row = ranking_by_id[manifest.candidate.candidate_id]
         artifact_payload = {
             **evaluation,
             "candidate_ids": list(cohort_evidence["candidate_ids"]),
