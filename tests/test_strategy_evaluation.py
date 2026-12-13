@@ -4,7 +4,9 @@ import pytest
 
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.contracts import StrategyCandidate
-from omegaplus_engine.strategy.evaluation import (\n    EvaluationFold, evaluate_candidate_cohort, evaluate_rolling_origin,\n)
+from omegaplus_engine.strategy.evaluation import (
+    EvaluationFold, evaluate_candidate_cohort, evaluate_rolling_origin,
+)
 
 UTC = timezone.utc
 BASE = datetime(2025, 1, 1, tzinfo=UTC)
