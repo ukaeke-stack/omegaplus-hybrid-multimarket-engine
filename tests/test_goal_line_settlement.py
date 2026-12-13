@@ -1,4 +1,5 @@
 import pytest
+from decimal import Decimal
 
 from omegaplus_engine.markets.goal_line_settlement import settle_goal_line
 
@@ -52,3 +53,29 @@ def test_quarter_line_stake_fractions_always_sum_to_one():
             for selection in ("over", "under"):
                 result = settle_goal_line(goals, line, selection)
                 assert result.win_fraction + result.push_fraction + result.loss_fraction == 1
+
+
+@pytest.mark.parametrize(
+    ("goals", "line", "selection", "odds", "expected"),
+    [
+        (3, 2.5, "over", "2.00", "1.00"),
+        (2, 2.5, "over", "2.00", "-1.00"),
+        (2, 2.0, "over", "2.00", "0.00"),
+        (2, 2.25, "over", "2.00", "-0.50"),
+        (2, 2.25, "under", "2.00", "0.50"),
+        (3, 2.25, "over", "2.00", "0.50"),
+        (3, 2.75, "over", "2.00", "0.00"),
+    ],
+)
+def test_net_return_accounts_for_win_push_and_loss_fractions(
+    goals, line, selection, odds, expected
+):
+    settlement = settle_goal_line(goals, line, selection)
+    assert settlement.net_return_per_unit(odds) == Decimal(expected)
+
+
+@pytest.mark.parametrize("odds", [True, 1, 0, -2, float("nan"), float("inf"), "not-odds"])
+def test_net_return_rejects_invalid_decimal_odds(odds):
+    settlement = settle_goal_line(3, 2.5, "over")
+    with pytest.raises(ValueError):
+        settlement.net_return_per_unit(odds)
