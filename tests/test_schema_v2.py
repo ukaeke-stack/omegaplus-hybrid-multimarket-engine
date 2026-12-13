@@ -124,3 +124,23 @@ def test_v2_round_trip_preserves_optional_source_row_number(tmp_path):
 def test_v2_rejects_invalid_source_row_number():
     with pytest.raises(ValueError, match="source_row_number"):
         record(source_row_number=1)
+
+
+def test_v2_reader_accepts_legacy_snapshot_without_source_row_column(tmp_path):
+    import csv
+
+    original = record()
+    current = tmp_path / "current.csv"
+    legacy = tmp_path / "legacy.csv"
+    write_v2_snapshot([original], current)
+    with current.open("r", encoding="utf-8", newline="") as source:
+        rows = list(csv.reader(source))
+    with legacy.open("w", encoding="utf-8", newline="") as destination:
+        writer = csv.writer(destination, lineterminator="\n")
+        writer.writerow(rows[0][:-1])
+        writer.writerow(rows[1][:-1])
+
+    loaded = read_v2_snapshot(legacy)[0]
+
+    assert loaded.source_row_number is None
+    assert loaded.match_id == original.match_id
