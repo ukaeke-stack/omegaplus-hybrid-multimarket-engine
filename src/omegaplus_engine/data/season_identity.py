@@ -45,6 +45,8 @@ class SeasonAlias:
             value = getattr(self, name)
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{name} must be a non-empty string")
+        if type(self.start_date) is not date or type(self.end_date) is not date:
+            raise ValueError("season window boundaries must be date values, not datetimes")
         if self.end_date < self.start_date:
             raise ValueError("end_date cannot precede start_date")
 
@@ -117,8 +119,8 @@ class SeasonIdentityCrosswalk:
             raise ValueError("provider must be a non-empty string")
         if not isinstance(canonical_competition_id, str) or not canonical_competition_id.strip():
             raise ValueError("canonical_competition_id must be a non-empty string")
-        if not isinstance(match_date, date):
-            raise ValueError("match_date must be a date")
+        if type(match_date) is not date:
+            raise ValueError("match_date must be a date value, not a datetime")
         normalized = normalize_season_label(supplied_label)
         alias = self._aliases.get((
             provider.strip().casefold(), canonical_competition_id.strip(), normalized
