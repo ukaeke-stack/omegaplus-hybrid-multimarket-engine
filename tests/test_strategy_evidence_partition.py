@@ -1,4 +1,6 @@
 from dataclasses import replace
+import hashlib
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -6,7 +8,10 @@ import pytest
 from omegaplus_engine.strategy.evidence_partition import (
     FixturePartitionManifest,
     assess_promotion_eligibility_with_partitions,
+    assess_registered_promotion_eligibility_with_partitions,
 )
+from omegaplus_engine.strategy.contracts import ExperimentManifest, FoldComparison, StrategyCandidate
+from omegaplus_engine.strategy.registry import ExperimentRegistry
 from omegaplus_engine.strategy.promotion import (
     IndependentValidationEvidence,
     PromotionPolicy,
@@ -17,7 +22,7 @@ UTC = timezone.utc
 FROZEN = datetime(2025, 1, 1, tzinfo=UTC)
 CANDIDATE = "strategy_candidate_a"
 BENCHMARK = "champion_v1"
-MARKET = "over_2_5_goals"
+MARKET = "over_2_5"
 ARTIFACT_FP = "sha256:" + "7" * 64
 RESEARCH_FP = "sha256:" + "1" * 64
 HOLDOUT_FP = "sha256:" + "2" * 64
@@ -158,3 +163,164 @@ def test_shadow_forecasts_cannot_reuse_holdout_fixture_ids():
             valid,
             shadow_forecast_ids=valid.shadow_forecast_ids[:-1] + ("holdout-0",),
         )
+
+
+
+def registered_research(registry):
+    candidate = StrategyCandidate(
+        market_id=MARKET,
+        strategy_family="poisson_decay",
+        parameters={"half_life_days": 90, "prior_strength": 8},
+        code_version="test:registered-candidate-v1",
+        hypothesis="Test immutable research evidence binding.",
+    )
+    manifest = ExperimentManifest(
+        candidate=candidate,
+        dataset_fingerprint=RESEARCH_FP,
+        feature_version="features-v1",
+        fit_cutoff_utc=FROZEN,
+        evaluation_windows=((FROZEN + timedelta(days=1), FROZEN + timedelta(days=2)),),
+        fold_fit_cutoffs_utc=(FROZEN,),
+        benchmark_ids=("league_prevalence", "champion"),
+        metric_names=("brier_score", "log_loss"),
+        holdout_id="sealed-holdout-v1",
+        policy_version="research-policy-v1",
+    )
+    registry.register(manifest, created_at_utc=FROZEN)
+    evaluated_at = FROZEN + timedelta(days=3)
+    for benchmark_id in manifest.benchmark_ids:
+        registry.record_fold_comparison(
+            manifest.experiment_id,
+            FoldComparison(
+                fold_index=0,
+                benchmark_id=benchmark_id,
+                sample_size=2,
+                candidate_log_loss=0.4,
+                candidate_brier_score=0.2,
+                benchmark_log_loss=0.5,
+                benchmark_brier_score=0.25,
+                evaluated_at_utc=evaluated_at,
+            ),
+        )
+    evidence = {
+        "market_id": candidate.market_id,
+        "candidate_id": candidate.candidate_id,
+        "champion_candidate_id": "champion",
+        "candidate_ids": [candidate.candidate_id],
+        "ranking": [{
+            "candidate_id": candidate.candidate_id,
+            "rank": 1,
+            "beats_benchmark_on_both_metrics_with_adjusted_intervals": True,
+            "familywise_adjusted_confidence_level": 0.995,
+        }],
+        "training_fixture_ids": ["train-1", "eval-1"],
+        "evaluation_fixture_ids": ["eval-1", "eval-2"],
+        "forecast_rows": [{"match_id": "eval-1"}, {"match_id": "eval-2"}],
+        "cohort_evidence_fingerprint": "sha256:" + "8" * 64,
+        "promotion_eligible": False,
+    }
+    evidence["evidence_fingerprint"] = "sha256:" + hashlib.sha256(
+        json.dumps(evidence, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    ).hexdigest()
+    registry.record_evaluation_artifact(
+        manifest.experiment_id, evidence, recorded_at_utc=evaluated_at,
+    )
+    registry.record_event(
+        manifest.experiment_id, "evaluated", actor="test_runner",
+        note="Complete immutable research evidence persisted.",
+        occurred_at_utc=FROZEN + timedelta(days=4),
+    )
+    return candidate, manifest, evidence
+
+
+def registered_partitions():
+    return FixturePartitionManifest(
+        research_training_ids=("train-1", "eval-1"),
+        research_evaluation_ids=("eval-1", "eval-2"),
+        protected_holdout_ids=tuple(f"holdout-{i}" for i in range(600)),
+        shadow_forecast_ids=tuple(f"shadow-{i}" for i in range(400)),
+        shadow_settled_ids=tuple(f"shadow-{i}" for i in range(350)),
+    )
+
+
+def test_registered_promotion_assessment_binds_artifact_candidate_and_exact_fixture_sets():
+    registry = ExperimentRegistry()
+    candidate, manifest, evidence = registered_research(registry)
+    result = assess_registered_promotion_eligibility_with_partitions(
+        registry,
+        manifest.experiment_id,
+        holdout(
+            candidate_id=candidate.candidate_id,
+            candidate_artifact_fingerprint=candidate.artifact_fingerprint,
+        ),
+        shadow(
+            candidate_id=candidate.candidate_id,
+            candidate_artifact_fingerprint=candidate.artifact_fingerprint,
+        ),
+        policy(),
+        registered_partitions(),
+    )
+    assert result["eligible_for_human_promotion_review"] is True
+    assert result["fixture_partition_verified"] is True
+    assert result["experiment_id"] == manifest.experiment_id
+    assert result["research_artifact_id"].startswith("evaluation_")
+    assert result["candidate_artifact_fingerprint"] == candidate.artifact_fingerprint
+    assert result["promotion_eligible"] is False
+    assert result["deployment_authorized"] is False
+    registry.close()
+
+
+def test_registered_promotion_assessment_rejects_research_fixture_set_mismatch():
+    registry = ExperimentRegistry()
+    candidate, manifest, _ = registered_research(registry)
+    invalid_partitions = replace(
+        registered_partitions(),
+        research_evaluation_ids=("eval-1", "different-eval"),
+    )
+    with pytest.raises(ValueError, match="research evaluation fixture IDs do not match"):
+        assess_registered_promotion_eligibility_with_partitions(
+            registry,
+            manifest.experiment_id,
+            holdout(
+                candidate_id=candidate.candidate_id,
+                candidate_artifact_fingerprint=candidate.artifact_fingerprint,
+            ),
+            shadow(
+                candidate_id=candidate.candidate_id,
+                candidate_artifact_fingerprint=candidate.artifact_fingerprint,
+            ),
+            policy(),
+            invalid_partitions,
+        )
+    registry.close()
+
+
+def test_registered_promotion_assessment_rejects_unfinished_experiment():
+    registry = ExperimentRegistry()
+    candidate = StrategyCandidate(
+        market_id=MARKET, strategy_family="poisson_decay",
+        parameters={"half_life_days": 90, "prior_strength": 8},
+        code_version="test:unfinished-candidate",
+        hypothesis="Must not be reviewable before evaluation.",
+    )
+    manifest = ExperimentManifest(
+        candidate=candidate, dataset_fingerprint=RESEARCH_FP,
+        feature_version="features-v1", fit_cutoff_utc=FROZEN,
+        evaluation_windows=((FROZEN + timedelta(days=1), FROZEN + timedelta(days=2)),),
+        fold_fit_cutoffs_utc=(FROZEN,), benchmark_ids=("league_prevalence",),
+        metric_names=("brier_score", "log_loss"), holdout_id="sealed",
+        policy_version="research-policy-v1",
+    )
+    registry.register(manifest, created_at_utc=FROZEN)
+    with pytest.raises(ValueError, match="fully evaluated registered experiment"):
+        assess_registered_promotion_eligibility_with_partitions(
+            registry, manifest.experiment_id, holdout(), shadow(), policy(),
+            registered_partitions(),
+        )
+    registry.close()
+
+
+def test_research_training_and_evaluation_sets_may_overlap_across_rolling_folds():
+    item = registered_partitions()
+    assert set(item.research_training_ids) & set(item.research_evaluation_ids) == {"eval-1"}
+    assert item.fingerprint().startswith("sha256:")
