@@ -145,6 +145,7 @@ class ProspectiveShadowEvidence:
     """Immutable, prospective shadow-run summary for a frozen candidate."""
 
     candidate_id: str
+    candidate_artifact_fingerprint: str
     market_id: str
     benchmark_id: str
     evidence_fingerprint: str
