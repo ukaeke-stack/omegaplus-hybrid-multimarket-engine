@@ -17,7 +17,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--season", required=True, type=int)
     parser.add_argument("--registry", required=True)
     parser.add_argument("--cache", required=True, help="Immutable raw-response cache path")
-    parser.add_argument("--output", required=True, help="Normalized dataset and audit output directory")
+    parser.add_argument(
+        "--output", required=True, help="Normalized dataset and audit output directory"
+    )
     parser.add_argument("--timeout", type=float, default=20.0)
     return parser
 

@@ -98,8 +98,14 @@ def test_openligadb_adapter_requires_explicit_regular_time_result(tmp_path):
 
 def test_openligadb_adapter_rejects_ambiguous_full_time_versions(tmp_path):
     item = match_payload(matchResults=[
-        {"resultOrderID": 1, "resultTypeKind": "After90Minutes", "pointsTeam1": 1, "pointsTeam2": 0},
-        {"resultOrderID": 1, "resultTypeKind": "After90Minutes", "pointsTeam1": 2, "pointsTeam2": 0},
+        {
+            "resultOrderID": 1, "resultTypeKind": "After90Minutes",
+            "pointsTeam1": 1, "pointsTeam2": 0,
+        },
+        {
+            "resultOrderID": 1, "resultTypeKind": "After90Minutes",
+            "pointsTeam1": 2, "pointsTeam2": 0,
+        },
     ])
     instance, _ = adapter(tmp_path, [item])
 
