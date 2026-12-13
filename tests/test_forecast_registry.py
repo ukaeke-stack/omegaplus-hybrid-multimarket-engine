@@ -11,10 +11,10 @@ BUNDLE = {
     "production_approved": False,
     "model_metadata": {"model": "hybrid", "training_rows": 250},
     "forecasts": {
-        "match_winner": {
-            "outcomes": ["home", "draw", "away"],
-            "raw_probabilities": {"home": 0.5, "draw": 0.25, "away": 0.25},
-            "probabilities": {"home": 0.55, "draw": 0.2, "away": 0.25},
+        "over_2_5": {
+            "outcomes": ["over", "under"],
+            "raw_probabilities": {"over": 0.6, "under": 0.4},
+            "probabilities": {"over": 0.65, "under": 0.35},
             "calibration_applied": True,
             "readiness_status": "shadow_candidate",
             "production_eligible": False,
@@ -29,7 +29,7 @@ def test_registers_and_reopens_immutable_forecast(tmp_path):
     ids = registry.register_bundle(BUNDLE, model_version="hybrid-v1", kickoff_utc=NOW + timedelta(hours=2))
     assert ids == registry.register_bundle(BUNDLE, model_version="hybrid-v1", kickoff_utc=NOW + timedelta(hours=2))
     reopened = ForecastRegistry(path).get_forecast(ids[0])
-    assert reopened["raw_probabilities"] == BUNDLE["forecasts"]["match_winner"]["raw_probabilities"]
+    assert reopened["raw_probabilities"] == BUNDLE["forecasts"]["over_2_5"]["raw_probabilities"]
     assert reopened["probabilities"] == BUNDLE["forecasts"]["match_winner"]["probabilities"]
     assert reopened["current_state"] == "generated"
 
@@ -37,15 +37,17 @@ def test_registers_and_reopens_immutable_forecast(tmp_path):
 def test_keeps_market_forecasts_separate(tmp_path):
     bundle = {**BUNDLE, "forecasts": {
         **BUNDLE["forecasts"],
-        "over_2_5": {
-            "outcomes": ["over", "under"], "raw_probabilities": {"over": .6, "under": .4},
-            "probabilities": {"over": .6, "under": .4}, "calibration_applied": False,
-            "readiness_status": "shadow_candidate", "production_eligible": False,
+        "match_winner": {
+            "outcomes": ["home", "draw", "away"],
+            "raw_probabilities": {"home": .5, "draw": .25, "away": .25},
+            "probabilities": {"home": .5, "draw": .25, "away": .25},
+            "calibration_applied": False, "readiness_status": "shadow_candidate",
+            "production_eligible": False,
         },
     }}
-    ids = ForecastRegistry(tmp_path / "db.sqlite").register_bundle(
-        bundle, model_version="v1", kickoff_utc=NOW + timedelta(hours=1))
-    assert len(ids) == 2
+    with pytest.raises(KeyError, match="Unknown market_id"):
+        ForecastRegistry(tmp_path / "db.sqlite").register_bundle(
+            bundle, model_version="v1", kickoff_utc=NOW + timedelta(hours=1))
 
 
 def test_rejects_forecast_after_kickoff(tmp_path):
@@ -88,6 +90,29 @@ def test_rejects_probability_distribution_mismatch(tmp_path):
     bad = {**BUNDLE, "forecasts": {"bad": {
         **BUNDLE["forecasts"]["match_winner"], "probabilities": {"home": .8, "draw": .8, "away": .1}
     }}}
-    with pytest.raises(ValueError, match="sum to one"):
+    with pytest.raises(ValueError, match="must sum to one"):
         ForecastRegistry(tmp_path / "db.sqlite").register_bundle(
             bad, model_version="v1", kickoff_utc=NOW + timedelta(hours=1))
+
+def test_rejects_catalogue_outcome_mismatch(tmp_path):
+    bad = {**BUNDLE, "forecasts": {"over_2_5": {
+        **BUNDLE["forecasts"]["over_2_5"], "outcomes": ["home", "away"],
+        "raw_probabilities": {"home": .5, "away": .5},
+        "probabilities": {"home": .5, "away": .5},
+    }}}
+    with pytest.raises(ValueError, match="ordered market catalogue"):
+        ForecastRegistry(tmp_path / "db.sqlite").register_bundle(
+            bad, model_version="v1", kickoff_utc=NOW + timedelta(hours=1))
+
+
+def test_rejects_planned_catalogue_market(tmp_path):
+    planned = {**BUNDLE, "forecasts": {"match_result_1x2": {
+        "outcomes": ["home", "draw", "away"],
+        "raw_probabilities": {"home": .5, "draw": .25, "away": .25},
+        "probabilities": {"home": .5, "draw": .25, "away": .25},
+        "calibration_applied": False, "readiness_status": "shadow_candidate",
+        "production_eligible": False,
+    }}}
+    with pytest.raises(ValueError, match="not enabled"):
+        ForecastRegistry(tmp_path / "db.sqlite").register_bundle(
+            planned, model_version="v1", kickoff_utc=NOW + timedelta(hours=1))
