@@ -1,13 +1,16 @@
 """Explicit provider-event to canonical-fixture reconciliation."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+import csv
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 import re
 import unicodedata
+from pathlib import Path
 from typing import Iterable, Mapping
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.market_odds import MarketQuote
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,3 +148,67 @@ def build_event_crosswalk(
         mapped=tuple(sorted(mapped, key=lambda row: (row.provider, row.provider_event_id))),
         unmatched_provider_event_ids=tuple(sorted(unmatched)),
     )
+
+
+
+def remap_market_quotes_to_canonical_ids(
+    quotes: Iterable[MarketQuote],
+    crosswalk: EventCrosswalkResult,
+    *,
+    require_all: bool = True,
+) -> tuple[MarketQuote, ...]:
+    """Replace provider event IDs with canonical fixture IDs using an audited map."""
+    mapping: dict[tuple[str, str], str] = {}
+    for row in crosswalk.mapped:
+        key = (row.provider, row.provider_event_id)
+        if key in mapping and mapping[key] != row.canonical_match_id:
+            raise ValueError(f"conflicting crosswalk targets for provider event {key}")
+        mapping[key] = row.canonical_match_id
+
+    remapped: list[MarketQuote] = []
+    missing: list[str] = []
+    for quote in quotes:
+        key = (quote.source, quote.match_id)
+        canonical_id = mapping.get(key)
+        if canonical_id is None:
+            missing.append(quote.match_id)
+            continue
+        remapped.append(replace(quote, match_id=canonical_id))
+    if require_all and missing:
+        raise ValueError(
+            "odds quotes have no canonical fixture mapping: "
+            + ", ".join(sorted(set(missing))[:10])
+        )
+    return tuple(remapped)
+
+
+def write_event_crosswalk_csv(
+    result: EventCrosswalkResult,
+    path: str | Path,
+) -> Path:
+    """Write mapped and unmatched provider events to one auditable CSV."""
+    destination = Path(path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    fields = [
+        "status", "provider", "provider_event_id", "canonical_match_id",
+        "kickoff_delta_seconds", "canonical_home_team", "canonical_away_team",
+    ]
+    with destination.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        for row in result.mapped:
+            writer.writerow({
+                "status": "mapped",
+                "provider": row.provider,
+                "provider_event_id": row.provider_event_id,
+                "canonical_match_id": row.canonical_match_id,
+                "kickoff_delta_seconds": row.kickoff_delta_seconds,
+                "canonical_home_team": row.canonical_home_team,
+                "canonical_away_team": row.canonical_away_team,
+            })
+        for event_id in result.unmatched_provider_event_ids:
+            writer.writerow({
+                "status": "unmatched",
+                "provider_event_id": event_id,
+            })
+    return destination
