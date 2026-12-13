@@ -19,7 +19,8 @@ The catalogue is an inventory, not a claim that these markets already have train
 
 - Binary markets must emit both outcomes and probabilities summing to one.
 - Categorical markets must emit every declared mutually exclusive outcome and sum to one.
-- Event-set outputs may expose individually valid event probabilities without forcing them to sum to one; this is not a substitute for a complete scoreline distribution.
+- Event-set outputs may expose individually valid, potentially overlapping event probabilities without forcing them to sum to one.
+- Correct score is a categorical distribution over exact scorelines 0-0 through 4-4 plus an exhaustive `other` bucket for every scoreline outside that grid. The bucket must be retained so the declared outcomes remain mutually exclusive and exhaustive.
 - Every prediction records the model/version, dataset fingerprint, feature version, generation timestamp and fit cutoff.
 - Requests and predictions require timezone-aware timestamps.
 
