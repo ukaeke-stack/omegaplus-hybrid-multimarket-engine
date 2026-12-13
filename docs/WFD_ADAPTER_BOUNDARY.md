@@ -1,7 +1,7 @@
 # World Football Database adapter boundary
 
-The repository now has a source-native WFD CSV reader, but it is intentionally not wired
-into the canonical MatchRecord importer yet.
+The repository has a source-native WFD CSV reader and a separate canonical v2 import
+pipeline. It is intentionally not wired into the legacy v1 MatchRecord importer.
 
 ## Why it is separate
 
@@ -31,6 +31,16 @@ match_date, optional kickoff_utc, and explicit date_precision.
 ## Current status
 
 No WFD release has been downloaded, checksum-verified, or imported into production
-canonical snapshots. The registry entry remains disabled. A subsequent canonical
-schema migration must represent date precision and row-level provenance before these
-records can enter model training or backtesting.
+canonical snapshots. The registry entry remains disabled. The canonical v2 schema now represents date precision, row-level upstream provenance,
+and the physical source CSV row number. Date-only records remain excluded from
+kickoff-ordered feature training.
+
+
+## Canonical v2 import path
+
+The `omegaplus-import-wfd` command now imports a locally obtained release into
+`canonical-match-v2.csv`. It requires an independently verified SHA-256 digest and
+an enabled registry entry. The importer preserves date-only rows as dates, carries
+the upstream source/licence fields and physical CSV row number, performs a
+write/read content-hash check, and emits the release manifest with a row-level
+licence audit. No training licence is approved by default.
