@@ -54,6 +54,14 @@ def _upper_interval(evidence: dict, metric: str, benchmark: str = "champion") ->
     return float(value)
 
 
+def _minimum_integer(value: Any, minimum: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= minimum
+
+
+def _finite_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
 def _fingerprint(evidence: dict) -> bool:
     value = evidence.get("evidence_fingerprint")
     return isinstance(value, str) and value.startswith("sha256:") and len(value) == 71
@@ -112,11 +120,13 @@ def assess_promotion_evidence(
     if not isinstance(folds, list) or len(folds) < policy.minimum_rolling_folds:
         reasons.append("rolling-origin fold count is below policy minimum")
         folds = folds if isinstance(folds, list) else []
-    if rolling_evidence.get("sample_size", 0) < policy.minimum_rolling_samples:
-        reasons.append("rolling-origin sample size is below policy minimum")
+    if not _minimum_integer(rolling_evidence.get("sample_size"), policy.minimum_rolling_samples):
+        reasons.append("rolling-origin sample size is below policy minimum or invalid")
     for fold in folds:
-        if not isinstance(fold, dict) or fold.get("evaluation_sample_size", 0) < policy.minimum_samples_per_fold:
-            reasons.append("one or more rolling-origin folds are below the minimum sample size")
+        if not isinstance(fold, dict) or not _minimum_integer(
+            fold.get("evaluation_sample_size"), policy.minimum_samples_per_fold
+        ):
+            reasons.append("one or more rolling-origin folds are below the minimum sample size or invalid")
             break
     if rolling_evidence.get("promotion_eligible") is not False:
         reasons.append("rolling evidence must remain explicitly research-only")
@@ -156,7 +166,12 @@ def assess_promotion_evidence(
             if champion_segment.get("sample_size", 0) != candidate_segment.get("sample_size", 0):
                 reasons.append(f"competition segment sample mismatch: {competition}")
                 continue
-            regression = candidate_segment.get("brier_score", math.inf) - champion_segment.get("brier_score", 0.0)
+            candidate_brier = candidate_segment.get("brier_score")
+            champion_brier = champion_segment.get("brier_score")
+            if not _finite_number(candidate_brier) or not _finite_number(champion_brier):
+                reasons.append(f"competition segment Brier score is invalid: {competition}")
+                continue
+            regression = float(candidate_brier) - float(champion_brier)
             if regression > policy.maximum_segment_brier_regression:
                 reasons.append(f"competition segment Brier regression exceeds policy: {competition}")
 
@@ -177,8 +192,8 @@ def assess_promotion_evidence(
         if not _fingerprint(evidence):
             reasons.append(f"{label} evidence fingerprint is missing or invalid")
         sample_size = evidence.get("sample_size", 0)
-        if isinstance(sample_size, bool) or not isinstance(sample_size, int) or sample_size < minimum:
-            reasons.append(f"{label} sample size is below policy minimum")
+        if not _minimum_integer(sample_size, minimum):
+            reasons.append(f"{label} sample size is below policy minimum or invalid")
         ids = _forecast_ids(evidence)
         if not ids or len(ids) != sample_size:
             reasons.append(f"{label} fixture ledger is missing, duplicated, or inconsistent")
