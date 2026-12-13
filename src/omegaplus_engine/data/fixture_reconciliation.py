@@ -7,6 +7,7 @@ from typing import Iterable
 
 from omegaplus_engine.data.competition_identity import CompetitionIdentityCrosswalk
 from omegaplus_engine.data.schema_v2 import CanonicalMatchV2
+from omegaplus_engine.data.season_identity import SeasonIdentityCrosswalk
 from omegaplus_engine.data.team_identity import TeamIdentityCrosswalk
 
 
@@ -40,6 +41,20 @@ def _competition_id(
     return result.canonical_competition_id if result.status == "matched" else None
 
 
+def _season_id(
+    record: CanonicalMatchV2,
+    provider: str,
+    competition_id: str,
+    crosswalk: SeasonIdentityCrosswalk | None,
+) -> str | None:
+    if crosswalk is None:
+        return record.season
+    result = crosswalk.resolve(
+        provider, competition_id, record.season, record.match_date
+    )
+    return result.canonical_season_id if result.status == "matched" else None
+
+
 def reconcile_provider_fixtures(
     canonical_records: Iterable[CanonicalMatchV2],
     provider_records: Iterable[CanonicalMatchV2],
@@ -48,13 +63,14 @@ def reconcile_provider_fixtures(
     canonical_provider: str,
     crosswalk: TeamIdentityCrosswalk,
     competition_crosswalk: CompetitionIdentityCrosswalk | None = None,
+    season_crosswalk: SeasonIdentityCrosswalk | None = None,
     kickoff_tolerance: timedelta = timedelta(minutes=180),
 ) -> tuple[FixtureReconciliation, ...]:
     """Match fixtures using reviewed identities; never fuzzy-match or auto-merge.
 
-    When supplied, competition_crosswalk resolves provider competition names
-    into a shared canonical ID. Without it, legacy exact competition_id
-    comparison is retained. Season labels still require an exact shared value.
+    Optional competition and season crosswalks resolve provider-specific labels
+    into canonical IDs. Without a season crosswalk, exact season labels are
+    retained for backward compatibility. Unknown aliases are quarantined.
     """
     if kickoff_tolerance < timedelta(0):
         raise ValueError("kickoff_tolerance cannot be negative")
@@ -72,7 +88,10 @@ def reconcile_provider_fixtures(
         teams = _teams(row, canonical_provider, crosswalk)
         if competition_id is None or teams is None:
             continue
-        base = (competition_id, row.season, row.match_date)
+        season_id = _season_id(row, canonical_provider, competition_id, season_crosswalk)
+        if season_id is None:
+            continue
+        base = (competition_id, season_id, row.match_date)
         indexed.setdefault((*base, *teams), []).append(row)
         reversed_indexed.setdefault((*base, teams[1], teams[0]), []).append(row)
 
@@ -85,6 +104,13 @@ def reconcile_provider_fixtures(
                 "Competition name has no reviewed provider alias.",
             ))
             continue
+        season_id = _season_id(row, provider, competition_id, season_crosswalk)
+        if season_id is None:
+            results.append(FixtureReconciliation(
+                row.match_id, "unresolved_season_identity", None, 0,
+                "Season label is unmapped or match date is outside its reviewed season window.",
+            ))
+            continue
         teams = _teams(row, provider, crosswalk)
         if teams is None:
             results.append(FixtureReconciliation(
@@ -92,7 +118,7 @@ def reconcile_provider_fixtures(
                 "One or both team names lack an explicit provider alias.",
             ))
             continue
-        base = (competition_id, row.season, row.match_date)
+        base = (competition_id, season_id, row.match_date)
         candidates = indexed.get((*base, *teams), [])
         if len(candidates) > 1:
             results.append(FixtureReconciliation(
