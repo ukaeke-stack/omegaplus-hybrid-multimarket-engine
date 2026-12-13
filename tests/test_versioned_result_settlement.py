@@ -159,3 +159,22 @@ def test_rejects_result_settled_before_kickoff(tmp_path):
         registry.settle_forecast(
             forecast_id, early, quotes, expected_selections=("home", "draw", "away")
         )
+
+def test_rejects_quote_retrieval_timestamp_different_from_archived_snapshot(tmp_path):
+    registry, forecast_id, quotes = setup_registry(tmp_path)
+    result_id = registry.register_result_version(
+        score(), revision=1, source_verified=True, evidence_ref="provider://result/77"
+    )
+    altered = tuple(
+        MarketQuote(
+            match_id=q.match_id, source=q.source, bookmaker=q.bookmaker, market=q.market,
+            selection=q.selection, period=q.period, line=q.line,
+            decimal_odds=q.decimal_odds, quote_phase=q.quote_phase,
+            quoted_at_utc=q.quoted_at_utc,
+            retrieved_at_utc=q.retrieved_at_utc + timedelta(seconds=1),
+        ) for q in quotes
+    )
+    with pytest.raises(ValueError, match="retrieval timestamp differs"):
+        registry.settle_forecast(
+            forecast_id, result_id, altered, expected_selections=("home", "draw", "away")
+        )
