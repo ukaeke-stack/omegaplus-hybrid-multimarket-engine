@@ -119,3 +119,16 @@ def test_dixon_coles_joint_distribution_and_market_marginals_normalize(rho):
     assert math.isclose(
         markets["both_teams_to_score"]["yes"], expected_btts, abs_tol=1e-12
     )
+
+@pytest.mark.parametrize("lines", [(1.0,), (2.0,), (2.25,), (2.75,), ("2.5",), (True,)])
+def test_rejects_lines_without_explicit_push_or_asian_settlement(lines):
+    with pytest.raises(ValueError, match="half-goal"):
+        goal_market_probabilities(1.2, 1.1, total_goal_lines=lines)
+
+
+def test_accepts_custom_half_goal_lines_and_normalizes_them():
+    result = goal_market_probabilities(
+        1.2, 1.1, total_goal_lines=(0.5, 2.5, 5.5), team_goal_lines=(0.5, 3.5)
+    )
+    assert set(result["markets"]["total_goals"]) == {"0.5", "2.5", "5.5"}
+    assert set(result["markets"]["home_team_goals"]) == {"0.5", "3.5"}

@@ -37,12 +37,25 @@ def _poisson_distribution(rate: float, tolerance: float) -> tuple[list[float], f
 
 
 def _validate_lines(lines: Iterable[float]) -> tuple[float, ...]:
-    result = tuple(float(line) for line in lines)
-    if not result or any(not math.isfinite(line) or line < 0 for line in result):
-        raise ValueError("goal lines must be a non-empty sequence of finite non-negative values")
-    if len(set(result)) != len(result):
+    """Accept only half-goal lines; whole/quarter lines need push/Asian settlement."""
+    try:
+        raw_lines = tuple(lines)
+    except TypeError as exc:
+        raise ValueError("goal lines must be a non-empty iterable of half-goal numbers") from exc
+    if not raw_lines:
+        raise ValueError("goal lines must be a non-empty iterable of half-goal numbers")
+    result = []
+    for value in raw_lines:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError("goal lines must contain numeric half-goal values")
+        line = float(value)
+        if not math.isfinite(line) or line < 0 or not math.isclose(line % 1, 0.5, abs_tol=1e-12):
+            raise ValueError("goal lines must be finite non-negative half-goal values (0.5, 1.5, ...)")
+        result.append(line)
+    normalized = tuple(result)
+    if len(set(normalized)) != len(normalized):
         raise ValueError("goal lines must be unique")
-    return result
+    return normalized
 
 
 def goal_market_probabilities(
