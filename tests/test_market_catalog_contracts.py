@@ -30,6 +30,8 @@ def test_catalog_contains_multiple_market_families_but_only_one_research_market(
     assert [market.market_id for market in list_markets(status="research")] == ["over_2_5"]
     assert get_market("match_result_1x2").outcomes == ("home", "draw", "away")
     assert get_market("both_teams_to_score").outcomes == ("yes", "no")
+    assert get_market("home_team_over_1_5").settlement_basis == "Home team regulation-time goals"
+    assert get_market("away_team_over_2_5").status == "planned"
 
 
 def test_unknown_market_fails_without_fuzzy_fallback():
