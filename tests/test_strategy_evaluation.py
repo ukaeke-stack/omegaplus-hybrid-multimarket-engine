@@ -60,6 +60,14 @@ def test_evaluator_scores_candidate_and_benchmarks_on_identical_fixtures():
         result["metrics"]["candidate"]["brier_score"] - result["metrics"]["champion"]["brier_score"]
     )
     assert result["evidence_fingerprint"].startswith("sha256:")
+    interval = result["paired_deltas"]["champion"]["brier_score_delta_confidence_interval"]
+    assert interval["method"] == "paired_nonparametric_percentile_bootstrap"
+    assert interval["iterations"] == 2000
+    assert interval["lower"] <= interval["upper"]
+    repeated = evaluate_rolling_origin(
+        candidate(), dataset(), folds(), champion=candidate("dixon_coles_decay")
+    )
+    assert repeated["paired_deltas"] == result["paired_deltas"]
 
 
 def test_evaluator_excludes_late_available_training_results():
@@ -96,3 +104,11 @@ def test_evaluator_rejects_unsupported_market_and_strategy_family():
                                       "poisson_weight": 0.5}, "test", "not executable")
     with pytest.raises(ValueError, match="unsupported"):
         evaluate_rolling_origin(unsupported, dataset(), folds())
+
+
+
+def test_evaluator_validates_bootstrap_configuration():
+    with pytest.raises(ValueError, match="at least 100"):
+        evaluate_rolling_origin(candidate(), dataset(), folds(), bootstrap_iterations=50)
+    with pytest.raises(ValueError, match="confidence_level"):
+        evaluate_rolling_origin(candidate(), dataset(), folds(), confidence_level=1.0)
