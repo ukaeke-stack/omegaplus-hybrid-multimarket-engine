@@ -37,7 +37,7 @@ def main(argv: list[str] | None = None) -> int:
         destination = Path(args.output)
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_text(
-            json.dumps(asdict(audit) | {"complete": audit.complete}, indent=2) + "\\n",
+            json.dumps(asdict(audit) | {"complete": audit.complete}, indent=2) + "\n",
             encoding="utf-8",
         )
     except (OSError, ValueError) as exc:
