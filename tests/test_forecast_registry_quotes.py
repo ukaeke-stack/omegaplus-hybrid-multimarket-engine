@@ -77,8 +77,8 @@ def test_rejects_incomplete_or_mixed_timestamp_snapshot(tmp_path):
 
 def test_rejects_market_or_fixture_mismatch(tmp_path):
     registry, forecast_id = stored_registry(tmp_path)
-    rows = [quote(s, o, market="match_result_1x2")
-            for s, o in (("home", 1.8), ("draw", 2.0), ("away", 3.0))]
+    rows = [quote(s, o, market="over_1_5")
+            for s, o in (("over", 1.8), ("under", 2.0))]
     with pytest.raises(ValueError, match="fixture and market"):
         registry.attach_quote_snapshot(
             forecast_id, rows, expected_selections=("over", "under")
