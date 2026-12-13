@@ -1,0 +1,51 @@
+from datetime import date, datetime, timezone
+
+import pytest
+
+from omegaplus_engine.data.schema_v2 import (
+    CanonicalMatchV2, canonical_v2_sha256, read_v2_snapshot, write_v2_snapshot,
+)
+
+
+def record(**changes):
+    values = dict(
+        match_id="wfd-r2-aabb", competition_id="eng1",
+        competition_name="Example League", country="England", season="2024-25",
+        round=None, match_date=date(2024, 8, 1), kickoff_utc=None,
+        date_precision="date", home_team="Home FC", away_team="Away FC",
+        home_goals=2, away_goals=1, source="world_football_database_v1",
+        retrieved_at_utc=datetime(2026, 12, 13, tzinfo=timezone.utc),
+        upstream_source="Open source", upstream_source_url="https://example.org/match",
+        upstream_licence="CC0",
+    )
+    values.update(changes)
+    return CanonicalMatchV2(**values)
+
+
+def test_v2_round_trip_keeps_date_only_and_provenance(tmp_path):
+    path = tmp_path / "canonical-v2.csv"
+    original = record()
+    write_v2_snapshot([original], path)
+    loaded = read_v2_snapshot(path)[0]
+    assert loaded.match_date == date(2024, 8, 1)
+    assert loaded.kickoff_utc is None
+    assert loaded.date_precision == "date"
+    assert loaded.upstream_source == "Open source"
+    assert loaded.upstream_source_url == "https://example.org/match"
+    assert loaded.upstream_licence == "CC0"
+    assert canonical_v2_sha256([original]) == canonical_v2_sha256([loaded])
+
+
+def test_v2_timestamp_requires_timezone_aware_kickoff():
+    with pytest.raises(ValueError, match="timezone-aware"):
+        record(date_precision="timestamp", kickoff_utc=datetime(2024, 8, 1, 15, 0))
+
+
+def test_v2_date_only_rejects_fake_kickoff():
+    with pytest.raises(ValueError, match="cannot claim"):
+        record(kickoff_utc=datetime(2024, 8, 1, tzinfo=timezone.utc))
+
+
+def test_v2_rejects_missing_upstream_license():
+    with pytest.raises(ValueError, match="upstream_licence"):
+        record(upstream_licence="")
