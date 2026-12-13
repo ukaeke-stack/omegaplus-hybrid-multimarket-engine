@@ -84,8 +84,10 @@ class CanonicalResultVersion:
     away_goals: int
 
     def __post_init__(self) -> None:
-        if not self.match_id.strip() or not self.version_id.strip():
-            raise ValueError("match_id and version_id must be non-empty")
+        if not isinstance(self.match_id, str) or not self.match_id.strip():
+            raise ValueError("match_id must be a non-empty string")
+        if not isinstance(self.version_id, str) or not self.version_id.strip():
+            raise ValueError("version_id must be a non-empty string")
         if isinstance(self.home_goals, bool) or not isinstance(self.home_goals, int) or self.home_goals < 0:
             raise ValueError("home_goals must be a non-negative integer")
         if isinstance(self.away_goals, bool) or not isinstance(self.away_goals, int) or self.away_goals < 0:
