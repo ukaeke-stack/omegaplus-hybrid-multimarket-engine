@@ -11,7 +11,7 @@
     "dataset_url": "https://api.openligadb.de/",
     "license_id": "ODbL-1.0",
     "attribution": "Attribute OpenLigaDB as the data source and link to its licence.",
-    "commercial_use_allowed": true,
+    "commercial_use_allowed": null,
     "redistribution_policy": "Modified database redistribution must comply with ODbL share-alike obligations; review current licence before distribution.",
     "terms_reviewed_on": null
   },
