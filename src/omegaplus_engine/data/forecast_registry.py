@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -355,7 +355,7 @@ class ForecastRegistry:
     def register_signed_result_version(
         self, result: Any, *, revision: int, raw_payload: bytes, signature: str,
         provider_id: str, provider_secret: bytes, retrieved_at_utc: datetime,
-        now_utc: datetime | None = None, max_age: Any = None,
+        now_utc: datetime | None = None, max_age: timedelta | None = None,
         correction_of: str | None = None,
     ) -> str:
         """Verify provider-signed bytes inside the registry before appending a result.
@@ -363,7 +363,6 @@ class ForecastRegistry:
         Unlike register_result_version(), this method does not trust a caller's
         source_verified boolean or evidence reference.
         """
-        from datetime import timedelta
         from omegaplus_engine.data.result_evidence import verify_signed_score_result
 
         if max_age is None:
