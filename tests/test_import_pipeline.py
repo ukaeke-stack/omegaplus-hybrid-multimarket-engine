@@ -5,6 +5,7 @@ import pytest
 
 from omegaplus_engine.data.adapters import CanonicalCsvAdapter
 from omegaplus_engine.data.pipeline import import_registered_source
+from omegaplus_engine.data.snapshot import verify_canonical_snapshot, write_canonical_snapshot
 
 
 HEADER = (
@@ -26,7 +27,7 @@ def _registry(path, enabled=True):
     }]), encoding="utf-8")
 
 
-def test_registered_csv_import_writes_provenance_and_quality_reports(tmp_path):
+def test_registered_csv_import_writes_verified_snapshot_and_reports(tmp_path):
     source = tmp_path / "matches.csv"
     source.write_text(HEADER + ROW, encoding="utf-8")
     registry = tmp_path / "sources.json"
@@ -37,10 +38,12 @@ def test_registered_csv_import_writes_provenance_and_quality_reports(tmp_path):
     )
 
     assert result.row_count == 1
+    assert result.dataset_path.is_file()
     manifest = json.loads(result.manifest_path.read_text(encoding="utf-8"))
     assert manifest["source_id"] == "demo"
     assert manifest["row_count"] == 1
     assert len(manifest["source_sha256"]) == 64
+    assert len(manifest["canonical_records_sha256"]) == 64
     assert result.quality_json_path.is_file()
     assert "League" in result.quality_markdown_path.read_text(encoding="utf-8")
 
@@ -60,3 +63,16 @@ def test_adapter_rejects_mismatched_source_provenance(tmp_path):
     source.write_text(HEADER + ROW.replace(",demo,", ",other,"), encoding="utf-8")
     with pytest.raises(ValueError, match="source field must match"):
         CanonicalCsvAdapter("demo", source).fetch_matches()
+
+
+def test_snapshot_round_trip_and_tamper_detection(tmp_path):
+    from omegaplus_engine.data.ingest import load_matches_csv
+
+    source = tmp_path / "input.csv"
+    source.write_text(HEADER + ROW, encoding="utf-8")
+    records = load_matches_csv(source)
+    snapshot = write_canonical_snapshot(records, tmp_path / "snapshot.csv")
+    verify_canonical_snapshot(snapshot, records)
+    snapshot.write_text(snapshot.read_text(encoding="utf-8").replace(",2,1,", ",0,0,"), encoding="utf-8")
+    with pytest.raises(ValueError, match="snapshot verification"):
+        verify_canonical_snapshot(snapshot, records)
