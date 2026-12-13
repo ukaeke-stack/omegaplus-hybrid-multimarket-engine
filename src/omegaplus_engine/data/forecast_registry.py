@@ -81,6 +81,37 @@ class ForecastRegistry:
                     odds_json TEXT NOT NULL,
                     UNIQUE(forecast_id, source, bookmaker, market_id, period, line_text, quote_phase, quoted_at_utc)
                 );
+                CREATE TABLE IF NOT EXISTS result_versions (
+                    result_version_id TEXT PRIMARY KEY,
+                    fixture_id TEXT NOT NULL,
+                    settlement_source TEXT NOT NULL,
+                    settlement_record_id TEXT NOT NULL,
+                    revision INTEGER NOT NULL CHECK (revision > 0),
+                    correction_of TEXT REFERENCES result_versions(result_version_id),
+                    settled_at_utc TEXT NOT NULL,
+                    full_time_home_goals INTEGER NOT NULL CHECK (full_time_home_goals >= 0),
+                    full_time_away_goals INTEGER NOT NULL CHECK (full_time_away_goals >= 0),
+                    first_half_home_goals INTEGER NOT NULL CHECK (first_half_home_goals >= 0),
+                    first_half_away_goals INTEGER NOT NULL CHECK (first_half_away_goals >= 0),
+                    source_verified INTEGER NOT NULL CHECK (source_verified IN (0,1)),
+                    evidence_ref TEXT NOT NULL,
+                    UNIQUE(fixture_id, settlement_source, settlement_record_id, revision)
+                );
+                CREATE TABLE IF NOT EXISTS forecast_settlements (
+                    settlement_id TEXT PRIMARY KEY,
+                    forecast_id TEXT NOT NULL REFERENCES forecast_records(forecast_id),
+                    result_version_id TEXT NOT NULL REFERENCES result_versions(result_version_id),
+                    quote_snapshot_id TEXT NOT NULL REFERENCES forecast_quote_snapshots(snapshot_id),
+                    winning_selection TEXT NOT NULL,
+                    settlement_type TEXT NOT NULL,
+                    settled_at_utc TEXT NOT NULL,
+                    created_at_utc TEXT NOT NULL,
+                    UNIQUE(forecast_id, result_version_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_result_versions_fixture
+                    ON result_versions(fixture_id, settled_at_utc);
+                CREATE INDEX IF NOT EXISTS idx_forecast_settlements_forecast
+                    ON forecast_settlements(forecast_id, created_at_utc);
             """)
 
     def _connect(self) -> sqlite3.Connection:
@@ -257,6 +288,180 @@ class ForecastRegistry:
             "selections": json.loads(row["selections_json"]),
             "decimal_odds": json.loads(row["odds_json"]),
         } for row in rows)
+
+    def register_result_version(
+        self, result: Any, *, revision: int, source_verified: bool, evidence_ref: str,
+        correction_of: str | None = None,
+    ) -> str:
+        """Append a source-attributed score result version; verification is caller-asserted."""
+        from omegaplus_engine.evaluation.score_settlement import MatchScoreResult
+
+        if not isinstance(result, MatchScoreResult):
+            raise TypeError("result must be a MatchScoreResult")
+        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
+            raise ValueError("revision must be a positive integer")
+        if not isinstance(source_verified, bool) or source_verified is not True:
+            raise ValueError("only caller-confirmed source-verified results may be registered")
+        if not isinstance(evidence_ref, str) or not evidence_ref.strip():
+            raise ValueError("evidence_ref must be a non-empty source reference")
+        settled = _utc(result.settled_at_utc, "settled_at_utc")
+        version_id = _identity(
+            result.match_id, result.settlement_source, result.settlement_record_id, str(revision)
+        )
+        with self._connect() as connection:
+            if correction_of is None:
+                if revision != 1:
+                    raise ValueError("initial result version must use revision=1")
+            else:
+                prior = connection.execute(
+                    "SELECT fixture_id,settlement_source,settlement_record_id,revision FROM result_versions WHERE result_version_id = ?",
+                    (correction_of,),
+                ).fetchone()
+                if prior is None:
+                    raise KeyError(f"unknown correction_of result version: {correction_of}")
+                if (prior["fixture_id"], prior["settlement_source"], prior["settlement_record_id"]) != (
+                    result.match_id, result.settlement_source, result.settlement_record_id
+                ):
+                    raise ValueError("result correction must preserve fixture and source record identity")
+                if revision != prior["revision"] + 1:
+                    raise ValueError("result correction revision must increment by exactly one")
+            row = (
+                version_id, result.match_id, result.settlement_source, result.settlement_record_id,
+                revision, correction_of, settled.isoformat(), result.full_time_home_goals,
+                result.full_time_away_goals, result.first_half_home_goals,
+                result.first_half_away_goals, 1, evidence_ref,
+            )
+            existing = connection.execute(
+                "SELECT * FROM result_versions WHERE result_version_id = ?", (version_id,)
+            ).fetchone()
+            if existing is not None:
+                fields = ("result_version_id","fixture_id","settlement_source","settlement_record_id",
+                          "revision","correction_of","settled_at_utc","full_time_home_goals",
+                          "full_time_away_goals","first_half_home_goals","first_half_away_goals",
+                          "source_verified","evidence_ref")
+                if tuple(existing[k] for k in fields) != row:
+                    raise ValueError("result version identity collision with different immutable content")
+            else:
+                connection.execute("""
+                    INSERT INTO result_versions (
+                        result_version_id,fixture_id,settlement_source,settlement_record_id,
+                        revision,correction_of,settled_at_utc,full_time_home_goals,
+                        full_time_away_goals,first_half_home_goals,first_half_away_goals,
+                        source_verified,evidence_ref
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+                """, row)
+        return version_id
+
+    def settle_forecast(
+        self, forecast_id: str, result_version_id: str, quotes: Any, *,
+        expected_selections: list[str] | tuple[str, ...],
+    ) -> str:
+        """Settle one forecast against an already-linked quote snapshot and result version."""
+        from decimal import Decimal
+        from omegaplus_engine.evaluation.score_settlement import (
+            MatchScoreResult, settle_score_based_market,
+        )
+
+        rows = tuple(quotes)
+        if not rows:
+            raise ValueError("quotes are required")
+        with self._connect() as connection:
+            forecast = connection.execute(
+                "SELECT fixture_id,market_id,kickoff_utc,generated_at_utc,outcomes_json FROM forecast_records WHERE forecast_id = ?",
+                (forecast_id,),
+            ).fetchone()
+            if forecast is None:
+                raise KeyError(f"unknown forecast_id: {forecast_id}")
+            result = connection.execute(
+                "SELECT * FROM result_versions WHERE result_version_id = ?", (result_version_id,)
+            ).fetchone()
+            if result is None:
+                raise KeyError(f"unknown result_version_id: {result_version_id}")
+            if result["fixture_id"] != forecast["fixture_id"]:
+                raise ValueError("result version fixture does not match forecast")
+            if not result["source_verified"]:
+                raise ValueError("result version is not source-verified")
+            if datetime.fromisoformat(result["settled_at_utc"]) < datetime.fromisoformat(forecast["kickoff_utc"]):
+                raise ValueError("result settlement timestamp precedes fixture kickoff")
+            first = rows[0]
+            if first.market != forecast["market_id"] or first.match_id != forecast["fixture_id"]:
+                raise ValueError("quote fixture and market must match forecast")
+            line_text = str(first.line) if first.line is not None else None
+            snapshot_id = _identity(
+                forecast_id, first.source, first.bookmaker, first.market, first.period,
+                line_text or "", first.quote_phase, _utc(first.quoted_at_utc, "quoted_at_utc").isoformat(),
+            )
+            snapshot = connection.execute(
+                "SELECT * FROM forecast_quote_snapshots WHERE snapshot_id = ? AND forecast_id = ?",
+                (snapshot_id, forecast_id),
+            ).fetchone()
+            if snapshot is None:
+                raise ValueError("settlement requires the exact quote snapshot previously linked to this forecast")
+            supplied_odds = {q.selection: str(q.decimal_odds) for q in rows}
+            supplied_selections = sorted(q.selection for q in rows)
+            if supplied_odds != json.loads(snapshot["odds_json"]) or supplied_selections != json.loads(snapshot["selections_json"]):
+                raise ValueError("settlement quotes differ from the archived forecast quote snapshot")
+            if set(supplied_selections) != set(expected_selections):
+                raise ValueError("expected selections do not match the archived market outcome set")
+            score = MatchScoreResult(
+                match_id=result["fixture_id"],
+                full_time_home_goals=result["full_time_home_goals"],
+                full_time_away_goals=result["full_time_away_goals"],
+                first_half_home_goals=result["first_half_home_goals"],
+                first_half_away_goals=result["first_half_away_goals"],
+                settled_at_utc=datetime.fromisoformat(result["settled_at_utc"]),
+                settlement_source=result["settlement_source"],
+                settlement_record_id=result["settlement_record_id"],
+            )
+            outcome = settle_score_based_market(rows, score)
+            if outcome.winning_selection not in json.loads(forecast["outcomes_json"]):
+                raise ValueError("settled winning selection is not in the forecast outcome contract")
+            settlement_id = _identity(forecast_id, result_version_id, snapshot_id)
+            existing = connection.execute(
+                "SELECT * FROM forecast_settlements WHERE settlement_id = ?", (settlement_id,)
+            ).fetchone()
+            if existing is not None:
+                if existing["winning_selection"] != outcome.winning_selection:
+                    raise ValueError("settlement identity collision with different outcome")
+                return settlement_id
+            connection.execute("""
+                INSERT INTO forecast_settlements (
+                    settlement_id,forecast_id,result_version_id,quote_snapshot_id,
+                    winning_selection,settlement_type,settled_at_utc,created_at_utc
+                ) VALUES (?,?,?,?,?,?,?,?)
+            """, (
+                settlement_id, forecast_id, result_version_id, snapshot_id,
+                outcome.winning_selection, outcome.settlement_type,
+                outcome.settled_at_utc.astimezone(timezone.utc).isoformat(),
+                datetime.now(timezone.utc).isoformat(),
+            ))
+            prior_settlements = connection.execute(
+                "SELECT COUNT(*) AS n FROM forecast_settlements WHERE forecast_id = ? AND settlement_id != ?",
+                (forecast_id, settlement_id),
+            ).fetchone()["n"]
+        if prior_settlements == 0:
+            self.append_event(
+                forecast_id, "settled", occurred_at_utc=outcome.settled_at_utc,
+                payload={"result_version_id": result_version_id, "settlement_id": settlement_id,
+                         "winning_selection": outcome.winning_selection},
+            )
+        return settlement_id
+
+    def list_result_versions(self, fixture_id: str) -> tuple[dict[str, Any], ...]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM result_versions WHERE fixture_id = ? ORDER BY revision,settled_at_utc",
+                (fixture_id,),
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
+
+    def list_forecast_settlements(self, forecast_id: str) -> tuple[dict[str, Any], ...]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM forecast_settlements WHERE forecast_id = ? ORDER BY created_at_utc,settlement_id",
+                (forecast_id,),
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
 
     def append_event(
         self, forecast_id: str, event_type: str, *, occurred_at_utc: datetime,
