@@ -52,7 +52,7 @@ def test_rejects_overlapping_test_windows():
         calibration_probabilities=second.calibration_probabilities,
         test_labels=second.test_labels,
         test_probabilities=second.test_probabilities,
-        calibration_end_utc=second.calibration_end_utc,
+        calibration_end_utc=first.test_end_utc - timedelta(days=1),
         test_start_utc=first.test_end_utc,
         test_end_utc=second.test_end_utc,
     )
