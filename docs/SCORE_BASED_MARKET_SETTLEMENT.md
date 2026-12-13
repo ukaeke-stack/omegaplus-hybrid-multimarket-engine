@@ -9,7 +9,7 @@ verified match score and an exact bookmaker quote snapshot.
 - `double_chance`: `home_or_draw`, `home_or_away`, `draw_or_away`.
 - `over_under_goals`: `over`, `under`; half-goal lines only.
 - `both_teams_to_score`: `yes`, `no`; no line.
-- `correct_score`: explicit `home-away` score selections; the actual score must be quoted.
+- `correct_score`: explicit `home-away` score selections plus a mandatory `other` bucket for every unlisted score.
 - Periods: `full_time` and `first_half`, settled from separate score fields.
 
 Team-total markets are intentionally not collapsed into one four-outcome market:
