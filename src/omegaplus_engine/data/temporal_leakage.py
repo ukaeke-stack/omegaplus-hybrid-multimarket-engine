@@ -95,15 +95,16 @@ def audit_temporal_leakage(matches_path: str | Path, predictions_path: str | Pat
         )
         if visible is not None:
             result_visible += 1
-        for quote in odds_by_match.get(match_id, ()):
-            quoted = quote.quoted_at_utc.astimezone(timezone.utc)
-            retrieved = quote.retrieved_at_utc.astimezone(timezone.utc)
-            if quoted > cutoff:
-                odds_after += 1
-            if kickoff is not None and quoted >= kickoff.astimezone(timezone.utc):
-                odds_not_prematch += 1
-            if retrieved > cutoff:
-                retrieved_late += 1
+        match_quotes = odds_by_match.get(match_id, ())
+        if any(q.quoted_at_utc.astimezone(timezone.utc) > cutoff for q in match_quotes):
+            odds_after += 1
+        if kickoff is not None and any(
+            q.quoted_at_utc.astimezone(timezone.utc) >= kickoff.astimezone(timezone.utc)
+            for q in match_quotes
+        ):
+            odds_not_prematch += 1
+        if any(q.retrieved_at_utc.astimezone(timezone.utc) > cutoff for q in match_quotes):
+            retrieved_late += 1
 
     return LeakageAuditReport(
         prediction_count=len(predictions),
