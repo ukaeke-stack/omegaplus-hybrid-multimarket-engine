@@ -42,7 +42,10 @@ def test_rejects_incomplete_model_outcome_set():
     {"market": "double_chance"},
     {"period": "first_half"},
     {"quote_phase": "closing"},
-    {"quoted_at_utc": datetime(2026, 1, 1, 12, 1, tzinfo=timezone.utc)},
+    {
+        "quoted_at_utc": datetime(2026, 1, 1, 12, 1, tzinfo=timezone.utc),
+        "retrieved_at_utc": datetime(2026, 1, 1, 12, 1, tzinfo=timezone.utc),
+    },
 ])
 def test_rejects_mixed_snapshot_identity(changes):
     with pytest.raises(ValueError, match="one exact"):
