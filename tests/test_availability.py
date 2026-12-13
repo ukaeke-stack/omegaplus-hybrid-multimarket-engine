@@ -76,6 +76,7 @@ def test_coverage_reports_missing_rows_without_inference():
     assert report.fixture_count == 3
     assert report.covered_fixture_count == 2
     assert report.missing_fixture_count == 1
+    assert report.orphan_fixture_count == 0
     assert report.coverage_rate == pytest.approx(2 / 3)
 
 
@@ -102,3 +103,16 @@ def test_finalization_time_is_validated_but_not_assumed_to_equal_availability():
         evidence_ref="provider:record:final", provider="provider-a",
     )
     assert row.result_finalized_at_utc > row.result_available_at_utc
+
+
+def test_coverage_separates_orphan_fixture_ids_from_valid_coverage():
+    rows = [
+        version("m1", "v1", 1, 2),
+        version("unknown-match", "v1", 1, 2, method="archived_observation"),
+    ]
+    report = audit_availability_coverage(["m1", "m2"], rows)
+    assert report.fixture_count == 2
+    assert report.covered_fixture_count == 1
+    assert report.missing_fixture_count == 1
+    assert report.orphan_fixture_count == 1
+    assert report.method_counts == {"provider_timestamp": 1}

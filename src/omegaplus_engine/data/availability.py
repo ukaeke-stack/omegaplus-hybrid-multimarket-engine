@@ -62,6 +62,7 @@ class AvailabilityCoverage:
     fixture_count: int
     covered_fixture_count: int
     missing_fixture_count: int
+    orphan_fixture_count: int
     method_counts: dict[str, int]
 
     @property
@@ -129,15 +130,19 @@ def audit_availability_coverage(
     if len(ids) != len(set(ids)):
         raise ValueError("fixture_ids must be unique")
     rows = validate_availability_ledger(records)
-    covered = {row.match_id for row in rows}
+    fixture_set = set(ids)
+    covered = {row.match_id for row in rows if row.match_id in fixture_set}
+    orphan_ids = {row.match_id for row in rows if row.match_id not in fixture_set}
     methods: dict[str, int] = defaultdict(int)
     for row in rows:
-        methods[row.availability_method] += 1
-    count = sum(match_id in covered for match_id in ids)
+        if row.match_id in fixture_set:
+            methods[row.availability_method] += 1
+    count = len(covered)
     return AvailabilityCoverage(
         fixture_count=len(ids),
         covered_fixture_count=count,
         missing_fixture_count=len(ids) - count,
+        orphan_fixture_count=len(orphan_ids),
         method_counts=dict(sorted(methods.items())),
     )
 
