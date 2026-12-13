@@ -17,6 +17,7 @@ UTC = timezone.utc
 FROZEN = datetime(2025, 1, 1, tzinfo=UTC)
 CANDIDATE = "strategy_candidate_a"
 BENCHMARK = "champion_v1"
+MARKET = "over_2_5_goals"
 RESEARCH_FP = "sha256:" + "1" * 64
 HOLDOUT_FP = "sha256:" + "2" * 64
 SHADOW_FP = "sha256:" + "3" * 64
@@ -40,7 +41,7 @@ def policy():
 
 def holdout(**overrides):
     values = dict(
-        candidate_id=CANDIDATE, benchmark_id=BENCHMARK,
+        candidate_id=CANDIDATE, market_id=MARKET, benchmark_id=BENCHMARK,
         research_dataset_fingerprint=RESEARCH_FP,
         protected_dataset_fingerprint=HOLDOUT_FP,
         evidence_fingerprint="sha256:" + "5" * 64,
@@ -79,6 +80,7 @@ def shadow(**overrides):
 
 def research():
     return {
+        "market_id": MARKET,
         "candidate_ids": [CANDIDATE],
         "ranking": [{"candidate_id": CANDIDATE, "rank": 1}],
         "evidence_fingerprint": "sha256:" + "4" * 64,
@@ -148,5 +150,5 @@ def test_shadow_forecasts_cannot_reuse_holdout_fixture_ids():
     with pytest.raises(ValueError, match="fixture leakage"):
         replace(
             valid,
-            shadow_forecast_ids=valid.shadow_forecast_ids[:-1] + ("holdout-0",),
+            shadow_forecast_ids=tuple("holdout-0" if value == "shadow-399" else value for value in valid.shadow_forecast_ids),
         )
