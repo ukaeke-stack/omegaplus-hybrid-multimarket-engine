@@ -170,6 +170,8 @@ class FoldComparison:
             value = getattr(self, field_name)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
                 raise ValueError(f"{field_name} must be finite and non-negative")
+            if field_name.endswith("brier_score") and value > 1:
+                raise ValueError(f"{field_name} must be between 0 and 1")
 
     def to_dict(self) -> dict[str, Any]:
         return {
