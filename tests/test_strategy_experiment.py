@@ -243,3 +243,34 @@ def test_registered_cohort_rejects_champion_reuse_as_a_candidate():
         )
     assert registry.list_experiments() == []
     registry.close()
+
+
+
+def test_registered_single_candidate_rejects_benchmark_identity_spoofing():
+    registry = ExperimentRegistry()
+    item = manifest()
+    with pytest.raises(ValueError, match="champion benchmark ID must match"):
+        evaluate_registered_experiment(
+            registry, item, records(), folds(),
+            benchmark_id_map={"league_prevalence": "league_prevalence", "champion": "spoofed"},
+            evaluated_at_utc=datetime.now(UTC) + timedelta(seconds=10),
+            champion=champion(), bootstrap_iterations=200,
+        )
+    assert registry.list_experiments() == []
+    registry.close()
+
+
+def test_registered_single_candidate_rejects_self_comparison():
+    registry = ExperimentRegistry()
+    item = manifest()
+    same_candidate = item.candidate
+    with pytest.raises(ValueError, match="champion must be distinct"):
+        evaluate_registered_experiment(
+            registry, item, records(), folds(),
+            benchmark_id_map={"league_prevalence": "league_prevalence",
+                              "champion": same_candidate.candidate_id},
+            evaluated_at_utc=datetime.now(UTC) + timedelta(seconds=10),
+            champion=same_candidate, bootstrap_iterations=200,
+        )
+    assert registry.list_experiments() == []
+    registry.close()
