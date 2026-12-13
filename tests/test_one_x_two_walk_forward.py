@@ -114,3 +114,24 @@ def test_1x2_rejects_overlapping_windows():
                 EvaluationWindow(END - timedelta(days=1), END + timedelta(days=1)),
             ],
         )
+
+def test_1x2_rejects_impossible_result_and_forecast_timestamps():
+    kickoff = START + timedelta(days=1)
+    impossible = outcome("early-result", kickoff, 1, available=kickoff - timedelta(seconds=1))
+    with pytest.raises(ValueError, match="available before kickoff"):
+        evaluate_1x2_walk_forward(
+            [impossible], [], [EvaluationWindow(START, END)],
+            minimum_history=1, minimum_evaluation=1,
+        )
+
+    valid = outcome("early-forecast", kickoff, 1)
+    bad = forecast(
+        valid, (0.2, 0.6, 0.2),
+        fit_cutoff=kickoff - timedelta(hours=2),
+        generated=kickoff - timedelta(hours=3),
+    )
+    with pytest.raises(ValueError, match="generated before its model fit cutoff"):
+        evaluate_1x2_walk_forward(
+            [valid], [bad], [EvaluationWindow(START, END)],
+            minimum_history=1, minimum_evaluation=1,
+        )
