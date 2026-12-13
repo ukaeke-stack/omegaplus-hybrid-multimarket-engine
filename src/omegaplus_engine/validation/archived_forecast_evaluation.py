@@ -188,7 +188,8 @@ def evaluate_archived_scoreline_forecasts(
         elif name.startswith("under_"):
             definition_id = name.replace("under_", "over_")
         elif name.startswith("home_team_") or name.startswith("away_team_"):
-            side, selection, line = name.split("_", 2)[0], name.split("_", 2)[1], name.split("_", 2)[2]
+            side = name.split("_", 1)[0]
+            selection, line = name[len(side + "_team_"):].split("_", 1)
             definition_id = f"{side}_team_over_{line}"
         else:
             definition_id = name
