@@ -83,6 +83,19 @@ authenticate an archive URL or prove that a claimed publication timestamp is
 true; evidence still requires source review. Never derive availability from
 bulk retrieval time or invent a version ID for a corrected score.
 
+## Result-availability coverage report
+
+Measure how many canonical fixtures have source-backed availability evidence:
+
+```bash
+omegaplus-report-availability-coverage --matches data/canonical-match-v2.csv --availability data/result-availability.csv --output reports/availability-coverage.json
+```
+
+The report exposes evidence coverage gaps without substituting retrieval times
+for public-availability timestamps. It is a coverage diagnostic, not proof that
+source timestamps are authentic. See
+[the coverage-report guide](docs/AVAILABILITY_COVERAGE_REPORT.md).
+
 ## Principles
 
 - Never train on information that would not have been available at prediction time.
