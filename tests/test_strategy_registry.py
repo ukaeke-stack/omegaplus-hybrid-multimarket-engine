@@ -255,3 +255,19 @@ def test_evaluation_artifact_is_immutable_and_idempotent():
         registry._connection.execute("DELETE FROM experiment_evaluation_artifacts")
     assert registry.get(item.experiment_id)["evaluation_artifact"]["artifact_id"] == first
     registry.close()
+
+
+def test_manifest_rejects_fold_fit_cutoff_count_mismatch():
+    fit = datetime(2024, 1, 1, tzinfo=UTC)
+    with pytest.raises(ValueError, match="one cutoff per evaluation window"):
+        ExperimentManifest(
+            candidate=candidate(), dataset_fingerprint="sha256:" + "d" * 64,
+            feature_version="features-v1", fit_cutoff_utc=fit,
+            evaluation_windows=(
+                (fit + timedelta(days=1), fit + timedelta(days=2)),
+                (fit + timedelta(days=3), fit + timedelta(days=4)),
+            ),
+            benchmark_ids=("league_base_rate",), metric_names=("brier_score", "log_loss"),
+            holdout_id="sealed", policy_version="v1",
+            fold_fit_cutoffs_utc=(fit,),
+        )
