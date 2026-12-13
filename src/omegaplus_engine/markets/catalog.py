@@ -47,7 +47,7 @@ _MARKETS = (
     MarketDefinition("half_time_full_time", "Half-time/full-time result", "half_time", ("HH", "HD", "HA", "DH", "DD", "DA", "AH", "AD", "AA"), "categorical", _PLANNED, "Half-time and full-time regulation results", "Nine-outcome HT/FT market."),
     MarketDefinition("total_corners_9_5", "Total corners over/under 9.5", "corners", ("over", "under"), "binary", _PLANNED, "Provider-defined corner settlement; source rules required", "Requires a separately governed corners dataset."),
     MarketDefinition("total_cards_4_5", "Total cards over/under 4.5", "cards", ("over", "under"), "binary", _PLANNED, "Provider-defined card settlement; source rules required", "Requires a separately governed cards dataset."),
-    MarketDefinition("correct_score", "Correct score", "scoreline", ("home_win_score", "draw_score", "away_win_score"), "event_set", _PLANNED, "Exact regulation-time scoreline", "Scoreline classes require a separately specified score grid."),
+    MarketDefinition("correct_score", "Correct score", "scoreline", ["0-0","0-1","0-2","0-3","0-4","1-0","1-1","1-2","1-3","1-4","2-0","2-1","2-2","2-3","2-4","3-0","3-1","3-2","3-3","3-4","4-0","4-1","4-2","4-3","4-4","other"], "categorical", _PLANNED, "Exact regulation-time scoreline", "Exact score outcomes from 0-0 through 4-4, plus an exhaustive other-score bucket for any scoreline outside that grid."),
     MarketDefinition("asian_handicap", "Asian handicap", "handicap", ("home_cover", "push", "away_cover"), "categorical", _PLANNED, "Line-specific handicap settlement", "Each handicap line is a distinct contract and dataset target."),
 )
 
