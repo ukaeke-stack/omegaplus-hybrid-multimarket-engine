@@ -73,6 +73,31 @@ class CanonicalMatchV2:
         return self.home_goals + self.away_goals >= 3
 
 
+def to_feature_match_record(record: CanonicalMatchV2):
+    """Bridge timestamp-verified v2 rows to the legacy rolling-feature contract.
+
+    Date-only historical rows are intentionally rejected: inventing a kickoff
+    time would create false temporal ordering and potential feature leakage.
+    """
+    if record.date_precision != "timestamp" or record.kickoff_utc is None:
+        raise ValueError(
+            "date-only canonical v2 records cannot enter kickoff-ordered features"
+        )
+    from omegaplus_engine.data.ingest import MatchRecord
+
+    return MatchRecord(
+        match_id=record.match_id,
+        kickoff_utc=record.kickoff_utc.astimezone(timezone.utc),
+        competition=record.competition_name,
+        home_team=record.home_team,
+        away_team=record.away_team,
+        home_goals=record.home_goals,
+        away_goals=record.away_goals,
+        source=record.source,
+        retrieved_at_utc=record.retrieved_at_utc.astimezone(timezone.utc),
+    )
+
+
 def from_wfd_record(record, *, retrieved_at_utc: datetime) -> CanonicalMatchV2:
     """Convert the source-native WFD adapter record without losing date or licence data."""
     if retrieved_at_utc.tzinfo is None or retrieved_at_utc.utcoffset() is None:
