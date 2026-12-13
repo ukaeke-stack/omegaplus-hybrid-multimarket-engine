@@ -41,7 +41,9 @@ class ResultVersionBundleAudit:
     @property
     def complete(self) -> bool:
         return (
-            self.missing_score_snapshot_count == 0
+            self.canonical_fixture_count > 0
+            and self.availability_version_count > 0
+            and self.missing_score_snapshot_count == 0
             and self.orphan_score_snapshot_count == 0
             and self.unknown_fixture_count == 0
             and self.availability_version_count == self.score_snapshot_count
@@ -167,6 +169,7 @@ def audit_result_version_bundle(
             "incomplete result-version bundle: "
             f"missing_score_snapshots={audit.missing_score_snapshot_count}, "
             f"orphan_score_snapshots={audit.orphan_score_snapshot_count}, "
-            f"unknown_fixtures={audit.unknown_fixture_count}"
+            f"unknown_fixtures={audit.unknown_fixture_count}, "
+            f"availability_versions={audit.availability_version_count}"
         )
     return audit
