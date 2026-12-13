@@ -141,3 +141,24 @@ def test_openligadb_cache_can_flow_through_registered_import_pipeline(tmp_path):
     manifest = json.loads(result.manifest_path.read_text(encoding="utf-8"))
     assert manifest["source_id"] == "openligadb"
     assert manifest["source_sha256"]
+
+
+def test_openligadb_adapter_rejects_cache_with_wrong_provider_identity(tmp_path):
+    instance, _ = adapter(tmp_path, [match_payload()])
+    instance.path.parent.mkdir(parents=True)
+    instance.path.write_text(json.dumps({
+        "provider": "another-provider",
+        "request_url": instance.request_url,
+        "retrieved_at_utc": "2026-12-13T12:00:00Z",
+        "payload": [match_payload()],
+    }), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="provider and league-season"):
+        instance.fetch_matches()
+
+
+def test_openligadb_adapter_rejects_zero_match_id(tmp_path):
+    instance, _ = adapter(tmp_path, [match_payload(matchID=0)])
+
+    with pytest.raises(ValueError, match="positive integer"):
+        instance.fetch_matches()
