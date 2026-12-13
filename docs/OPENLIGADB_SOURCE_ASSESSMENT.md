@@ -80,3 +80,16 @@ cohorts.
 - API specification: https://api.openligadb.de/index.html
 - API terms: https://www.openligadb.de/en/terms-of-use
 - Data licence: https://www.openligadb.de/en/license
+
+
+## Why this is not the only source candidate
+
+Football-Data.co.uk has much deeper historical results and bookmaker-odds coverage across many European leagues. However, its official data page says the free dataset is intended for private individuals and not commercial or data-training products using automated bots, scrapers or AI. OMEGAPLUS is being engineered as a standalone product, so that free dataset is not treated as an approved training source without separate written permission or a suitable commercial licence.
+
+OpenLigaDB's ODbL explicitly permits commercial use, subject to attribution and share-alike when redistributing a modified database. That makes it more compatible with commercial experimentation, but its community-entered coverage and lack of immutable snapshots make it unsuitable as the sole evidence source for strict historical validation.
+
+The source strategy should therefore be multi-provider:
+- use OpenLigaDB only for compatible league-season ingestion and clearly labelled retrospective baselines;
+- obtain a separately licensed commercial feed for broad, reliable results and odds coverage;
+- acquire independent archived observations or source publication records for strict availability-aware evaluation;
+- keep each provider's licence, coverage, quality and historical-version limitations separate in the registry and reports.
