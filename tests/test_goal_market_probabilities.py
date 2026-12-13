@@ -87,3 +87,35 @@ def test_zero_rho_preserves_independent_poisson_outputs():
     explicit = goal_market_probabilities(1.55, 1.10, dixon_coles_rho=0.0)
     assert baseline["markets"] == explicit["markets"]
     assert baseline["diagnostics"] == explicit["diagnostics"]
+
+
+@pytest.mark.parametrize("rho", [-0.08, 0.0, 0.05])
+def test_dixon_coles_joint_distribution_and_market_marginals_normalize(rho):
+    home_rate, away_rate = 1.55, 1.10
+    result = goal_market_probabilities(home_rate, away_rate, dixon_coles_rho=rho)
+    markets = result["markets"]
+    diagnostics = result["diagnostics"]
+    assert math.isclose(
+        sum(markets["match_result_1x2"].values()), 1.0, abs_tol=2e-10
+    )
+    assert math.isclose(
+        diagnostics["score_grid_covered_mass"], 1.0, abs_tol=2e-10
+    )
+    for lines in (
+        markets["total_goals"],
+        markets["home_team_goals"],
+        markets["away_team_goals"],
+    ):
+        for probabilities in lines.values():
+            assert math.isclose(
+                probabilities["over"] + probabilities["under"],
+                1.0, abs_tol=1e-12
+            )
+    # The Dixon-Coles tau correction changes only the four low-score cells.
+    independent_btts = (1 - math.exp(-home_rate)) * (1 - math.exp(-away_rate))
+    expected_btts = independent_btts - (
+        home_rate * away_rate * rho * math.exp(-(home_rate + away_rate))
+    )
+    assert math.isclose(
+        markets["both_teams_to_score"]["yes"], expected_btts, abs_tol=1e-12
+    )
