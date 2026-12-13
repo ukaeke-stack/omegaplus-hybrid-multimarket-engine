@@ -206,7 +206,9 @@ def write_v2_snapshot(records: list[CanonicalMatchV2], path: str | Path) -> Path
     return destination
 
 
-def read_v2_snapshot(path: str | Path) -> list[CanonicalMatchV2]:
+def read_v2_snapshot(
+    path: str | Path, *, allow_duplicate_match_ids: bool = False
+) -> list[CanonicalMatchV2]:
     records = []
     with Path(path).open("r", encoding="utf-8-sig", newline="") as handle:
         reader = csv.DictReader(handle)
