@@ -326,6 +326,10 @@ class ExperimentRegistry:
                 "SELECT comparison_id, comparison_json FROM experiment_fold_comparisons "
                 "WHERE experiment_id = ? ORDER BY fold_index, benchmark_id", (experiment_id,)
             ).fetchall()
+            artifact = self._connection.execute(
+                "SELECT artifact_id, evidence_fingerprint, evidence_json, recorded_at_utc "
+                "FROM experiment_evaluation_artifacts WHERE experiment_id = ?", (experiment_id,)
+            ).fetchone()
         return {"experiment_id": row["experiment_id"], "candidate_id": row["candidate_id"],
                 "market_id": row["market_id"], "manifest": json.loads(row["manifest_json"]),
                 "created_at_utc": row["created_at_utc"],
