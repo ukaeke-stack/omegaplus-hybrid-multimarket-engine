@@ -82,20 +82,29 @@ def test_lifecycle_is_append_only_and_terminal(tmp_path):
         BUNDLE, model_version="v1", kickoff_utc=NOW + timedelta(hours=1))[0]
     shadow_at = NOW + timedelta(hours=1)
     registry.append_event(forecast_id, "shadowed", occurred_at_utc=shadow_at)
-    registry.append_event(forecast_id, "settled", occurred_at_utc=shadow_at + timedelta(hours=2),
-                          payload={"result_version_id": "result-v1", "outcome": "home"})
+    with pytest.raises(ValueError, match="must be created through settle_forecast"):
+        registry.append_event(
+            forecast_id, "settled", occurred_at_utc=shadow_at + timedelta(hours=2),
+            payload={"result_version_id": "result-v1", "outcome": "home"},
+        )
     record = registry.get_forecast(forecast_id)
-    assert record["current_state"] == "settled"
-    assert len(record["events"]) == 2
+    assert record["current_state"] == "shadowed"
+    assert len(record["events"]) == 1
+    registry.append_event(
+        forecast_id, "voided", occurred_at_utc=shadow_at + timedelta(hours=3)
+    )
+    assert registry.get_forecast(forecast_id)["current_state"] == "voided"
     with pytest.raises(ValueError, match="invalid lifecycle"):
-        registry.append_event(forecast_id, "voided", occurred_at_utc=shadow_at + timedelta(hours=3))
+        registry.append_event(
+            forecast_id, "shadowed", occurred_at_utc=shadow_at + timedelta(hours=4)
+        )
 
 
 def test_rejects_missing_settlement_evidence(tmp_path):
     registry = ForecastRegistry(tmp_path / "db.sqlite")
     forecast_id = registry.register_bundle(
         BUNDLE, model_version="v1", kickoff_utc=NOW + timedelta(hours=1))[0]
-    with pytest.raises(ValueError, match="settlement evidence"):
+    with pytest.raises(ValueError, match="must be created through settle_forecast"):
         registry.append_event(forecast_id, "settled", occurred_at_utc=NOW + timedelta(hours=1))
 
 
