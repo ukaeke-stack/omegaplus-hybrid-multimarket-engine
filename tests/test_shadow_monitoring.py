@@ -73,3 +73,21 @@ def test_empty_report_is_well_formed():
     report = build_shadow_monitoring_report([])
     assert report["market_groups"] == []
     assert report["totals"]["forecast_records"] == 0
+
+
+
+@pytest.mark.parametrize("bad_state", [[], {}])
+def test_rejects_unhashable_settlement_status(bad_state):
+    row = _record("over_2_5", ["over", "under"], {"over": .6, "under": .4},
+                  {"over": .6, "under": .4}, "over")
+    row["settlement_status"] = bad_state
+    with pytest.raises(ValueError, match="settlement_status"):
+        build_shadow_monitoring_report([row])
+
+
+def test_rejects_unhashable_outcome_label_with_value_error():
+    row = _record("over_2_5", ["over", "under"], {"over": .6, "under": .4},
+                  {"over": .6, "under": .4}, "over")
+    row["outcomes"] = ["over", []]
+    with pytest.raises(ValueError, match="outcome labels"):
+        build_shadow_monitoring_report([row])
