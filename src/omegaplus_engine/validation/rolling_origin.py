@@ -52,6 +52,7 @@ def evaluate_market_calibration_rolling_origin(
 
     seen_ids: set[str] = set()
     results = []
+    market_metadata = None
     previous_test_end = None
     for index, window in enumerate(windows):
         if not isinstance(window, MarketCalibrationWindow):
@@ -81,6 +82,8 @@ def evaluate_market_calibration_rolling_origin(
             minimum_calibration_samples=minimum_calibration_samples,
             calibration_bins=calibration_bins,
         )
+        if market_metadata is None:
+            market_metadata = evaluated["market"]
         results.append({
             "window_id": window.window_id,
             "test_start_utc": test_start.isoformat(),
@@ -111,7 +114,7 @@ def evaluate_market_calibration_rolling_origin(
 
     return {
         "method": "rolling_origin_market_temperature_calibration",
-        "market": results[0]["raw_test_metrics"] and evaluated["market"],
+        "market": market_metadata,
         "window_count": len(results),
         "total_test_samples": sum(row["test_sample_size"] for row in results),
         "windows": results,
