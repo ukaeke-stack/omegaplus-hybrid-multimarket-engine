@@ -47,6 +47,12 @@ def evaluate_registered_experiment(
     expected_keys = {"league_prevalence"} | ({"champion"} if champion is not None else set())
     if not isinstance(benchmark_id_map, Mapping) or set(benchmark_id_map) != expected_keys:
         raise ValueError("benchmark_id_map must map exactly the active evaluator benchmarks")
+    if benchmark_id_map.get("league_prevalence") != "league_prevalence":
+        raise ValueError("league_prevalence benchmark must retain its canonical benchmark ID")
+    if champion is not None and benchmark_id_map.get("champion") != champion.candidate_id:
+        raise ValueError("champion benchmark ID must match the frozen champion candidate")
+    if champion is not None and champion.candidate_id == manifest.candidate.candidate_id:
+        raise ValueError("champion must be distinct from the registered research candidate")
     if len(set(benchmark_id_map.values())) != len(manifest.benchmark_ids) or set(benchmark_id_map.values()) != set(manifest.benchmark_ids):
         raise ValueError("benchmark_id_map must cover every pre-registered benchmark exactly once")
     if not {"brier_score", "log_loss"}.issubset(set(manifest.metric_names)):
