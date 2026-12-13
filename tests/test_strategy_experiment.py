@@ -1,5 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.contracts import ExperimentManifest, StrategyCandidate
 from omegaplus_engine.strategy.evaluation import EvaluationFold
@@ -169,7 +171,7 @@ def test_failed_registered_cohort_stays_proposed_without_partial_evidence():
         code_version="test:registered-experiment",
         hypothesis="Compare a longer recency half-life.",
     )
-    with __import__("pytest").raises(ValueError, match="minimum_total_samples"):
+    with pytest.raises(ValueError, match="minimum_total_samples"):
         evaluate_registered_cohort(
             registry, (first, second), records(), folds(),
             dataset_fingerprint="sha256:failed-cohort-v1",
