@@ -28,6 +28,7 @@ class ExpectedGoalsModel:
     team_home: dict[tuple[str, str], RateStats]
     team_away: dict[tuple[str, str], RateStats]
     training_rows: int
+    excluded_unavailable_rows: int = 0
 
     def predict(self, *, home_team: str, away_team: str, competition: str) -> dict:
         """Estimate fixture goal rates using fitted league priors and team splits."""
@@ -52,6 +53,7 @@ class ExpectedGoalsModel:
             "away_expected_goals": round(away_rate, 6),
             "fit_cutoff_utc": self.fit_cutoff_utc.isoformat().replace("+00:00", "Z"),
             "training_rows": self.training_rows,
+            "excluded_unavailable_rows": self.excluded_unavailable_rows,
             "competition_prior": "competition" if comp_key in self.competition_rates else "global_fallback",
             "method": "venue_split_poisson_rates_with_shrinkage",
         }
@@ -84,9 +86,28 @@ def fit_expected_goals_model(history: Iterable[MatchRecord], *, fit_cutoff_utc: 
     if not math.isfinite(strength) or strength <= 0:
         raise ValueError("prior_strength must be finite and positive")
     cutoff = fit_cutoff_utc.astimezone(timezone.utc)
-    rows = [r for r in history if r.kickoff_utc < cutoff]
+    history_rows = list(history)
+    if len({r.match_id for r in history_rows}) != len(history_rows):
+        raise ValueError("historical match_id values must be unique")
+    for row in history_rows:
+        if row.kickoff_utc.tzinfo is None or row.kickoff_utc.utcoffset() is None:
+            raise ValueError(f"match {row.match_id} has a naive kickoff timestamp")
+        if row.retrieved_at_utc.tzinfo is None or row.retrieved_at_utc.utcoffset() is None:
+            raise ValueError(f"match {row.match_id} has a naive result retrieval timestamp")
+        if row.retrieved_at_utc < row.kickoff_utc:
+            raise ValueError(f"match {row.match_id} was retrieved before kickoff")
+    rows = [
+        row for row in history_rows
+        if row.kickoff_utc.astimezone(timezone.utc) < cutoff
+        and row.retrieved_at_utc.astimezone(timezone.utc) < cutoff
+    ]
+    excluded_unavailable = sum(
+        row.kickoff_utc.astimezone(timezone.utc) < cutoff
+        and row.retrieved_at_utc.astimezone(timezone.utc) >= cutoff
+        for row in history_rows
+    )
     if not rows:
-        raise ValueError("no historical fixtures exist before fit_cutoff_utc")
+        raise ValueError("no historical fixtures with available results exist before fit_cutoff_utc")
     global_home = sum(r.home_goals for r in rows) / len(rows)
     global_away = sum(r.away_goals for r in rows) / len(rows)
     if global_home <= 0 or global_away <= 0:
@@ -110,4 +131,5 @@ def fit_expected_goals_model(history: Iterable[MatchRecord], *, fit_cutoff_utc: 
         team_home={k: RateStats(v[2], v[0], v[1]) for k, v in home_stats.items()},
         team_away={k: RateStats(v[2], v[0], v[1]) for k, v in away_stats.items()},
         training_rows=len(rows),
+        excluded_unavailable_rows=excluded_unavailable,
     )
