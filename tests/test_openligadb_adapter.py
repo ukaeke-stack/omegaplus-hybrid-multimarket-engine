@@ -119,3 +119,25 @@ def test_openligadb_adapter_rejects_empty_payload(tmp_path):
 
     with pytest.raises(ValueError, match="contains no matches"):
         instance.fetch_matches()
+
+
+def test_openligadb_cache_can_flow_through_registered_import_pipeline(tmp_path):
+    from omegaplus_engine.data.pipeline import import_registered_source
+
+    instance, _ = adapter(tmp_path, [match_payload()])
+    registry = tmp_path / "registry.json"
+    registry.write_text(json.dumps([{
+        "source_id": "openligadb",
+        "provider_name": "OpenLigaDB",
+        "source_type": "public_dataset",
+        "enabled": True,
+    }]), encoding="utf-8")
+
+    result = import_registered_source(instance, registry, tmp_path / "artifacts")
+
+    assert result.row_count == 1
+    assert result.dataset_path.is_file()
+    assert result.manifest_path.is_file()
+    manifest = json.loads(result.manifest_path.read_text(encoding="utf-8"))
+    assert manifest["source_id"] == "openligadb"
+    assert manifest["source_sha256"]
