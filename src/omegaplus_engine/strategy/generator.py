@@ -56,7 +56,7 @@ def generate_candidates(
     parent_strategy_id: str | None = None,
     strategy_families: Sequence[str] | None = None,
     parameter_overrides: Mapping[str, Mapping[str, Sequence[float | int]]] | None = None,
-    max_candidates: int = 100,
+    max_candidates: int = 150,
 ) -> tuple[StrategyCandidate, ...]:
     """Enumerate a reproducible grid of candidates within the approved grammar.
 
