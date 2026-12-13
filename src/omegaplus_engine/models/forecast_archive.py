@@ -16,6 +16,9 @@ from omegaplus_engine.models.dixon_coles_rho import HistoricalGoalForecast
 
 REQUIRED_COLUMNS = (
     "match_id",
+    "source",
+    "source_record_id",
+    "archive_retrieved_at_utc",
     "forecast_generated_at_utc",
     "model_fit_cutoff_utc",
     "home_expected_goals",
@@ -57,12 +60,18 @@ def parse_forecast_rows(rows: Iterable[dict[str, str]]) -> list[HistoricalGoalFo
             raise ValueError(f"line {line}: duplicate forecast match_id {match_id!r}")
         seen.add(match_id)
         generated = _timestamp(values["forecast_generated_at_utc"], "forecast_generated_at_utc", line)
+        archive_retrieved = _timestamp(values["archive_retrieved_at_utc"], "archive_retrieved_at_utc", line)
+        if archive_retrieved < generated:
+            raise ValueError(f"line {line}: archive_retrieved_at_utc must not precede forecast generation")
         fit_cutoff = _timestamp(values["model_fit_cutoff_utc"], "model_fit_cutoff_utc", line)
         if fit_cutoff > generated:
             raise ValueError(f"line {line}: model_fit_cutoff_utc must not follow forecast generation")
         forecasts.append(HistoricalGoalForecast(
             match_id=match_id,
             forecast_generated_at_utc=generated,
+            source=values["source"],
+            source_record_id=values["source_record_id"],
+            archive_retrieved_at_utc=archive_retrieved,
             model_fit_cutoff_utc=fit_cutoff,
             home_expected_goals=_rate(values["home_expected_goals"], "home_expected_goals", line),
             away_expected_goals=_rate(values["away_expected_goals"], "away_expected_goals", line),
