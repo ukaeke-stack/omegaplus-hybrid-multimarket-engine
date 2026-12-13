@@ -4,7 +4,7 @@ import pytest
 
 from omegaplus_engine.data.availability import ResultAvailability
 from omegaplus_engine.data.feature_dataset import build_v2_feature_dataset
-from omegaplus_engine.data.schema_v2 import CanonicalMatchV2
+from omegaplus_engine.data.schema_v2 import CanonicalMatchV2, CanonicalResultVersion
 from omegaplus_engine.data.team_mapping import TeamMapping
 
 
@@ -125,4 +125,50 @@ def test_feature_builder_fails_closed_on_multiple_unbound_result_versions():
         availability("history", 2, version="v2"),
     ]
     with pytest.raises(ValueError, match="version-specific score binding"):
+        build_v2_feature_dataset(rows, availability_ledger=ledger)
+
+
+
+def test_corrected_score_uses_only_the_version_visible_at_each_cutoff():
+    rows = [
+        match("history", 1, "Home FC", "Other", 4, 0),
+        match("forecast-before-correction", 10, "Home FC", "Away FC", 0, 0),
+        match("forecast-after-correction", 11, "Home FC", "Away FC", 0, 0),
+    ]
+    ledger = [
+        availability("history", 1, version="v1"),
+        availability("history", 10, version="v2"),
+        availability("forecast-before-correction", 10, version="v1"),
+    ]
+    versions = [
+        CanonicalResultVersion("history", "v1", 1, 0),
+        CanonicalResultVersion("history", "v2", 4, 0),
+        CanonicalResultVersion("forecast-before-correction", "v1", 0, 0),
+    ]
+    dataset = build_v2_feature_dataset(
+        rows, availability_ledger=ledger, result_versions=versions,
+        require_result_availability=True,
+    )
+    before = next(
+        item for item in dataset.examples
+        if item.match_id == "forecast-before-correction"
+    )
+    after = next(
+        item for item in dataset.examples
+        if item.match_id == "forecast-after-correction"
+    )
+    assert before.features["home_team"]["overall"]["goals_for_per_match"] == 1
+    assert after.features["home_team"]["overall"]["goals_for_per_match"] == 2.5
+
+
+def test_corrected_result_requires_a_matching_score_snapshot():
+    rows = [
+        match("history", 1, "Home FC", "Other", 4, 0),
+        match("forecast", 11, "Home FC", "Away FC", 0, 0),
+    ]
+    ledger = [
+        availability("history", 1, version="v1"),
+        availability("history", 10, version="v2"),
+    ]
+    with pytest.raises(ValueError, match="missing score snapshot"):
         build_v2_feature_dataset(rows, availability_ledger=ledger)
