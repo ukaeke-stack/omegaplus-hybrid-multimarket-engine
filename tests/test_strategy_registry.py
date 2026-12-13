@@ -223,3 +223,27 @@ def test_fold_comparison_rejects_unregistered_benchmark_and_early_evaluation():
             FoldComparison(benchmark_id="league_base_rate", evaluated_at_utc=datetime(2024, 1, 31, tzinfo=UTC), **valid),
         )
     registry.close()
+
+
+def test_manifest_rejects_fold_cutoff_count_mismatch():
+    fit = datetime(2024, 1, 1, tzinfo=UTC)
+    with pytest.raises(ValueError, match="one cutoff per evaluation window"):
+        ExperimentManifest(
+            candidate=StrategyCandidate(
+                "over_2_5", "poisson_decay",
+                {"half_life_days": 90, "prior_strength": 8},
+                "test", "fold cutoff validation",
+            ),
+            dataset_fingerprint="sha256:" + "d" * 64,
+            feature_version="features:v1",
+            fit_cutoff_utc=fit,
+            evaluation_windows=(
+                (fit + timedelta(days=1), fit + timedelta(days=2)),
+                (fit + timedelta(days=3), fit + timedelta(days=4)),
+            ),
+            benchmark_ids=("base",),
+            metric_names=("brier_score",),
+            holdout_id="sealed",
+            policy_version="v1",
+            fold_fit_cutoffs_utc=(fit + timedelta(hours=1),),
+        )
