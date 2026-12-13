@@ -60,7 +60,7 @@ def test_failed_evaluation_leaves_registered_experiments_proposed():
     model = candidate()
     with pytest.raises(ValueError, match="minimum_total_samples"):
         run_registered_candidate_cohort(
-            (model,), records()[:4], folds(), registry,
+            (model,), records(), folds(), registry,
             dataset_fingerprint="sha256:" + "b" * 64, feature_version="features:v1",
             fit_cutoff_utc=BASE, holdout_id="sealed-holdout-v1",
             policy_version="research-policy-v1", minimum_total_samples=100,
