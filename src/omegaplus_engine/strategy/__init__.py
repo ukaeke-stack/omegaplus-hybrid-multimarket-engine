@@ -8,3 +8,9 @@ from omegaplus_engine.strategy.generator import generate_candidates
 from omegaplus_engine.strategy.registry import ExperimentRegistry
 
 __all__ = ["ExperimentManifest", "ExperimentRegistry", "StrategyCandidate", "generate_candidates"]
+
+from omegaplus_engine.strategy.runner import (
+    DecayedGoalRateModel,
+    fit_decayed_goal_rate_model,
+    run_strategy_candidate,
+)
