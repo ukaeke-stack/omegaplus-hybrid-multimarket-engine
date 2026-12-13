@@ -1,0 +1,114 @@
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+
+import pytest
+
+from omegaplus_engine.data.market_odds import MarketQuote
+from omegaplus_engine.evaluation.score_settlement import (
+    MatchScoreResult,
+    settle_score_based_market,
+)
+
+T = datetime(2026, 4, 2, 18, tzinfo=timezone.utc)
+
+
+def result(**changes):
+    values = dict(
+        match_id="fixture-1", full_time_home_goals=2, full_time_away_goals=1,
+        first_half_home_goals=1, first_half_away_goals=0,
+        settled_at_utc=T + timedelta(hours=2),
+        settlement_source="verified-results", settlement_record_id="result-1",
+    )
+    values.update(changes)
+    return MatchScoreResult(**values)
+
+
+def quotes(market, selections, *, line=None, period="full_time"):
+    return tuple(MarketQuote(
+        match_id="fixture-1", source="feed", bookmaker="book", market=market,
+        selection=selection, period=period, line=line,
+        decimal_odds=Decimal("2.0"), quote_phase="snapshot",
+        quoted_at_utc=T, retrieved_at_utc=T + timedelta(minutes=1),
+    ) for selection in selections)
+
+
+def test_settles_match_winner():
+    outcome = settle_score_based_market(quotes("match_winner", ["home", "draw", "away"]), result())
+    assert outcome.winning_selection == "home"
+
+
+def test_settles_double_chance():
+    outcome = settle_score_based_market(
+        quotes("double_chance", ["home_or_draw", "home_or_away", "draw_or_away"]), result()
+    )
+    assert outcome.winning_selection == "home_or_draw"
+
+
+def test_settles_over_under_half_line():
+    outcome = settle_score_based_market(
+        quotes("over_under_goals", ["over", "under"], line=Decimal("2.5")), result()
+    )
+    assert outcome.winning_selection == "over"
+
+
+def test_settles_btts():
+    outcome = settle_score_based_market(
+        quotes("both_teams_to_score", ["yes", "no"]), result()
+    )
+    assert outcome.winning_selection == "yes"
+
+
+def test_settles_first_half_market_from_first_half_score():
+    outcome = settle_score_based_market(
+        quotes("match_winner", ["home", "draw", "away"], period="first_half"), result()
+    )
+    assert outcome.winning_selection == "home"
+
+
+def test_settles_correct_score_and_requires_actual_score_selection():
+    outcome = settle_score_based_market(
+        quotes("correct_score", ["2-1", "1-0", "0-0"]), result()
+    )
+    assert outcome.winning_selection == "2-1"
+
+
+def test_rejects_integer_total_line_because_push_is_possible():
+    with pytest.raises(ValueError, match="integer lines can push"):
+        settle_score_based_market(
+            quotes("over_under_goals", ["over", "under"], line=Decimal("2")), result()
+        )
+
+
+def test_rejects_unmatched_result_fixture():
+    with pytest.raises(ValueError, match="IDs must match"):
+        settle_score_based_market(
+            quotes("match_winner", ["home", "draw", "away"]),
+            result(match_id="different-fixture"),
+        )
+
+
+def test_rejects_unsupported_market_instead_of_guessing():
+    with pytest.raises(ValueError, match="unsupported"):
+        settle_score_based_market(quotes("asian_handicap", ["home", "away"], line=Decimal("-0.5")), result())
+
+
+def test_rejects_incomplete_market_selection_set():
+    with pytest.raises(ValueError, match="requires selections"):
+        settle_score_based_market(quotes("match_winner", ["home", "away"]), result())
+
+
+def test_rejects_mixed_quote_snapshots():
+    rows = list(quotes("match_winner", ["home", "draw", "away"]))
+    rows[1] = MarketQuote(
+        match_id="fixture-1", source="feed", bookmaker="book", market="match_winner",
+        selection="draw", period="full_time", line=None, decimal_odds=Decimal("2.0"),
+        quote_phase="snapshot", quoted_at_utc=T + timedelta(seconds=1),
+        retrieved_at_utc=T + timedelta(minutes=1),
+    )
+    with pytest.raises(ValueError, match="one exact snapshot"):
+        settle_score_based_market(rows, result())
+
+
+def test_rejects_invalid_score_values():
+    with pytest.raises(ValueError, match="non-negative integer"):
+        result(full_time_home_goals=True)
