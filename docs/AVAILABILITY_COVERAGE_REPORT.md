@@ -12,7 +12,11 @@ omegaplus-report-availability-coverage \
 The report measures the share of canonical fixtures with at least one
 source-backed result-availability ledger entry. It also counts evidence methods.
 The denominator is the supplied canonical fixture snapshot; the numerator is
-the distinct fixtures represented in the ledger.
+the distinct canonical fixtures represented in the ledger. The JSON also
+reports `orphan_fixture_count`: distinct availability-ledger match IDs that
+do not exist in the canonical snapshot. Orphans do not inflate coverage or
+evidence-method counts, but remain visible for source reconciliation. Method
+counts represent valid availability records, not unique fixtures.
 
 This is a coverage diagnostic, not a timestamp-authenticity check. It does not
 prove that an archive observation is genuine, that a timestamp is correct, or
