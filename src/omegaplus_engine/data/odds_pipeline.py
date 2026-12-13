@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import csv
-from dataclasses import asdict
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -67,6 +66,13 @@ def import_registered_odds_snapshot(
         "provider_name": source.provider_name,
         "request_url": adapter.request_url,
         "requested_snapshot_at_utc": adapter.requested_at.isoformat().replace("+00:00", "Z"),
+        "returned_snapshot_timestamps_utc": sorted({
+            quote.quoted_at_utc.isoformat().replace("+00:00", "Z")
+            for quote in quotes
+        }),
+        "sport": adapter.sport,
+        "regions": adapter.regions,
+        "markets_requested": adapter.markets,
         "raw_response_file": adapter.path.name,
         "raw_response_sha256": sha256_file(adapter.path),
         "normalized_quotes_file": quotes_path.name,
