@@ -5,12 +5,12 @@ verified match score and an exact bookmaker quote snapshot.
 
 ## Supported market contracts
 
-- `match_winner`: `home`, `draw`, `away`.
-- `double_chance`: `home_or_draw`, `home_or_away`, `draw_or_away`.
-- `over_under_goals`: `over`, `under`; half-goal lines only.
-- `both_teams_to_score`: `yes`, `no`; no line.
-- `correct_score`: explicit `home-away` score selections plus a mandatory `other` bucket for every unlisted score.
-- Periods: `full_time` and `first_half`, settled from separate score fields.
+- `match_result_1x2`: `home`, `draw`, `away`; full-time only.
+- `half_time_result`: `home`, `draw`, `away`; first-half period only.
+- `double_chance`: `home_or_draw`, `home_or_away`, `draw_or_away`; full-time only.
+- `over_0_5` through `over_4_5`: `over`, `under`; each market ID is bound to its matching half-goal line.
+- `both_teams_to_score`: `yes`, `no`; full-time only, no line.
+- `correct_score`: explicit `home-away` score selections plus a mandatory `other` bucket; full-time only.
 
 Team-total markets use the catalogue's line-specific IDs: `home_team_over_0_5`,
 `home_team_over_1_5`, `home_team_over_2_5`, and their `away_team_...` counterparts.
