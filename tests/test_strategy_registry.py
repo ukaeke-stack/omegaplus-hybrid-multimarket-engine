@@ -179,8 +179,28 @@ def test_fold_comparison_is_idempotent_and_required_before_evaluated():
                 evaluated_at_utc=datetime(2024, 2, 2, tzinfo=UTC),
             ),
         )
-    assert len(registry.get(item.experiment_id)["fold_comparisons"]) == 1
+    second = FoldComparison(
+        fold_index=0, benchmark_id="champion_v1", sample_size=100,
+        candidate_log_loss=0.6, candidate_brier_score=0.2,
+        benchmark_log_loss=0.7, benchmark_brier_score=0.25,
+        evaluated_at_utc=datetime(2024, 2, 2, tzinfo=UTC),
+    )
+    registry.record_fold_comparison(item.experiment_id, second)
+    registry.record_event(item.experiment_id, "evaluated", actor="runner", note="Complete",
+                          occurred_at_utc=datetime(2024, 2, 3, tzinfo=UTC))
+    assert registry.record_fold_comparison(item.experiment_id, comparison) == first
+    assert len(registry.get(item.experiment_id)["fold_comparisons"]) == 2
     registry.close()
+
+
+def test_fold_comparison_rejects_invalid_brier_score():
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        FoldComparison(
+            fold_index=0, benchmark_id="league_base_rate", sample_size=100,
+            candidate_log_loss=0.6, candidate_brier_score=1.01,
+            benchmark_log_loss=0.7, benchmark_brier_score=0.25,
+            evaluated_at_utc=datetime(2024, 2, 2, tzinfo=UTC),
+        )
 
 
 def test_fold_comparison_rejects_unregistered_benchmark_and_early_evaluation():
