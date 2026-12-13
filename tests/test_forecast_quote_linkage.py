@@ -1,17 +1,17 @@
 from dataclasses import replace
+from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from omegaplus_engine.data.market_odds import MarketQuote
 from omegaplus_engine.data.forecast_quote_linkage import link_forecasts_to_quote_snapshots_as_of
-from omegaplus_engine.models.dixon_coles_rho import HistoricalGoalForecast
 
 
 T = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
 
 
 def forecast():
-    return HistoricalGoalForecast(
+    return SimpleNamespace(
         match_id="fixture-1",
         forecast_generated_at_utc=T,
         model_fit_cutoff_utc=T - timedelta(days=1),
