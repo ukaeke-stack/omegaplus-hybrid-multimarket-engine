@@ -134,6 +134,60 @@ def _paired_bootstrap_interval(candidate_rows: list[dict], benchmark_rows: list[
     }
 
 
+
+def _calibration_diagnostics(rows: list[dict], *, bins: int = 10) -> dict:
+    """Equal-width reliability table, expected calibration error and maximum error."""
+    if not rows:
+        raise ValueError("cannot assess calibration on an empty forecast set")
+    buckets = [[] for _ in range(bins)]
+    for row in rows:
+        probability = row["probability"]
+        if not math.isfinite(probability) or not 0.0 <= probability <= 1.0:
+            raise ValueError("calibration probabilities must be finite and within [0, 1]")
+        index = min(bins - 1, int(probability * bins))
+        buckets[index].append(row)
+    reliability = []
+    weighted_error = 0.0
+    maximum_error = 0.0
+    for index, bucket in enumerate(buckets):
+        if not bucket:
+            continue
+        mean_probability = sum(row["probability"] for row in bucket) / len(bucket)
+        observed_frequency = sum(row["outcome"] for row in bucket) / len(bucket)
+        error = abs(mean_probability - observed_frequency)
+        weighted_error += len(bucket) / len(rows) * error
+        maximum_error = max(maximum_error, error)
+        reliability.append({
+            "bin_lower": index / bins,
+            "bin_upper": (index + 1) / bins,
+            "sample_size": len(bucket),
+            "mean_predicted_probability": mean_probability,
+            "observed_frequency": observed_frequency,
+            "absolute_calibration_error": error,
+        })
+    return {
+        "bin_count": bins,
+        "expected_calibration_error": weighted_error,
+        "maximum_calibration_error": maximum_error,
+        "reliability_bins": reliability,
+    }
+
+
+def _segment_metrics(rows: list[dict], segment_key: str) -> dict:
+    groups: dict[str, list[dict]] = {}
+    for row in rows:
+        value = row.get(segment_key)
+        if not isinstance(value, str) or not value.strip():
+            value = "unknown"
+        groups.setdefault(value, []).append(row)
+    return {
+        key: {
+            **_scores(group),
+            "calibration": _calibration_diagnostics(group),
+        }
+        for key, group in sorted(groups.items())
+    }
+
 def evaluate_rolling_origin(
     candidate: StrategyCandidate,
     matches: Iterable[MatchRecord],
@@ -217,17 +271,20 @@ def evaluate_rolling_origin(
             outcome = int(fixture.over_2_5)
             fold_rows["candidate"].append({
                 "match_id": fixture.match_id,
+                "competition": fixture.competition,
                 "probability": _candidate_probability(candidate, training, fold, fixture),
                 "outcome": outcome,
             })
             if champion is not None:
                 fold_rows["champion"].append({
                     "match_id": fixture.match_id,
+                    "competition": fixture.competition,
                     "probability": _candidate_probability(champion, training, fold, fixture),
                     "outcome": outcome,
                 })
             fold_rows["league_prevalence"].append({
                 "match_id": fixture.match_id,
+                "competition": fixture.competition,
                 "probability": prevalence,
                 "outcome": outcome,
             })
@@ -240,13 +297,27 @@ def evaluate_rolling_origin(
             "evaluation_end_utc": fold.evaluation_end_utc.isoformat().replace("+00:00", "Z"),
             "training_sample_size": len(training),
             "evaluation_sample_size": len(evaluation),
-            "metrics": {name: _scores(rows) for name, rows in fold_rows.items()},
+            "metrics": {
+                name: {
+                    **_scores(rows),
+                    "calibration": _calibration_diagnostics(rows),
+                    "by_competition": _segment_metrics(rows, "competition"),
+                }
+                for name, rows in fold_rows.items()
+            },
         })
 
     total = len(all_rows["candidate"])
     if total < minimum_total_samples:
         raise ValueError("evaluation has fewer than minimum_total_samples")
-    metrics = {name: _scores(rows) for name, rows in all_rows.items()}
+    metrics = {
+        name: {
+            **_scores(rows),
+            "calibration": _calibration_diagnostics(rows),
+            "by_competition": _segment_metrics(rows, "competition"),
+        }
+        for name, rows in all_rows.items()
+    }
     paired = {}
     for benchmark in (("champion", "league_prevalence") if champion is not None else ("league_prevalence",)):
         paired[benchmark] = {
@@ -269,6 +340,7 @@ def evaluate_rolling_origin(
         {
             "match_id": row["match_id"],
             "outcome": row["outcome"],
+            "competition": row["competition"],
             **{name: next(item["probability"] for item in all_rows[name]
                           if item["match_id"] == row["match_id"])
                for name in all_rows},
