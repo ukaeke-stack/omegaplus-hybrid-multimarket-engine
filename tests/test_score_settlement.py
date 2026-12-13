@@ -140,3 +140,10 @@ def test_rejects_settlement_before_quote_snapshot():
             result(settled_at_utc=T - timedelta(seconds=1)),
         )
 
+
+
+def test_quote_at_exact_settlement_timestamp_is_allowed():
+    rows = quotes("match_winner", ["home", "draw", "away"])
+    settled = result(settled_at_utc=T)
+    outcome = settle_score_based_market(rows, settled)
+    assert outcome.winning_selection == "home"
