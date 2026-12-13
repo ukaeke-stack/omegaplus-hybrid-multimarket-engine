@@ -81,6 +81,11 @@ def add_comparisons(registry, item):
                 evaluated_at_utc=evaluated_at,
             ),
         )
+    registry.record_evaluation_artifact(
+        item.experiment_id,
+        {"evidence_fingerprint": "sha256:test-evidence", "forecast_rows": []},
+        recorded_at_utc=evaluated_at,
+    )
 
 
 def test_registry_requires_human_approval_and_valid_transitions():
@@ -186,6 +191,11 @@ def test_fold_comparison_is_idempotent_and_required_before_evaluated():
         evaluated_at_utc=datetime(2024, 2, 2, tzinfo=UTC),
     )
     registry.record_fold_comparison(item.experiment_id, second)
+    registry.record_evaluation_artifact(
+        item.experiment_id,
+        {"evidence_fingerprint": "sha256:fold-evidence", "forecast_rows": []},
+        recorded_at_utc=datetime(2024, 2, 2, tzinfo=UTC),
+    )
     registry.record_event(item.experiment_id, "evaluated", actor="runner", note="Complete",
                           occurred_at_utc=datetime(2024, 2, 3, tzinfo=UTC))
     assert registry.record_fold_comparison(item.experiment_id, comparison) == first
@@ -222,4 +232,26 @@ def test_fold_comparison_rejects_unregistered_benchmark_and_early_evaluation():
             item.experiment_id,
             FoldComparison(benchmark_id="league_base_rate", evaluated_at_utc=datetime(2024, 1, 31, tzinfo=UTC), **valid),
         )
+    registry.close()
+
+
+def test_evaluation_artifact_is_immutable_and_idempotent():
+    registry = ExperimentRegistry()
+    item = manifest()
+    registry.register(item, created_at_utc=datetime(2024, 1, 1, tzinfo=UTC))
+    evidence = {"evidence_fingerprint": "sha256:abc", "forecast_rows": [{"match_id": "m1"}]}
+    recorded = datetime(2024, 2, 2, tzinfo=UTC)
+    first = registry.record_evaluation_artifact(item.experiment_id, evidence, recorded_at_utc=recorded)
+    assert registry.record_evaluation_artifact(item.experiment_id, evidence, recorded_at_utc=recorded) == first
+    with pytest.raises(ValueError, match="conflicting evaluation artifact"):
+        registry.record_evaluation_artifact(
+            item.experiment_id,
+            {"evidence_fingerprint": "sha256:changed", "forecast_rows": []},
+            recorded_at_utc=recorded,
+        )
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        registry._connection.execute("UPDATE experiment_evaluation_artifacts SET evidence_json = '{}'")
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        registry._connection.execute("DELETE FROM experiment_evaluation_artifacts")
+    assert registry.get(item.experiment_id)["evaluation_artifact"]["artifact_id"] == first
     registry.close()
