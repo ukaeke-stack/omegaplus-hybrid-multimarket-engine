@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,6 +21,12 @@ class MarketDefinition:
             value = getattr(self, name)
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{name} must be a non-empty string")
+        if not re.fullmatch(r"[a-z][a-z0-9_]*", self.market_id):
+            raise ValueError("market_id must be a lowercase snake_case identifier")
+        if not isinstance(self.probability_kind, str) or self.probability_kind not in {"binary", "categorical", "event_set"}:
+            raise ValueError("unsupported probability_kind")
+        if not isinstance(self.status, str) or self.status not in {"research", "planned"}:
+            raise ValueError("market status must be research or planned")
         if not isinstance(self.outcomes, tuple):
             raise ValueError("market outcomes must be an immutable tuple")
         if len(self.outcomes) < 2 or any(
@@ -28,10 +35,6 @@ class MarketDefinition:
             raise ValueError("market outcomes must contain at least two non-empty strings")
         if len(set(self.outcomes)) != len(self.outcomes):
             raise ValueError("market outcomes must contain unique values")
-        if self.probability_kind not in {"binary", "categorical", "event_set"}:
-            raise ValueError("unsupported probability_kind")
-        if self.status not in {"research", "planned"}:
-            raise ValueError("market status must be research or planned")
         if self.probability_kind == "binary" and len(self.outcomes) != 2:
             raise ValueError("binary markets must define exactly two outcomes")
 
