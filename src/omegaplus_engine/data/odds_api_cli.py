@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import sys
 from datetime import datetime
@@ -10,6 +11,16 @@ from pathlib import Path
 from omegaplus_engine.data.odds_api_adapter import OddsApiHistoricalSnapshotAdapter
 from omegaplus_engine.data.ingest import load_matches_csv
 from omegaplus_engine.data.odds_pipeline import import_registered_odds_snapshot
+from omegaplus_engine.data.schema_v2 import V2_COLUMNS, read_v2_snapshot
+
+
+def load_crosswalk_matches(path: str):
+    """Read either legacy v1 or provenance-preserving canonical v2 match CSV."""
+    with open(path, "r", encoding="utf-8-sig", newline="") as handle:
+        header = next(csv.reader(handle), [])
+    if tuple(header) == V2_COLUMNS:
+        return read_v2_snapshot(path)
+    return load_matches_csv(path)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -48,7 +59,9 @@ def main(argv: list[str] | None = None) -> int:
             args.cache,
             timeout=args.timeout,
         )
-        canonical_matches = load_matches_csv(args.matches) if args.matches else None
+        canonical_matches = (
+            load_crosswalk_matches(args.matches) if args.matches else None
+        )
         aliases = None
         if args.team_aliases:
             aliases = json.loads(
