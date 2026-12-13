@@ -120,6 +120,19 @@ class ExperimentRegistry:
                         raise KeyError(f"unknown experiment_id: {experiment_id}")
                     raise ValueError("registered experiment has no lifecycle event")
                 previous = current["status"]
+                event_id = self._event_id(experiment_id, status, actor.strip(), note.strip(), occurred)
+                duplicate = self._connection.execute(
+                    "SELECT 1 FROM experiment_events WHERE event_id = ?", (event_id,)
+                ).fetchone()
+                if duplicate is not None:
+                    self._connection.execute("COMMIT")
+                    return event_id
+                previous_event = self._connection.execute(
+                    "SELECT occurred_at_utc FROM experiment_events WHERE experiment_id = ? "
+                    "ORDER BY rowid DESC LIMIT 1", (experiment_id,)
+                ).fetchone()
+                if occurred < previous_event["occurred_at_utc"]:
+                    raise ValueError("event timestamps must be non-decreasing")
                 if status not in _ALLOWED_TRANSITIONS[previous]:
                     raise ValueError(f"invalid experiment transition: {previous} -> {status}")
                 event_id = self._append_event_locked(experiment_id, status, actor.strip(), note.strip(), occurred)
@@ -129,12 +142,16 @@ class ExperimentRegistry:
                 self._connection.execute("ROLLBACK")
                 raise
 
-    def _append_event_locked(self, experiment_id: str, status: str, actor: str, note: str, occurred: str) -> str:
+    @staticmethod
+    def _event_id(experiment_id: str, status: str, actor: str, note: str, occurred: str) -> str:
         payload = {"experiment_id": experiment_id, "status": status, "actor": actor,
                    "note": note, "occurred_at_utc": occurred}
-        event_id = "event_" + hashlib.sha256(
+        return "event_" + hashlib.sha256(
             json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         ).hexdigest()[:24]
+
+    def _append_event_locked(self, experiment_id: str, status: str, actor: str, note: str, occurred: str) -> str:
+        event_id = self._event_id(experiment_id, status, actor, note, occurred)
         self._connection.execute("INSERT INTO experiment_events VALUES (?, ?, ?, ?, ?, ?)",
                                  (event_id, experiment_id, status, actor, note, occurred))
         return event_id
