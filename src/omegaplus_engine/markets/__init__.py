@@ -1,0 +1,9 @@
+"""Market capability registry and shared prediction contracts."""
+
+from omegaplus_engine.markets.contracts import Prediction, PredictionRequest, PredictionModel
+from omegaplus_engine.markets.registry import MARKET_REGISTRY, MarketDefinition, MarketStatus, get_market
+
+__all__ = [
+    "MARKET_REGISTRY", "MarketDefinition", "MarketStatus", "Prediction",
+    "PredictionRequest", "PredictionModel", "get_market",
+]
