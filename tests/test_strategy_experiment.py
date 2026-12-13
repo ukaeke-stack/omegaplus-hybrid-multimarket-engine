@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.contracts import ExperimentManifest, StrategyCandidate
 from omegaplus_engine.strategy.evaluation import EvaluationFold
-from omegaplus_engine.strategy.experiment import evaluate_registered_experiment
+from omegaplus_engine.strategy.experiment import evaluate_registered_cohort, evaluate_registered_experiment
 from omegaplus_engine.strategy.registry import ExperimentRegistry
 
 UTC = timezone.utc
@@ -119,4 +119,70 @@ def test_registered_evaluation_rejects_unregistered_fold_fit_cutoff():
             bootstrap_iterations=200,
         )
     assert registry.list_experiments() == []
+    registry.close()
+
+
+
+def test_registered_cohort_applies_familywise_adjustment_and_persists_each_candidate():
+    registry = ExperimentRegistry()
+    first = candidate()
+    second = StrategyCandidate(
+        market_id="over_2_5", strategy_family="poisson_decay",
+        parameters={"half_life_days": 180, "prior_strength": 8},
+        code_version="test:registered-experiment",
+        hypothesis="Compare a longer recency half-life.",
+    )
+    evaluated_at = datetime.now(UTC) + timedelta(seconds=10)
+    result = evaluate_registered_cohort(
+        registry, (first, second), records(), folds(),
+        dataset_fingerprint="sha256:cohort-fixture-v1",
+        feature_version="features-v1", holdout_id="sealed-cohort-holdout",
+        policy_version="cohort-policy-v1",
+        benchmark_id_map={"league_prevalence": "league_prevalence", "champion": "champion"},
+        evaluated_at_utc=evaluated_at,
+        champion=candidate("dixon_coles_decay"),
+        bootstrap_iterations=200, confidence_level=0.95,
+    )
+    assert result["comparison_count"] == 8
+    assert result["familywise_adjusted_confidence_level"] == 0.99375
+    assert result["registry_status"] == "evaluated_research_only"
+    assert result["promotion_eligible"] is False
+    assert len(result["experiment_ids"]) == 2
+    for experiment_id in result["experiment_ids"]:
+        stored = registry.get(experiment_id)
+        assert stored["status"] == "evaluated"
+        assert len(stored["fold_comparisons"]) == 4
+        artifact = stored["evaluation_artifact"]["evidence"]
+        assert len(artifact["ranking"]) == 2
+        assert artifact["familywise_adjusted_confidence_level"] == 0.99375
+        assert artifact["cohort_evidence_fingerprint"].startswith("sha256:")
+        assert artifact["promotion_eligible"] is False
+    registry.close()
+
+
+def test_failed_registered_cohort_stays_proposed_without_partial_evidence():
+    registry = ExperimentRegistry()
+    first = candidate()
+    second = StrategyCandidate(
+        market_id="over_2_5", strategy_family="poisson_decay",
+        parameters={"half_life_days": 180, "prior_strength": 8},
+        code_version="test:registered-experiment",
+        hypothesis="Compare a longer recency half-life.",
+    )
+    with __import__("pytest").raises(ValueError, match="minimum_total_samples"):
+        evaluate_registered_cohort(
+            registry, (first, second), records(), folds(),
+            dataset_fingerprint="sha256:failed-cohort-v1",
+            feature_version="features-v1", holdout_id="sealed-cohort-holdout",
+            policy_version="cohort-policy-v1",
+            benchmark_id_map={"league_prevalence": "league_prevalence", "champion": "champion"},
+            evaluated_at_utc=datetime.now(UTC) + timedelta(seconds=10),
+            champion=candidate("dixon_coles_decay"),
+            minimum_total_samples=1000, bootstrap_iterations=200,
+        )
+    experiments = registry.list_experiments()
+    assert len(experiments) == 2
+    assert all(item["status"] == "proposed" for item in experiments)
+    assert all(item["fold_comparisons"] == [] for item in experiments)
+    assert all(item["evaluation_artifact"] is None for item in experiments)
     registry.close()
