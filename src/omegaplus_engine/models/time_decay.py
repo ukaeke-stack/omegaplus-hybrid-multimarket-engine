@@ -155,6 +155,6 @@ def fit_time_weighted_expected_goals_model(
         competition_rates=comp_rates,
         team_home=to_stats(home_stats),
         team_away=to_stats(away_stats),
-        training_rows=len(eligible),
+        training_rows=len(weighted),
         effective_sample_size=(total_weight * total_weight) / sum_squared_weights,
     )
