@@ -62,9 +62,8 @@ def test_late_available_result_is_excluded():
     model = fit_time_weighted_expected_goals_model(history, fit_cutoff_utc=CUTOFF)
     assert model.training_rows == 2
     assert ("league", "a") in model.team_home
-    assert ("league", "a") not in {
-        key for key in model.team_home if key == ("league", "a") and model.team_home[key].goals_for == 5
-    }
+    expected_weight = 2 ** (-10 / 180)
+    assert model.team_home[("league", "a")].goals_for == pytest.approx(2 * expected_weight)
 
 
 def test_prediction_returns_effective_sample_size_and_positive_rates():
