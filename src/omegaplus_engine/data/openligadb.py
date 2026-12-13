@@ -19,7 +19,10 @@ from omegaplus_engine.data.ingest import MatchRecord
 
 BASE_URL = "https://api.openligadb.de"
 SOURCE_ID = "openligadb"
-USER_AGENT = "OMEGAPLUS-Hybrid-Engine/0.1 (historical data ingestion)"
+USER_AGENT = (
+    "OMEGAPLUS-Hybrid-Engine/0.1 "
+    "(https://github.com/ukaeke-stack/omegaplus-hybrid-multimarket-engine)"
+)
 
 
 def _http_get(url: str, timeout: float, user_agent: str) -> bytes:
@@ -153,9 +156,17 @@ class OpenLigaDBSeasonAdapter:
             if stable_id in seen_ids:
                 raise ValueError(f"OpenLigaDB returned duplicate matchID {match_id}")
             seen_ids.add(stable_id)
+            if item.get("leagueShortcut") not in (None, self.league_shortcut):
+                raise ValueError(f"OpenLigaDB match {match_id} belongs to another league")
+            if item.get("leagueSeason") not in (None, self.season):
+                raise ValueError(f"OpenLigaDB match {match_id} belongs to another season")
             if item.get("matchIsFinished") is not True:
                 continue
             kickoff = _parse_utc(item.get("matchDateTimeUTC"), "matchDateTimeUTC")
+            if kickoff > retrieved:
+                raise ValueError(
+                    f"OpenLigaDB finished match {match_id} has kickoff after retrieval time"
+                )
             team1 = item.get("team1")
             team2 = item.get("team2")
             if not isinstance(team1, Mapping) or not isinstance(team2, Mapping):
