@@ -18,6 +18,7 @@ from omegaplus_engine.models.expected_goals import fit_expected_goals_model
 from omegaplus_engine.models.poisson import poisson_goal_model
 from omegaplus_engine.models.time_decay import fit_time_weighted_expected_goals_model
 from omegaplus_engine.validation.metrics import binary_classification_metrics, multiclass_metrics
+from omegaplus_engine.validation.scoreline_markets import independent_poisson_score_matrix, scoreline_market_probabilities
 from omegaplus_engine.validation.one_x_two_walk_forward import EvaluationWindow
 
 
@@ -134,19 +135,28 @@ def evaluate_goal_models_walk_forward(
             labels_1x2, probs_1x2 = [], {name: [] for name in model_names}
             labels_o25, probs_o25 = [], {name: [] for name in model_names}
             labels_btts, probs_btts = [], {name: [] for name in model_names}
+            scoreline_predictions = {name: [] for name in model_names}
+            scoreline_labels = []
             for fixture in evaluation:
                 labels_1x2.append(_outcome(fixture))
                 labels_o25.append(int(fixture.over_2_5))
                 labels_btts.append(int(fixture.home_goals > 0 and fixture.away_goals > 0))
+                scoreline_labels.append(
+                    f"{fixture.home_goals}-{fixture.away_goals}"
+                    if fixture.home_goals <= 4 and fixture.away_goals <= 4 else "other"
+                )
                 for name in ("unweighted", "time_decayed"):
                     rates = models[name].predict(
                         home_team=fixture.home_team,
                         away_team=fixture.away_team,
                         competition=fixture.competition,
                     )
-                    market = poisson_goal_model(
+                    score_matrix = independent_poisson_score_matrix(
                         rates["home_expected_goals"], rates["away_expected_goals"]
-                    )["probabilities"]
+                    )
+                    score_markets = scoreline_market_probabilities(score_matrix)
+                    market = score_markets["probabilities"]
+                    scoreline_predictions[name].append(score_markets)
                     probs_1x2[name].append([
                         market["home_win"], market["draw"], market["away_win"]
                     ])
@@ -161,10 +171,13 @@ def evaluate_goal_models_walk_forward(
                         away_team=fixture.away_team,
                         competition=fixture.competition,
                     )
-                    dc = dixon_coles_score_model(
+                    dc_result = dixon_coles_score_model(
                         rates["home_expected_goals"], rates["away_expected_goals"],
                         rho=rho_fit["rho"],
-                    )["probabilities"]
+                    )
+                    dc_score_markets = scoreline_market_probabilities(dc_result["score_matrix"])
+                    dc = dc_score_markets["probabilities"]
+                    scoreline_predictions["dixon_coles"].append(dc_score_markets)
                     probs_1x2["dixon_coles"].append([
                         dc["home_win"], dc["draw"], dc["away_win"]
                     ])
@@ -172,11 +185,41 @@ def evaluate_goal_models_walk_forward(
                     probs_btts["dixon_coles"].append(dc["both_teams_to_score"])
 
             model_reports = {}
+            scoreline_binary_markets = {
+                "over_0_5": ("total_over_0_5", lambda row: int(row.home_goals + row.away_goals > 0)),
+                "over_1_5": ("total_over_1_5", lambda row: int(row.home_goals + row.away_goals > 1)),
+                "over_2_5": ("total_over_2_5", lambda row: int(row.home_goals + row.away_goals > 2)),
+                "over_3_5": ("total_over_3_5", lambda row: int(row.home_goals + row.away_goals > 3)),
+                "over_4_5": ("total_over_4_5", lambda row: int(row.home_goals + row.away_goals > 4)),
+                "btts": ("both_teams_to_score_yes", lambda row: int(row.home_goals > 0 and row.away_goals > 0)),
+                "home_team_over_0_5": ("home_team_over_0_5", lambda row: int(row.home_goals > 0)),
+                "home_team_over_1_5": ("home_team_over_1_5", lambda row: int(row.home_goals > 1)),
+                "home_team_over_2_5": ("home_team_over_2_5", lambda row: int(row.home_goals > 2)),
+                "away_team_over_0_5": ("away_team_over_0_5", lambda row: int(row.away_goals > 0)),
+                "away_team_over_1_5": ("away_team_over_1_5", lambda row: int(row.away_goals > 1)),
+                "away_team_over_2_5": ("away_team_over_2_5", lambda row: int(row.away_goals > 2)),
+            }
             for name in model_names:
+                scoreline_report = {}
+                for market_name, (probability_key, outcome_fn) in scoreline_binary_markets.items():
+                    scoreline_report[market_name] = binary_classification_metrics(
+                        [outcome_fn(row) for row in evaluation],
+                        [item["probabilities"][probability_key] for item in scoreline_predictions[name]],
+                    )
+                correct_keys = list(scoreline_predictions[name][0]["correct_score"])
+                correct_probabilities = [
+                    [item["correct_score"][key] for key in correct_keys]
+                    for item in scoreline_predictions[name]
+                ]
+                scoreline_report["correct_score"] = multiclass_metrics(
+                    [correct_keys.index(label) for label in scoreline_labels],
+                    correct_probabilities,
+                )
                 model_reports[name] = {
                     "one_x_two": multiclass_metrics(labels_1x2, probs_1x2[name]),
                     "over_2_5": binary_classification_metrics(labels_o25, probs_o25[name]),
                     "both_teams_to_score": binary_classification_metrics(labels_btts, probs_btts[name]),
+                    "scoreline_markets": scoreline_report,
                 }
             report.update({
                 "status": "scored",
@@ -210,7 +253,7 @@ def evaluate_goal_models_walk_forward(
 
     return {
         "evaluation_method": "rolling_origin_refit_availability_aware",
-        "markets": ["full_time_1x2", "over_2_5_goals", "both_teams_to_score"],
+        "markets": ["full_time_1x2", "goal_totals_0_5_to_4_5", "home_team_totals_0_5_to_2_5", "away_team_totals_0_5_to_2_5", "both_teams_to_score", "correct_score_0_0_to_4_4_plus_other"],
         "window_count": len(reports),
         "windows": reports,
         "interpretation": {
