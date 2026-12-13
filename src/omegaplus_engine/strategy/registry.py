@@ -276,8 +276,6 @@ class ExperimentRegistry:
                 ).fetchone()
                 if current is None:
                     raise KeyError(f"unknown experiment_id: {experiment_id}")
-                if current["status"] != "proposed":
-                    raise ValueError("evaluation artifacts can only be recorded while experiment is proposed")
                 existing = self._connection.execute(
                     "SELECT artifact_id, evidence_json FROM experiment_evaluation_artifacts WHERE experiment_id = ?",
                     (experiment_id,),
@@ -287,6 +285,8 @@ class ExperimentRegistry:
                         raise ValueError("conflicting evaluation artifact already exists")
                     self._connection.execute("COMMIT")
                     return existing["artifact_id"]
+                if current["status"] != "proposed":
+                    raise ValueError("evaluation artifacts can only be recorded while experiment is proposed")
                 self._connection.execute(
                     "INSERT INTO experiment_evaluation_artifacts "
                     "(artifact_id, experiment_id, evidence_fingerprint, evidence_json, recorded_at_utc) "
