@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Sequence
 
+from omegaplus_engine.data.availability import ResultAvailability, validate_availability_ledger, version_visible_at
 from omegaplus_engine.data.schema_v2 import CanonicalMatchV2, to_feature_match_record
 from omegaplus_engine.data.team_mapping import TeamMapping
 from omegaplus_engine.features.pre_match import build_team_form_features
@@ -41,20 +42,43 @@ def build_v2_feature_dataset(
     *,
     team_mapping: TeamMapping | None = None,
     window: int = 5,
+    availability_ledger: Sequence[ResultAvailability] | None = None,
+    require_result_availability: bool = False,
 ) -> FeatureDataset:
     """Build one pre-match example per timestamped fixture.
 
     The feature history is restricted to matches with kickoff strictly before
     the target kickoff. Equal-kickoff matches are excluded from each other's
-    histories because their within-time order is unknown. Alias resolution is
-    scoped by provider and competition; unresolved names remain unchanged.
+    histories because their within-time order is unknown. When an availability
+    ledger is supplied, a historical result is usable only if its evidenced
+    availability is at or before the target kickoff. Retrieval timestamps are
+    never used as a substitute. Strict mode requires a ledger.
+
+    CanonicalMatchV2 currently has no result-version identifier. Therefore this
+    adapter rejects multiple ledger versions for one match rather than risk
+    pairing a visible older version with the canonical row's potentially
+    corrected score. Version-specific score binding is a separate schema step.
+    Alias resolution is scoped by provider and competition.
     """
     if not records:
         raise ValueError("records must not be empty")
+    if require_result_availability and availability_ledger is None:
+        raise ValueError("strict result-availability mode requires availability_ledger")
     if len({row.match_id for row in records}) != len(records):
         raise ValueError("duplicate match_id values are not allowed")
     if isinstance(window, bool) or not isinstance(window, int) or window < 1:
         raise ValueError("window must be a positive integer")
+
+    ledger_by_match: dict[str, ResultAvailability] = {}
+    if availability_ledger is not None:
+        ledger_rows = validate_availability_ledger(availability_ledger)
+        for ledger_row in ledger_rows:
+            if ledger_row.match_id in ledger_by_match:
+                raise ValueError(
+                    "multiple result versions per match are not yet supported by "
+                    "CanonicalMatchV2; version-specific score binding is required"
+                )
+            ledger_by_match[ledger_row.match_id] = ledger_row
 
     timestamped = [row for row in records if row.date_precision == "timestamp" and row.kickoff_utc is not None]
     legacy_rows = [to_feature_match_record(row) for row in timestamped]
@@ -75,6 +99,15 @@ def build_v2_feature_dataset(
         for historical_source, historical, _, _ in normalized:
             if historical.kickoff_utc >= target.kickoff_utc:
                 continue
+            if availability_ledger is not None:
+                visible = version_visible_at(
+                    (ledger_by_match[historical.match_id],)
+                    if historical.match_id in ledger_by_match else (),
+                    match_id=historical.match_id,
+                    cutoff_utc=target.kickoff_utc,
+                )
+                if visible is None:
+                    continue
             history.append(type(historical)(
                 match_id=historical.match_id,
                 kickoff_utc=historical.kickoff_utc,
