@@ -7,11 +7,14 @@ from .contracts import (
     PromotionDecision,
     StrategyCandidate,
 )
+from .registry import ExperimentRegistry, RegistryConflictError
 
 __all__ = [
     "ExperimentManifest",
     "ExperimentState",
+    "ExperimentRegistry",
     "FoldResult",
     "PromotionDecision",
+    "RegistryConflictError",
     "StrategyCandidate",
 ]
