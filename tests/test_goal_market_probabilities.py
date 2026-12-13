@@ -59,3 +59,31 @@ def test_invalid_lines_are_rejected():
         goal_market_probabilities(1.2, 1.1, total_goal_lines=(0.5, 0.5))
     with pytest.raises(ValueError):
         goal_market_probabilities(1.2, 1.1, team_goal_lines=(-0.5,))
+
+
+@pytest.mark.parametrize("rho", [-0.08, 0.0, 0.05])
+def test_dixon_coles_markets_share_one_adjusted_score_distribution(rho):
+    result = goal_market_probabilities(1.55, 1.10, dixon_coles_rho=rho)
+    markets = result["markets"]
+    assert result["dixon_coles_rho"] == rho
+    assert result["method"] == ("dixon_coles" if rho else "independent_poisson_baseline")
+    assert math.isclose(
+        markets["both_teams_to_score"]["yes"] + markets["both_teams_to_score"]["no"],
+        1.0, abs_tol=1e-12
+    )
+    assert markets["total_goals"]["0.5"]["over"] >= markets["total_goals"]["1.5"]["over"]
+    assert markets["home_team_goals"]["0.5"]["over"] >= markets["home_team_goals"]["1.5"]["over"]
+    assert markets["away_team_goals"]["0.5"]["over"] >= markets["away_team_goals"]["1.5"]["over"]
+
+
+@pytest.mark.parametrize("rho", [float("nan"), float("inf"), True, 2.0, -2.0])
+def test_invalid_dixon_coles_rho_is_rejected(rho):
+    with pytest.raises(ValueError):
+        goal_market_probabilities(1.4, 1.1, dixon_coles_rho=rho)
+
+
+def test_zero_rho_preserves_independent_poisson_outputs():
+    baseline = goal_market_probabilities(1.55, 1.10)
+    explicit = goal_market_probabilities(1.55, 1.10, dixon_coles_rho=0.0)
+    assert baseline["markets"] == explicit["markets"]
+    assert baseline["diagnostics"] == explicit["diagnostics"]
