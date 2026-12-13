@@ -62,8 +62,10 @@ def generate_walk_forward_forecasts(
 ) -> list[WalkForwardForecast]:
     """Generate pre-kickoff predictions in chronological order.
 
-    For a fixture at time T, training contains only records with kickoff < T.
-    Equal-time fixtures are excluded from one another, preventing order-dependent
+    For a fixture at time T, training contains only records with kickoff < T
+    and whose recorded retrieval/availability timestamp is also < T.
+    Records not demonstrably available before T are excluded, even when their
+    kickoff was earlier. Equal-time fixtures are excluded from one another, preventing order-dependent
     leakage when a batch of matches starts simultaneously.
 
     The callback cannot inspect the target fixture's goals because it receives a
@@ -86,6 +88,7 @@ def generate_walk_forward_forecasts(
         prior = tuple(
             row for row in ordered_history
             if row.kickoff_utc.astimezone(timezone.utc) < cutoff
+            and row.retrieved_at_utc.astimezone(timezone.utc) < cutoff
         )
         if len(prior) < minimum_training_rows:
             raise ValueError(
