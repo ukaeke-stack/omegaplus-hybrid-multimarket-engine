@@ -88,6 +88,7 @@ class ExperimentManifest:
     metric_names: tuple[str, ...]
     holdout_id: str
     policy_version: str
+    fold_fit_cutoffs_utc: tuple[datetime, ...] = ()
     experiment_id: str = field(init=False)
     _manifest_json: str = field(init=False, repr=False, compare=False)
 
@@ -116,6 +117,19 @@ class ExperimentManifest:
             windows.append({"start_utc": start_text, "end_utc": end_text})
         if not windows:
             raise ValueError("at least one evaluation window is required")
+        fold_cutoffs = self.fold_fit_cutoffs_utc or tuple(self.fit_cutoff_utc for _ in windows)
+        if len(fold_cutoffs) != len(windows):
+            raise ValueError("fold_fit_cutoffs_utc must contain one cutoff per evaluation window")
+        normalized_fold_cutoff_values = []
+        normalized_fold_cutoff_text = []
+        for index, value in enumerate(fold_cutoffs):
+            text_value = _utc(value, f"fold_fit_cutoffs_utc[{index}]")
+            cutoff_value = value.astimezone(timezone.utc)
+            window_start = datetime.fromisoformat(windows[index]["start_utc"].replace("Z", "+00:00"))
+            if cutoff_value >= window_start:
+                raise ValueError("each fold fit cutoff must be earlier than its evaluation window")
+            normalized_fold_cutoff_values.append(cutoff_value)
+            normalized_fold_cutoff_text.append(text_value)
         if not self.benchmark_ids or not self.metric_names:
             raise ValueError("benchmark_ids and metric_names must not be empty")
         benchmarks = tuple(_non_empty(x, "benchmark_id") for x in self.benchmark_ids)
@@ -124,13 +138,15 @@ class ExperimentManifest:
             raise ValueError("benchmark_ids and metric_names must be unique")
         payload = {"candidate": self.candidate.to_dict(), "dataset_fingerprint": dataset,
                    "feature_version": feature, "fit_cutoff_utc": cutoff,
-                   "evaluation_windows": windows, "benchmark_ids": list(benchmarks),
+                   "evaluation_windows": windows, "fold_fit_cutoffs_utc": normalized_fold_cutoff_text,
+                   "benchmark_ids": list(benchmarks),
                    "metric_names": list(metrics), "holdout_id": holdout, "policy_version": policy}
         encoded = _canonical_json(payload, "manifest")
         for name, value in (("dataset_fingerprint", dataset), ("feature_version", feature),
                             ("holdout_id", holdout), ("policy_version", policy),
                             ("benchmark_ids", benchmarks), ("metric_names", metrics)):
             object.__setattr__(self, name, value)
+        object.__setattr__(self, "fold_fit_cutoffs_utc", tuple(normalized_fold_cutoff_values))
         object.__setattr__(self, "_manifest_json", encoded)
         object.__setattr__(self, "experiment_id", f"experiment_{_digest(payload)[:24]}")
 

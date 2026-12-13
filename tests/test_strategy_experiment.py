@@ -45,6 +45,10 @@ def manifest():
         benchmark_ids=("league_prevalence", "champion"),
         metric_names=("brier_score", "log_loss"), holdout_id="sealed-holdout-v1",
         policy_version="research-policy-v1",
+        fold_fit_cutoffs_utc=(
+            BASE + timedelta(days=8),
+            BASE + timedelta(days=15),
+        ),
     )
 
 
@@ -68,6 +72,9 @@ def test_registered_evaluation_persists_complete_evidence_and_retries():
     stored = registry.get(item.experiment_id)
     assert stored["status"] == "evaluated"
     assert len(stored["fold_comparisons"]) == 4
+    assert stored["manifest"]["fold_fit_cutoffs_utc"] == [
+        "2025-01-09T00:00:00Z", "2025-01-16T00:00:00Z"
+    ]
     artifact = stored["evaluation_artifact"]
     assert artifact["artifact_id"] == first["artifact_id"]
     assert len(artifact["evidence"]["forecast_rows"]) == 13
@@ -89,4 +96,27 @@ def test_registered_evaluation_rejects_incomplete_benchmark_mapping():
             benchmark_id_map={"league_prevalence": "league_prevalence"},
             evaluated_at_utc=BASE + timedelta(days=24), champion=candidate("dixon_coles_decay"),
         )
+    registry.close()
+
+
+
+def test_registered_evaluation_rejects_unregistered_fold_fit_cutoff():
+    import pytest
+    registry = ExperimentRegistry()
+    item = manifest()
+    invalid_folds = (
+        folds()[0],
+        EvaluationFold("fold-2", BASE + timedelta(days=14), BASE + timedelta(days=16),
+                       BASE + timedelta(days=23)),
+    )
+    with pytest.raises(ValueError, match="fit cutoff does not match"):
+        evaluate_registered_experiment(
+            registry, item, records(), invalid_folds,
+            benchmark_id_map={"league_prevalence": "league_prevalence",
+                              "champion": "champion"},
+            evaluated_at_utc=BASE + timedelta(days=24),
+            champion=candidate("dixon_coles_decay"),
+            bootstrap_iterations=200,
+        )
+    assert registry.list_experiments() == []
     registry.close()
