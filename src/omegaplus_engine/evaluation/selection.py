@@ -64,6 +64,12 @@ def select_validation_candidate(
         forecasts = list(candidate_forecasts[name])
         if [(row.match_id, row.kickoff_utc) for row in forecasts] != reference_ids:
             raise ValueError("all candidates must use identical validation fixtures in identical order")
+        if [
+            (row.actual_home_goals, row.actual_away_goals) for row in forecasts
+        ] != [
+            (row.actual_home_goals, row.actual_away_goals) for row in reference
+        ]:
+            raise ValueError("candidate forecasts disagree on settled validation scores")
         outcomes = [binary_market_outcome(row, market) for row in forecasts]
         try:
             probabilities = [row.probabilities[probability_key] for row in forecasts]
