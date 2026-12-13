@@ -62,6 +62,31 @@ provider event IDs against canonical results using an explicit strict
 crosswalk. See
 [the provider integration notes](docs/THE_ODDS_API_HISTORICAL_INTEGRATION.md).
 
+## Immutable result-version snapshots
+
+Result availability timestamps and score payloads are separate records. Store
+each immutable score under the exact `(match_id, version_id)` key in a
+result-version CSV with columns:
+
+`match_id,version_id,home_goals,away_goals`
+
+Use the audit command to verify that every availability entry has one matching
+score snapshot, no score snapshot lacks availability evidence, and all keys
+refer to canonical fixtures:
+
+```bash
+omegaplus-audit-result-versions \\\
+  --matches data/canonical-match-v2.csv \\\
+  --availability data/result-availability.csv \\\
+  --scores data/result-versions.csv \\\
+  --output reports/result-version-audit.json
+```
+
+The audit verifies structural joins and emits a SHA-256 digest. It does not
+authenticate an archive URL or prove that a claimed publication timestamp is
+true; evidence still requires source review. Never derive availability from
+bulk retrieval time or invent a version ID for a corrected score.
+
 ## Principles
 
 - Never train on information that would not have been available at prediction time.
