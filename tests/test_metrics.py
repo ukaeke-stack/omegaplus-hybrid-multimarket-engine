@@ -11,7 +11,7 @@ def test_binary_metrics_and_calibration_bins():
     assert result["accuracy"] == 1.0
     assert result["precision"] == 1.0
     assert result["recall"] == 1.0
-    assert result["brier_score"] == pytest.approx(0.075)
+    assert result["brier_score"] == pytest.approx(0.0925)
     assert result["log_loss"] > 0
     assert result["expected_calibration_error"] >= 0
     assert sum(item["count"] for item in result["calibration_bins"]) == 4
@@ -36,4 +36,4 @@ def test_multiclass_metrics():
     result = multiclass_metrics([0, 2], [[0.8, 0.1, 0.1], [0.1, 0.2, 0.7]])
     assert result["accuracy"] == 1.0
     assert result["log_loss"] == pytest.approx(-math.log(0.8) / 2 - math.log(0.7) / 2)
-    assert result["brier_score"] == pytest.approx(0.09)
+    assert result["brier_score"] == pytest.approx(0.10)
