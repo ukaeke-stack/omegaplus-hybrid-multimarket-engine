@@ -35,3 +35,18 @@ quote snapshot foreign-key linkage, result-version verification, settlement
 rule execution, retention controls, and database migrations for a hosted
 backend remain separate integration work. Event payloads record evidence
 references supplied by the caller; they do not prove those references valid.
+
+## Bookmaker snapshot linkage
+
+Forecast records can now retain exact bookmaker quote snapshots through
+`attach_quote_snapshot`. Each linked snapshot is stored separately with its
+source, bookmaker, market, period, line, phase, quote time, retrieval time,
+selection set and decimal prices. The adapter enforces fixture/market identity,
+one exact snapshot timestamp, a complete expected selection set, and both
+provider quote time and retrieval time no later than forecast generation.
+Exact retries are idempotent; conflicting snapshot content is rejected.
+In-play quotes are excluded from this pre-match linkage path.
+
+The stored odds are evidence records, not proof that prices were executable or
+that the provider timestamps are authentic. The expected selection set must
+come from the market catalogue contract.
