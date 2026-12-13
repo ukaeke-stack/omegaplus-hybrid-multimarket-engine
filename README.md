@@ -9,7 +9,7 @@ A standalone, evidence-first football modelling platform. The first engineering 
 - Chronological train/validation/test splitting.
 - Automated tests for the validation split.
 - No historical dataset has been imported or independently verified yet.
-- No model has been trained, calibrated, or approved for live use.
+- Probability calibration diagnostics and a leakage-safe multiclass temperature-scaling utility are implemented; no real historical model has yet been calibrated or approved for live use.
 
 ## Development sequence
 
@@ -33,7 +33,7 @@ pytest
 
 On Windows, activate the virtual environment with `.venv\\Scripts\\activate`.
 
-## Historical CSV input
+## Probability calibration\n\n`omegaplus_engine.validation.calibration.TemperatureScaler` fits one global temperature to multiclass probability forecasts. It supports any market represented as a normalized class distribution, including 1X2, binary markets represented by two classes, and finite scoreline classes. Fit it only on a chronological calibration block (never the final test block), then freeze it and apply `transform` to later forecasts. The default minimum is 20 calibration rows; this is a guardrail, not a statistical sufficiency guarantee. Evaluate raw and calibrated forecasts on the same untouched later test period with log loss, Brier score, and calibration diagnostics. Calibration can make results worse and must not be assumed to improve forecasts.\n\nThe utility does not train the underlying market model, select betting thresholds, or enforce chronology itself; callers must preserve forecast provenance and the train/calibration/test boundaries.\n\n## Historical CSV input
 
 The first importer accepts UTF-8 CSV with these required columns:
 
