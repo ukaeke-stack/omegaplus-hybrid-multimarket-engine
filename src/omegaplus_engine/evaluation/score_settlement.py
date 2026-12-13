@@ -1,7 +1,9 @@
 """Deterministic score-based settlement adapters for supported football markets.
 
 Only full-time and first-half score outcomes are settled here. Half-goal lines
-avoid pushes; all other payout structures are explicitly rejected.
+avoid pushes; all other payout structures are explicitly rejected. This module
+validates score structure and carries provenance fields, but does not authenticate
+the result provider or prove that the supplied score is authoritative.
 """
 from __future__ import annotations
 
@@ -94,8 +96,6 @@ def _winning_selection(market: str, selection_ids: set[str], home: int, away: in
             return "home_over"
         if Decimal(away) > threshold:
             return "away_over"
-        # This market is two separate two-way books, not one four-way book.
-        # It therefore cannot be represented by a single winning selection.
         raise ValueError("team_total_goals must be settled as separate home and away two-way markets")
 
     if market == "correct_score":
@@ -105,7 +105,7 @@ def _winning_selection(market: str, selection_ids: set[str], home: int, away: in
         if not score_selections:
             raise ValueError("correct_score requires at least one explicit score selection")
         for selection in score_selections:
-            if not re.fullmatch(r"\d+-\d+", selection):
+            if not re.fullmatch(r"\\d+-\\d+", selection):
                 raise ValueError("correct_score selections must use home-away notation, e.g. 2-1")
         winning = f"{home}-{away}"
         return winning if winning in score_selections else "other"
@@ -117,10 +117,13 @@ def settle_score_based_market(
     quotes: Sequence[MarketQuote],
     result: MatchScoreResult,
 ) -> SettledMarketOutcome:
-    """Settle one complete two-or-more outcome market from a verified score.
+    """Settle one complete market using a caller-supplied score result.
 
-    The supplied quote snapshot defines exact market identity and selection
-    universe. All selections must be quoted at one timestamp by one bookmaker.
+    The caller is responsible for authenticating the result through the trusted
+    provider-verification pipeline before constructing MatchScoreResult. This
+    adapter checks quote identity and selection coverage, carries source
+    provenance, and calculates the winning selection; it does not verify
+    signatures or establish provider authority.
     """
     rows = tuple(quotes)
     if len(rows) < 2:
