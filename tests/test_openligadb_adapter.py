@@ -1,0 +1,121 @@
+import json
+from datetime import datetime, timezone
+
+import pytest
+
+from omegaplus_engine.data.openligadb import OpenLigaDBSeasonAdapter
+
+
+UTC = timezone.utc
+RETRIEVED = datetime(2026, 12, 13, 12, tzinfo=UTC)
+
+
+def match_payload(**overrides):
+    item = {
+        "matchID": 9876,
+        "matchDateTimeUTC": "2025-08-01T15:30:00Z",
+        "leagueName": "Test League",
+        "leagueShortcut": "bl1",
+        "matchIsFinished": True,
+        "team1": {"teamName": "Home FC"},
+        "team2": {"teamName": "Away FC"},
+        "matchResults": [{
+            "resultOrderID": 1,
+            "resultTypeKind": "After90Minutes",
+            "pointsTeam1": 2,
+            "pointsTeam2": 1,
+        }],
+    }
+    item.update(overrides)
+    return item
+
+
+def adapter(tmp_path, payload, calls=None):
+    calls = calls if calls is not None else []
+    def transport(url, timeout, user_agent):
+        calls.append((url, timeout, user_agent))
+        return json.dumps(payload).encode("utf-8")
+    return OpenLigaDBSeasonAdapter(
+        "bl1", 2025, tmp_path / "raw" / "season.json",
+        transport=transport, clock=lambda: RETRIEVED,
+    ), calls
+
+
+def test_openligadb_adapter_normalizes_finished_90_minute_results(tmp_path):
+    instance, calls = adapter(tmp_path, [match_payload(), {
+        **match_payload(matchID=9877, matchIsFinished=False),
+    }])
+
+    records = instance.fetch_matches()
+
+    assert len(records) == 1
+    assert records[0].match_id == "openligadb:9876"
+    assert records[0].home_goals == 2
+    assert records[0].away_goals == 1
+    assert records[0].source == "openligadb"
+    assert records[0].retrieved_at_utc == RETRIEVED
+    assert len(calls) == 1
+    assert instance.path.is_file()
+
+
+def test_openligadb_adapter_reuses_cached_response_without_network_call(tmp_path):
+    instance, calls = adapter(tmp_path, [match_payload()])
+    first = instance.fetch_matches()
+    second = instance.fetch_matches()
+
+    assert first == second
+    assert len(calls) == 1
+    envelope = json.loads(instance.path.read_text(encoding="utf-8"))
+    assert envelope["provider"] == "openligadb"
+    assert envelope["retrieved_at_utc"] == "2026-12-13T12:00:00Z"
+
+
+def test_openligadb_adapter_rejects_wrong_league_season_cache(tmp_path):
+    instance, _ = adapter(tmp_path, [match_payload()])
+    instance.path.parent.mkdir(parents=True)
+    instance.path.write_text(json.dumps({
+        "request_url": "https://api.openligadb.de/getmatchdata/bl2/2025",
+        "retrieved_at_utc": "2026-12-13T12:00:00Z",
+        "payload": [match_payload()],
+    }), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="does not match"):
+        instance.fetch_matches()
+
+
+def test_openligadb_adapter_requires_explicit_regular_time_result(tmp_path):
+    item = match_payload(matchResults=[{
+        "resultOrderID": 2,
+        "resultTypeKind": "AfterExtraTime",
+        "pointsTeam1": 3,
+        "pointsTeam2": 1,
+    }])
+    instance, _ = adapter(tmp_path, [item])
+
+    with pytest.raises(ValueError, match="After90Minutes"):
+        instance.fetch_matches()
+
+
+def test_openligadb_adapter_rejects_ambiguous_full_time_versions(tmp_path):
+    item = match_payload(matchResults=[
+        {"resultOrderID": 1, "resultTypeKind": "After90Minutes", "pointsTeam1": 1, "pointsTeam2": 0},
+        {"resultOrderID": 1, "resultTypeKind": "After90Minutes", "pointsTeam1": 2, "pointsTeam2": 0},
+    ])
+    instance, _ = adapter(tmp_path, [item])
+
+    with pytest.raises(ValueError, match="ambiguous"):
+        instance.fetch_matches()
+
+
+def test_openligadb_adapter_rejects_naive_kickoff(tmp_path):
+    instance, _ = adapter(tmp_path, [match_payload(matchDateTimeUTC="2025-08-01T15:30:00")])
+
+    with pytest.raises(ValueError, match="timezone"):
+        instance.fetch_matches()
+
+
+def test_openligadb_adapter_rejects_empty_payload(tmp_path):
+    instance, _ = adapter(tmp_path, [])
+
+    with pytest.raises(ValueError, match="contains no matches"):
+        instance.fetch_matches()
