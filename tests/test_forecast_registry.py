@@ -1,0 +1,93 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from omegaplus_engine.data.forecast_registry import ForecastRegistry
+
+NOW = datetime(2026, 12, 13, 12, tzinfo=timezone.utc)
+BUNDLE = {
+    "fixture": {"fixture_id": "fx-1"},
+    "generated_at_utc": NOW.isoformat(),
+    "production_approved": False,
+    "model_metadata": {"model": "hybrid", "training_rows": 250},
+    "forecasts": {
+        "match_winner": {
+            "outcomes": ["home", "draw", "away"],
+            "raw_probabilities": {"home": 0.5, "draw": 0.25, "away": 0.25},
+            "probabilities": {"home": 0.55, "draw": 0.2, "away": 0.25},
+            "calibration_applied": True,
+            "readiness_status": "shadow_candidate",
+            "production_eligible": False,
+        }
+    },
+}
+
+
+def test_registers_and_reopens_immutable_forecast(tmp_path):
+    path = tmp_path / "registry.sqlite"
+    registry = ForecastRegistry(path)
+    ids = registry.register_bundle(BUNDLE, model_version="hybrid-v1", kickoff_utc=NOW + timedelta(hours=2))
+    assert ids == registry.register_bundle(BUNDLE, model_version="hybrid-v1", kickoff_utc=NOW + timedelta(hours=2))
+    reopened = ForecastRegistry(path).get_forecast(ids[0])
+    assert reopened["raw_probabilities"] == BUNDLE["forecasts"]["match_winner"]["raw_probabilities"]
+    assert reopened["probabilities"] == BUNDLE["forecasts"]["match_winner"]["probabilities"]
+    assert reopened["current_state"] == "generated"
+
+
+def test_keeps_market_forecasts_separate(tmp_path):
+    bundle = {**BUNDLE, "forecasts": {
+        **BUNDLE["forecasts"],
+        "over_2_5": {
+            "outcomes": ["over", "under"], "raw_probabilities": {"over": .6, "under": .4},
+            "probabilities": {"over": .6, "under": .4}, "calibration_applied": False,
+            "readiness_status": "shadow_candidate", "production_eligible": False,
+        },
+    }}
+    ids = ForecastRegistry(tmp_path / "db.sqlite").register_bundle(
+        bundle, model_version="v1", kickoff_utc=NOW + timedelta(hours=1))
+    assert len(ids) == 2
+
+
+def test_rejects_forecast_after_kickoff(tmp_path):
+    with pytest.raises(ValueError, match="must precede"):
+        ForecastRegistry(tmp_path / "db.sqlite").register_bundle(
+            BUNDLE, model_version="v1", kickoff_utc=NOW)
+
+
+def test_rejects_production_bundle(tmp_path):
+    with pytest.raises(ValueError, match="production-approved"):
+        ForecastRegistry(tmp_path / "db.sqlite").register_bundle(
+            {**BUNDLE, "production_approved": True}, model_version="v1",
+            kickoff_utc=NOW + timedelta(hours=1))
+
+
+def test_lifecycle_is_append_only_and_terminal(tmp_path):
+    registry = ForecastRegistry(tmp_path / "db.sqlite")
+    forecast_id = registry.register_bundle(
+        BUNDLE, model_version="v1", kickoff_utc=NOW + timedelta(hours=1))[0]
+    shadow_at = NOW + timedelta(hours=1)
+    registry.append_event(forecast_id, "shadowed", occurred_at_utc=shadow_at)
+    registry.append_event(forecast_id, "settled", occurred_at_utc=shadow_at + timedelta(hours=2),
+                          payload={"result_version_id": "result-v1", "outcome": "home"})
+    record = registry.get_forecast(forecast_id)
+    assert record["current_state"] == "settled"
+    assert len(record["events"]) == 2
+    with pytest.raises(ValueError, match="invalid lifecycle"):
+        registry.append_event(forecast_id, "voided", occurred_at_utc=shadow_at + timedelta(hours=3))
+
+
+def test_rejects_missing_settlement_evidence(tmp_path):
+    registry = ForecastRegistry(tmp_path / "db.sqlite")
+    forecast_id = registry.register_bundle(
+        BUNDLE, model_version="v1", kickoff_utc=NOW + timedelta(hours=1))[0]
+    with pytest.raises(ValueError, match="settlement evidence"):
+        registry.append_event(forecast_id, "settled", occurred_at_utc=NOW + timedelta(hours=1))
+
+
+def test_rejects_probability_distribution_mismatch(tmp_path):
+    bad = {**BUNDLE, "forecasts": {"bad": {
+        **BUNDLE["forecasts"]["match_winner"], "probabilities": {"home": .8, "draw": .8, "away": .1}
+    }}}
+    with pytest.raises(ValueError, match="sum to one"):
+        ForecastRegistry(tmp_path / "db.sqlite").register_bundle(
+            bad, model_version="v1", kickoff_utc=NOW + timedelta(hours=1))
