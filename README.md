@@ -48,6 +48,13 @@ row-level licences and physical source row numbers in canonical schema v2.
 WFD remains disabled by default; no real release has been imported. See
 [WFD canonical v2 import](docs/WFD_CANONICAL_V2_IMPORT.md).
 
+## Data-source licensing and provenance governance
+
+Configured data providers remain disabled until the registry contains an explicit
+licence identifier, attribution text, commercial-use decision, redistribution
+policy and terms-review date. Unknown rights are not treated as permission.
+See [data-source registry governance](docs/DATA_SOURCE_REGISTRY_GOVERNANCE.md).
+
 ## Optional OpenLigaDB import
 
 An OpenLigaDB adapter is available for one league-season at a time. The source is registered but disabled by default. Review its ODbL obligations and the validation limitations before enabling it. The adapter archives and reuses its raw API response; it does not create historical publication-time evidence.

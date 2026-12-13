@@ -6,7 +6,14 @@
     "terms_url": "https://www.openligadb.de/en/terms-of-use",
     "documentation_url": "https://api.openligadb.de/index.html",
     "notes": "Data licensed under ODbL 1.0. Commercial use is permitted with attribution; redistribution of a modified database triggers share-alike obligations. Community-entered data has no editorial review or accuracy warranty. No public change history or immutable historical snapshots. Enable only after reviewing current terms and league coverage.",
-    "enabled": false
+    "enabled": false,
+    "publisher": "OpenLigaDB community project",
+    "dataset_url": "https://api.openligadb.de/",
+    "license_id": "ODbL-1.0",
+    "attribution": "Attribute OpenLigaDB as the data source and link to its licence.",
+    "commercial_use_allowed": null,
+    "redistribution_policy": "Modified database redistribution must comply with ODbL share-alike obligations; review current licence before distribution.",
+    "terms_reviewed_on": null
   },
   {
     "source_id": "the-odds-api",
@@ -15,7 +22,14 @@
     "terms_url": "https://the-odds-api.com/terms",
     "documentation_url": "https://the-odds-api.com/liveapi/guides/v4/",
     "notes": "Historical odds snapshots are available on paid usage plans. Historical coverage and markets vary by sport and bookmaker. Review current subscription terms, regional/bookmaker coverage, request costs, and redistribution rights before activation.",
-    "enabled": false
+    "enabled": false,
+    "publisher": "The Odds API",
+    "dataset_url": "https://the-odds-api.com/",
+    "license_id": null,
+    "attribution": null,
+    "commercial_use_allowed": null,
+    "redistribution_policy": null,
+    "terms_reviewed_on": null
   },
   {
     "source_id": "world_football_database_v1",
@@ -24,6 +38,13 @@
     "terms_url": "https://creativecommons.org/licenses/by/4.0/",
     "documentation_url": "https://huggingface.co/datasets/mattcrawford/world-football-match-results",
     "notes": "Dataset v1.0.0, DOI 10.5281/zenodo.24420784. Preserve CC BY 4.0 attribution and row-level upstream source/licence. Date-only rows remain date-only. Enable only after independently verifying the downloaded release checksum and reviewing each row's upstream licence for intended use.",
-    "enabled": false
+    "enabled": false,
+    "publisher": "World Football Database dataset maintainers",
+    "dataset_url": "https://huggingface.co/datasets/mattcrawford/world-football-match-results",
+    "license_id": "CC-BY-4.0 (dataset-level; upstream row-level terms must also be checked)",
+    "attribution": "Attribute the dataset maintainers and preserve upstream source attribution for each row.",
+    "commercial_use_allowed": null,
+    "redistribution_policy": "Comply with CC BY 4.0 and any additional upstream row-level licence terms.",
+    "terms_reviewed_on": null
   }
 ]
