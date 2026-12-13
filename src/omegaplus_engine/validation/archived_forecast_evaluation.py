@@ -65,11 +65,23 @@ def evaluate_archived_scoreline_forecasts(
         retrieved = _utc(row.retrieved_at_utc, "result retrieved_at_utc")
         generated = _utc(forecast.forecast_generated_at_utc, "forecast generation")
         model_cutoff = _utc(forecast.model_fit_cutoff_utc, "forecast model fit cutoff")
+        archive_retrieved_value = forecast.archive_retrieved_at_utc
+        if (not isinstance(forecast.source, str) or not forecast.source.strip()
+                or not isinstance(forecast.source_record_id, str) or not forecast.source_record_id.strip()):
+            raise ValueError(f"forecast {forecast.match_id} is missing source provenance")
+        if archive_retrieved_value is None:
+            raise ValueError(f"forecast {forecast.match_id} is missing archive retrieval provenance")
+        archive_retrieved = _utc(archive_retrieved_value, "forecast archive retrieval")
         if not model_cutoff <= generated < kickoff:
             raise ValueError(f"forecast {forecast.match_id} was not generated point-in-time before kickoff")
+        if archive_retrieved < generated or archive_retrieved >= kickoff:
+            raise ValueError(
+                f"forecast {forecast.match_id} archive retrieval must be at or after generation and before kickoff"
+            )
         if retrieved < kickoff:
             raise ValueError(f"result {forecast.match_id} was retrieved before kickoff")
-        if kickoff < calibration_end and retrieved < calibration_end:
+        if (kickoff < calibration_end and retrieved < calibration_end
+                and archive_retrieved < calibration_end):
             calibration_forecasts.append(forecast)
 
     rho = fit_dixon_coles_rho(
@@ -106,13 +118,28 @@ def evaluate_archived_scoreline_forecasts(
         "over_2_5": ("total_over_2_5", lambda row: int(row.home_goals + row.away_goals > 2)),
         "over_3_5": ("total_over_3_5", lambda row: int(row.home_goals + row.away_goals > 3)),
         "over_4_5": ("total_over_4_5", lambda row: int(row.home_goals + row.away_goals > 4)),
+        "under_0_5": ("total_under_0_5", lambda row: int(row.home_goals + row.away_goals < 1)),
+        "under_1_5": ("total_under_1_5", lambda row: int(row.home_goals + row.away_goals < 2)),
+        "under_2_5": ("total_under_2_5", lambda row: int(row.home_goals + row.away_goals < 3)),
+        "under_3_5": ("total_under_3_5", lambda row: int(row.home_goals + row.away_goals < 4)),
+        "under_4_5": ("total_under_4_5", lambda row: int(row.home_goals + row.away_goals < 5)),
         "btts_yes": ("both_teams_to_score_yes", lambda row: int(row.home_goals > 0 and row.away_goals > 0)),
+        "btts_no": ("both_teams_to_score_no", lambda row: int(row.home_goals == 0 or row.away_goals == 0)),
+        "double_chance_home_or_draw": ("double_chance_home_or_draw", lambda row: int(row.home_goals >= row.away_goals)),
+        "double_chance_draw_or_away": ("double_chance_draw_or_away", lambda row: int(row.home_goals <= row.away_goals)),
+        "double_chance_home_or_away": ("double_chance_home_or_away", lambda row: int(row.home_goals != row.away_goals)),
         "home_team_over_0_5": ("home_team_over_0_5", lambda row: int(row.home_goals > 0)),
         "home_team_over_1_5": ("home_team_over_1_5", lambda row: int(row.home_goals > 1)),
         "home_team_over_2_5": ("home_team_over_2_5", lambda row: int(row.home_goals > 2)),
+        "home_team_under_0_5": ("home_team_under_0_5", lambda row: int(row.home_goals < 1)),
+        "home_team_under_1_5": ("home_team_under_1_5", lambda row: int(row.home_goals < 2)),
+        "home_team_under_2_5": ("home_team_under_2_5", lambda row: int(row.home_goals < 3)),
         "away_team_over_0_5": ("away_team_over_0_5", lambda row: int(row.away_goals > 0)),
         "away_team_over_1_5": ("away_team_over_1_5", lambda row: int(row.away_goals > 1)),
         "away_team_over_2_5": ("away_team_over_2_5", lambda row: int(row.away_goals > 2)),
+        "away_team_under_0_5": ("away_team_under_0_5", lambda row: int(row.away_goals < 1)),
+        "away_team_under_1_5": ("away_team_under_1_5", lambda row: int(row.away_goals < 2)),
+        "away_team_under_2_5": ("away_team_under_2_5", lambda row: int(row.away_goals < 3)),
     }
     for name in binary_specs:
         market_predictions[name] = []
@@ -152,13 +179,20 @@ def evaluate_archived_scoreline_forecasts(
 
     reports = {}
     for name, probabilities in market_predictions.items():
-        definition_id = "match_result_1x2" if name == "match_result_1x2" else (
-            "correct_score" if name == "correct_score" else (
-                "both_teams_to_score" if name == "btts_yes" else (
-                    name if name in {"over_0_5", "over_1_5", "over_2_5", "over_3_5", "over_4_5"} else name
-                )
-            )
-        )
+        if name in {"match_result_1x2", "correct_score"}:
+            definition_id = name
+        elif name.startswith("double_chance_"):
+            definition_id = "double_chance"
+        elif name in {"btts_yes", "btts_no"}:
+            definition_id = "both_teams_to_score"
+        elif name.startswith("under_"):
+            definition_id = name.replace("under_", "over_")
+        elif name.startswith("home_team_") or name.startswith("away_team_"):
+            side = name.split("_", 1)[0]
+            selection, line = name[len(side + "_team_"):].split("_", 1)
+            definition_id = f"{side}_team_over_{line}"
+        else:
+            definition_id = name
         try:
             definition = get_market(definition_id)
             lifecycle = definition.status
@@ -187,7 +221,7 @@ def evaluate_archived_scoreline_forecasts(
         },
         "markets": reports,
         "scope": {
-            "included": ["1X2", "total goals", "BTTS", "home team totals", "away team totals", "correct score"],
+            "included": ["1X2", "double chance (each selection scored as its own binary event)", "over/under total-goal lines", "BTTS yes/no", "home/away team over/under totals", "correct score"],
             "excluded": ["corners", "cards", "half-time markets", "Asian handicap"],
             "limitations": [
                 "Forecast archives and result retrieval timestamps are caller-supplied provenance.",
