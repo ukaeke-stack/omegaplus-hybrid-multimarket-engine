@@ -54,3 +54,31 @@ def test_fixture_fit_uses_only_pre_cutoff_history():
     )
     assert result["fit_metadata"]["training_rows"] == 4
     assert result["fit_metadata"]["fit_cutoff_utc"].endswith("Z")
+
+
+def test_hybrid_top_scores_use_full_blended_distribution():
+    from omegaplus_engine.models.dixon_coles import dixon_coles_scoreline_distribution
+
+    home, away, rho, weight = 1.7, 1.2, -0.12, 0.35
+    base = dixon_coles_scoreline_distribution(home, away, rho=0.0)
+    adjusted = {item["score"]: item["probability"] for item in
+                dixon_coles_scoreline_distribution(home, away, rho=rho)}
+    expected = sorted(
+        ((item["score"], (1 - weight) * item["probability"] + weight * adjusted[item["score"]])
+         for item in base),
+        key=lambda item: item[1], reverse=True,
+    )[:10]
+    actual = hybrid_multimarket_probabilities(
+        home, away, rho=rho, dixon_coles_weight=weight
+    )["top_correct_scores"]
+    assert [item["score"] for item in actual] == [score for score, _ in expected]
+    for item, (_, probability) in zip(actual, expected):
+        assert math.isclose(item["probability"], probability, abs_tol=1e-10)
+
+
+def test_hybrid_full_scoreline_distribution_is_normalized():
+    from omegaplus_engine.models.dixon_coles import dixon_coles_scoreline_distribution
+
+    scores = dixon_coles_scoreline_distribution(1.6, 1.1, rho=-0.1)
+    assert len(scores) > 10
+    assert math.isclose(sum(item["probability"] for item in scores), 1.0, abs_tol=1e-12)
