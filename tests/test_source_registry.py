@@ -106,3 +106,18 @@ def test_repository_registry_keeps_all_sources_disabled():
     registry = load_source_registry(registry_path)
     assert registry
     assert enabled_sources(registry) == ()
+
+
+@pytest.mark.parametrize("field,value", [
+    ("enabled", "false"),
+    ("commercial_use_allowed", "true"),
+])
+def test_boolean_policy_fields_reject_strings(tmp_path, field, value):
+    item = {
+        "source_id": "demo", "provider_name": "Demo Provider",
+        "source_type": "public_dataset", field: value,
+    }
+    path = tmp_path / "sources.json"
+    path.write_text(json.dumps([item]), encoding="utf-8")
+    with pytest.raises(ValueError, match="must be a boolean"):
+        load_source_registry(path)
