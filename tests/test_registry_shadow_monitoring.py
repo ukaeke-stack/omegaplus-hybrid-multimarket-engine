@@ -118,6 +118,11 @@ def test_registry_adapter_scores_settled_and_keeps_voided_unsettled_visible(tmp_
     assert by_market["match_result_1x2"]["coverage"]["voided_records"] == 1
     assert report["totals"]["forecast_records"] == 3
     assert report["production_approval"] is False
+    audit = {row["forecast_id"]: row for row in report["audit_records"]}
+    assert audit[over_id]["result_version_id"] == result_id
+    assert audit[over_id]["quote_snapshot_id"] is not None
+    assert audit[over_id]["settlement_evidence_ref"] == "provider://result-over"
+    assert audit[voided_id]["quote_snapshot_id"] is None
 
 
 def test_registry_adapter_accepts_explicit_forecast_subset_and_rejects_duplicates(tmp_path):
@@ -138,3 +143,67 @@ def test_registry_adapter_accepts_explicit_forecast_subset_and_rejects_duplicate
         assert "duplicates" in str(exc)
     else:
         raise AssertionError("duplicate forecast IDs must be rejected")
+
+
+
+def test_registry_adapter_uses_latest_result_correction_and_preserves_evidence(tmp_path):
+    registry = ForecastRegistry(tmp_path / "registry.sqlite")
+    forecast_id = registry.register_bundle(
+        _bundle("fx-corrected", "over_2_5", ["over", "under"], {"over": .6, "under": .4}),
+        model_version="hybrid-v1",
+        kickoff_utc=KICKOFF,
+    )[0]
+    quotes = _quotes(
+        "fx-corrected", "over_2_5",
+        [("over", "2.0"), ("under", "1.9")], line=Decimal("2.5")
+    )
+    registry.attach_quote_snapshot(
+        forecast_id, quotes, expected_selections=("over", "under")
+    )
+    registry.append_event(forecast_id, "shadowed", occurred_at_utc=KICKOFF)
+
+    first = registry.register_result_version(
+        MatchScoreResult(
+            match_id="fx-corrected", full_time_home_goals=2, full_time_away_goals=1,
+            first_half_home_goals=1, first_half_away_goals=0,
+            settled_at_utc=KICKOFF + timedelta(hours=2),
+            settlement_source="verified-provider", settlement_record_id="corrected-result",
+        ),
+        revision=1, source_verified=True, evidence_ref="provider://revision-1",
+    )
+    registry.settle_forecast(
+        forecast_id, first, quotes, expected_selections=("over", "under")
+    )
+
+    second = registry.register_result_version(
+        MatchScoreResult(
+            match_id="fx-corrected", full_time_home_goals=1, full_time_away_goals=0,
+            first_half_home_goals=1, first_half_away_goals=0,
+            settled_at_utc=KICKOFF + timedelta(hours=3),
+            settlement_source="verified-provider", settlement_record_id="corrected-result",
+        ),
+        revision=2, source_verified=True, evidence_ref="provider://revision-2",
+        correction_of=first,
+    )
+    registry.settle_forecast(
+        forecast_id, second, quotes, expected_selections=("over", "under")
+    )
+
+    report = build_registry_shadow_monitoring_report(registry)
+    row = report["market_groups"][0]
+    audit = report["audit_records"][0]
+    assert row["calibrated_probability_metrics"]["accuracy"] == 0.0
+    assert audit["result_version_id"] == second
+    assert audit["result_revision"] == 2
+    assert audit["settlement_evidence_ref"] == "provider://revision-2"
+    assert audit["quote_snapshot_id"] is not None
+
+
+def test_registry_adapter_rejects_string_as_forecast_id_sequence(tmp_path):
+    registry = ForecastRegistry(tmp_path / "registry.sqlite")
+    try:
+        build_registry_shadow_monitoring_report(registry, "not-a-list")
+    except ValueError as exc:
+        assert "not a string" in str(exc)
+    else:
+        raise AssertionError("a bare string must not be accepted as forecast ID sequence")

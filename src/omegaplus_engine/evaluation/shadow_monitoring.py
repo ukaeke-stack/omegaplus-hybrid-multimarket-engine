@@ -103,16 +103,18 @@ def build_shadow_monitoring_report(
 def build_registry_shadow_monitoring_report(
     registry: Any, forecast_ids: Sequence[str] | None = None,
 ) -> dict[str, Any]:
-    """Build a monitoring report directly from immutable registry records.
+    """Build a monitoring report with traceable forecast/quote/result evidence.
 
-    When forecast_ids is omitted, all registered forecasts are included. The
-    latest linked settlement (including a result correction) supplies the
-    scored outcome. A settled lifecycle event without a settlement ledger row
-    remains unresolved rather than being silently scored.
+    The highest linked result revision is scored, so corrections supersede
+    earlier settlement versions without mutating the forecast probabilities.
+    Ledger contradictions are rejected; a settled lifecycle without a linked
+    settlement remains unresolved.
     """
     if forecast_ids is None:
         ids = tuple(registry.list_forecast_ids())
     else:
+        if isinstance(forecast_ids, (str, bytes)):
+            raise ValueError("forecast_ids must be a sequence of forecast ID strings, not a string")
         ids = tuple(forecast_ids)
     if any(not isinstance(item, str) or not item.strip() for item in ids):
         raise ValueError("forecast_ids must contain non-empty strings")
@@ -120,19 +122,53 @@ def build_registry_shadow_monitoring_report(
         raise ValueError("forecast_ids must not contain duplicates")
 
     records = []
+    audit_records = []
     for forecast_id in ids:
         forecast = registry.get_forecast(forecast_id)
         settlements = tuple(registry.list_forecast_settlements(forecast_id))
         state = forecast["current_state"]
         winning_selection = None
-        if state == "settled":
-            if settlements:
-                latest = max(
-                    settlements,
-                    key=lambda row: (row["created_at_utc"], row["settlement_id"]),
+        selected_settlement = None
+        result_version = None
+        quote_snapshot = None
+
+        if settlements:
+            result_versions = {
+                row["result_version_id"]: row
+                for row in registry.list_result_versions(forecast["fixture_id"])
+            }
+            candidates = []
+            for settlement in settlements:
+                version = result_versions.get(settlement["result_version_id"])
+                if version is None:
+                    raise ValueError(
+                        f"{forecast_id}: settlement references an unknown result version"
+                    )
+                if not version["source_verified"]:
+                    raise ValueError(
+                        f"{forecast_id}: settlement references an unverified result version"
+                    )
+                if not settlement.get("quote_snapshot_id"):
+                    raise ValueError(f"{forecast_id}: settlement is missing quote snapshot linkage")
+                candidates.append((version["revision"], settlement["created_at_utc"],
+                                   settlement["settlement_id"], settlement, version))
+            _, _, _, selected_settlement, result_version = max(
+                candidates, key=lambda item: (item[0], item[1], item[2])
+            )
+            snapshots = {
+                row["snapshot_id"]: row
+                for row in registry.list_quote_snapshots(forecast_id)
+            }
+            quote_snapshot = snapshots.get(selected_settlement["quote_snapshot_id"])
+            if quote_snapshot is None:
+                raise ValueError(
+                    f"{forecast_id}: settlement references an unknown quote snapshot"
                 )
+
+        if state == "settled":
+            if selected_settlement is not None:
                 settlement_status = "settled"
-                winning_selection = latest["winning_selection"]
+                winning_selection = selected_settlement["winning_selection"]
             else:
                 settlement_status = "unresolved"
         elif state == "voided":
@@ -159,5 +195,26 @@ def build_registry_shadow_monitoring_report(
             "winning_selection": winning_selection,
             "settlement_status": settlement_status,
         })
+        audit_records.append({
+            "forecast_id": forecast_id,
+            "fixture_id": forecast["fixture_id"],
+            "market_id": forecast["market_id"],
+            "model_version": forecast["model_version"],
+            "lifecycle_state": state,
+            "settlement_status": settlement_status,
+            "settlement_id": selected_settlement["settlement_id"] if selected_settlement else None,
+            "result_version_id": result_version["result_version_id"] if result_version else None,
+            "result_revision": result_version["revision"] if result_version else None,
+            "settlement_source": result_version["settlement_source"] if result_version else None,
+            "settlement_evidence_ref": result_version["evidence_ref"] if result_version else None,
+            "quote_snapshot_id": quote_snapshot["snapshot_id"] if quote_snapshot else None,
+            "quote_source": quote_snapshot["source"] if quote_snapshot else None,
+            "bookmaker": quote_snapshot["bookmaker"] if quote_snapshot else None,
+            "quote_phase": quote_snapshot["quote_phase"] if quote_snapshot else None,
+            "quoted_at_utc": quote_snapshot["quoted_at_utc"] if quote_snapshot else None,
+            "retrieved_at_utc": quote_snapshot["retrieved_at_utc"] if quote_snapshot else None,
+        })
 
-    return build_shadow_monitoring_report(records)
+    report = build_shadow_monitoring_report(records)
+    report["audit_records"] = audit_records
+    return report
