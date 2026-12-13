@@ -23,7 +23,7 @@ class TeamMapping:
         if not isinstance(value, str) or not value.strip():
             raise ValueError("team name must be a non-empty string")
         # Treat punctuation, case and repeated whitespace consistently.
-        return " ".join(re.findall(r"[a-z0-9]+", value.casefold()))
+        return re.sub(r"[^a-z0-9]+", "", value.casefold())
 
     @staticmethod
     def _scope(value: str | None, field: str) -> str | None:
