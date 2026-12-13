@@ -1,0 +1,30 @@
+# Authorized champion control
+
+The champion registry is the state and audit foundation for bounded automatic strategy promotion. It is not a deployment system.
+
+## Authorization
+
+An operator must create and register an immutable `AutoPromotionAuthorization`. The authorization is disabled by default and must explicitly set `enabled=True`. It names the accountable actor, policy version, allowed markets, expiry, maximum promotions per rolling 30-day period, minimum time between promotions, and whether automatic rollback is permitted.
+
+The authorization record is immutable. A new policy requires a new authorization ID; an expired authorization cannot be reused.
+
+## Promotion preconditions
+
+`ChampionRegistry.promote` requires:
+- The candidate to match the candidate ID in the evidence assessment.
+- The independent promotion gate to report eligibility.
+- The assessment to remain non-deployment-authorizing.
+- A valid, active authorization that allows the candidate's market.
+- Rate-limit and minimum-interval checks to pass.
+
+Each champion configuration and each promotion/rollback event is stored immutably. The current champion pointer is updated transactionally.
+
+## Rollback
+
+Rollback requires an active authorization with rollback enabled, the expected current candidate ID, a prior champion snapshot, and a non-empty reason. This prevents a stale monitoring signal from rolling back a newer champion.
+
+## Current limitation
+
+The artifact fingerprint currently identifies the immutable strategy configuration (candidate manifest and code version), not a packaged executable or trained weight file. The registry returns `champion_registered_not_deployed`; the prediction-serving runtime is not yet wired to load this pointer. A separate runtime adapter, deployment health checks, live performance monitor, and automatic rollback trigger remain required.
+
+Authorization and evidence objects are persisted declarations. They are not cryptographic signatures or proof that external data sources are authentic. Production activation must place authorization registration behind a trusted administrative control and independently verify evidence provenance.
