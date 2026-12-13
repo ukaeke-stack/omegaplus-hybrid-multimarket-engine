@@ -78,8 +78,9 @@ class IndependentValidationEvidence:
     """Paired candidate-versus-benchmark evidence from a sealed holdout."""
 
     candidate_id: str
+    market_id: str
     benchmark_id: str
-    research_dataset_fingerprint: str
+    research_dataset_fingerprint
     protected_dataset_fingerprint: str
     evidence_fingerprint: str
     sample_size: int
@@ -94,7 +95,7 @@ class IndependentValidationEvidence:
     protected_holdout: bool
 
     def __post_init__(self) -> None:
-        for name in ("candidate_id", "benchmark_id"):
+        for name in ("candidate_id", "market_id", "benchmark_id"):
             if not isinstance(getattr(self, name), str) or not getattr(self, name).strip():
                 raise ValueError(f"{name} must be non-empty")
         _fingerprint(self.research_dataset_fingerprint, "research_dataset_fingerprint")
@@ -142,8 +143,9 @@ class ProspectiveShadowEvidence:
     """Immutable, prospective shadow-run summary for a frozen candidate."""
 
     candidate_id: str
+    market_id: str
     benchmark_id: str
-    evidence_fingerprint: str
+    evidence_fingerprint
     forecast_dataset_fingerprint: str
     research_dataset_fingerprint: str
     forecast_count: int
@@ -157,7 +159,7 @@ class ProspectiveShadowEvidence:
     immutable: bool
 
     def __post_init__(self) -> None:
-        for name in ("candidate_id", "benchmark_id"):
+        for name in ("candidate_id", "market_id", "benchmark_id"):
             if not isinstance(getattr(self, name), str) or not getattr(self, name).strip():
                 raise ValueError(f"{name} must be non-empty")
         for name in ("evidence_fingerprint", "forecast_dataset_fingerprint", "research_dataset_fingerprint"):
@@ -198,17 +200,30 @@ def assess_promotion_eligibility(
 
     reasons: list[str] = []
     ranking = research_evidence.get("ranking", [])
-    candidate_rows = [
-        row for row in ranking
-        if isinstance(row, Mapping) and row.get("candidate_id") == candidate_id
-    ]
+    if not isinstance(ranking, (list, tuple)) or not ranking:
+        reasons.append("research_ranking_missing_or_invalid")
+        ranking = []
+    valid_rows = [row for row in ranking if isinstance(row, Mapping)]
+    if len(valid_rows) != len(ranking):
+        reasons.append("research_ranking_contains_invalid_rows")
+    ranked_ids = [row.get("candidate_id") for row in valid_rows]
+    ranks = [row.get("rank") for row in valid_rows]
+    if (any(not isinstance(value, str) or not value.strip() for value in ranked_ids)
+            or len(set(ranked_ids)) != len(ranked_ids)):
+        reasons.append("research_ranking_candidate_ids_must_be_unique")
+    if (any(isinstance(value, bool) or not isinstance(value, int) or value < 1 for value in ranks)
+            or len(set(ranks)) != len(ranks)
+            or sorted(ranks) != list(range(1, len(ranks) + 1))):
+        reasons.append("research_ranking_positions_must_be_unique_and_contiguous")
+    candidate_rows = [row for row in valid_rows if row.get("candidate_id") == candidate_id]
     if not candidate_rows:
         reasons.append("candidate_not_present_in_research_ranking")
+    elif len(candidate_rows) != 1:
+        reasons.append("candidate_must_appear_once_in_research_ranking")
     else:
-        # Being ranked is not evidence of improvement: a top-ranked candidate can
-        # still lose to its benchmark. Require the evaluator's adjusted paired-CI
-        # result before independent holdout and prospective shadow can be considered.
         research_row = candidate_rows[0]
+        if research_row.get("rank") != 1:
+            reasons.append("candidate_not_top_ranked_research_strategy")
         if research_row.get("beats_benchmark_on_both_metrics_with_adjusted_intervals") is not True:
             reasons.append("research_did_not_demonstrate_adjusted_improvement_on_both_metrics")
         research_confidence = research_row.get("familywise_adjusted_confidence_level")
@@ -217,6 +232,17 @@ def assess_promotion_eligibility(
                 or not math.isfinite(research_confidence)
                 or research_confidence < policy.minimum_familywise_confidence_level):
             reasons.append("research_familywise_confidence_below_policy")
+    declared_ids = research_evidence.get("candidate_ids")
+    if (not isinstance(declared_ids, (list, tuple))
+            or any(not isinstance(value, str) or not value.strip() for value in declared_ids)
+            or len(declared_ids) != len(set(declared_ids))
+            or set(declared_ids) != set(ranked_ids)):
+        reasons.append("research_candidate_manifest_does_not_match_ranking")
+    research_market = research_evidence.get("market_id")
+    if not isinstance(research_market, str) or not research_market.strip():
+        reasons.append("research_market_identity_missing")
+    elif holdout.market_id != research_market or shadow.market_id != research_market:
+        reasons.append("market_identity_mismatch_across_research_holdout_and_shadow")
     if research_evidence.get("promotion_eligible") is not False:
         reasons.append("research_stage_must_not_authorize_promotion")
     try:
