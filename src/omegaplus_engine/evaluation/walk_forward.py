@@ -51,6 +51,8 @@ def _validate_records(records: Sequence[MatchRecord], *, name: str) -> None:
         seen.add(record.match_id)
         if record.kickoff_utc.tzinfo is None or record.kickoff_utc.utcoffset() is None:
             raise ValueError(f"{name} contains a timezone-naive kickoff")
+        if record.retrieved_at_utc.tzinfo is None or record.retrieved_at_utc.utcoffset() is None:
+            raise ValueError(f"{name} contains a timezone-naive retrieval timestamp")
 
 
 def generate_walk_forward_forecasts(
@@ -79,14 +81,22 @@ def generate_walk_forward_forecasts(
     if not callable(predictor):
         raise TypeError("predictor must be callable")
 
+    history_ids = {row.match_id for row in history}
+    fixture_ids = {row.match_id for row in fixtures}
+    overlap = history_ids & fixture_ids
+    if overlap:
+        raise ValueError(f"history and fixtures overlap on match IDs: {sorted(overlap)!r}")
     ordered_history = sorted(history, key=lambda row: (row.kickoff_utc, row.match_id))
     ordered_fixtures = sorted(fixtures, key=lambda row: (row.kickoff_utc, row.match_id))
+    # Expanding-window evaluation: prior evaluated fixtures become eligible
+    # training observations only after their result availability timestamp.
+    all_candidates = tuple(ordered_history) + tuple(ordered_fixtures)
     results: list[WalkForwardForecast] = []
 
     for fixture in ordered_fixtures:
         cutoff = fixture.kickoff_utc.astimezone(timezone.utc)
         prior = tuple(
-            row for row in ordered_history
+            row for row in all_candidates
             if row.kickoff_utc.astimezone(timezone.utc) < cutoff
             and row.retrieved_at_utc.astimezone(timezone.utc) < cutoff
         )
