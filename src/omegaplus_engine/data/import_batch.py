@@ -25,6 +25,14 @@ class MatchImportBatch:
             raise ValueError("manifest record_count must equal imported record count")
 
 
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def load_match_import_batch(
     path: str | Path,
     *,
@@ -41,7 +49,7 @@ def load_match_import_batch(
     if not source_path.is_file():
         raise ValueError("path must identify an existing regular file")
 
-    before = hashlib.sha256(source_path.read_bytes()).hexdigest()
+    before = _sha256_file(source_path)
     records = tuple(load_matches_csv(source_path))
     manifest = build_source_file_manifest(
         source_path,
