@@ -88,6 +88,8 @@ def test_registered_evaluation_persists_complete_evidence_and_retries():
     artifact = stored["evaluation_artifact"]
     assert artifact["artifact_id"] == first["artifact_id"]
     assert len(artifact["evidence"]["forecast_rows"]) == 13
+    assert artifact["evidence"]["training_fixture_ids"]
+    assert artifact["evidence"]["evaluation_fixture_ids"]
     assert artifact["evidence"]["promotion_eligible"] is False
     second = evaluate_registered_experiment(registry, item, records(), folds(), **args)
     assert second["artifact_id"] == first["artifact_id"]
