@@ -12,9 +12,9 @@ def test_scoreline_markets_are_derived_from_one_coherent_distribution():
     p = result["probabilities"]
     assert p["home_win"] == pytest.approx(0.25)
     assert p["draw"] == pytest.approx(0.50)
-    assert p["away_win"] == pytest.approx(0.35)
+    assert p["away_win"] == pytest.approx(0.25)
     assert p["double_chance_home_or_draw"] == pytest.approx(0.75)
-    assert p["double_chance_draw_or_away"] == pytest.approx(0.65)
+    assert p["double_chance_draw_or_away"] == pytest.approx(0.75)
     assert p["double_chance_home_or_away"] == pytest.approx(0.50)
     assert p["draw_no_bet_home"] == pytest.approx(0.5)
     assert p["both_teams_to_score_yes"] == pytest.approx(0.60)
