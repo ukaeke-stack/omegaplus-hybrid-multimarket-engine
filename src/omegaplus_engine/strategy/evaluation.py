@@ -119,23 +119,33 @@ def _paired_bootstrap_interval(candidate_rows: list[dict], benchmark_rows: list[
         for candidate_row, benchmark_row in zip(candidate_rows, benchmark_rows)
     ]
     rng = random.Random(seed)
+    groups: dict[str, list[float]] = {}
+    for candidate_row, benchmark_row, difference in zip(candidate_rows, benchmark_rows, differences):
+        fold_id = candidate_row.get("fold_id", "all")
+        if fold_id != benchmark_row.get("fold_id", "all"):
+            raise ValueError("paired bootstrap fold assignments must match")
+        groups.setdefault(fold_id, []).append(difference)
+    block_sizes = {key: max(1, math.ceil(math.sqrt(len(values)))) for key, values in groups.items()}
     n = len(differences)
-    block_size = max(1, math.ceil(math.sqrt(n)))
     means = []
     for _ in range(iterations):
         sample = []
-        while len(sample) < n:
-            start = rng.randrange(n)
-            sample.extend(differences[(start + offset) % n] for offset in range(block_size))
-        sample = sample[:n]
+        for key, values in groups.items():
+            group_size = len(values)
+            block_size = block_sizes[key]
+            group_sample = []
+            while len(group_sample) < group_size:
+                start = rng.randrange(group_size)
+                group_sample.extend(values[(start + offset) % group_size] for offset in range(block_size))
+            sample.extend(group_sample[:group_size])
         means.append(sum(sample) / n)
     means.sort()
     alpha = 1.0 - confidence_level
     return {
         "lower": _percentile(means, alpha / 2),
         "upper": _percentile(means, 1 - alpha / 2),
-        "method": "paired_circular_moving_block_bootstrap",
-        "block_size_observations": block_size,
+        "method": "paired_stratified_circular_moving_block_bootstrap",
+        "block_sizes_by_fold": block_sizes,
         "iterations": iterations,
         "confidence_level": confidence_level,
     }
@@ -278,6 +288,7 @@ def evaluate_rolling_origin(
             outcome = int(fixture.over_2_5)
             fold_rows["candidate"].append({
                 "match_id": fixture.match_id,
+                "fold_id": fold.fold_id,
                 "competition": fixture.competition,
                 "probability": _candidate_probability(candidate, training, fold, fixture),
                 "outcome": outcome,
@@ -285,12 +296,14 @@ def evaluate_rolling_origin(
             if champion is not None:
                 fold_rows["champion"].append({
                     "match_id": fixture.match_id,
+                    "fold_id": fold.fold_id,
                     "competition": fixture.competition,
                     "probability": _candidate_probability(champion, training, fold, fixture),
                     "outcome": outcome,
                 })
             fold_rows["league_prevalence"].append({
                 "match_id": fixture.match_id,
+                "fold_id": fold.fold_id,
                 "competition": fixture.competition,
                 "probability": prevalence,
                 "outcome": outcome,
@@ -346,6 +359,7 @@ def evaluate_rolling_origin(
     forecast_rows = [
         {
             "match_id": row["match_id"],
+            "fold_id": row["fold_id"],
             "outcome": row["outcome"],
             "competition": row["competition"],
             **{name: next(item["probability"] for item in all_rows[name]
