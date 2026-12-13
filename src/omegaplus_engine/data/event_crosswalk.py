@@ -117,11 +117,13 @@ def build_event_crosswalk(
         for match, canonical_home, canonical_away in indexed:
             if home_key != canonical_home or away_key != canonical_away:
                 continue
-            delta = abs(
-                int((match.kickoff_utc.astimezone(timezone.utc) - event_kickoff).total_seconds())
+            delta_seconds = abs(
+                (
+                    match.kickoff_utc.astimezone(timezone.utc) - event_kickoff
+                ).total_seconds()
             )
-            if delta <= kickoff_tolerance.total_seconds():
-                candidates.append((match, delta))
+            if delta_seconds <= kickoff_tolerance.total_seconds():
+                candidates.append((match, int(round(delta_seconds))))
         if not candidates:
             unmatched.append(event.provider_event_id)
             continue
