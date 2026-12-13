@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from types import MappingProxyType
 from datetime import datetime, timezone
 from typing import Mapping
 
@@ -10,9 +11,28 @@ from omegaplus_engine.markets.catalog import get_market
 
 
 def _aware_utc(value: datetime, field: str) -> datetime:
-    if value.tzinfo is None or value.utcoffset() is None:
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
         raise ValueError(f"{field} must be timezone-aware")
     return value.astimezone(timezone.utc)
+
+
+def _validated_probabilities(market, probabilities: Mapping[str, float]) -> Mapping[str, float]:
+    if not isinstance(probabilities, Mapping):
+        raise ValueError("probabilities must be a mapping of catalogue outcomes to values")
+    values = dict(probabilities)
+    if set(values) != set(market.outcomes):
+        raise ValueError("probability keys must match the complete market outcome universe exactly")
+    for key, value in values.items():
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError("probability outcome identifiers must be non-empty strings")
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0.0 <= value <= 1.0:
+            raise ValueError(f"probability for {key} must be finite and in [0, 1]")
+    if market.probability_kind in {"binary", "categorical"} and not math.isclose(
+        sum(values.values()), 1.0, rel_tol=0.0, abs_tol=1e-8
+    ):
+        raise ValueError("binary and categorical probabilities must sum to 1")
+    # Event-set outcomes may overlap, so their probabilities are not normalized.
+    return MappingProxyType(values)
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,16 +76,7 @@ class Prediction:
         kind = self.probability_kind or market.probability_kind
         if kind != market.probability_kind:
             raise ValueError(f"{self.market_id} requires probability_kind={market.probability_kind}")
-        values = dict(self.probabilities)
-        if not values or set(values) - set(market.outcomes):
-            raise ValueError("probability keys must be a non-empty subset of the market outcomes")
-        if kind in {"binary", "categorical"} and set(values) != set(market.outcomes):
-            raise ValueError("binary and categorical predictions must include every market outcome")
-        for key, value in values.items():
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0.0 <= value <= 1.0:
-                raise ValueError(f"probability for {key} must be finite and in [0, 1]")
-        if kind in {"binary", "categorical"} and not math.isclose(sum(values.values()), 1.0, rel_tol=0.0, abs_tol=1e-8):
-            raise ValueError("binary and categorical probabilities must sum to 1")
+        values = _validated_probabilities(market, self.probabilities)
         object.__setattr__(self, "probabilities", values)
         object.__setattr__(self, "generated_at_utc", generated)
         object.__setattr__(self, "fit_cutoff_utc", cutoff)
