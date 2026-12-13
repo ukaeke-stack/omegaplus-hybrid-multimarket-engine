@@ -65,11 +65,20 @@ def evaluate_archived_scoreline_forecasts(
         retrieved = _utc(row.retrieved_at_utc, "result retrieved_at_utc")
         generated = _utc(forecast.forecast_generated_at_utc, "forecast generation")
         model_cutoff = _utc(forecast.model_fit_cutoff_utc, "forecast model fit cutoff")
+        archive_retrieved_value = forecast.archive_retrieved_at_utc
+        if archive_retrieved_value is None:
+            raise ValueError(f"forecast {forecast.match_id} is missing archive retrieval provenance")
+        archive_retrieved = _utc(archive_retrieved_value, "forecast archive retrieval")
         if not model_cutoff <= generated < kickoff:
             raise ValueError(f"forecast {forecast.match_id} was not generated point-in-time before kickoff")
+        if archive_retrieved < generated or archive_retrieved >= kickoff:
+            raise ValueError(
+                f"forecast {forecast.match_id} archive retrieval must be at or after generation and before kickoff"
+            )
         if retrieved < kickoff:
             raise ValueError(f"result {forecast.match_id} was retrieved before kickoff")
-        if kickoff < calibration_end and retrieved < calibration_end:
+        if (kickoff < calibration_end and retrieved < calibration_end
+                and archive_retrieved < calibration_end):
             calibration_forecasts.append(forecast)
 
     rho = fit_dixon_coles_rho(
