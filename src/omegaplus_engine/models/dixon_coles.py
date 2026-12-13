@@ -133,3 +133,48 @@ def dixon_coles_probabilities(
         "method": "dixon_coles_low_score_adjusted",
         "training_status": "statistical_component_not_trained",
     }
+
+
+def dixon_coles_scoreline_distribution(
+    home_expected_goals: float,
+    away_expected_goals: float,
+    rho: float = 0.0,
+) -> list[dict]:
+    """Return the complete normalized finite scoreline distribution.
+
+    Unlike the presentation-oriented top-score output, this includes every
+    scoreline in the model's truncated support so ensembles can blend the
+    underlying distributions before ranking correct scores.
+    """
+    home_rate = _rate(home_expected_goals, "home_expected_goals")
+    away_rate = _rate(away_expected_goals, "away_expected_goals")
+    if isinstance(rho, bool):
+        raise ValueError("rho must be finite")
+    try:
+        correlation = float(rho)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("rho must be finite") from exc
+    if not math.isfinite(correlation):
+        raise ValueError("rho must be finite")
+    tau = {
+        (0, 0): 1.0 - home_rate * away_rate * correlation,
+        (0, 1): 1.0 + home_rate * correlation,
+        (1, 0): 1.0 + away_rate * correlation,
+        (1, 1): 1.0 - correlation,
+    }
+    if any(value < 0 for value in tau.values()):
+        raise ValueError("rho produces a negative low-score adjustment")
+    home = _goal_distribution(home_rate)
+    away = _goal_distribution(away_rate)
+    matrix = [
+        [ph * pa * tau.get((hg, ag), 1.0) for ag, pa in enumerate(away)]
+        for hg, ph in enumerate(home)
+    ]
+    mass = sum(sum(row) for row in matrix)
+    if not math.isfinite(mass) or mass <= 0:
+        raise ArithmeticError("adjusted score matrix has invalid probability mass")
+    return [
+        {"score": f"{hg}-{ag}", "probability": probability / mass}
+        for hg, row in enumerate(matrix)
+        for ag, probability in enumerate(row)
+    ]
