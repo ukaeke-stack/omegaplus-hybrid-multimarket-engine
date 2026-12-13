@@ -41,6 +41,13 @@ The first importer accepts UTF-8 CSV with these required columns:
 
 Timestamps must be ISO-8601 and include a timezone. Scores must be non-negative integers. `match_id` must be unique within an input file. Keep original provider exports unchanged; normalize copies into the canonical format and retain source/provenance metadata.
 
+## WFD historical results import
+
+A checksum-gated WFD v1.0.0 importer now preserves date precision, upstream
+row-level licences and physical source row numbers in canonical schema v2.
+WFD remains disabled by default; no real release has been imported. See
+[WFD canonical v2 import](docs/WFD_CANONICAL_V2_IMPORT.md).
+
 ## Optional OpenLigaDB import
 
 An OpenLigaDB adapter is available for one league-season at a time. The source is registered but disabled by default. Review its ODbL obligations and the validation limitations before enabling it. The adapter archives and reuses its raw API response; it does not create historical publication-time evidence.
@@ -50,7 +57,9 @@ See [the OpenLigaDB source assessment](docs/OPENLIGADB_SOURCE_ASSESSMENT.md).
 A provider-neutral [timestamped market-odds contract](docs/MARKET_ODDS_CONTRACT.md)
 is also in place. It validates bookmaker prices and selects historical quotes
 by quote time. A The Odds API historical snapshot adapter is implemented but
-disabled pending subscription, coverage and terms review. See
+disabled pending subscription, coverage and terms review. It can also reconcile
+provider event IDs against canonical results using an explicit strict
+crosswalk. See
 [the provider integration notes](docs/THE_ODDS_API_HISTORICAL_INTEGRATION.md).
 
 ## Principles

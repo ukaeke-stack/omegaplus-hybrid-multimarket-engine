@@ -152,6 +152,33 @@ class OddsApiHistoricalSnapshotAdapter:
             raise ValueError("historical odds payload must be an object")
         return payload, retrieved
 
+    def fetch_events(self):
+        """Return pre-match event identities for explicit canonical crosswalking."""
+        from omegaplus_engine.data.event_crosswalk import ProviderEvent
+
+        payload, _ = self._payload()
+        snapshot_at = _utc(payload.get("timestamp"), "timestamp")
+        if snapshot_at > self.requested_at:
+            raise ValueError("provider returned a snapshot later than requested cutoff")
+        events = payload.get("data")
+        if not isinstance(events, list):
+            raise ValueError("historical odds response data must be an event array")
+        result = []
+        for index, event in enumerate(events):
+            if not isinstance(event, Mapping):
+                raise ValueError(f"event {index} must be an object")
+            kickoff = _utc(event.get("commence_time"), "event.commence_time")
+            if kickoff <= snapshot_at:
+                continue
+            result.append(ProviderEvent(
+                provider_event_id=_text(event.get("id"), "event.id"),
+                kickoff_utc=kickoff,
+                home_team=_text(event.get("home_team"), "event.home_team"),
+                away_team=_text(event.get("away_team"), "event.away_team"),
+                source=SOURCE_ID,
+            ))
+        return tuple(result)
+
     def fetch_quotes(self) -> tuple[MarketQuote, ...]:
         payload, retrieved = self._payload()
         snapshot_at = _utc(payload.get("timestamp"), "timestamp")

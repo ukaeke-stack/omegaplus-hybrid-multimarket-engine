@@ -19,6 +19,7 @@ omegaplus-import = "omegaplus_engine.data.cli:main"
 omegaplus-import-availability = "omegaplus_engine.data.availability_cli:main"
 omegaplus-import-openligadb = "omegaplus_engine.data.openligadb_cli:main"
 omegaplus-import-historical-odds = "omegaplus_engine.data.odds_api_cli:main"
+omegaplus-import-wfd = "omegaplus_engine.data.wfd_cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
