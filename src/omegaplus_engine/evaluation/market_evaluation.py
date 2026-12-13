@@ -215,7 +215,7 @@ def evaluate_settled_market_snapshots(
         if settlement.winning_selection not in quotes:
             raise ValueError("winning_selection is not present in the linked quote snapshot")
         matched_links += 1
-        score_key = (link.quote_source, link.bookmaker, link.market, link.period, link.line)
+        score_key = (link.quote_source, link.bookmaker, link.market, link.period, link.line, link.quote_phase)
         score_group = scoring_groups.setdefault(score_key, {"labels": [], "outcomes": [], "probabilities": []})
         score_group["labels"] = sorted(quotes)
         score_group["outcomes"].append(settlement.winning_selection)
@@ -260,6 +260,7 @@ def evaluate_settled_market_snapshots(
                 "quote_source": score_key[0], "bookmaker": score_key[1],
                 "market": score_key[2], "period": score_key[3],
                 "line": str(score_key[4]) if score_key[4] is not None else None,
+                "quote_phase": score_key[5],
             },
             **multiclass_probability_metrics(
                 group["outcomes"], group["probabilities"], labels=group["labels"]
