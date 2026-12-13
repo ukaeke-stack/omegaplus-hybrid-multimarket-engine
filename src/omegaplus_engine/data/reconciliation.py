@@ -8,6 +8,7 @@ import re
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Iterable
+from omegaplus_engine.data.competition_mapping import CompetitionMapping
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.data.team_mapping import TeamMapping
 
@@ -36,6 +37,7 @@ def reconcile_provider_records(
     right_records: Iterable[MatchRecord],
     *,
     team_mapping: TeamMapping | None = None,
+    competition_mapping: CompetitionMapping | None = None,
     kickoff_tolerance: timedelta = timedelta(minutes=15),
 ) -> ReconciliationResult:
     """Pair only sole one-to-one candidates; retain all provider source IDs."""
@@ -43,9 +45,13 @@ def reconcile_provider_records(
         raise ValueError("kickoff_tolerance cannot be negative")
     left, right = tuple(left_records), tuple(right_records)
     mapping = team_mapping or TeamMapping()
+    competition_aliases = competition_mapping or CompetitionMapping()
 
     def key(record: MatchRecord) -> tuple[str, str, str]:
-        competition = _identity(record.competition)
+        canonical_competition = competition_aliases.resolve(
+            record.competition, provider=record.source
+        )
+        competition = _identity(canonical_competition)
         home = mapping.resolve(record.home_team, provider=record.source, competition=record.competition)
         away = mapping.resolve(record.away_team, provider=record.source, competition=record.competition)
         return competition, _identity(home), _identity(away)
