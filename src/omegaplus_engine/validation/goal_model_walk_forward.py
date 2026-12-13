@@ -1,0 +1,179 @@
+"""Rolling-origin comparison of unweighted and time-decayed goal models.
+
+The evaluator refits both estimators at each window boundary, then derives
+market probabilities from independent Poisson rates for fixtures in that
+window. It uses only results available before the boundary for fitting.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Sequence
+
+from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.models.expected_goals import fit_expected_goals_model
+from omegaplus_engine.models.poisson import poisson_goal_model
+from omegaplus_engine.models.time_decay import fit_time_weighted_expected_goals_model
+from omegaplus_engine.validation.metrics import binary_classification_metrics, multiclass_metrics
+from omegaplus_engine.validation.one_x_two_walk_forward import EvaluationWindow
+
+
+def _utc(value: datetime, field: str) -> datetime:
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"{field} must be timezone-aware")
+    return value.astimezone(timezone.utc)
+
+
+def _outcome(row: MatchRecord) -> int:
+    if row.home_goals > row.away_goals:
+        return 0
+    if row.home_goals == row.away_goals:
+        return 1
+    return 2
+
+
+def evaluate_goal_models_walk_forward(
+    records: Sequence[MatchRecord],
+    windows: Sequence[EvaluationWindow],
+    *,
+    half_life_days: float = 180.0,
+    prior_strength: float = 8.0,
+    minimum_history: int = 100,
+    minimum_evaluation: int = 30,
+) -> dict:
+    """Compare unweighted and time-decayed expected-goals models out of sample.
+
+    Both models are fitted independently at each window start. Their fit
+    routines enforce kickoff and result-retrieval cutoffs. Test fixtures are
+    never included in training for their own evaluation window.
+    """
+    if not records or not windows:
+        raise ValueError("records and windows must not be empty")
+    for name, value in (("minimum_history", minimum_history),
+                        ("minimum_evaluation", minimum_evaluation)):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ValueError(f"{name} must be a positive integer")
+
+    by_id: dict[str, MatchRecord] = {}
+    for row in records:
+        if not isinstance(row.match_id, str) or not row.match_id.strip() or row.match_id in by_id:
+            raise ValueError("match_id values must be unique and non-empty")
+        kickoff = _utc(row.kickoff_utc, "kickoff_utc")
+        retrieved = _utc(row.retrieved_at_utc, "retrieved_at_utc")
+        if retrieved < kickoff:
+            raise ValueError(f"match {row.match_id} has result retrieval before kickoff")
+        if (isinstance(row.home_goals, bool) or isinstance(row.away_goals, bool)
+                or not isinstance(row.home_goals, int) or not isinstance(row.away_goals, int)
+                or row.home_goals < 0 or row.away_goals < 0):
+            raise ValueError(f"match {row.match_id} has invalid goals")
+        if not all(isinstance(v, str) and v.strip() for v in
+                   (row.competition, row.home_team, row.away_team)):
+            raise ValueError(f"match {row.match_id} has missing team or competition")
+        by_id[row.match_id] = row
+
+    normalized = sorted(
+        ((_utc(w.start_utc, "window start_utc"), _utc(w.end_utc, "window end_utc"))
+         for w in windows), key=lambda item: item[0]
+    )
+    for index, (start, end) in enumerate(normalized):
+        if start >= end:
+            raise ValueError("evaluation windows must have start before end")
+        if index and start < normalized[index - 1][1]:
+            raise ValueError("evaluation windows must not overlap")
+
+    reports = []
+    for start, end in normalized:
+        history = [
+            row for row in records
+            if _utc(row.kickoff_utc, "kickoff_utc") < start
+            and _utc(row.retrieved_at_utc, "retrieved_at_utc") < start
+        ]
+        evaluation = [
+            row for row in records
+            if start <= _utc(row.kickoff_utc, "kickoff_utc") < end
+        ]
+        report = {
+            "window_start_utc": start.isoformat(),
+            "window_end_utc": end.isoformat(),
+            "available_training_rows": len(history),
+            "evaluation_fixtures": len(evaluation),
+            "status": "scored",
+        }
+        if len(history) < minimum_history:
+            report["status"] = "insufficient_history"
+        elif len(evaluation) < minimum_evaluation:
+            report["status"] = "insufficient_evaluation_sample"
+        else:
+            unweighted = fit_expected_goals_model(
+                records, fit_cutoff_utc=start, prior_strength=prior_strength
+            )
+            weighted = fit_time_weighted_expected_goals_model(
+                records, fit_cutoff_utc=start, half_life_days=half_life_days,
+                prior_strength=prior_strength,
+            )
+            labels_1x2, probs_1x2 = [], {"unweighted": [], "time_decayed": []}
+            labels_o25, probs_o25 = [], {"unweighted": [], "time_decayed": []}
+            labels_btts, probs_btts = [], {"unweighted": [], "time_decayed": []}
+            for fixture in evaluation:
+                labels_1x2.append(_outcome(fixture))
+                labels_o25.append(int(fixture.over_2_5))
+                labels_btts.append(int(fixture.home_goals > 0 and fixture.away_goals > 0))
+                for name, model in (("unweighted", unweighted), ("time_decayed", weighted)):
+                    rates = model.predict(
+                        home_team=fixture.home_team,
+                        away_team=fixture.away_team,
+                        competition=fixture.competition,
+                    )
+                    market = poisson_goal_model(
+                        rates["home_expected_goals"], rates["away_expected_goals"]
+                    )["probabilities"]
+                    probs_1x2[name].append([
+                        market["home_win"], market["draw"], market["away_win"]
+                    ])
+                    probs_o25[name].append(market["over_2_5"])
+                    probs_btts[name].append(market["both_teams_to_score"])
+
+            model_reports = {}
+            for name in ("unweighted", "time_decayed"):
+                model_reports[name] = {
+                    "one_x_two": multiclass_metrics(labels_1x2, probs_1x2[name]),
+                    "over_2_5": binary_classification_metrics(labels_o25, probs_o25[name]),
+                    "both_teams_to_score": binary_classification_metrics(labels_btts, probs_btts[name]),
+                }
+            report.update({
+                "status": "scored",
+                "half_life_days": half_life_days,
+                "unweighted_training_rows": unweighted.training_rows,
+                "time_decayed_training_rows": weighted.training_rows,
+                "time_decayed_effective_sample_size": round(weighted.effective_sample_size, 6),
+                "models": model_reports,
+                "time_decayed_minus_unweighted": {
+                    market: {
+                        metric: model_reports["time_decayed"][market][metric]
+                        - model_reports["unweighted"][market][metric]
+                        for metric in metrics
+                    }
+                    for market, metrics in (
+                        ("one_x_two", ("log_loss", "brier_score")),
+                        ("over_2_5", ("log_loss", "brier_score")),
+                        ("both_teams_to_score", ("log_loss", "brier_score")),
+                    )
+                },
+            })
+        reports.append(report)
+
+    return {
+        "evaluation_method": "rolling_origin_refit_availability_aware",
+        "markets": ["full_time_1x2", "over_2_5_goals", "both_teams_to_score"],
+        "window_count": len(reports),
+        "windows": reports,
+        "interpretation": {
+            "negative_time_decayed_minus_unweighted": "time-decayed model scored better on that metric",
+            "positive_time_decayed_minus_unweighted": "unweighted model scored better on that metric",
+        },
+        "limitations": [
+            "Independent Poisson assumptions may misrepresent low-score dependence.",
+            "The evaluator does not tune the half-life; tuning must use training/validation windows only.",
+            "Only supplied historical records and their retrieval timestamps are audited.",
+            "This comparison does not establish profitability or bookmaker-market value.",
+        ],
+    }
