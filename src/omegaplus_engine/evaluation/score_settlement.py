@@ -38,6 +38,8 @@ class MatchScoreResult:
                 raise ValueError(f"{name} must be a non-negative integer")
         if not isinstance(self.settled_at_utc, datetime) or self.settled_at_utc.tzinfo is None or self.settled_at_utc.utcoffset() is None:
             raise ValueError("settled_at_utc must be timezone-aware")
+        if self.first_half_home_goals > self.full_time_home_goals or self.first_half_away_goals > self.full_time_away_goals:
+            raise ValueError("first-half goals cannot exceed full-time goals for either team")
         if not isinstance(self.settlement_source, str) or not self.settlement_source.strip():
             raise ValueError("settlement_source must be non-empty")
         if not isinstance(self.settlement_record_id, str) or not self.settlement_record_id.strip():
@@ -139,6 +141,8 @@ def settle_score_based_market(
         q.line, q.quote_phase, q.quoted_at_utc,
     ) != identity for q in rows):
         raise ValueError("all quotes must belong to one exact snapshot")
+    if first.quoted_at_utc > result.settled_at_utc:
+        raise ValueError("settlement timestamp cannot precede the quote snapshot")
     selections = [q.selection for q in rows]
     if len(selections) != len(set(selections)):
         raise ValueError("duplicate quote selections are not allowed")

@@ -126,3 +126,24 @@ def test_correct_score_requires_exhaustive_other_bucket():
         settle_score_based_market(
             quotes("correct_score", ["2-1", "1-0", "0-0"]), result()
         )
+
+def test_rejects_first_half_score_above_full_time_score():
+    with pytest.raises(ValueError, match="first-half goals cannot exceed"):
+        result(first_half_home_goals=3)
+
+
+def test_rejects_settlement_before_quote_snapshot():
+    rows = quotes("match_winner", ["home", "draw", "away"])
+    with pytest.raises(ValueError, match="cannot precede the quote snapshot"):
+        settle_score_based_market(
+            rows,
+            result(settled_at_utc=T - timedelta(seconds=1)),
+        )
+
+
+
+def test_quote_at_exact_settlement_timestamp_is_allowed():
+    rows = quotes("match_winner", ["home", "draw", "away"])
+    settled = result(settled_at_utc=T)
+    outcome = settle_score_based_market(rows, settled)
+    assert outcome.winning_selection == "home"
