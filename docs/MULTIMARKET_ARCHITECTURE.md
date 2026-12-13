@@ -17,7 +17,7 @@ The current Over 2.5 path is marked experimental. Other markets remain planned u
 
 Every specialist model accepts a `PredictionRequest` and returns a `Prediction` carrying the match and market IDs, probabilities, generation timestamp, model identity/version, fit cutoff, dataset fingerprint and feature version. Model implementations remain market-specific behind the `PredictionModel` protocol.
 
-Prediction metadata is deliberately traceable. A later integration layer must also record configuration fingerprints and calibration versions before production release.
+Prediction metadata is deliberately traceable. Probability semantics are explicit: categorical and binary distributions must sum to one; event sets contain independently meaningful probabilities (for example, Over 0.5, Over 1.5 and Over 2.5) and are not incorrectly normalized together. A later integration layer must also record configuration fingerprints and calibration versions before production release.
 
 ## Coherent derived markets
 
