@@ -357,13 +357,17 @@ class ForecastRegistry:
         expected_selections: list[str] | tuple[str, ...],
     ) -> str:
         """Settle one forecast against an already-linked quote snapshot and result version."""
+        from omegaplus_engine.data.market_odds import MarketQuote
         from omegaplus_engine.evaluation.score_settlement import (
             MatchScoreResult, settle_score_based_market,
         )
 
         rows = tuple(quotes)
-        if not rows:
-            raise ValueError("quotes are required")
+        expected = tuple(expected_selections)
+        if len(expected) < 2 or len(set(expected)) != len(expected):
+            raise ValueError("expected_selections must contain at least two unique outcomes")
+        if not rows or any(not isinstance(row, MarketQuote) for row in rows):
+            raise ValueError("quotes must contain MarketQuote records")
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             forecast = connection.execute(
@@ -397,11 +401,22 @@ class ForecastRegistry:
             ).fetchone()
             if snapshot is None:
                 raise ValueError("settlement requires the exact quote snapshot previously linked to this forecast")
+            if any(
+                (q.match_id, q.source, q.bookmaker, q.market, q.period, q.line,
+                 q.quote_phase, q.quoted_at_utc, q.retrieved_at_utc)
+                != (first.match_id, first.source, first.bookmaker, first.market,
+                    first.period, first.line, first.quote_phase,
+                    first.quoted_at_utc, first.retrieved_at_utc)
+                for q in rows
+            ):
+                raise ValueError("settlement quotes must share one exact retrieval snapshot")
+            if _utc(first.retrieved_at_utc, "retrieved_at_utc").isoformat() != snapshot["retrieved_at_utc"]:
+                raise ValueError("settlement retrieval timestamp differs from archived quote snapshot")
             supplied_odds = {q.selection: str(q.decimal_odds) for q in rows}
             supplied_selections = sorted(q.selection for q in rows)
             if supplied_odds != json.loads(snapshot["odds_json"]) or supplied_selections != json.loads(snapshot["selections_json"]):
                 raise ValueError("settlement quotes differ from the archived forecast quote snapshot")
-            if set(supplied_selections) != set(expected_selections):
+            if set(supplied_selections) != set(expected):
                 raise ValueError("expected selections do not match the archived market outcome set")
             score = MatchScoreResult(
                 match_id=result["fixture_id"],
