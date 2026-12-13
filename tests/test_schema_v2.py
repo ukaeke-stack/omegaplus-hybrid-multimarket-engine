@@ -1,9 +1,12 @@
 from datetime import date, datetime, timezone
+import hashlib
 
 import pytest
 
+from omegaplus_engine.data.adapters_wfd import WorldFootballDatabaseCsvAdapter
 from omegaplus_engine.data.schema_v2 import (
-    CanonicalMatchV2, canonical_v2_sha256, read_v2_snapshot, write_v2_snapshot,
+    CanonicalMatchV2, canonical_v2_sha256, from_wfd_record,
+    read_v2_snapshot, write_v2_snapshot,
 )
 
 
@@ -49,3 +52,26 @@ def test_v2_date_only_rejects_fake_kickoff():
 def test_v2_rejects_missing_upstream_license():
     with pytest.raises(ValueError, match="upstream_licence"):
         record(upstream_licence="")
+
+
+def test_wfd_adapter_records_convert_to_v2_without_provenance_loss(tmp_path):
+    content = (
+        "competition_id,competition_name,country,season,round,date,home_team,away_team,"
+        "home_goals,away_goals,upstream_source,upstream_source_url,upstream_licence\\n"
+        "eng1,Example League,England,2024-25,1,2024-08-01,Home FC,Away FC,2,1,"
+        "Open source,https://example.org/match,CC0\\n"
+    )
+    path = tmp_path / "wfd.csv"
+    path.write_text(content, encoding="utf-8")
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    source_record = WorldFootballDatabaseCsvAdapter(
+        path, expected_sha256=digest
+    ).fetch_matches()[0]
+    converted = from_wfd_record(
+        source_record, retrieved_at_utc=datetime(2026, 12, 13, tzinfo=timezone.utc)
+    )
+    assert converted.match_date == date(2024, 8, 1)
+    assert converted.kickoff_utc is None
+    assert converted.upstream_source == "Open source"
+    assert converted.upstream_licence == "CC0"
+    assert converted.source == "world_football_database_v1"
