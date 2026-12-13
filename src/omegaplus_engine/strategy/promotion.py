@@ -198,9 +198,25 @@ def assess_promotion_eligibility(
 
     reasons: list[str] = []
     ranking = research_evidence.get("ranking", [])
-    ranked_ids = {row.get("candidate_id") for row in ranking if isinstance(row, Mapping)}
-    if candidate_id not in ranked_ids:
+    candidate_rows = [
+        row for row in ranking
+        if isinstance(row, Mapping) and row.get("candidate_id") == candidate_id
+    ]
+    if not candidate_rows:
         reasons.append("candidate_not_present_in_research_ranking")
+    else:
+        # Being ranked is not evidence of improvement: a top-ranked candidate can
+        # still lose to its benchmark. Require the evaluator's adjusted paired-CI
+        # result before independent holdout and prospective shadow can be considered.
+        research_row = candidate_rows[0]
+        if research_row.get("beats_benchmark_on_both_metrics_with_adjusted_intervals") is not True:
+            reasons.append("research_did_not_demonstrate_adjusted_improvement_on_both_metrics")
+        research_confidence = research_row.get("familywise_adjusted_confidence_level")
+        if (isinstance(research_confidence, bool)
+                or not isinstance(research_confidence, (int, float))
+                or not math.isfinite(research_confidence)
+                or research_confidence < policy.minimum_familywise_confidence_level):
+            reasons.append("research_familywise_confidence_below_policy")
     if research_evidence.get("promotion_eligible") is not False:
         reasons.append("research_stage_must_not_authorize_promotion")
     try:
