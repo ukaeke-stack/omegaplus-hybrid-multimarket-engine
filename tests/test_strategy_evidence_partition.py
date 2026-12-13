@@ -63,7 +63,7 @@ def holdout(**overrides):
 
 def shadow(**overrides):
     values = dict(
-        candidate_id=CANDIDATE, benchmark_id=BENCHMARK,
+        candidate_id=CANDIDATE, market_id=MARKET, benchmark_id=BENCHMARK,
         evidence_fingerprint="sha256:" + "6" * 64,
         forecast_dataset_fingerprint=SHADOW_FP,
         research_dataset_fingerprint=RESEARCH_FP,
