@@ -152,7 +152,7 @@ def write_availability_ledger(
     destination = Path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
     with destination.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=LEDGER_COLUMNS, lineterminator="\\n")
+        writer = csv.DictWriter(handle, fieldnames=LEDGER_COLUMNS, lineterminator="\n")
         writer.writeheader()
         for row in rows:
             writer.writerow({
