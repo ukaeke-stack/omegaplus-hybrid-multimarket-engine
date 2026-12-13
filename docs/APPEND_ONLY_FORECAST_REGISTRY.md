@@ -50,3 +50,23 @@ In-play quotes are excluded from this pre-match linkage path.
 The stored odds are evidence records, not proof that prices were executable or
 that the provider timestamps are authentic. The expected selection set must
 come from the market catalogue contract.
+
+## Versioned result and settlement ledger
+
+The registry also stores immutable, source-attributed score-result versions and
+market settlement records. A result version carries a source record ID,
+revision number, correction link, score by full-time/first-half period,
+settlement timestamp and evidence reference. Corrections append a new revision;
+they do not rewrite an earlier score or delete earlier forecast settlements.
+
+A forecast can be settled only against the exact bookmaker quote snapshot
+previously archived for that forecast. The supplied quote rows must match the
+archived prices and selection set. The market-specific score settlement adapter
+determines the winning selection; unsupported payout structures remain rejected.
+Each correction produces a separate settlement record, allowing historical
+settlement changes to be audited.
+
+The `source_verified` flag is an explicit caller assertion, not independent
+verification by this library. Evidence references are stored but not fetched
+or authenticated. This adapter does not certify official results, and it is
+not yet a hosted operational settlement service.
