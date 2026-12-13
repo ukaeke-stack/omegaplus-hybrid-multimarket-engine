@@ -13,6 +13,7 @@ UTC = timezone.utc
 FROZEN = datetime(2025, 1, 1, tzinfo=UTC)
 CANDIDATE = "strategy_candidate_a"
 BENCHMARK = "champion_v1"
+MARKET = "over_2_5_goals"
 RESEARCH_FP = "sha256:" + "1" * 64
 HOLDOUT_FP = "sha256:" + "2" * 64
 SHADOW_FP = "sha256:" + "3" * 64
@@ -40,6 +41,7 @@ def policy():
 def holdout(**overrides):
     values = dict(
         candidate_id=CANDIDATE,
+        market_id=MARKET,
         benchmark_id=BENCHMARK,
         research_dataset_fingerprint=RESEARCH_FP,
         protected_dataset_fingerprint=HOLDOUT_FP,
@@ -85,6 +87,7 @@ def shadow(**overrides):
 
 def research():
     return {
+        "market_id": MARKET,
         "candidate_ids": [CANDIDATE],
         "ranking": [{
             "candidate_id": CANDIDATE,
@@ -171,3 +174,51 @@ def test_research_confidence_must_meet_the_promotion_policy():
     result = assess_promotion_eligibility(CANDIDATE, weak_research, holdout(), shadow(), policy())
     assert result["eligible_for_human_promotion_review"] is False
     assert "research_familywise_confidence_below_policy" in result["reasons"]
+
+
+
+def test_only_top_ranked_candidate_can_reach_human_review():
+    research_data = research()
+    research_data["candidate_ids"] = [CANDIDATE, "strategy_candidate_b"]
+    research_data["ranking"].append({
+        "candidate_id": "strategy_candidate_b", "rank": 2,
+        "beats_benchmark_on_both_metrics_with_adjusted_intervals": True,
+        "familywise_adjusted_confidence_level": 0.995,
+    })
+    research_data["ranking"][0]["rank"] = 2
+    research_data["ranking"][1]["rank"] = 1
+    result = assess_promotion_eligibility(CANDIDATE, research_data, holdout(), shadow(), policy())
+    assert result["eligible_for_human_promotion_review"] is False
+    assert "candidate_not_top_ranked_research_strategy" in result["reasons"]
+
+
+def test_duplicate_research_ranks_fail_closed():
+    research_data = research()
+    research_data["candidate_ids"] = [CANDIDATE, "strategy_candidate_b"]
+    research_data["ranking"].append({
+        "candidate_id": "strategy_candidate_b", "rank": 1,
+        "beats_benchmark_on_both_metrics_with_adjusted_intervals": True,
+        "familywise_adjusted_confidence_level": 0.995,
+    })
+    result = assess_promotion_eligibility(CANDIDATE, research_data, holdout(), shadow(), policy())
+    assert result["eligible_for_human_promotion_review"] is False
+    assert "research_ranking_positions_must_be_unique_and_contiguous" in result["reasons"]
+
+
+def test_market_identity_must_match_research_holdout_and_shadow():
+    result = assess_promotion_eligibility(
+        CANDIDATE, research(), holdout(market_id="match_winner"), shadow(), policy()
+    )
+    assert result["eligible_for_human_promotion_review"] is False
+    assert "market_identity_mismatch_across_research_holdout_and_shadow" in result["reasons"]
+
+
+def test_malformed_ranking_values_fail_closed_without_type_errors():
+    research_data = research()
+    research_data["ranking"] = [{"candidate_id": [CANDIDATE], "rank": [1]}]
+    research_data["candidate_ids"] = [[CANDIDATE]]
+    result = assess_promotion_eligibility(CANDIDATE, research_data, holdout(), shadow(), policy())
+    assert result["eligible_for_human_promotion_review"] is False
+    assert "research_ranking_candidate_ids_must_be_unique" in result["reasons"]
+    assert "research_ranking_positions_must_be_unique_and_contiguous" in result["reasons"]
+    assert "research_candidate_manifest_does_not_match_ranking" in result["reasons"]
