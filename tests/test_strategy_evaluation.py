@@ -61,7 +61,7 @@ def test_evaluator_scores_candidate_and_benchmarks_on_identical_fixtures():
     )
     assert result["evidence_fingerprint"].startswith("sha256:")
     interval = result["paired_deltas"]["champion"]["brier_score_delta_confidence_interval"]
-    assert interval["method"] == "paired_circular_moving_block_bootstrap"
+    assert interval["method"] == "paired_stratified_circular_moving_block_bootstrap"
     assert interval["iterations"] == 2000
     assert interval["lower"] <= interval["upper"]
     repeated = evaluate_rolling_origin(
