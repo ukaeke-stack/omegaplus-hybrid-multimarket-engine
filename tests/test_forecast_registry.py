@@ -129,3 +129,15 @@ def test_rejects_planned_catalogue_market(tmp_path):
     with pytest.raises(ValueError, match="not enabled"):
         ForecastRegistry(tmp_path / "db.sqlite").register_bundle(
             planned, model_version="v1", kickoff_utc=NOW + timedelta(hours=1))
+
+
+def test_in_memory_registry_survives_operation_connections():
+    registry = ForecastRegistry(":memory:")
+    ids = registry.register_bundle(
+        BUNDLE, model_version="memory-v1", kickoff_utc=NOW + timedelta(hours=1)
+    )
+    assert registry.get_forecast(ids[0])["fixture_id"] == "fx-1"
+    assert registry.register_bundle(
+        BUNDLE, model_version="memory-v1", kickoff_utc=NOW + timedelta(hours=1)
+    ) == ids
+    assert registry.get_forecast(ids[0])["current_state"] == "generated"

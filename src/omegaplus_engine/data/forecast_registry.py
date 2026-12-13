@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Mapping
@@ -36,7 +37,14 @@ class ForecastRegistry:
 
     def __init__(self, database: str | Path):
         self.database = str(database)
-        if self.database != ":memory:":
+        self._memory_anchor: sqlite3.Connection | None = None
+        if self.database == ":memory:":
+            # A plain SQLite :memory: database belongs to one connection. This
+            # registry opens short-lived connections per operation, so use a
+            # unique shared-cache URI and retain an anchor for its lifetime.
+            self.database = f"file:omegaplus_registry_{uuid.uuid4().hex}?mode=memory&cache=shared"
+            self._memory_anchor = sqlite3.connect(self.database, uri=True)
+        else:
             Path(self.database).parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as connection:
             connection.executescript("""
@@ -118,7 +126,7 @@ class ForecastRegistry:
             """)
 
     def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.database)
+        connection = sqlite3.connect(self.database, uri=self.database.startswith("file:"))
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         return connection
