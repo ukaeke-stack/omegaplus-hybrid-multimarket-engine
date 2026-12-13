@@ -47,6 +47,7 @@ def run_registered_candidate_cohort(
             candidate=item, dataset_fingerprint=dataset_fingerprint,
             feature_version=feature_version, fit_cutoff_utc=fit_cutoff_utc,
             evaluation_windows=tuple((fold.evaluation_start_utc, fold.evaluation_end_utc) for fold in windows),
+            fold_fit_cutoffs_utc=tuple(fold.fit_cutoff_utc for fold in windows),
             benchmark_ids=benchmark_ids, metric_names=("brier_score", "log_loss"),
             holdout_id=holdout_id, policy_version=policy_version,
         ) for item in cohort
