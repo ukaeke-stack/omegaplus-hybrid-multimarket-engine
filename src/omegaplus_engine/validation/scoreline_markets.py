@@ -118,3 +118,16 @@ def scoreline_market_probabilities(
                 )
     correct["other"] = max(0.0, 1.0 - sum(correct.values()))
     return {"probabilities": probabilities, "correct_score": correct}
+
+
+def independent_poisson_score_matrix(home_expected_goals: float, away_expected_goals: float) -> list[list[float]]:
+    """Build a normalized independent-Poisson score matrix for evaluation."""
+    from omegaplus_engine.models.poisson import _goal_limit, _validate_rate, poisson_pmf
+
+    home = _validate_rate(home_expected_goals, "home_expected_goals")
+    away = _validate_rate(away_expected_goals, "away_expected_goals")
+    home_values = [poisson_pmf(home, goals) for goals in range(_goal_limit(home) + 1)]
+    away_values = [poisson_pmf(away, goals) for goals in range(_goal_limit(away) + 1)]
+    matrix = [[ph * pa for pa in away_values] for ph in home_values]
+    mass = sum(sum(row) for row in matrix)
+    return [[value / mass for value in row] for row in matrix]
