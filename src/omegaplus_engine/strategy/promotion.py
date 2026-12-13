@@ -145,7 +145,7 @@ class ProspectiveShadowEvidence:
     candidate_id: str
     market_id: str
     benchmark_id: str
-    evidence_fingerprint
+    evidence_fingerprint: str
     forecast_dataset_fingerprint: str
     research_dataset_fingerprint: str
     forecast_count: int
