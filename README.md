@@ -75,11 +75,7 @@ score snapshot, no score snapshot lacks availability evidence, and all keys
 refer to canonical fixtures:
 
 ```bash
-omegaplus-audit-result-versions \\\
-  --matches data/canonical-match-v2.csv \\\
-  --availability data/result-availability.csv \\\
-  --scores data/result-versions.csv \\\
-  --output reports/result-version-audit.json
+omegaplus-audit-result-versions --matches data/canonical-match-v2.csv --availability data/result-availability.csv --scores data/result-versions.csv --output reports/result-version-audit.json
 ```
 
 The audit verifies structural joins and emits a SHA-256 digest. It does not
