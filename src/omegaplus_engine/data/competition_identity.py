@@ -22,7 +22,7 @@ def normalize_competition_name(value: str) -> str:
     value = "".join(
         " " if unicodedata.category(ch).startswith("P") else ch for ch in value
     )
-    return re.sub(r"\\s+", " ", value).strip()
+    return re.sub(r"\s+", " ", value).strip()
 
 
 @dataclass(frozen=True, slots=True)
