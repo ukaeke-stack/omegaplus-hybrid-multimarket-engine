@@ -1,0 +1,11 @@
+[
+  {
+    "source_id": "replace-with-reviewed-source-id",
+    "provider_name": "Replace with actual provider name",
+    "source_type": "public_dataset",
+    "terms_url": null,
+    "documentation_url": null,
+    "notes": "Review licensing, attribution, update frequency, historical coverage, and permitted storage before enabling.",
+    "enabled": false
+  }
+]
