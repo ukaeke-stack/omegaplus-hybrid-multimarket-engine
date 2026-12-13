@@ -233,4 +233,4 @@ def test_signed_result_ingestion_rejects_tampering_without_ledger_write(tmp_path
             retrieved_at_utc=T + timedelta(hours=3, minutes=1),
             now_utc=T + timedelta(hours=3, minutes=2),
         )
-    assert registry.list_result_versions("fx-1") == []
+    assert registry.list_result_versions("fx-1") == ()
