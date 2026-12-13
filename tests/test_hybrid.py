@@ -4,6 +4,7 @@ import math
 import pytest
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.models.dixon_coles import dixon_coles_probabilities
 from omegaplus_engine.models.hybrid import hybrid_multimarket_probabilities, predict_fixture_hybrid
 
 
@@ -15,7 +16,7 @@ def test_zero_weight_equals_independent_component():
 
 def test_full_weight_equals_dixon_coles_component():
     hybrid = hybrid_multimarket_probabilities(1.4, 1.1, rho=-0.08, dixon_coles_weight=1)
-    dc_only = hybrid_multimarket_probabilities(1.4, 1.1, rho=-0.08, dixon_coles_weight=1)
+    dc_only = dixon_coles_probabilities(1.4, 1.1, rho=-0.08)
     assert hybrid["probabilities"] == dc_only["probabilities"]
 
 
