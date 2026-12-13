@@ -146,3 +146,17 @@ def test_overround_rejects_duplicate_selection():
             quote(selection="over"),
             quote(selection="over", odds="2.1"),
         ])
+
+
+def test_explicit_empty_allowed_phase_set_selects_no_quotes():
+    assert select_quotes_as_of(
+        [quote()], T0 + timedelta(minutes=1), allowed_phases=set()
+    ) == ()
+
+
+def test_overround_rejects_different_quote_timestamps():
+    with pytest.raises(ValueError, match="one bookmaker market snapshot"):
+        market_overround([
+            quote(selection="over", quoted=T0),
+            quote(selection="under", quoted=T0 + timedelta(seconds=1)),
+        ])
