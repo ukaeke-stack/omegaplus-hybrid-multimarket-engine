@@ -1,14 +1,12 @@
 """Deterministic full-time outcome labels for supported football markets.
 
-These are supervised-learning targets derived only from verified final scores.
-They are not probabilities, forecasts, odds, or evidence of model performance.
+Targets are derived only from verified final scores. They are not predictions.
 """
 from __future__ import annotations
 
 from typing import TypeAlias
 
 MarketTarget: TypeAlias = str | bool
-
 TOTAL_LINES = (0.5, 1.5, 2.5, 3.5, 4.5)
 TEAM_TOTAL_LINES = (0.5, 1.5, 2.5)
 
@@ -20,25 +18,21 @@ def _validate_score(home_goals: int, away_goals: int) -> None:
 
 
 def derive_market_targets(home_goals: int, away_goals: int) -> dict[str, MarketTarget]:
-    """Return stable full-time labels for result, goals and score markets.
+    """Derive full-time targets; double-chance markets are independent booleans.
 
-    Over/under labels use strict 'over' semantics: total > line. The supported
-    half-goal lines therefore have no push outcome. Team totals follow the same
-    rule. Half-time, corners, cards and player markets are intentionally absent
-    because they cannot be derived from a full-time score alone.
+    Only half-goal totals are supported, so over/under outcomes cannot push.
+    Half-time, corners, cards and player markets require separate source data.
     """
     _validate_score(home_goals, away_goals)
     total = home_goals + away_goals
-    if home_goals > away_goals:
-        result, double_chance = "H", "1X"
-    elif home_goals < away_goals:
-        result, double_chance = "A", "X2"
-    else:
-        result, double_chance = "D", "12"
-
     targets: dict[str, MarketTarget] = {
-        "result_1x2": result,
-        "double_chance": double_chance,
+        "result_1x2": (
+            "H" if home_goals > away_goals else
+            "A" if home_goals < away_goals else "D"
+        ),
+        "double_chance_1x": home_goals >= away_goals,
+        "double_chance_12": home_goals != away_goals,
+        "double_chance_x2": home_goals <= away_goals,
         "btts": "yes" if home_goals > 0 and away_goals > 0 else "no",
         "correct_score": f"{home_goals}-{away_goals}",
         "total_goals_odd_even": "odd" if total % 2 else "even",
