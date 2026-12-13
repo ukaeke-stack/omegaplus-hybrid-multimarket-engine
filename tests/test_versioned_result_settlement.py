@@ -61,7 +61,9 @@ def test_result_version_settles_forecast_against_archived_quote(tmp_path):
     settlements = registry.list_forecast_settlements(forecast_id)
     assert len(settlements) == 1
     assert settlements[0]["winning_selection"] == "home"
-    assert registry.get_forecast(forecast_id)["current_state"] == "settled"
+    forecast = registry.get_forecast(forecast_id)
+    assert forecast["current_state"] == "settled"
+    assert len(forecast["events"]) == 1
 
 
 def test_result_correction_appends_new_version_and_new_settlement(tmp_path):
