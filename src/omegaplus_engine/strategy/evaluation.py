@@ -120,15 +120,22 @@ def _paired_bootstrap_interval(candidate_rows: list[dict], benchmark_rows: list[
     ]
     rng = random.Random(seed)
     n = len(differences)
+    block_size = max(1, math.ceil(math.sqrt(n)))
     means = []
     for _ in range(iterations):
-        means.append(sum(differences[rng.randrange(n)] for _ in range(n)) / n)
+        sample = []
+        while len(sample) < n:
+            start = rng.randrange(n)
+            sample.extend(differences[(start + offset) % n] for offset in range(block_size))
+        sample = sample[:n]
+        means.append(sum(sample) / n)
     means.sort()
     alpha = 1.0 - confidence_level
     return {
         "lower": _percentile(means, alpha / 2),
         "upper": _percentile(means, 1 - alpha / 2),
-        "method": "paired_nonparametric_percentile_bootstrap",
+        "method": "paired_circular_moving_block_bootstrap",
+        "block_size_observations": block_size,
         "iterations": iterations,
         "confidence_level": confidence_level,
     }
@@ -366,3 +373,89 @@ def evaluate_rolling_origin(
         "status": "research_evaluation_not_promotion_evidence",
         "promotion_eligible": False,
     }
+
+
+
+def evaluate_candidate_cohort(
+    candidates: Sequence[StrategyCandidate],
+    matches: Iterable[MatchRecord],
+    folds: Sequence[EvaluationFold],
+    *,
+    champion: StrategyCandidate | None = None,
+    minimum_total_samples: int = 1,
+    minimum_samples_per_fold: int = 1,
+    bootstrap_iterations: int = 5000,
+    confidence_level: float = 0.95,
+    bootstrap_seed: int = 1729,
+) -> dict:
+    """Evaluate a predeclared candidate cohort with family-wise interval correction.
+
+    Bonferroni-adjusted paired intervals cover the full candidate x benchmark x
+    metric comparison family. This ranks research candidates; it never promotes.
+    """
+    cohort = tuple(candidates)
+    if not cohort or any(not isinstance(item, StrategyCandidate) for item in cohort):
+        raise ValueError("candidates must contain at least one StrategyCandidate")
+    identifiers = [item.candidate_id for item in cohort]
+    if len(identifiers) != len(set(identifiers)):
+        raise ValueError("candidate cohort must not contain duplicate candidate IDs")
+    if isinstance(confidence_level, bool) or not isinstance(confidence_level, (int, float)) or not 0.5 < confidence_level < 1:
+        raise ValueError("confidence_level must be between 0.5 and 1.0")
+    benchmark_count = 2 if champion is not None else 1
+    comparison_count = len(cohort) * benchmark_count * 2
+    adjusted_confidence = 1.0 - (1.0 - float(confidence_level)) / comparison_count
+    records = tuple(matches)
+    results = []
+    for index, item in enumerate(cohort):
+        result = evaluate_rolling_origin(
+            item, records, folds, champion=champion,
+            minimum_total_samples=minimum_total_samples,
+            minimum_samples_per_fold=minimum_samples_per_fold,
+            bootstrap_iterations=bootstrap_iterations,
+            confidence_level=adjusted_confidence,
+            bootstrap_seed=bootstrap_seed + index * 1009,
+        )
+        results.append(result)
+    comparison_key = "champion" if champion is not None else "league_prevalence"
+    ranked = sorted(
+        results,
+        key=lambda result: (
+            result["metrics"]["candidate"]["brier_score"],
+            result["metrics"]["candidate"]["log_loss"],
+            result["candidate_id"],
+        ),
+    )
+    ranking = []
+    for position, result in enumerate(ranked, start=1):
+        comparison = result["paired_deltas"][comparison_key]
+        brier_upper = comparison["brier_score_delta_confidence_interval"]["upper"]
+        log_upper = comparison["log_loss_delta_confidence_interval"]["upper"]
+        ranking.append({
+            "rank": position,
+            "candidate_id": result["candidate_id"],
+            "brier_score": result["metrics"]["candidate"]["brier_score"],
+            "log_loss": result["metrics"]["candidate"]["log_loss"],
+            "comparison_benchmark": comparison_key,
+            "familywise_adjusted_confidence_level": adjusted_confidence,
+            "comparison_count": comparison_count,
+            "beats_benchmark_on_both_metrics_with_adjusted_intervals": (
+                brier_upper < 0 and log_upper < 0
+            ),
+            "research_status": "candidate_research_rank_only",
+        })
+    evidence = {
+        "market_id": cohort[0].market_id,
+        "candidate_ids": identifiers,
+        "benchmark_candidate_id": champion.candidate_id if champion else None,
+        "requested_confidence_level": float(confidence_level),
+        "familywise_adjusted_confidence_level": adjusted_confidence,
+        "comparison_count": comparison_count,
+        "ranking": ranking,
+        "candidate_evaluations": results,
+        "promotion_eligible": False,
+        "status": "research_cohort_not_promotion_evidence",
+    }
+    evidence["evidence_fingerprint"] = "sha256:" + hashlib.sha256(
+        json.dumps(evidence, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    ).hexdigest()
+    return evidence
