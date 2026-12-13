@@ -116,3 +116,73 @@ def test_crosswalk_rejects_duplicate_canonical_ids():
             [event()],
             [match("duplicate"), match("duplicate")],
         )
+
+
+def test_crosswalk_remaps_odds_event_ids_to_canonical_fixture_ids():
+    from decimal import Decimal
+
+    from omegaplus_engine.data.event_crosswalk import (
+        remap_market_quotes_to_canonical_ids,
+    )
+    from omegaplus_engine.data.market_odds import MarketQuote
+
+    quote = MarketQuote(
+        match_id="provider-1",
+        source="the-odds-api",
+        bookmaker="book-a",
+        market="totals",
+        selection="Over",
+        period="provider_defined",
+        line=Decimal("2.5"),
+        decimal_odds=Decimal("1.90"),
+        quote_phase="snapshot",
+        quoted_at_utc=KICKOFF - timedelta(hours=1),
+        retrieved_at_utc=RETRIEVED,
+    )
+    crosswalk = build_event_crosswalk([event()], [match()])
+
+    remapped = remap_market_quotes_to_canonical_ids([quote], crosswalk)
+
+    assert remapped[0].match_id == "canonical-1"
+    assert remapped[0].decimal_odds == Decimal("1.90")
+
+
+def test_odds_remapping_fails_closed_when_event_has_no_crosswalk():
+    from decimal import Decimal
+
+    from omegaplus_engine.data.event_crosswalk import (
+        remap_market_quotes_to_canonical_ids,
+    )
+    from omegaplus_engine.data.market_odds import MarketQuote
+
+    quote = MarketQuote(
+        match_id="unmapped-event",
+        source="the-odds-api",
+        bookmaker="book-a",
+        market="h2h",
+        selection="home",
+        period="provider_defined",
+        line=None,
+        decimal_odds=Decimal("2.0"),
+        quote_phase="snapshot",
+        quoted_at_utc=KICKOFF - timedelta(hours=1),
+        retrieved_at_utc=RETRIEVED,
+    )
+    crosswalk = build_event_crosswalk([], [match()])
+
+    with pytest.raises(ValueError, match="no canonical fixture mapping"):
+        remap_market_quotes_to_canonical_ids([quote], crosswalk)
+
+
+def test_crosswalk_csv_records_mapped_and_unmatched_events(tmp_path):
+    from omegaplus_engine.data.event_crosswalk import write_event_crosswalk_csv
+
+    result = build_event_crosswalk(
+        [event(), event(event_id="unmatched", home="Unknown FC")],
+        [match()],
+    )
+    path = write_event_crosswalk_csv(result, tmp_path / "audit" / "crosswalk.csv")
+    content = path.read_text(encoding="utf-8")
+
+    assert "mapped,the-odds-api,provider-1,canonical-1" in content
+    assert "unmatched,,unmatched" in content
