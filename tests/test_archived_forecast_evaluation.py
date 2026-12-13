@@ -63,7 +63,7 @@ def test_evaluates_archived_dixon_coles_forecasts_across_supported_markets():
 
 def test_rejects_missing_pair_or_forecast_after_kickoff():
     forecasts, results = data()
-    with pytest.raises(ValueError, match="paired result"):
+    with pytest.raises(ValueError, match="paired record"):
         evaluate_archived_scoreline_forecasts(
             forecasts[:-1], results,
             calibration_end_utc=BASE,
