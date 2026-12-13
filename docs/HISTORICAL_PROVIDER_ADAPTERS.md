@@ -44,3 +44,18 @@ enablement is an operational permission, not a legal review or an authenticity
 finding. The manifest proves which bytes were imported; it does not prove that
 an archive URL is genuine, complete, or accurately timestamped. Those claims
 still require independent evidence review.
+
+
+The registered sidecar importer is exposed as `omegaplus-import-availability`:
+
+```bash
+omegaplus-import-availability \
+  --source-id archive-demo \
+  --input result-availability.csv \
+  --registry config/data-sources.json \
+  --output artifacts/availability
+```
+
+The source must already be registered and enabled. This command does not fetch
+or scrape archive URLs; it imports a reviewed evidence ledger supplied by the
+operator.
