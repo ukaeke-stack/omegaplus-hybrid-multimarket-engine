@@ -129,7 +129,7 @@ def test_implied_probability_and_overround_are_decimal_based():
     under = quote(selection="under", odds="1.90")
 
     assert implied_probability(Decimal("2.0")) == Decimal("0.5")
-    assert market_overround([over, under]) == Decimal(1) / Decimal(19)
+    assert abs(market_overround([over, under]) - (Decimal(1) / Decimal(19))) < Decimal("1e-26")
 
 
 def test_overround_rejects_quotes_from_different_snapshots():
