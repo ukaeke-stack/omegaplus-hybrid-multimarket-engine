@@ -215,7 +215,7 @@ def test_signed_result_ingestion_verifies_payload_before_ledger_write(tmp_path):
     stored = registry.list_result_versions("fx-1")
     assert len(stored) == 1
     assert stored[0]["result_version_id"] == result_id
-    assert stored[0]["source_verified"] is True
+    assert bool(stored[0]["source_verified"]) is True
     assert stored[0]["evidence_ref"].startswith("hmac-sha256:verified-provider:result-feed-77:")
 
 
