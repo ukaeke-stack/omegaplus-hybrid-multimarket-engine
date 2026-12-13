@@ -7,7 +7,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Iterable
@@ -129,7 +129,7 @@ def write_v2_snapshot(records: list[CanonicalMatchV2], path: str | Path) -> Path
     destination = Path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
     with destination.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=V2_COLUMNS, lineterminator="\\n")
+        writer = csv.DictWriter(handle, fieldnames=V2_COLUMNS, lineterminator="\n")
         writer.writeheader()
         for record in sorted(records, key=lambda item: item.match_id):
             writer.writerow(_row(record))
