@@ -91,3 +91,39 @@ bookmakers, markets, raw response hash and normalized output hash.
   event or bookmaker.
 - The adapter is a transport and normalization layer, not evidence that any
   particular bookmaker quote was executable by a user at the forecast time.
+
+
+## Canonical fixture crosswalk
+
+Provider event IDs are not assumed to equal historical-results match IDs.
+The odds import CLI accepts an optional canonical results CSV via `--matches`.
+When supplied, every pre-match provider event in the snapshot must map to
+exactly one canonical fixture using:
+- exact home/away orientation after Unicode, case and punctuation normalization;
+- an explicit provider-team-name to canonical-team-name JSON alias file when
+  names differ;
+- kickoff difference no greater than 15 minutes by default.
+
+The crosswalk does not use fuzzy string similarity, does not reverse home/away,
+and fails on ambiguous candidates or unmatched provider events. The resulting
+`event-crosswalk.csv` is retained and hashed in the import manifest. This is
+deliberately strict: an incorrect fixture join can silently corrupt every
+downstream market label.
+
+Example with canonical match data:
+
+```bash
+omegaplus-import-historical-odds \
+  --sport soccer_epl \
+  --regions uk \
+  --markets h2h,totals \
+  --date 2025-08-01T12:00:00Z \
+  --registry config/data-sources.json \
+  --cache artifacts/raw/odds-snapshot.json \
+  --matches artifacts/results/normalized-matches.csv \
+  --team-aliases config/team-aliases-the-odds-api.json \
+  --output artifacts/odds-snapshot
+```
+
+Without `--matches`, quotes remain keyed by provider event ID and must not
+be joined to canonical result labels for model training.
