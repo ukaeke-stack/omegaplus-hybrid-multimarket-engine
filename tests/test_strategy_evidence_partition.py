@@ -80,7 +80,7 @@ def shadow(**overrides):
 def research():
     return {
         "candidate_ids": [CANDIDATE],
-        "ranking": [{"candidate_id": CANDIDATE, "rank": 1}],
+        "ranking": [{"candidate_id": CANDIDATE, "rank": 1, "beats_benchmark_on_both_metrics_with_adjusted_intervals": True, "familywise_adjusted_confidence_level": 0.995}],
         "evidence_fingerprint": "sha256:" + "4" * 64,
         "promotion_eligible": False,
     }
@@ -148,5 +148,6 @@ def test_shadow_forecasts_cannot_reuse_holdout_fixture_ids():
     with pytest.raises(ValueError, match="fixture leakage"):
         replace(
             valid,
-            shadow_forecast_ids=valid.shadow_forecast_ids[:-1] + ("holdout-0",),
+            shadow_forecast_ids=("holdout-0",) + valid.shadow_forecast_ids[1:],
+            shadow_settled_ids=("holdout-0",) + valid.shadow_settled_ids[1:],
         )
