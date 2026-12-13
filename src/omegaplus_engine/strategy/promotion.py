@@ -161,15 +161,17 @@ def assess_promotion_evidence(
     else:
         for competition, candidate_segment in candidate_segments.items():
             champion_segment = champion_segments[competition]
-            if candidate_segment.get("sample_size", 0) < 30:
-                continue
-            if champion_segment.get("sample_size", 0) != candidate_segment.get("sample_size", 0):
-                reasons.append(f"competition segment sample mismatch: {competition}")
-                continue
             candidate_brier = candidate_segment.get("brier_score")
             champion_brier = champion_segment.get("brier_score")
             if not _finite_number(candidate_brier) or not _finite_number(champion_brier):
                 reasons.append(f"competition segment Brier score is invalid: {competition}")
+                continue
+            candidate_n = candidate_segment.get("sample_size")
+            champion_n = champion_segment.get("sample_size")
+            if not _minimum_integer(candidate_n, 1) or candidate_n != champion_n:
+                reasons.append(f"competition segment sample mismatch: {competition}")
+                continue
+            if candidate_n < 30:
                 continue
             regression = float(candidate_brier) - float(champion_brier)
             if regression > policy.maximum_segment_brier_regression:
