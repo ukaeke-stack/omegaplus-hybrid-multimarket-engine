@@ -6,7 +6,7 @@ import pytest
 from omegaplus_engine.data.adapters_wfd import WorldFootballDatabaseCsvAdapter
 from omegaplus_engine.data.schema_v2 import (
     CanonicalMatchV2, canonical_v2_sha256, from_wfd_record,
-    read_v2_snapshot, write_v2_snapshot,
+    read_v2_snapshot, to_feature_match_record, write_v2_snapshot,
 )
 
 
@@ -90,3 +90,21 @@ def test_wfd_conversion_rejects_naive_retrieval_timestamp(tmp_path):
     source_record = WorldFootballDatabaseCsvAdapter(path, expected_sha256=digest).fetch_matches()[0]
     with pytest.raises(ValueError, match="timezone-aware"):
         from_wfd_record(source_record, retrieved_at_utc=datetime(2026, 12, 13))
+
+
+
+def test_date_only_v2_record_is_blocked_from_kickoff_features():
+    with pytest.raises(ValueError, match="date-only"):
+        to_feature_match_record(record())
+
+
+def test_timestamp_v2_record_bridges_to_existing_feature_contract():
+    timestamped = record(
+        kickoff_utc=datetime(2024, 8, 1, 15, 0, tzinfo=timezone.utc),
+        date_precision="timestamp",
+    )
+    legacy = to_feature_match_record(timestamped)
+    assert legacy.match_id == timestamped.match_id
+    assert legacy.kickoff_utc == timestamped.kickoff_utc
+    assert legacy.competition == timestamped.competition_name
+    assert legacy.over_2_5 is True
