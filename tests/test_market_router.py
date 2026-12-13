@@ -40,7 +40,7 @@ def test_router_dispatches_to_the_requested_specialist():
 def test_router_does_not_fall_back_to_another_market_model():
     router = MarketModelRouter({"over_2_5": DummyOver25Model()})
     with pytest.raises(LookupError, match="No specialist model"):
-        router.predict(PredictionRequest("m-2", "match_result_1x2", KICKOFF))
+        router.predict(PredictionRequest("m-2", "under_2_5", KICKOFF))
 
 
 def test_router_rejects_planned_market_even_if_requested():
