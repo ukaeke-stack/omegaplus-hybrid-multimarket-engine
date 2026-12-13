@@ -20,6 +20,8 @@ def forecast(row, home=1.45, away=1.05):
     return HistoricalGoalForecast(
         row.match_id, row.kickoff_utc - timedelta(hours=1),
         row.kickoff_utc - timedelta(days=2), home, away,
+        source="test-archive", source_record_id=f"forecast-{row.match_id}",
+        archive_retrieved_at_utc=row.kickoff_utc - timedelta(minutes=30),
     )
 
 
@@ -102,4 +104,22 @@ def test_rejects_non_chronological_periods_and_insufficient_calibration():
             test_start_utc=BASE + timedelta(days=10),
             test_end_utc=BASE + timedelta(days=30),
             minimum_rho_history=100,
+        )
+
+
+def test_rejects_forecast_archive_retrieved_after_kickoff():
+    forecasts, results = data()
+    item = forecasts[-1]
+    forecasts[-1] = HistoricalGoalForecast(
+        item.match_id, item.forecast_generated_at_utc, item.model_fit_cutoff_utc,
+        item.home_expected_goals, item.away_expected_goals,
+        source=item.source, source_record_id=item.source_record_id,
+        archive_retrieved_at_utc=results[-1].kickoff_utc + timedelta(minutes=1),
+    )
+    with pytest.raises(ValueError, match="archive retrieval"):
+        evaluate_archived_scoreline_forecasts(
+            forecasts, results,
+            calibration_end_utc=BASE,
+            test_start_utc=BASE + timedelta(days=10),
+            test_end_utc=BASE + timedelta(days=30),
         )
