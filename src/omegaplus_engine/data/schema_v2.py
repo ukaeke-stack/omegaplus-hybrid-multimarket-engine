@@ -75,6 +75,8 @@ class CanonicalMatchV2:
 
 def from_wfd_record(record, *, retrieved_at_utc: datetime) -> CanonicalMatchV2:
     """Convert the source-native WFD adapter record without losing date or licence data."""
+    if retrieved_at_utc.tzinfo is None or retrieved_at_utc.utcoffset() is None:
+        raise ValueError("retrieved_at_utc must be timezone-aware")
     return CanonicalMatchV2(
         match_id=record.match_id,
         competition_id=record.competition_id,
