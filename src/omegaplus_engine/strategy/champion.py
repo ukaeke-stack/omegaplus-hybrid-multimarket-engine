@@ -56,9 +56,15 @@ class AutoPromotionAuthorization:
                 raise ValueError(f"{name} must be non-empty")
         if self.actor.strip().casefold() in {"system", "automated", "anonymous"}:
             raise ValueError("authorization must identify an accountable human actor")
-        markets = tuple(sorted(set(self.allowed_market_ids)))
-        if not markets or any(not isinstance(item, str) or not item.strip() for item in markets):
-            raise ValueError("allowed_market_ids must contain unique non-empty market IDs")
+        try:
+            raw_markets = tuple(self.allowed_market_ids)
+        except TypeError as exc:
+            raise ValueError("allowed_market_ids must be an iterable of market IDs") from exc
+        if not raw_markets or any(not isinstance(item, str) or not item.strip() for item in raw_markets):
+            raise ValueError("allowed_market_ids must contain non-empty market IDs")
+        if len(raw_markets) != len(set(raw_markets)):
+            raise ValueError("allowed_market_ids must not contain duplicates")
+        markets = tuple(sorted(raw_markets))
         object.__setattr__(self, "allowed_market_ids", markets)
         for name in ("max_promotions_per_30_days", "minimum_hours_between_promotions"):
             value = getattr(self, name)
