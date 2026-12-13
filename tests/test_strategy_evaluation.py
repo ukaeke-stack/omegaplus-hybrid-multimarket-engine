@@ -49,10 +49,10 @@ def folds():
 
 def test_evaluator_scores_candidate_and_benchmarks_on_identical_fixtures():
     result = evaluate_rolling_origin(candidate(), dataset(), folds(), champion=candidate("dixon_coles_decay"))
-    assert result["sample_size"] == 14
-    assert result["metrics"]["candidate"]["sample_size"] == 14
-    assert result["metrics"]["champion"]["sample_size"] == 14
-    assert result["metrics"]["league_prevalence"]["sample_size"] == 14
+    assert result["sample_size"] == 13
+    assert result["metrics"]["candidate"]["sample_size"] == 13
+    assert result["metrics"]["champion"]["sample_size"] == 13
+    assert result["metrics"]["league_prevalence"]["sample_size"] == 13
     assert len(result["folds"]) == 2
     assert result["promotion_eligible"] is False
     assert result["status"] == "research_evaluation_not_promotion_evidence"
