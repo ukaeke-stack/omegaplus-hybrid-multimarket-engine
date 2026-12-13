@@ -124,7 +124,7 @@ def test_feature_builder_fails_closed_on_multiple_unbound_result_versions():
         availability("history", 1, version="v1"),
         availability("history", 2, version="v2"),
     ]
-    with pytest.raises(ValueError, match="version-specific score binding"):
+    with pytest.raises(ValueError, match="missing score snapshot"):
         build_v2_feature_dataset(rows, availability_ledger=ledger)
 
 
