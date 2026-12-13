@@ -5,6 +5,7 @@ import argparse
 import json
 import sys
 from datetime import datetime
+from pathlib import Path
 
 from omegaplus_engine.data.odds_api_adapter import OddsApiHistoricalSnapshotAdapter
 from omegaplus_engine.data.ingest import load_matches_csv
@@ -51,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
         aliases = None
         if args.team_aliases:
             aliases = json.loads(
-                open(args.team_aliases, encoding="utf-8").read()
+                Path(args.team_aliases).read_text(encoding="utf-8")
             )
             if not isinstance(aliases, dict):
                 raise ValueError("--team-aliases must contain a JSON object")
