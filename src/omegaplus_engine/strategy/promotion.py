@@ -208,11 +208,14 @@ def assess_promotion_eligibility(
         reasons.append("research_ranking_contains_invalid_rows")
     ranked_ids = [row.get("candidate_id") for row in valid_rows]
     ranks = [row.get("rank") for row in valid_rows]
-    if (any(not isinstance(value, str) or not value.strip() for value in ranked_ids)
-            or len(set(ranked_ids)) != len(ranked_ids)):
+    ranked_ids_valid = all(isinstance(value, str) and value.strip() for value in ranked_ids)
+    if not ranked_ids_valid or len(set(ranked_ids)) != len(ranked_ids):
         reasons.append("research_ranking_candidate_ids_must_be_unique")
-    if (any(isinstance(value, bool) or not isinstance(value, int) or value < 1 for value in ranks)
-            or len(set(ranks)) != len(ranks)
+    ranks_valid = all(
+        not isinstance(value, bool) and isinstance(value, int) and value >= 1
+        for value in ranks
+    )
+    if (not ranks_valid or len(set(ranks)) != len(ranks)
             or sorted(ranks) != list(range(1, len(ranks) + 1))):
         reasons.append("research_ranking_positions_must_be_unique_and_contiguous")
     candidate_rows = [row for row in valid_rows if row.get("candidate_id") == candidate_id]
@@ -233,10 +236,12 @@ def assess_promotion_eligibility(
                 or research_confidence < policy.minimum_familywise_confidence_level):
             reasons.append("research_familywise_confidence_below_policy")
     declared_ids = research_evidence.get("candidate_ids")
-    if (not isinstance(declared_ids, (list, tuple))
-            or any(not isinstance(value, str) or not value.strip() for value in declared_ids)
-            or len(declared_ids) != len(set(declared_ids))
-            or set(declared_ids) != set(ranked_ids)):
+    declared_ids_valid = (
+        isinstance(declared_ids, (list, tuple))
+        and all(isinstance(value, str) and value.strip() for value in declared_ids)
+    )
+    if (not declared_ids_valid or len(set(declared_ids)) != len(declared_ids)
+            or not ranked_ids_valid or set(declared_ids) != set(ranked_ids)):
         reasons.append("research_candidate_manifest_does_not_match_ranking")
     research_market = research_evidence.get("market_id")
     if not isinstance(research_market, str) or not research_market.strip():
