@@ -13,6 +13,7 @@ from omegaplus_engine.data.event_crosswalk import (
     write_event_crosswalk_csv,
 )
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.schema_v2 import CanonicalMatchV2
 from omegaplus_engine.data.manifest import sha256_file
 from omegaplus_engine.data.market_odds import MarketQuote
 from omegaplus_engine.data.source_registry import load_source_registry
@@ -23,7 +24,7 @@ def import_registered_odds_snapshot(
     registry_path: str | Path,
     output_dir: str | Path,
     *,
-    canonical_matches: Iterable[MatchRecord] | None = None,
+    canonical_matches: Iterable[MatchRecord | CanonicalMatchV2] | None = None,
     team_aliases: Mapping[str, str] | None = None,
 ) -> tuple[int, Path, Path]:
     """Persist normalized quotes and an integrity manifest for one raw snapshot."""
