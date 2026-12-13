@@ -19,11 +19,11 @@ def fixture(mid, day, home, away):
         upstream_source_url="https://example.test/match", upstream_licence="CC0",
     )
 
-def result(mid, day, hg, ag, recorded_day=None):
+def result(mid, day, hg, ag, recorded_at=None):
     return ResultVersion(
         match_id=mid, source="provider-a", source_result_id=f"result-{mid}",
         status="final", home_goals=hg, away_goals=ag,
-        recorded_at_utc=datetime(2025, 8, recorded_day or day, 20, tzinfo=UTC),
+        recorded_at_utc=recorded_at or datetime(2025, 8, day, 20, tzinfo=UTC),
         source_url="https://example.test/result", licence="CC0",
     )
 
@@ -55,7 +55,7 @@ def test_canonical_score_columns_never_override_ledger_scores():
 
 def test_late_result_is_excluded_and_reported():
     rows, versions = training_data()
-    versions[-1] = result("m5", 5, 1, 1, recorded_day=31)
+    versions[-1] = result("m5", 5, 1, 1, recorded_at=datetime(2025, 9, 2, tzinfo=UTC))
     fitted = fit_available_expected_goals_model(rows, versions, fit_cutoff_utc=CUTOFF)
     assert fitted.model.training_rows == 4
     assert fitted.history.missing_or_provisional_excluded == 1
