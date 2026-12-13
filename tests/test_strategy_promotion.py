@@ -121,3 +121,14 @@ def test_promotion_gate_rejects_reopened_holdout():
     result = assess_promotion_evidence(rolling, holdout, shadow, policy=small_policy())
     assert result["eligible_for_automatic_promotion"] is False
     assert "protected holdout must be opened exactly once" in result["reasons"]
+
+
+
+def test_promotion_gate_fails_closed_on_malformed_sample_and_segment_metrics():
+    rolling, holdout, shadow = valid_evidence_sets()
+    rolling["sample_size"] = "twelve"
+    rolling["metrics"]["candidate"]["by_competition"]["League"]["brier_score"] = "not-a-number"
+    result = assess_promotion_evidence(rolling, holdout, shadow, policy=small_policy())
+    assert result["eligible_for_automatic_promotion"] is False
+    assert any("rolling-origin sample size" in reason for reason in result["reasons"])
+    assert any("competition segment Brier score is invalid" in reason for reason in result["reasons"])
