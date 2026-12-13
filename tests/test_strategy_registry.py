@@ -3,7 +3,7 @@ import sqlite3
 
 import pytest
 
-from omegaplus_engine.strategy.contracts import ExperimentManifest, StrategyCandidate
+from omegaplus_engine.strategy.contracts import ExperimentManifest, FoldComparison, StrategyCandidate
 from omegaplus_engine.strategy.registry import ExperimentRegistry
 
 UTC = timezone.utc
@@ -69,14 +69,31 @@ def test_registry_register_is_idempotent_and_starts_proposed(tmp_path):
     registry.close()
 
 
+def add_comparisons(registry, item):
+    evaluated_at = datetime(2024, 2, 2, tzinfo=UTC)
+    for benchmark_id in ("league_base_rate", "champion_v1"):
+        registry.record_fold_comparison(
+            item.experiment_id,
+            FoldComparison(
+                fold_index=0, benchmark_id=benchmark_id, sample_size=120,
+                candidate_log_loss=0.61, candidate_brier_score=0.21,
+                benchmark_log_loss=0.64, benchmark_brier_score=0.23,
+                evaluated_at_utc=evaluated_at,
+            ),
+        )
+
+
 def test_registry_requires_human_approval_and_valid_transitions():
     registry = ExperimentRegistry()
     item = manifest()
-    registry.register(item)
+    registry.register(item, created_at_utc=datetime(2024, 1, 1, tzinfo=UTC))
     with pytest.raises(ValueError, match="human approval"):
         registry.record_event(item.experiment_id, "approved", actor="system", note="Looks good")
     with pytest.raises(ValueError, match="invalid experiment transition"):
         registry.record_event(item.experiment_id, "shadow", actor="researcher", note="Skip evaluation")
+    with pytest.raises(ValueError, match="requires 2 fold comparisons"):
+        registry.record_event(item.experiment_id, "evaluated", actor="runner", note="Evaluation complete")
+    add_comparisons(registry, item)
     registry.record_event(item.experiment_id, "evaluated", actor="runner", note="Evaluation complete")
     registry.record_event(item.experiment_id, "shadow", actor="runner", note="Shadow run started")
     registry.record_event(item.experiment_id, "approved", actor="owner", note="Reviewed evidence", human_approval=True)
@@ -106,7 +123,8 @@ def test_registry_event_retry_is_idempotent():
     registry = ExperimentRegistry()
     item = manifest()
     registry.register(item, created_at_utc=datetime(2024, 1, 1, tzinfo=UTC))
-    event_time = datetime(2024, 2, 1, tzinfo=UTC)
+    add_comparisons(registry, item)
+    event_time = datetime(2024, 2, 3, tzinfo=UTC)
     first = registry.record_event(
         item.experiment_id, "evaluated", actor="runner", note="Evaluation complete",
         occurred_at_utc=event_time,
@@ -124,9 +142,10 @@ def test_registry_rejects_out_of_order_lifecycle_timestamps():
     registry = ExperimentRegistry()
     item = manifest()
     registry.register(item, created_at_utc=datetime(2024, 1, 1, tzinfo=UTC))
+    add_comparisons(registry, item)
     registry.record_event(
         item.experiment_id, "evaluated", actor="runner", note="Evaluation complete",
-        occurred_at_utc=datetime(2024, 2, 1, tzinfo=UTC),
+        occurred_at_utc=datetime(2024, 2, 3, tzinfo=UTC),
     )
     with pytest.raises(ValueError, match="non-decreasing"):
         registry.record_event(
@@ -134,4 +153,53 @@ def test_registry_rejects_out_of_order_lifecycle_timestamps():
             occurred_at_utc=datetime(2024, 1, 31, tzinfo=UTC),
         )
     assert registry.get(item.experiment_id)["status"] == "evaluated"
+    registry.close()
+
+
+
+def test_fold_comparison_is_idempotent_and_required_before_evaluated():
+    registry = ExperimentRegistry()
+    item = manifest()
+    registry.register(item, created_at_utc=datetime(2024, 1, 1, tzinfo=UTC))
+    comparison = FoldComparison(
+        fold_index=0, benchmark_id="league_base_rate", sample_size=100,
+        candidate_log_loss=0.6, candidate_brier_score=0.2,
+        benchmark_log_loss=0.7, benchmark_brier_score=0.25,
+        evaluated_at_utc=datetime(2024, 2, 2, tzinfo=UTC),
+    )
+    first = registry.record_fold_comparison(item.experiment_id, comparison)
+    assert registry.record_fold_comparison(item.experiment_id, comparison) == first
+    with pytest.raises(ValueError, match="conflicting fold comparison"):
+        registry.record_fold_comparison(
+            item.experiment_id,
+            FoldComparison(
+                fold_index=0, benchmark_id="league_base_rate", sample_size=101,
+                candidate_log_loss=0.6, candidate_brier_score=0.2,
+                benchmark_log_loss=0.7, benchmark_brier_score=0.25,
+                evaluated_at_utc=datetime(2024, 2, 2, tzinfo=UTC),
+            ),
+        )
+    assert len(registry.get(item.experiment_id)["fold_comparisons"]) == 1
+    registry.close()
+
+
+def test_fold_comparison_rejects_unregistered_benchmark_and_early_evaluation():
+    registry = ExperimentRegistry()
+    item = manifest()
+    registry.register(item, created_at_utc=datetime(2024, 1, 1, tzinfo=UTC))
+    valid = dict(
+        fold_index=0, sample_size=100, candidate_log_loss=0.6,
+        candidate_brier_score=0.2, benchmark_log_loss=0.7,
+        benchmark_brier_score=0.25,
+    )
+    with pytest.raises(ValueError, match="pre-registered benchmark"):
+        registry.record_fold_comparison(
+            item.experiment_id,
+            FoldComparison(benchmark_id="unregistered", evaluated_at_utc=datetime(2024, 2, 2, tzinfo=UTC), **valid),
+        )
+    with pytest.raises(ValueError, match="before its evaluation window ends"):
+        registry.record_fold_comparison(
+            item.experiment_id,
+            FoldComparison(benchmark_id="league_base_rate", evaluated_at_utc=datetime(2024, 1, 31, tzinfo=UTC), **valid),
+        )
     registry.close()
