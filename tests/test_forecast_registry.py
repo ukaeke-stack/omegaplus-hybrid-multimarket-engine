@@ -50,12 +50,17 @@ def test_keeps_market_forecasts_separate(tmp_path):
         bundle, model_version="v1", kickoff_utc=NOW + timedelta(hours=1)
     )
     assert len(ids) == 2
+    assert len(set(ids)) == 2
+
     records = [registry.get_forecast(forecast_id) for forecast_id in ids]
-    assert {record["market_id"] for record in records} == {"over_2_5", "match_result_1x2"}
     by_market = {record["market_id"]: record for record in records}
+    assert set(by_market) == {"over_2_5", "match_result_1x2"}
     assert by_market["over_2_5"]["outcomes"] == ["over", "under"]
     assert by_market["match_result_1x2"]["outcomes"] == ["home", "draw", "away"]
-    assert by_market["over_2_5"]["probabilities"] != by_market["match_result_1x2"]["probabilities"]
+    assert by_market["over_2_5"]["probabilities"] == {"over": .65, "under": .35}
+    assert by_market["match_result_1x2"]["probabilities"] == {
+        "home": .5, "draw": .25, "away": .25
+    }
 
 
 def test_rejects_forecast_after_kickoff(tmp_path):
