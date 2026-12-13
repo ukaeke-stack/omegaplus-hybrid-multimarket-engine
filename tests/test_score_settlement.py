@@ -166,10 +166,10 @@ def test_rejects_combined_team_total_books_for_every_score(home_goals, away_goal
 @pytest.mark.parametrize(
     ("market", "home_goals", "away_goals", "expected"),
     [
-        ("home_team_total_goals", 2, 0, "over"),
-        ("home_team_total_goals", 1, 3, "under"),
-        ("away_team_total_goals", 0, 2, "over"),
-        ("away_team_total_goals", 3, 1, "under"),
+        ("home_team_over_1_5", 2, 0, "over"),
+        ("home_team_over_1_5", 1, 3, "under"),
+        ("away_team_over_1_5", 0, 2, "over"),
+        ("away_team_over_1_5", 3, 1, "under"),
     ],
 )
 def test_settles_home_and_away_team_totals_as_separate_two_way_markets(
@@ -191,6 +191,33 @@ def test_settles_home_and_away_team_totals_as_separate_two_way_markets(
 def test_team_total_market_rejects_non_two_way_selection_set():
     with pytest.raises(ValueError, match="exactly over and under"):
         settle_score_based_market(
-            quotes("home_team_total_goals", ["over", "under", "push"], line=Decimal("1.5")),
+            quotes("home_team_over_1_5", ["over", "under", "push"], line=Decimal("1.5")),
+            result(),
+        )
+
+
+@pytest.mark.parametrize(
+    ("market", "line"),
+    [
+        ("home_team_over_1_5", Decimal("2.5")),
+        ("away_team_over_2_5", Decimal("1.5")),
+    ],
+)
+def test_team_total_market_id_must_match_its_catalogue_line(market, line):
+    with pytest.raises(ValueError, match="catalogue contract for line"):
+        settle_score_based_market(
+            quotes(market, ["over", "under"], line=line),
+            result(),
+        )
+
+
+@pytest.mark.parametrize(
+    "market",
+    ["home_team_total_goals", "away_team_total_goals"],
+)
+def test_rejects_generic_team_total_ids_without_catalogue_line_identity(market):
+    with pytest.raises(ValueError, match="not catalogue contracts"):
+        settle_score_based_market(
+            quotes(market, ["over", "under"], line=Decimal("1.5")),
             result(),
         )
