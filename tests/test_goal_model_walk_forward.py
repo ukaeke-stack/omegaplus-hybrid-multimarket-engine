@@ -41,8 +41,16 @@ def test_refits_and_compares_both_goal_models_across_all_supported_markets():
     assert window["evaluation_fixtures"] == 32
     assert set(window["models"]) == {"unweighted", "time_decayed"}
     assert set(window["models"]["time_decayed"]) == {
-        "one_x_two", "over_2_5", "both_teams_to_score"
+        "one_x_two", "over_2_5", "both_teams_to_score", "scoreline_markets"
     }
+    score_markets = window["models"]["time_decayed"]["scoreline_markets"]
+    assert {"over_0_5", "over_1_5", "over_2_5", "over_3_5", "over_4_5",
+            "btts", "home_team_over_0_5", "home_team_over_1_5",
+            "home_team_over_2_5", "away_team_over_0_5",
+            "away_team_over_1_5", "away_team_over_2_5",
+            "correct_score"} <= set(score_markets)
+    assert score_markets["correct_score"]["class_count"] == 26
+    assert score_markets["correct_score"]["sample_size"] == 32
     assert window["time_decayed_effective_sample_size"] > 0
 
 
