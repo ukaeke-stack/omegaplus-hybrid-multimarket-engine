@@ -16,12 +16,15 @@ history in ledger-enabled mode. Strict mode can be selected with
 
 ## Current version-binding limitation
 
-`CanonicalMatchV2` identifies a match but does not yet identify the result
-version represented by its score. The feature builder therefore fails closed
-when the supplied ledger contains more than one version for a match. It does
-not guess which score belongs to an earlier version. Supporting corrected
-results requires adding a version identifier to the canonical result record
-and binding each score snapshot to that identifier before training.
+`CanonicalMatchV2` remains the stable fixture identity and final/current score
+record. Corrected score history is represented separately by
+`CanonicalResultVersion`, keyed by `(match_id, version_id)`. When multiple
+availability versions exist, the builder selects the version visible at the
+forecast cutoff and requires a matching score snapshot. It fails closed if the
+visible version has no score snapshot or a supplied score snapshot has no
+availability-ledger entry. For a single-version legacy ledger, the canonical
+score remains supported for backward compatibility; supplying an explicit
+score snapshot overrides it.
 
 ## Scope
 
@@ -29,5 +32,6 @@ This is an integration seam, not proof that the historical dataset is
 point-in-time complete. The repository still needs source-backed availability
 evidence for each historical result, provider adapters that preserve result
 versions, and walk-forward orchestration that calls the builder in strict
-mode. Until those exist, a backtest must not be described as fully
+mode. Score-version records must be populated from auditable source evidence;
+they must not be reconstructed from the latest corrected score. Until those exist, a backtest must not be described as fully
 availability-safe merely because this API is available.
