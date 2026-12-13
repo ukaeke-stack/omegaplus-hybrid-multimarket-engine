@@ -4,7 +4,7 @@ import pytest
 
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.contracts import StrategyCandidate
-from omegaplus_engine.strategy.evaluation import EvaluationFold, evaluate_rolling_origin
+from omegaplus_engine.strategy.evaluation import (\n    EvaluationFold, evaluate_candidate_cohort, evaluate_rolling_origin,\n)
 
 UTC = timezone.utc
 BASE = datetime(2025, 1, 1, tzinfo=UTC)
@@ -61,7 +61,7 @@ def test_evaluator_scores_candidate_and_benchmarks_on_identical_fixtures():
     )
     assert result["evidence_fingerprint"].startswith("sha256:")
     interval = result["paired_deltas"]["champion"]["brier_score_delta_confidence_interval"]
-    assert interval["method"] == "paired_nonparametric_percentile_bootstrap"
+    assert interval["method"] == "paired_circular_moving_block_bootstrap"
     assert interval["iterations"] == 2000
     assert interval["lower"] <= interval["upper"]
     repeated = evaluate_rolling_origin(
@@ -112,3 +112,47 @@ def test_evaluator_validates_bootstrap_configuration():
         evaluate_rolling_origin(candidate(), dataset(), folds(), bootstrap_iterations=50)
     with pytest.raises(ValueError, match="confidence_level"):
         evaluate_rolling_origin(candidate(), dataset(), folds(), confidence_level=1.0)
+
+
+
+def test_evaluator_reports_calibration_and_competition_segments():
+    result = evaluate_rolling_origin(candidate(), dataset(), folds())
+    diagnostics = result["metrics"]["candidate"]["calibration"]
+    assert diagnostics["bin_count"] == 10
+    assert 0 <= diagnostics["expected_calibration_error"] <= 1
+    assert 0 <= diagnostics["maximum_calibration_error"] <= 1
+    assert sum(item["sample_size"] for item in diagnostics["reliability_bins"]) == 13
+    assert result["metrics"]["candidate"]["by_competition"]["League"]["sample_size"] == 13
+    assert all("calibration" in item for item in result["metrics"]["candidate"]["by_competition"].values())
+
+
+def test_candidate_cohort_uses_familywise_adjusted_intervals_and_never_promotes():
+    first = candidate()
+    second = StrategyCandidate(
+        market_id="over_2_5",
+        strategy_family="poisson_decay",
+        parameters={"half_life_days": 180, "prior_strength": 8},
+        code_version="test:evaluator",
+        hypothesis="Longer decay half-life comparison.",
+    )
+    result = evaluate_candidate_cohort(
+        (first, second), dataset(), folds(),
+        champion=candidate("dixon_coles_decay"),
+        bootstrap_iterations=500,
+    )
+    assert result["comparison_count"] == 8
+    assert result["familywise_adjusted_confidence_level"] == pytest.approx(0.99375)
+    assert len(result["ranking"]) == 2
+    assert result["ranking"][0]["rank"] == 1
+    assert all(item["research_status"] == "candidate_research_rank_only" for item in result["ranking"])
+    assert result["promotion_eligible"] is False
+    assert result["evidence_fingerprint"].startswith("sha256:")
+    for evaluation in result["candidate_evaluations"]:
+        interval = evaluation["paired_deltas"]["champion"]["brier_score_delta_confidence_interval"]
+        assert interval["confidence_level"] == pytest.approx(0.99375)
+
+
+def test_candidate_cohort_rejects_duplicate_candidates():
+    item = candidate()
+    with pytest.raises(ValueError, match="duplicate"):
+        evaluate_candidate_cohort((item, item), dataset(), folds())
