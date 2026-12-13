@@ -22,6 +22,14 @@ def candidate(family="poisson_decay"):
     )
 
 
+def champion():
+    return candidate("dixon_coles_decay")
+
+
+def benchmark_map():
+    return {"league_prevalence": "league_prevalence", "champion": champion().candidate_id}
+
+
 def records():
     teams = (("A", "B"), ("B", "C"), ("C", "A"))
     scores = ((2, 1), (0, 0), (1, 2), (3, 1), (1, 1), (2, 2), (0, 1), (4, 0))
@@ -44,7 +52,7 @@ def manifest():
             (BASE + timedelta(days=9), BASE + timedelta(days=15)),
             (BASE + timedelta(days=16), BASE + timedelta(days=23)),
         ),
-        benchmark_ids=("league_prevalence", "champion"),
+        benchmark_ids=("league_prevalence", champion().candidate_id),
         metric_names=("brier_score", "log_loss"), holdout_id="sealed-holdout-v1",
         policy_version="research-policy-v1",
         fold_fit_cutoffs_utc=(
@@ -66,7 +74,7 @@ def test_registered_evaluation_persists_complete_evidence_and_retries():
     item = manifest()
     registry.register(item, created_at_utc=BASE)
     args = dict(
-        benchmark_id_map={"league_prevalence": "league_prevalence", "champion": "champion"},
+        benchmark_id_map=benchmark_map(),
         evaluated_at_utc=BASE + timedelta(days=24), champion=candidate("dixon_coles_decay"),
         bootstrap_iterations=200,
     )
@@ -115,7 +123,7 @@ def test_registered_evaluation_rejects_unregistered_fold_fit_cutoff():
         evaluate_registered_experiment(
             registry, item, records(), invalid_folds,
             benchmark_id_map={"league_prevalence": "league_prevalence",
-                              "champion": "champion"},
+                              "champion": champion().candidate_id},
             evaluated_at_utc=BASE + timedelta(days=24),
             champion=candidate("dixon_coles_decay"),
             bootstrap_iterations=200,
@@ -187,4 +195,51 @@ def test_failed_registered_cohort_stays_proposed_without_partial_evidence():
     assert all(item["status"] == "proposed" for item in experiments)
     assert all(item["fold_comparisons"] == [] for item in experiments)
     assert all(item["evaluation_artifact"] is None for item in experiments)
+    registry.close()
+
+
+
+def test_registered_cohort_rejects_benchmark_id_spoofing_before_registration():
+    registry = ExperimentRegistry()
+    first = candidate()
+    second = StrategyCandidate(
+        market_id="over_2_5", strategy_family="poisson_decay",
+        parameters={"half_life_days": 180, "prior_strength": 8},
+        code_version="test:registered-experiment",
+        hypothesis="Compare a longer recency half-life.",
+    )
+    with pytest.raises(ValueError, match="champion benchmark ID must match"):
+        evaluate_registered_cohort(
+            registry, (first, second), records(), folds(),
+            dataset_fingerprint="sha256:spoofed-benchmark-v1",
+            feature_version="features-v1", holdout_id="sealed",
+            policy_version="cohort-policy-v1",
+            benchmark_id_map={"league_prevalence": "league_prevalence", "champion": "spoofed-champion"},
+            evaluated_at_utc=datetime.now(UTC) + timedelta(seconds=10),
+            champion=champion(), bootstrap_iterations=200,
+        )
+    assert registry.list_experiments() == []
+    registry.close()
+
+
+def test_registered_cohort_rejects_champion_reuse_as_a_candidate():
+    registry = ExperimentRegistry()
+    first = candidate()
+    second = StrategyCandidate(
+        market_id="over_2_5", strategy_family="poisson_decay",
+        parameters={"half_life_days": 180, "prior_strength": 8},
+        code_version="test:registered-experiment",
+        hypothesis="Compare a longer recency half-life.",
+    )
+    with pytest.raises(ValueError, match="champion must be distinct"):
+        evaluate_registered_cohort(
+            registry, (first, second), records(), folds(),
+            dataset_fingerprint="sha256:duplicate-champion-v1",
+            feature_version="features-v1", holdout_id="sealed",
+            policy_version="cohort-policy-v1",
+            benchmark_id_map=benchmark_map(),
+            evaluated_at_utc=datetime.now(UTC) + timedelta(seconds=10),
+            champion=first, bootstrap_iterations=200,
+        )
+    assert registry.list_experiments() == []
     registry.close()
