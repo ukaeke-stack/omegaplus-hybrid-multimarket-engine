@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Iterable, Literal
@@ -99,6 +100,42 @@ def validate_result_ledger(versions: Iterable[ResultVersion]) -> tuple[ResultVer
     return tuple(sorted(rows, key=lambda item: (item.recorded_at_utc, item.source, item.version_id)))
 
 
+class ResultVersionIndex:
+    """Validated provider-scoped result lookup with logarithmic as-of queries.
+
+    Construct once per dataset build. This avoids re-validating and scanning
+    the full immutable ledger for every fixture in a historical season.
+    """
+
+    def __init__(self, versions: Iterable[ResultVersion]) -> None:
+        grouped: dict[tuple[str, str], list[ResultVersion]] = {}
+        for row in validate_result_ledger(versions):
+            grouped.setdefault((row.match_id, row.source), []).append(row)
+        self._groups = {
+            key: (
+                tuple(row.recorded_at_utc for row in rows),
+                tuple(rows),
+            )
+            for key, rows in grouped.items()
+        }
+
+    def as_of(self, *, match_id: str, source: str, as_of_utc: datetime) -> ResultVersion | None:
+        """Return the latest observed revision at or before an aware cutoff."""
+        cutoff = _aware_utc(as_of_utc, "as_of_utc")
+        group = self._groups.get((match_id, source))
+        if group is None:
+            return None
+        times, rows = group
+        position = bisect_right(times, cutoff) - 1
+        if position < 0:
+            return None
+        latest_time = times[position]
+        first_at_time = bisect_left(times, latest_time)
+        if position != first_at_time:
+            raise ValueError("ambiguous result revisions share the latest recorded_at_utc")
+        return rows[position]
+
+
 def result_as_of(
     versions: Iterable[ResultVersion],
     *,
@@ -106,22 +143,7 @@ def result_as_of(
     source: str,
     as_of_utc: datetime,
 ) -> ResultVersion | None:
-    """Return the latest revision actually recorded by the engine at the cutoff.
-
-    Provider sources are queried independently. This function never chooses
-    which provider is authoritative and never uses source_updated_at_utc as
-    proof that the engine knew a revision at that earlier time.
-    """
-    cutoff = _aware_utc(as_of_utc, "as_of_utc")
-    rows = validate_result_ledger(versions)
-    eligible = [
-        row for row in rows
-        if row.match_id == match_id and row.source == source and row.recorded_at_utc <= cutoff
-    ]
-    if not eligible:
-        return None
-    latest_time = max(row.recorded_at_utc for row in eligible)
-    latest = [row for row in eligible if row.recorded_at_utc == latest_time]
-    if len(latest) != 1:
-        raise ValueError("ambiguous result revisions share the latest recorded_at_utc")
-    return latest[0]
+    """Convenience wrapper; reuse ResultVersionIndex for repeated lookups."""
+    return ResultVersionIndex(versions).as_of(
+        match_id=match_id, source=source, as_of_utc=as_of_utc
+    )
