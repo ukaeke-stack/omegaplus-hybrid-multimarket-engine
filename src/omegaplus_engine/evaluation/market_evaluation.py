@@ -215,9 +215,11 @@ def evaluate_settled_market_snapshots(
         if settlement.winning_selection not in quotes:
             raise ValueError("winning_selection is not present in the linked quote snapshot")
         matched_links += 1
-        score_key = (link.quote_source, link.bookmaker, link.market, link.period, link.line, link.quote_phase)
-        score_group = scoring_groups.setdefault(score_key, {"labels": [], "outcomes": [], "probabilities": []})
-        score_group["labels"] = sorted(quotes)
+        # Correct-score books can expose different explicit selections per fixture.
+        # Never combine probability rows with different class universes.
+        selection_contract = tuple(sorted(quotes))
+        score_key = (link.quote_source, link.bookmaker, link.market, link.period, link.line, link.quote_phase, selection_contract)
+        score_group = scoring_groups.setdefault(score_key, {"labels": list(selection_contract), "outcomes": [], "probabilities": []})
         score_group["outcomes"].append(settlement.winning_selection)
         score_group["probabilities"].append(probabilities)
         for selection in sorted(quotes):
@@ -260,7 +262,7 @@ def evaluate_settled_market_snapshots(
                 "quote_source": score_key[0], "bookmaker": score_key[1],
                 "market": score_key[2], "period": score_key[3],
                 "line": str(score_key[4]) if score_key[4] is not None else None,
-                "quote_phase": score_key[5],
+                "quote_phase": score_key[5], "selection_contract": list(score_key[6]),
             },
             **multiclass_probability_metrics(
                 group["outcomes"], group["probabilities"], labels=group["labels"]
