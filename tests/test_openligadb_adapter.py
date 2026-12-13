@@ -162,3 +162,20 @@ def test_openligadb_adapter_rejects_zero_match_id(tmp_path):
 
     with pytest.raises(ValueError, match="positive integer"):
         instance.fetch_matches()
+
+
+def test_openligadb_adapter_rejects_match_from_another_competition(tmp_path):
+    instance, _ = adapter(tmp_path, [match_payload(leagueShortcut="bl2")])
+
+    with pytest.raises(ValueError, match="another league"):
+        instance.fetch_matches()
+
+
+def test_openligadb_adapter_rejects_finished_match_kickoff_after_retrieval(tmp_path):
+    instance, _ = adapter(
+        tmp_path,
+        [match_payload(matchDateTimeUTC="2027-01-01T15:30:00Z")],
+    )
+
+    with pytest.raises(ValueError, match="kickoff after retrieval"):
+        instance.fetch_matches()
