@@ -21,7 +21,7 @@ omegaplus-import-openligadb = "omegaplus_engine.data.openligadb_cli:main"
 omegaplus-import-historical-odds = "omegaplus_engine.data.odds_api_cli:main"
 omegaplus-import-wfd = "omegaplus_engine.data.wfd_cli:main"
 omegaplus-audit-result-versions = "omegaplus_engine.data.result_versions_cli:main"
-omegaplus-report-availability-coverage = "omegaplus_engine.data.availability_coverage_cli:main"
+omegaplus-report-availability-coverage = "omegaplus_engine.data.availability_coverage_cli:main"\nomegaplus-audit-dataset-quality = "omegaplus_engine.data.dataset_quality:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
