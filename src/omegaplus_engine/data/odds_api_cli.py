@@ -11,14 +11,18 @@ from pathlib import Path
 from omegaplus_engine.data.odds_api_adapter import OddsApiHistoricalSnapshotAdapter
 from omegaplus_engine.data.ingest import load_matches_csv
 from omegaplus_engine.data.odds_pipeline import import_registered_odds_snapshot
-from omegaplus_engine.data.schema_v2 import V2_COLUMNS, read_v2_snapshot
+from omegaplus_engine.data.schema_v2 import (
+    V2_COLUMNS,
+    V2_LEGACY_COLUMNS,
+    read_v2_snapshot,
+)
 
 
 def load_crosswalk_matches(path: str):
     """Read either legacy v1 or provenance-preserving canonical v2 match CSV."""
     with open(path, "r", encoding="utf-8-sig", newline="") as handle:
         header = next(csv.reader(handle), [])
-    if tuple(header) == V2_COLUMNS:
+    if tuple(header) in (V2_COLUMNS, V2_LEGACY_COLUMNS):
         return read_v2_snapshot(path)
     return load_matches_csv(path)
 
