@@ -4,7 +4,9 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
+from omegaplus_engine.data.availability import ResultAvailability
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.schema_v2 import CanonicalResultVersion
 from omegaplus_engine.evaluation.model_predictors import make_model_predictor
 from omegaplus_engine.evaluation.selection import (
     BinaryMarket,
@@ -27,6 +29,9 @@ def run_validation_experiment(
     probability_key: str,
     objective: Literal["log_loss", "brier_score"] = "log_loss",
     minimum_training_rows: int = 1,
+    availability_ledger: Sequence[ResultAvailability] | None = None,
+    require_result_availability: bool = False,
+    result_versions: Sequence[CanonicalResultVersion] | None = None,
 ) -> dict[str, Any]:
     """Generate all candidate forecasts on identical validation fixtures.
 
@@ -76,6 +81,9 @@ def run_validation_experiment(
             validation_fixtures,
             predictor=predictor,
             minimum_training_rows=minimum_training_rows,
+            availability_ledger=availability_ledger,
+            require_result_availability=require_result_availability,
+            result_versions=result_versions,
         )
         normalized_configs[name] = {
             "model_name": model_name,

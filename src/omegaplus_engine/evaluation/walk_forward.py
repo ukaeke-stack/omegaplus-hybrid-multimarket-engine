@@ -1,9 +1,4 @@
-"""Leakage-safe rolling-origin forecast generation.
-
-The predictor receives only prior MatchRecord objects and a fixture context that
-contains no score or settled target. All fixtures sharing a kickoff timestamp
-are evaluated against the same strictly earlier history.
-"""
+"""Leakage-safe rolling-origin forecast generation with evidenced result cutoffs."""
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
@@ -11,13 +6,18 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
+from omegaplus_engine.data.availability import (
+    ResultAvailability, validate_availability_ledger, version_visible_at,
+)
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.schema_v2 import (
+    CanonicalResultVersion, validate_result_versions,
+)
 
 
 @dataclass(frozen=True, slots=True)
 class FixtureContext:
     """Pre-match fields only; deliberately excludes goals and settled labels."""
-
     match_id: str
     kickoff_utc: datetime
     competition: str
@@ -35,10 +35,7 @@ class WalkForwardForecast:
     probabilities: Mapping[str, Any]
 
 
-Predictor = Callable[
-    [tuple[MatchRecord, ...], FixtureContext],
-    Mapping[str, Any],
-]
+Predictor = Callable[[tuple[MatchRecord, ...], FixtureContext], Mapping[str, Any]]
 
 
 def _validate_records(records: Sequence[MatchRecord], *, name: str) -> None:
@@ -61,18 +58,20 @@ def generate_walk_forward_forecasts(
     *,
     predictor: Predictor,
     minimum_training_rows: int = 1,
+    availability_ledger: Sequence[ResultAvailability] | None = None,
+    require_result_availability: bool = False,
+    result_versions: Sequence[CanonicalResultVersion] | None = None,
 ) -> list[WalkForwardForecast]:
-    """Generate pre-kickoff predictions in chronological order.
+    """Generate forecasts using only results knowable at each fixture cutoff.
 
-    For a fixture at time T, training contains only records with kickoff < T
-    and whose recorded retrieval/availability timestamp is also < T.
-    Records not demonstrably available before T are excluded, even when their
-    kickoff was earlier. Equal-time fixtures are excluded from one another, preventing order-dependent
-    leakage when a batch of matches starts simultaneously.
+    Strict mode requires source-backed availability evidence. Bulk-import
+    retrieval timestamps are not a substitute for public result availability.
+    A result is eligible only when kickoff < cutoff and an evidenced version
+    was available at or before cutoff. Multiple versions require matching score
+    snapshots, so later corrections cannot rewrite earlier feature history.
 
-    The callback cannot inspect the target fixture's goals because it receives a
-    FixtureContext rather than the MatchRecord. Actual scores are attached only
-    after the callback returns.
+    The non-strict path retains the legacy retrieval-time filter for backwards
+    compatibility and must not be used to claim strict historical validity.
     """
     _validate_records(history, name="history")
     _validate_records(fixtures, name="fixtures")
@@ -80,32 +79,78 @@ def generate_walk_forward_forecasts(
         raise ValueError("minimum_training_rows must be a positive integer")
     if not callable(predictor):
         raise TypeError("predictor must be callable")
+    if require_result_availability and availability_ledger is None:
+        raise ValueError("strict result-availability mode requires availability_ledger")
+
+    ledger_by_match: dict[str, list[ResultAvailability]] = {}
+    score_versions = validate_result_versions(result_versions or ())
+    if availability_ledger is not None:
+        for row in validate_availability_ledger(availability_ledger):
+            ledger_by_match.setdefault(row.match_id, []).append(row)
+        ledger_keys = {
+            (row.match_id, row.version_id)
+            for rows in ledger_by_match.values() for row in rows
+        }
+        orphaned = set(score_versions) - ledger_keys
+        if orphaned:
+            raise ValueError(
+                f"score snapshots have no matching availability entries: {sorted(orphaned)}"
+            )
 
     history_ids = {row.match_id for row in history}
     fixture_ids = {row.match_id for row in fixtures}
     overlap = history_ids & fixture_ids
     if overlap:
         raise ValueError(f"history and fixtures overlap on match IDs: {sorted(overlap)!r}")
+
     ordered_history = sorted(history, key=lambda row: (row.kickoff_utc, row.match_id))
     ordered_fixtures = sorted(fixtures, key=lambda row: (row.kickoff_utc, row.match_id))
-    # Expanding-window evaluation: prior evaluated fixtures become eligible
-    # training observations only after their result availability timestamp.
-    all_candidates = tuple(ordered_history) + tuple(ordered_fixtures)
+    candidates = tuple(ordered_history) + tuple(ordered_fixtures)
     results: list[WalkForwardForecast] = []
 
     for fixture in ordered_fixtures:
         cutoff = fixture.kickoff_utc.astimezone(timezone.utc)
-        prior = tuple(
-            row for row in all_candidates
-            if row.kickoff_utc.astimezone(timezone.utc) < cutoff
-            and row.retrieved_at_utc.astimezone(timezone.utc) < cutoff
-        )
+        prior_rows: list[MatchRecord] = []
+        for row in candidates:
+            if row.kickoff_utc.astimezone(timezone.utc) >= cutoff:
+                continue
+            if availability_ledger is None:
+                if row.retrieved_at_utc.astimezone(timezone.utc) < cutoff:
+                    prior_rows.append(row)
+                continue
+
+            visible = version_visible_at(
+                ledger_by_match.get(row.match_id, ()),
+                match_id=row.match_id,
+                cutoff_utc=cutoff,
+            )
+            if visible is None:
+                continue
+            snapshot = score_versions.get((row.match_id, visible.version_id))
+            versions = ledger_by_match.get(row.match_id, ())
+            if snapshot is None and len(versions) > 1:
+                raise ValueError(
+                    f"missing score snapshot for visible result version "
+                    f"{row.match_id!r}/{visible.version_id!r}"
+                )
+            prior_rows.append(MatchRecord(
+                match_id=row.match_id,
+                kickoff_utc=row.kickoff_utc,
+                competition=row.competition,
+                home_team=row.home_team,
+                away_team=row.away_team,
+                home_goals=snapshot.home_goals if snapshot else row.home_goals,
+                away_goals=snapshot.away_goals if snapshot else row.away_goals,
+                source=row.source,
+                retrieved_at_utc=row.retrieved_at_utc,
+            ))
+
+        prior = tuple(prior_rows)
         if len(prior) < minimum_training_rows:
             raise ValueError(
                 f"fixture {fixture.match_id!r} has {len(prior)} prior rows; "
                 f"{minimum_training_rows} required"
             )
-
         context = FixtureContext(
             match_id=fixture.match_id,
             kickoff_utc=cutoff,
@@ -116,14 +161,12 @@ def generate_walk_forward_forecasts(
         forecast = predictor(prior, context)
         if not isinstance(forecast, Mapping) or not forecast:
             raise ValueError(f"predictor returned no probability mapping for {fixture.match_id!r}")
-        results.append(
-            WalkForwardForecast(
-                match_id=fixture.match_id,
-                kickoff_utc=cutoff,
-                training_rows=len(prior),
-                actual_home_goals=fixture.home_goals,
-                actual_away_goals=fixture.away_goals,
-                probabilities=dict(forecast),
-            )
-        )
+        results.append(WalkForwardForecast(
+            match_id=fixture.match_id,
+            kickoff_utc=cutoff,
+            training_rows=len(prior),
+            actual_home_goals=fixture.home_goals,
+            actual_away_goals=fixture.away_goals,
+            probabilities=dict(forecast),
+        ))
     return results

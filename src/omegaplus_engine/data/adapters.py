@@ -8,7 +8,9 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Protocol, runtime_checkable
+from urllib.parse import urlparse
 
+from omegaplus_engine.data.availability import ResultAvailability, read_availability_ledger
 from omegaplus_engine.data.ingest import MatchRecord, load_matches_csv
 
 
@@ -40,4 +42,40 @@ class CanonicalCsvAdapter:
                 f"CSV source field must match registered source_id "
                 f"{self.source_id!r}; mismatched match IDs: {preview}"
             )
+        return records
+
+
+
+class AvailabilityCsvAdapter:
+    """Load a source-attributed result-availability evidence sidecar.
+
+    This adapter validates the evidence ledger's structure and declared
+    provider identity. It deliberately does not infer publication times,
+    verify remote archive contents, or convert ingestion times into evidence.
+    """
+
+    def __init__(self, source_id: str, path: str | Path) -> None:
+        if not isinstance(source_id, str) or not source_id.strip():
+            raise ValueError("source_id must be a non-empty string")
+        self.source_id = source_id.strip()
+        self.path = Path(path)
+
+    def fetch_availability(self) -> tuple[ResultAvailability, ...]:
+        if not self.path.is_file():
+            raise FileNotFoundError(self.path)
+        records = read_availability_ledger(self.path)
+        if not records:
+            raise ValueError("availability ledger contains no evidence records")
+        for row in records:
+            if row.provider != self.source_id:
+                raise ValueError(
+                    f"availability provider must match registered source_id "
+                    f"{self.source_id!r}; got {row.provider!r}"
+                )
+            parsed = urlparse(row.evidence_ref)
+            if parsed.scheme != "https" or not parsed.netloc:
+                raise ValueError(
+                    f"evidence_ref must be an absolute HTTPS URL for "
+                    f"{row.match_id!r}/{row.version_id!r}"
+                )
         return records

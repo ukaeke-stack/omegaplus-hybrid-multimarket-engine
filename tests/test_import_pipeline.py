@@ -3,8 +3,9 @@ from datetime import datetime, timezone
 
 import pytest
 
-from omegaplus_engine.data.adapters import CanonicalCsvAdapter
-from omegaplus_engine.data.pipeline import import_registered_source
+from omegaplus_engine.data.adapters import AvailabilityCsvAdapter, CanonicalCsvAdapter
+from omegaplus_engine.data.availability import ResultAvailability, write_availability_ledger
+from omegaplus_engine.data.pipeline import import_registered_availability, import_registered_source
 from omegaplus_engine.data.snapshot import verify_canonical_snapshot, write_canonical_snapshot
 
 
@@ -76,3 +77,80 @@ def test_snapshot_round_trip_and_tamper_detection(tmp_path):
     snapshot.write_text(snapshot.read_text(encoding="utf-8").replace(",2,1,", ",0,0,"), encoding="utf-8")
     with pytest.raises(ValueError, match="snapshot verification"):
         verify_canonical_snapshot(snapshot, records)
+
+
+
+def test_registered_availability_import_writes_integrity_manifest(tmp_path):
+    source = tmp_path / "availability.csv"
+    record = ResultAvailability(
+        match_id="m1",
+        version_id="v1",
+        result_available_at_utc=datetime(2025, 8, 1, 17, tzinfo=timezone.utc),
+        retrieved_at_utc=datetime(2025, 8, 2, 9, tzinfo=timezone.utc),
+        availability_method="archived_observation",
+        evidence_ref="https://archive.example/m1/v1",
+        provider="demo",
+    )
+    write_availability_ledger([record], source)
+    registry = tmp_path / "sources.json"
+    _registry(registry, enabled=True)
+
+    result = import_registered_availability(
+        AvailabilityCsvAdapter("demo", source),
+        registry,
+        tmp_path / "availability-artifacts",
+        ingested_at_utc=datetime(2025, 8, 3, tzinfo=timezone.utc),
+    )
+
+    assert result.row_count == 1
+    assert result.ledger_path.is_file()
+    manifest = json.loads(result.manifest_path.read_text(encoding="utf-8"))
+    assert manifest["source_id"] == "demo"
+    assert manifest["row_count"] == 1
+    assert len(manifest["source_sha256"]) == 64
+    assert len(manifest["normalized_ledger_sha256"]) == 64
+    assert manifest["availability_method_counts"] == {"archived_observation": 1}
+
+
+def test_registered_availability_import_rejects_disabled_source(tmp_path):
+    source = tmp_path / "availability.csv"
+    write_availability_ledger([ResultAvailability(
+        match_id="m1",
+        version_id="v1",
+        result_available_at_utc=datetime(2025, 8, 1, 17, tzinfo=timezone.utc),
+        retrieved_at_utc=datetime(2025, 8, 2, 9, tzinfo=timezone.utc),
+        availability_method="archived_observation",
+        evidence_ref="https://archive.example/m1/v1",
+        provider="demo",
+    )], source)
+    registry = tmp_path / "sources.json"
+    _registry(registry, enabled=False)
+
+    with pytest.raises(ValueError, match="source is disabled"):
+        import_registered_availability(
+            AvailabilityCsvAdapter("demo", source), registry, tmp_path / "out"
+        )
+
+
+def test_registered_availability_import_rejects_ingestion_before_evidence_retrieval(tmp_path):
+    source = tmp_path / "availability.csv"
+    write_availability_ledger([ResultAvailability(
+        match_id="m1",
+        version_id="v1",
+        result_available_at_utc=datetime(2025, 8, 1, 17, tzinfo=timezone.utc),
+        retrieved_at_utc=datetime(2025, 8, 2, 9, tzinfo=timezone.utc),
+        availability_method="archived_observation",
+        evidence_ref="https://archive.example/m1/v1",
+        provider="demo",
+    )], source)
+    registry = tmp_path / "sources.json"
+    _registry(registry, enabled=True)
+
+    with pytest.raises(ValueError, match="cannot precede evidence retrieval"):
+        import_registered_availability(
+            AvailabilityCsvAdapter("demo", source),
+            registry,
+            tmp_path / "out",
+            ingested_at_utc=datetime(2025, 8, 1, tzinfo=timezone.utc),
+        )
+    assert not (tmp_path / "out" / "result-availability.csv").exists()
