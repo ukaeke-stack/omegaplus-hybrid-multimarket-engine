@@ -4,8 +4,8 @@ from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.data.quality import audit_dataset
 
 
-def match(match_id, home_goals=2, away_goals=1, source="source-a"):
-    kickoff = datetime(2025, 8, 1, 15, tzinfo=timezone.utc)
+def match(match_id, home_goals=2, away_goals=1, source="source-a", day=1):
+    kickoff = datetime(2025, 8, day, 15, tzinfo=timezone.utc)
     return MatchRecord(
         match_id=match_id,
         kickoff_utc=kickoff,
@@ -20,7 +20,7 @@ def match(match_id, home_goals=2, away_goals=1, source="source-a"):
 
 
 def test_audit_counts_coverage_and_over_25():
-    report = audit_dataset([match("a"), match("b", 1, 0)])
+    report = audit_dataset([match("a"), match("b", 1, 0, day=2)])
     assert report.row_count == 2
     assert report.competition_count == 1
     assert report.team_count == 2
