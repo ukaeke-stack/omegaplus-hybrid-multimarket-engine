@@ -3,7 +3,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from omegaplus_engine.markets.catalog import get_market, list_markets
-from omegaplus_engine.markets.contracts import Prediction, PredictionRequest
+from omegaplus_engine.markets.contracts import Prediction, PredictionRequest, _validated_probabilities
+from omegaplus_engine.markets.catalog import MarketDefinition
 from omegaplus_engine.markets.router import MarketModelRouter
 
 UTC = timezone.utc
@@ -69,10 +70,55 @@ def test_binary_probabilities_must_sum_to_one_and_have_both_outcomes():
                 dataset_fingerprint="sha256:test", feature_version="v1")
     with pytest.raises(ValueError, match="sum to 1"):
         Prediction(probabilities={"over": 0.7, "under": 0.2}, **base)
-    with pytest.raises(ValueError, match="every market outcome"):
+    with pytest.raises(ValueError, match="complete market outcome universe"):
         Prediction(probabilities={"over": 1.0}, **base)
 
 
 def test_prediction_rejects_naive_timestamps():
     with pytest.raises(ValueError, match="timezone-aware"):
         PredictionRequest("m1", "over_2_5", datetime(2026, 12, 20, 15))
+
+
+def test_prediction_probability_mapping_is_immutable():
+    base = dict(
+        match_id="m1", market_id="over_2_5",
+        generated_at_utc=KICKOFF - timedelta(hours=1), model_id="m",
+        model_version="1", fit_cutoff_utc=KICKOFF - timedelta(days=1),
+        dataset_fingerprint="sha256:test", feature_version="v1",
+    )
+    source = {"over": 0.7, "under": 0.3}
+    prediction = Prediction(probabilities=source, **base)
+    source["over"] = 0.99
+    assert prediction.probabilities["over"] == 0.7
+    with pytest.raises(TypeError):
+        prediction.probabilities["over"] = 0.5
+
+
+def test_event_set_requires_complete_outcome_universe_without_false_normalization():
+    market = MarketDefinition(
+        market_id="test_double_chance", label="Test double chance",
+        family="result",
+        outcomes=("home_or_draw", "draw_or_away", "home_or_away"),
+        probability_kind="event_set", status="research",
+        settlement_basis="regulation time", description="overlapping events",
+    )
+    values = _validated_probabilities(
+        market,
+        {"home_or_draw": 0.72, "draw_or_away": 0.61, "home_or_away": 0.67},
+    )
+    assert sum(values.values()) > 1.0
+    with pytest.raises(ValueError, match="complete market outcome universe"):
+        _validated_probabilities(
+            market, {"home_or_draw": 0.72, "draw_or_away": 0.61}
+        )
+
+
+def test_prediction_rejects_non_mapping_probability_payload():
+    base = dict(
+        match_id="m1", market_id="over_2_5",
+        generated_at_utc=KICKOFF - timedelta(hours=1), model_id="m",
+        model_version="1", fit_cutoff_utc=KICKOFF - timedelta(days=1),
+        dataset_fingerprint="sha256:test", feature_version="v1",
+    )
+    with pytest.raises(ValueError, match="must be a mapping"):
+        Prediction(probabilities=[("over", 0.7), ("under", 0.3)], **base)
