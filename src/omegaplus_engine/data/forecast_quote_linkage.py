@@ -9,10 +9,16 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import timezone
 from decimal import Decimal
-from typing import Iterable, Sequence
+from typing import Iterable, Protocol, Sequence
 
 from omegaplus_engine.data.market_odds import MarketQuote
-from omegaplus_engine.models.dixon_coles_rho import HistoricalGoalForecast
+
+
+class ForecastRecord(Protocol):
+    match_id: str
+    forecast_generated_at_utc: object
+    source: str
+    source_record_id: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,7 +41,7 @@ class ForecastQuoteLink:
 
 
 def link_forecasts_to_quote_snapshots_as_of(
-    forecasts: Iterable[HistoricalGoalForecast],
+    forecasts: Iterable[ForecastRecord],
     quotes: Iterable[MarketQuote],
     *,
     expected_selections: Sequence[str],
