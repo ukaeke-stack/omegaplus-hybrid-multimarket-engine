@@ -17,29 +17,23 @@ def _json_value(value):
 
 
 def report_dict(report: DatasetQualityReport) -> dict:
-    """Return a JSON-compatible report with UTC timestamps."""
     return asdict(report)
 
 
 def write_json_report(report: DatasetQualityReport, path: str | Path) -> Path:
-    """Write stable, sorted JSON; parent directories are created explicitly."""
     destination = Path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_text(
-        json.dumps(report_dict(report), default=_json_value, indent=2, sort_keys=True) + "\\n",
-        encoding="utf-8",
-    )
+    serialized = json.dumps(report_dict(report), default=_json_value, indent=2, sort_keys=True)
+    destination.write_text(serialized + chr(10), encoding="utf-8")
     return destination
 
 
 def render_markdown_report(report: DatasetQualityReport) -> str:
-    """Render a compact human-readable quality and coverage report."""
     earliest = report.earliest_kickoff.isoformat() if report.earliest_kickoff else "n/a"
     latest = report.latest_kickoff.isoformat() if report.latest_kickoff else "n/a"
     rate = "n/a" if report.over_2_5_rate is None else f"{report.over_2_5_rate:.3%}"
     lines = [
-        "# Dataset quality report",
-        "",
+        "# Dataset quality report", "",
         f"- Rows: {report.row_count}",
         f"- Unique match IDs: {report.unique_match_ids}",
         f"- Duplicate fixture groups: {report.duplicate_fixture_groups}",
@@ -49,21 +43,13 @@ def render_markdown_report(report: DatasetQualityReport) -> str:
         f"- Over 2.5 outcomes: {report.over_2_5_count}",
         f"- Over 2.5 rate: {rate}",
         f"- Earliest kickoff (UTC): {earliest}",
-        f"- Latest kickoff (UTC): {latest}",
-        "",
-        "## Rows by source",
-        "",
-        "| Source | Rows |",
-        "|---|---:|",
+        f"- Latest kickoff (UTC): {latest}", "",
+        "## Rows by source", "", "| Source | Rows |", "|---|---:|",
     ]
     lines.extend(f"| {name} | {count} |" for name, count in sorted(report.source_counts.items()))
     lines.extend(["", "## Rows by competition", "", "| Competition | Rows |", "|---|---:|"])
-    lines.extend(
-        f"| {name} | {count} |"
-        for name, count in sorted(report.competition_counts.items())
-    )
-    lines.append("")
-    return "\\n".join(lines)
+    lines.extend(f"| {name} | {count} |" for name, count in sorted(report.competition_counts.items()))
+    return chr(10).join(lines) + chr(10)
 
 
 def write_markdown_report(report: DatasetQualityReport, path: str | Path) -> Path:
