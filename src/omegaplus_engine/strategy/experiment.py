@@ -158,8 +158,12 @@ def evaluate_registered_cohort(
     # Freeze the entire cohort before fitting or scoring any candidate.
     for manifest in manifests:
         registry.register(manifest)
-        if registry.get(manifest.experiment_id)["manifest"] != manifest.to_dict():
+        registered = registry.get(manifest.experiment_id)
+        if registered["manifest"] != manifest.to_dict():
             raise ValueError("registered manifest differs from the supplied experiment")
+        registered_at = datetime.fromisoformat(registered["created_at_utc"].replace("Z", "+00:00"))
+        if evaluated_at < registered_at:
+            raise ValueError("evaluation timestamp precedes experiment registration")
 
     cohort_evidence = evaluate_candidate_cohort(
         cohort, records, normalized_folds, champion=champion,
@@ -209,6 +213,11 @@ def evaluate_registered_cohort(
         artifact_id = registry.record_evaluation_artifact(
             manifest.experiment_id, artifact_payload, recorded_at_utc=evaluated_at
         )
+        comparison_ids_by_experiment[manifest.experiment_id] = comparison_ids
+        artifact_ids_by_experiment[manifest.experiment_id] = artifact_id
+
+    # Only advance lifecycle states after every candidate has complete evidence.
+    for manifest in manifests:
         registry.record_event(
             manifest.experiment_id,
             "evaluated",
@@ -216,8 +225,6 @@ def evaluate_registered_cohort(
             note=f"Family-wise cohort evidence {cohort_evidence['evidence_fingerprint']} persisted; research only.",
             occurred_at_utc=evaluated_at,
         )
-        comparison_ids_by_experiment[manifest.experiment_id] = comparison_ids
-        artifact_ids_by_experiment[manifest.experiment_id] = artifact_id
 
     return {
         **cohort_evidence,
