@@ -6,5 +6,18 @@ Candidate discovery is deliberately separated from production model promotion.
 from omegaplus_engine.strategy.contracts import ExperimentManifest, StrategyCandidate
 from omegaplus_engine.strategy.generator import generate_candidates
 from omegaplus_engine.strategy.registry import ExperimentRegistry
+from omegaplus_engine.strategy.runner import (
+    DecayedGoalRateModel,
+    fit_decayed_goal_rate_model,
+    run_strategy_candidate,
+)
 
-__all__ = ["ExperimentManifest", "ExperimentRegistry", "StrategyCandidate", "generate_candidates"]
+__all__ = [
+    "DecayedGoalRateModel",
+    "ExperimentManifest",
+    "ExperimentRegistry",
+    "StrategyCandidate",
+    "fit_decayed_goal_rate_model",
+    "generate_candidates",
+    "run_strategy_candidate",
+]
