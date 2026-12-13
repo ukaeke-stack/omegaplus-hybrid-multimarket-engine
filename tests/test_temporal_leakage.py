@@ -41,8 +41,8 @@ def run(tmp_path, *, cutoff, result_at, quoted_at, retrieved_at=RETRIEVED):
     odds_file = tmp_path / "odds.csv"
     write_v2_snapshot([fixture()], matches)
     predictions.write_text(
-        "prediction_id,match_id,prediction_cutoff_utc\\n"
-        f"p1,m1,{cutoff.isoformat()}\\n", encoding="utf-8"
+        "prediction_id,match_id,prediction_cutoff_utc\n"
+        f"p1,m1,{cutoff.isoformat()}\n", encoding="utf-8"
     )
     write_availability_ledger([availability(result_at)], availability_file)
     import csv
