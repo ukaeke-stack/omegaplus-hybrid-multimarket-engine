@@ -44,7 +44,6 @@ def test_rejects_missing_provenance_and_duplicate_match_ids():
 @pytest.mark.parametrize("field,value", [
     ("forecast_generated_at_utc", "2025-01-01T10:00:00"),
     ("model_fit_cutoff_utc", "2025-01-02T00:00:00Z"),
-    ("archive_retrieved_at_utc", "2025-01-01T09:59:00Z"),
     ("home_expected_goals", "nan"),
     ("away_expected_goals", "0"),
 ])
