@@ -85,6 +85,16 @@ def test_rejects_duplicate_expected_selections():
         )
 
 
+
+def test_rejects_naive_forecast_decision_timestamp():
+    import pytest
+    row = forecast()
+    row.forecast_generated_at_utc = T.replace(tzinfo=None)
+    with pytest.raises(ValueError, match="timezone-aware"):
+        link_forecasts_to_quote_snapshots_as_of(
+            [row], book(), expected_selections=("home", "draw", "away")
+        )
+
 def test_does_not_link_quotes_for_another_fixture():
     rows = [replace(q, match_id="other") for q in book()]
     assert link_forecasts_to_quote_snapshots_as_of(
