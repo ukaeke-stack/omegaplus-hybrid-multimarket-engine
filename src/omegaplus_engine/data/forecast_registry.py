@@ -277,6 +277,14 @@ class ForecastRegistry:
                 ))
         return snapshot_id
 
+    def list_forecast_ids(self) -> tuple[str, ...]:
+        """Return forecast IDs in deterministic creation order."""
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT forecast_id FROM forecast_records ORDER BY created_at_utc,forecast_id"
+            ).fetchall()
+        return tuple(row["forecast_id"] for row in rows)
+
     def list_quote_snapshots(self, forecast_id: str) -> tuple[dict[str, Any], ...]:
         """Return immutable bookmaker snapshots linked to one forecast."""
         with self._connect() as connection:
