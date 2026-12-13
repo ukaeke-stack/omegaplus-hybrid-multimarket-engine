@@ -41,6 +41,12 @@ The first importer accepts UTF-8 CSV with these required columns:
 
 Timestamps must be ISO-8601 and include a timezone. Scores must be non-negative integers. `match_id` must be unique within an input file. Keep original provider exports unchanged; normalize copies into the canonical format and retain source/provenance metadata.
 
+## Optional OpenLigaDB import
+
+An OpenLigaDB adapter is available for one league-season at a time. The source is registered but disabled by default. Review its ODbL obligations and the validation limitations before enabling it. The adapter archives and reuses its raw API response; it does not create historical publication-time evidence.
+
+See [the OpenLigaDB source assessment](docs/OPENLIGADB_SOURCE_ASSESSMENT.md).
+
 ## Principles
 
 - Never train on information that would not have been available at prediction time.

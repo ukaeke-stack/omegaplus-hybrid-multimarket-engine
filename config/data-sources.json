@@ -1,0 +1,11 @@
+[
+  {
+    "source_id": "openligadb",
+    "provider_name": "OpenLigaDB",
+    "source_type": "public_dataset",
+    "terms_url": "https://www.openligadb.de/en/terms-of-use",
+    "documentation_url": "https://api.openligadb.de/index.html",
+    "notes": "Data licensed under ODbL 1.0. Commercial use is permitted with attribution; redistribution of a modified database triggers share-alike obligations. Community-entered data has no editorial review or accuracy warranty. No public change history or immutable historical snapshots. Enable only after reviewing current terms and league coverage.",
+    "enabled": false
+  }
+]
