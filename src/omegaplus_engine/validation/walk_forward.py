@@ -156,13 +156,14 @@ def evaluate_over25_walk_forward(
             labels = [label for label, _ in scored]
             model_probabilities = [probability for _, probability in scored]
             baseline_probabilities = [baseline_probability] * len(scored)
+            model_metrics = binary_classification_metrics(labels, model_probabilities)
+            baseline_metrics = binary_classification_metrics(labels, baseline_probabilities)
             report.update({
                 "historical_over_2_5_rate": baseline_probability,
-                "model_metrics": binary_classification_metrics(labels, model_probabilities),
-                "base_rate_metrics": binary_classification_metrics(labels, baseline_probabilities),
+                "model_metrics": model_metrics,
+                "base_rate_metrics": baseline_metrics,
                 "model_minus_baseline_brier": (
-                    binary_classification_metrics(labels, model_probabilities)["brier_score"]
-                    - binary_classification_metrics(labels, baseline_probabilities)["brier_score"]
+                    model_metrics["brier_score"] - baseline_metrics["brier_score"]
                 ),
             })
         reports.append(report)
