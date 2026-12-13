@@ -62,50 +62,75 @@ def _half_goal_line(line: Decimal | None) -> Decimal:
     return line
 
 
-def _winning_selection(market: str, selection_ids: set[str], home: int, away: int, line: Decimal | None) -> str:
-    if market == "match_winner":
+def _winning_selection(
+    market: str, selection_ids: set[str], home: int, away: int,
+    line: Decimal | None, period: str,
+) -> str:
+    if market in {"match_result_1x2", "half_time_result"}:
+        expected_period = "full_time" if market == "match_result_1x2" else "first_half"
+        if period != expected_period or line is not None:
+            raise ValueError(f"{market} requires period={expected_period} and no line")
         expected = {"home", "draw", "away"}
         if selection_ids != expected:
-            raise ValueError("match_winner requires selections home, draw, away")
+            raise ValueError(f"{market} requires selections home, draw, away")
         return "home" if home > away else "away" if away > home else "draw"
 
     if market == "double_chance":
+        if period != "full_time" or line is not None:
+            raise ValueError("double_chance requires full_time and no line")
         expected = {"home_or_draw", "home_or_away", "draw_or_away"}
         if selection_ids != expected:
             raise ValueError("double_chance requires home_or_draw, home_or_away, draw_or_away")
         return "home_or_draw" if home > away else "draw_or_away" if away > home else "home_or_away"
 
-    if market == "over_under_goals":
-        expected = {"over", "under"}
-        if selection_ids != expected:
-            raise ValueError("over_under_goals requires over and under")
+    total_match = re.fullmatch(r"over_(0|1|2|3|4)_5", market)
+    if total_match:
+        if period != "full_time" or selection_ids != {"over", "under"}:
+            raise ValueError(f"{market} requires a full_time over/under quote book")
         threshold = _half_goal_line(line)
+        catalogue_line = Decimal(f"{total_match.group(1)}.5")
+        if threshold != catalogue_line:
+            raise ValueError(
+                f"{market} is the catalogue contract for line {catalogue_line}, not {threshold}"
+            )
         return "over" if Decimal(home + away) > threshold else "under"
 
+    if market == "over_under_goals":
+        raise ValueError("generic over_under_goals is not a catalogue market ID; use over_X_5")
+
     if market == "both_teams_to_score":
-        if line is not None or selection_ids != {"yes", "no"}:
-            raise ValueError("both_teams_to_score requires yes/no selections and no line")
+        if period != "full_time" or line is not None or selection_ids != {"yes", "no"}:
+            raise ValueError("both_teams_to_score requires full_time yes/no selections and no line")
         return "yes" if home > 0 and away > 0 else "no"
 
-    if market in {"home_team_total_goals", "away_team_total_goals"}:
-        if selection_ids != {"over", "under"}:
-            raise ValueError(
-                f"{market} requires exactly over and under selections"
-            )
+    team_total_match = re.fullmatch(r"(home|away)_team_over_(0|1|2)_5", market)
+    if team_total_match:
+        if period != "full_time" or selection_ids != {"over", "under"}:
+            raise ValueError(f"{market} requires exactly over and under selections")
         threshold = _half_goal_line(line)
-        team_goals = home if market == "home_team_total_goals" else away
+        catalogue_line = Decimal(f"{team_total_match.group(2)}.5")
+        if threshold != catalogue_line:
+            raise ValueError(
+                f"{market} is the catalogue contract for line {catalogue_line}, "
+                f"not {threshold}"
+            )
+        team_goals = home if team_total_match.group(1) == "home" else away
         return "over" if Decimal(team_goals) > threshold else "under"
 
+    if market in {"home_team_total_goals", "away_team_total_goals"}:
+        raise ValueError(
+            "generic team-total market IDs are not catalogue contracts; "
+            "use the line-specific home_team_over_X_5 or away_team_over_X_5 ID"
+        )
+
     if market == "team_total_goals":
-        # Home-team and away-team totals are independent two-way markets.
-        # Combining their four selections into one quote book is invalid.
         raise ValueError(
             "team_total_goals cannot be settled as one market; "
-            "use home_team_total_goals or away_team_total_goals snapshots"
+            "use separate line-specific home-team and away-team contracts"
         )
 
     if market == "correct_score":
-        if line is not None or "other" not in selection_ids:
+        if period != "full_time" or line is not None or "other" not in selection_ids:
             raise ValueError("correct_score requires explicit score selections, an other bucket, and no line")
         score_selections = selection_ids - {"other"}
         if not score_selections:
@@ -151,7 +176,7 @@ def settle_score_based_market(
     if len(selections) != len(set(selections)):
         raise ValueError("duplicate quote selections are not allowed")
     home, away = _period_score(result, first.period)
-    winner = _winning_selection(first.market, set(selections), home, away, first.line)
+    winner = _winning_selection(first.market, set(selections), home, away, first.line, first.period)
     return SettledMarketOutcome(
         match_id=result.match_id,
         quote_source=first.source,
