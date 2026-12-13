@@ -34,6 +34,9 @@ def evaluate_registered_experiment(
         raise ValueError("fold count must match the non-empty pre-registered evaluation windows")
     if normalized_folds[0].fit_cutoff_utc != manifest.fit_cutoff_utc.astimezone(timezone.utc):
         raise ValueError("first fold fit cutoff must match the frozen manifest cutoff")
+    for index, (fold, frozen_cutoff) in enumerate(zip(normalized_folds, manifest.fold_fit_cutoffs_utc)):
+        if fold.fit_cutoff_utc != frozen_cutoff.astimezone(timezone.utc):
+            raise ValueError(f"fold {index} fit cutoff does not match the pre-registered manifest cutoff")
     for index, (fold, window) in enumerate(zip(normalized_folds, manifest.evaluation_windows)):
         start, end = (value.astimezone(timezone.utc) for value in window)
         if fold.evaluation_start_utc != start or fold.evaluation_end_utc != end:
