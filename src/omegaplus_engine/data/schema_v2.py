@@ -18,6 +18,7 @@ V2_COLUMNS = (
     "match_date", "kickoff_utc", "date_precision", "home_team", "away_team",
     "home_goals", "away_goals", "source", "retrieved_at_utc",
     "upstream_source", "upstream_source_url", "upstream_licence",
+    "source_row_number",
 )
 
 
@@ -41,6 +42,7 @@ class CanonicalMatchV2:
     upstream_source: str
     upstream_source_url: str
     upstream_licence: str
+    source_row_number: int | None = None
 
     def __post_init__(self) -> None:
         if not self.match_id.strip() or not self.competition_id.strip():
@@ -60,6 +62,12 @@ class CanonicalMatchV2:
             raise ValueError("retrieved_at_utc must be timezone-aware")
         if self.home_goals < 0 or self.away_goals < 0:
             raise ValueError("scores cannot be negative")
+        if self.source_row_number is not None and (
+            isinstance(self.source_row_number, bool)
+            or not isinstance(self.source_row_number, int)
+            or self.source_row_number < 2
+        ):
+            raise ValueError("source_row_number must be a CSV data row number >= 2")
         if self.home_team.casefold() == self.away_team.casefold():
             raise ValueError("home_team and away_team cannot be identical")
         for name, value in (("source", self.source), ("upstream_source", self.upstream_source),
@@ -151,6 +159,7 @@ def from_wfd_record(record, *, retrieved_at_utc: datetime) -> CanonicalMatchV2:
         upstream_source=record.upstream_source,
         upstream_source_url=record.upstream_source_url,
         upstream_licence=record.upstream_licence,
+        source_row_number=record.source_row_number,
     )
 
 
@@ -174,6 +183,9 @@ def _row(record: CanonicalMatchV2) -> dict[str, str | int]:
         "upstream_source": record.upstream_source,
         "upstream_source_url": record.upstream_source_url,
         "upstream_licence": record.upstream_licence,
+        "source_row_number": (
+            record.source_row_number if record.source_row_number is not None else ""
+        ),
     }
 
 
@@ -215,6 +227,9 @@ def read_v2_snapshot(path: str | Path) -> list[CanonicalMatchV2]:
                     retrieved_at_utc=retrieved, upstream_source=row["upstream_source"],
                     upstream_source_url=row["upstream_source_url"],
                     upstream_licence=row["upstream_licence"],
+                    source_row_number=(
+                        int(row["source_row_number"]) if row["source_row_number"] else None
+                    ),
                 )
             except (ValueError, TypeError, KeyError) as exc:
                 raise ValueError(f"line {line}: invalid canonical v2 record: {exc}") from exc
