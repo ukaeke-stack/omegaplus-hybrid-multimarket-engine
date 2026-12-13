@@ -66,6 +66,9 @@ def evaluate_archived_scoreline_forecasts(
         generated = _utc(forecast.forecast_generated_at_utc, "forecast generation")
         model_cutoff = _utc(forecast.model_fit_cutoff_utc, "forecast model fit cutoff")
         archive_retrieved_value = forecast.archive_retrieved_at_utc
+        if (not isinstance(forecast.source, str) or not forecast.source.strip()
+                or not isinstance(forecast.source_record_id, str) or not forecast.source_record_id.strip()):
+            raise ValueError(f"forecast {forecast.match_id} is missing source provenance")
         if archive_retrieved_value is None:
             raise ValueError(f"forecast {forecast.match_id} is missing archive retrieval provenance")
         archive_retrieved = _utc(archive_retrieved_value, "forecast archive retrieval")
