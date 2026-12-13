@@ -13,8 +13,11 @@ def paired(mid, day, hg, ag, retrieved_hours=2, home_xg=1.4, away_xg=1.1):
     kickoff = CUTOFF - timedelta(days=day)
     result = MatchRecord(mid, kickoff, "League", "Home", "Away", hg, ag, "archive",
                          kickoff + timedelta(hours=retrieved_hours))
-    forecast = HistoricalGoalForecast(mid, kickoff - timedelta(hours=1),
-                                       kickoff - timedelta(days=1), home_xg, away_xg)
+    forecast = HistoricalGoalForecast(
+        mid, kickoff - timedelta(hours=1), kickoff - timedelta(days=1), home_xg, away_xg,
+        source="archive-provider", source_record_id=f"forecast-{mid}",
+        archive_retrieved_at_utc=kickoff - timedelta(minutes=30),
+    )
     return forecast, result
 
 
@@ -55,3 +58,30 @@ def test_requires_minimum_history_and_complete_pairing():
         fit_dixon_coles_rho([forecast], [result], fit_cutoff_utc=CUTOFF, minimum_matches=2)
     with pytest.raises(ValueError, match="no paired result"):
         fit_dixon_coles_rho([forecast], [], fit_cutoff_utc=CUTOFF, minimum_matches=1)
+
+
+def test_direct_rho_fitter_rejects_missing_archive_provenance():
+    forecast, result = paired("missing", 1, 1, 0)
+    bad = HistoricalGoalForecast(
+        forecast.match_id, forecast.forecast_generated_at_utc,
+        forecast.model_fit_cutoff_utc, forecast.home_expected_goals,
+        forecast.away_expected_goals, source=forecast.source,
+        source_record_id=forecast.source_record_id,
+    )
+    with pytest.raises(ValueError, match="archive retrieval provenance"):
+        fit_dixon_coles_rho([bad], [result], fit_cutoff_utc=CUTOFF, minimum_matches=1)
+
+
+def test_direct_rho_fitter_rejects_archive_retrieval_after_kickoff():
+    forecast, result = paired("late", 1, 1, 0)
+    bad = HistoricalGoalForecast(
+        forecast.match_id, forecast.forecast_generated_at_utc,
+        forecast.model_fit_cutoff_utc, forecast.home_expected_goals,
+        forecast.away_expected_goals, source=forecast.source,
+        source_record_id=forecast.source_record_id,
+        archive_retrieved_at_utc=result.kickoff_utc + timedelta(seconds=1),
+    )
+    with pytest.raises(ValueError, match="archive must be retrieved"):
+        fit_dixon_coles_rho([bad], [result], fit_cutoff_utc=CUTOFF, minimum_matches=1)
+
+
