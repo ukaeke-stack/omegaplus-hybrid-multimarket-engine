@@ -20,6 +20,8 @@ def _parse_inventory(payload):
     for index, row in enumerate(payload):
         if not isinstance(row, dict) or set(row) != {"competition_id", "season_id", "fixture_ids"}:
             raise ValueError(f"inventory row {index} must contain exactly competition_id, season_id, fixture_ids")
+        if not isinstance(row["competition_id"], str) or not isinstance(row["season_id"], str):
+            raise ValueError(f"inventory row {index}: competition_id and season_id must be strings")
         if not isinstance(row["fixture_ids"], list) or any(not isinstance(x, str) for x in row["fixture_ids"]):
             raise ValueError(f"inventory row {index}: fixture_ids must be an array of strings")
         result.append(ExpectedCompetitionSeason(
@@ -38,6 +40,11 @@ def _parse_observations(payload):
     for index, row in enumerate(payload):
         if not isinstance(row, dict) or not required.issubset(row) or not set(row).issubset(allowed):
             raise ValueError(f"observation row {index} has missing or unknown fields")
+        for field in ("source_id", "competition_id", "season_id", "provider_fixture_id"):
+            if not isinstance(row[field], str):
+                raise ValueError(f"observation row {index}: {field} must be a string")
+        if row["canonical_fixture_id"] is not None and not isinstance(row["canonical_fixture_id"], str):
+            raise ValueError(f"observation row {index}: canonical_fixture_id must be a string or null")
         markets = row.get("available_markets", [])
         if not isinstance(markets, list) or any(not isinstance(x, str) for x in markets):
             raise ValueError(f"observation row {index}: available_markets must be an array of strings")
