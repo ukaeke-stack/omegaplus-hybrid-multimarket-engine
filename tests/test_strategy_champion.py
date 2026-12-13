@@ -213,3 +213,22 @@ def test_authorization_market_allowlist_rejects_invalid_and_duplicate_values():
         authorization(allowed_market_ids=("over_2_5", "over_2_5"))
     with pytest.raises(ValueError, match="iterable of market IDs"):
         authorization(allowed_market_ids=None)
+
+
+
+def test_automatic_promotion_authorization_defaults_to_disabled():
+    item = AutoPromotionAuthorization(
+        authorization_id="default-disabled",
+        actor="accountable-operator",
+        policy_version="bounded-auto-promotion-v1",
+        allowed_market_ids=("over_2_5",),
+        max_promotions_per_30_days=1,
+        minimum_hours_between_promotions=24,
+        valid_from_utc=NOW - timedelta(days=1),
+        expires_at_utc=NOW + timedelta(days=30),
+    )
+    assert item.enabled is False
+    registry = ChampionRegistry()
+    with pytest.raises(ValueError, match="disabled authorization"):
+        registry.register_authorization(item, registered_at_utc=NOW)
+    registry.close()
