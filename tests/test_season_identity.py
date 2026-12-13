@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime, timezone
 
 import pytest
 
@@ -60,3 +60,20 @@ def test_invalid_season_window_is_rejected():
     with pytest.raises(ValueError, match="end_date"):
         SeasonAlias("provider-a", "eng-1", "2024/25", "eng-1:2024-25",
                     "2024-25", date(2025, 6, 30), date(2024, 8, 1))
+
+
+def test_datetime_is_rejected_for_season_window_boundaries():
+    with pytest.raises(ValueError, match="date values"):
+        SeasonAlias(
+            "provider-a", "eng-1", "2024/25", "eng-1:2024-25",
+            "2024-25", datetime(2024, 8, 1, tzinfo=timezone.utc),
+            date(2025, 6, 30),
+        )
+
+
+def test_datetime_is_rejected_as_match_date():
+    with pytest.raises(ValueError, match="not a datetime"):
+        registry().resolve(
+            "provider-a", "eng-1", "2024/25",
+            datetime(2024, 9, 1, tzinfo=timezone.utc),
+        )
