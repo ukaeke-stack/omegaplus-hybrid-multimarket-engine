@@ -80,7 +80,7 @@ class IndependentValidationEvidence:
     candidate_id: str
     market_id: str
     benchmark_id: str
-    research_dataset_fingerprint
+    research_dataset_fingerprint: str
     protected_dataset_fingerprint: str
     evidence_fingerprint: str
     sample_size: int
