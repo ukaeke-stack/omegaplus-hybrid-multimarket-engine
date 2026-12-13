@@ -234,6 +234,7 @@ def assess_promotion_eligibility(
             reasons.append("research_familywise_confidence_below_policy")
     declared_ids = research_evidence.get("candidate_ids")
     if (not isinstance(declared_ids, (list, tuple))
+            or any(not isinstance(value, str) or not value.strip() for value in declared_ids)
             or len(declared_ids) != len(set(declared_ids))
             or set(declared_ids) != set(ranked_ids)):
         reasons.append("research_candidate_manifest_does_not_match_ranking")
