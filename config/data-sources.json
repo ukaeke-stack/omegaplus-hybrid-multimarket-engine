@@ -7,5 +7,14 @@
     "documentation_url": "https://api.openligadb.de/index.html",
     "notes": "Data licensed under ODbL 1.0. Commercial use is permitted with attribution; redistribution of a modified database triggers share-alike obligations. Community-entered data has no editorial review or accuracy warranty. No public change history or immutable historical snapshots. Enable only after reviewing current terms and league coverage.",
     "enabled": false
+  },
+  {
+    "source_id": "the-odds-api",
+    "provider_name": "The Odds API",
+    "source_type": "licensed_feed",
+    "terms_url": "https://the-odds-api.com/terms",
+    "documentation_url": "https://the-odds-api.com/liveapi/guides/v4/",
+    "notes": "Historical odds snapshots are available on paid usage plans. Historical coverage and markets vary by sport and bookmaker. Review current subscription terms, regional/bookmaker coverage, request costs, and redistribution rights before activation.",
+    "enabled": false
   }
 ]
