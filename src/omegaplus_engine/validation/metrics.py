@@ -88,14 +88,27 @@ def binary_classification_metrics(
     }
 
 
-def multiclass_metrics(y_true: Sequence[int], probabilities: Sequence[Sequence[float]]) -> dict:
-    """Return multiclass log loss, Brier score, and accuracy."""
+def multiclass_metrics(
+    y_true: Sequence[int],
+    probabilities: Sequence[Sequence[float]],
+    *,
+    calibration_bins: int = 10,
+) -> dict:
+    """Return proper scores, accuracy, and top-label/classwise calibration diagnostics.
+
+    Calibration values are descriptive diagnostics, not fitted corrections.
+    The top-label ECE measures confidence in the most likely class; classwise
+    ECE averages one-vs-rest reliability errors across all classes.
+    """
     if not y_true or len(y_true) != len(probabilities):
         raise ValueError("y_true and probabilities must have the same non-zero length")
+    if isinstance(calibration_bins, bool) or not isinstance(calibration_bins, int) or calibration_bins < 1:
+        raise ValueError("calibration_bins must be a positive integer")
     class_count = len(probabilities[0])
     if class_count < 2:
         raise ValueError("at least two classes are required")
     epsilon, losses, briers, correct = 1e-15, [], [], 0
+    rows = []
     for row_index, (label, row) in enumerate(zip(y_true, probabilities, strict=True)):
         if isinstance(label, bool) or not isinstance(label, int) or not 0 <= label < class_count:
             raise ValueError(f"y_true[{row_index}] is outside the class range")
@@ -104,9 +117,57 @@ def multiclass_metrics(y_true: Sequence[int], probabilities: Sequence[Sequence[f
         values = [_probability(p, f"probabilities[{row_index}]") for p in row]
         if not math.isclose(sum(values), 1.0, rel_tol=0.0, abs_tol=1e-8):
             raise ValueError(f"probabilities[{row_index}] must sum to 1")
+        predicted_class = max(range(class_count), key=values.__getitem__)
         losses.append(-math.log(max(epsilon, values[label])))
         briers.append(sum((p - int(i == label)) ** 2 for i, p in enumerate(values)))
-        correct += int(max(range(class_count), key=values.__getitem__) == label)
-    n = len(y_true)
-    return {"sample_size": n, "class_count": class_count, "accuracy": correct / n,
-            "log_loss": sum(losses) / n, "brier_score": sum(briers) / n}
+        correct += int(predicted_class == label)
+        rows.append((label, values, predicted_class, values[predicted_class]))
+
+    n = len(rows)
+    top_bins, top_ece = [], 0.0
+    for index in range(calibration_bins):
+        lower, upper = index / calibration_bins, (index + 1) / calibration_bins
+        members = [(int(predicted == label), confidence)
+                   for label, _, predicted, confidence in rows
+                   if lower <= confidence < upper
+                   or (index == calibration_bins - 1 and confidence == 1.0)]
+        if not members:
+            continue
+        mean_confidence = sum(confidence for _, confidence in members) / len(members)
+        observed_accuracy = sum(hit for hit, _ in members) / len(members)
+        top_ece += len(members) / n * abs(mean_confidence - observed_accuracy)
+        top_bins.append({
+            "lower_bound": lower, "upper_bound": upper, "count": len(members),
+            "mean_predicted_confidence": mean_confidence,
+            "observed_accuracy": observed_accuracy,
+        })
+
+    per_class_ece = []
+    for class_index in range(class_count):
+        class_ece = 0.0
+        for index in range(calibration_bins):
+            lower, upper = index / calibration_bins, (index + 1) / calibration_bins
+            members = [(int(label == class_index), values[class_index])
+                       for label, values, _, _ in rows
+                       if lower <= values[class_index] < upper
+                       or (index == calibration_bins - 1 and values[class_index] == 1.0)]
+            if not members:
+                continue
+            mean_probability = sum(probability for _, probability in members) / len(members)
+            observed_rate = sum(outcome for outcome, _ in members) / len(members)
+            class_ece += len(members) / n * abs(mean_probability - observed_rate)
+        per_class_ece.append(class_ece)
+
+    return {
+        "sample_size": n,
+        "class_count": class_count,
+        "accuracy": correct / n,
+        "log_loss": sum(losses) / n,
+        "brier_score": sum(briers) / n,
+        "top_label_expected_calibration_error": top_ece,
+        "top_label_calibration_bins": top_bins,
+        "classwise_expected_calibration_error": sum(per_class_ece) / class_count,
+        "per_class_expected_calibration_error": per_class_ece,
+        "calibration_bin_count": calibration_bins,
+        "calibration_note": "Descriptive only; no probability correction is fitted.",
+    }
