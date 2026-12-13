@@ -138,3 +138,70 @@ def test_rejects_quote_retrieved_after_forecast_cutoff():
     )
     with pytest.raises(ValueError, match="retrieved after"):
         evaluate_settled_market_snapshots([late_link], [model()], [settlement()])
+
+def test_keeps_different_correct_score_selection_contracts_separate():
+    first_link = ForecastQuoteLink(
+        match_id="m1", forecast_generated_at_utc=T - timedelta(minutes=20),
+        forecast_source="archive", forecast_source_record_id="f1",
+        quote_source="feed", bookmaker="book", market="correct_score",
+        period="full_time", line=None, quote_phase="snapshot",
+        quoted_at_utc=T - timedelta(hours=1),
+        retrieved_at_utc=T - timedelta(minutes=30),
+        quotes=(
+            MarketQuote(match_id="m1", source="feed", bookmaker="book", market="correct_score",
+                selection="1-0", period="full_time", line=None, decimal_odds=Decimal("3.0"),
+                quote_phase="snapshot", quoted_at_utc=T - timedelta(hours=1),
+                retrieved_at_utc=T - timedelta(minutes=30)),
+            MarketQuote(match_id="m1", source="feed", bookmaker="book", market="correct_score",
+                selection="other", period="full_time", line=None, decimal_odds=Decimal("1.5"),
+                quote_phase="snapshot", quoted_at_utc=T - timedelta(hours=1),
+                retrieved_at_utc=T - timedelta(minutes=30)),
+        ),
+    )
+    second_link = ForecastQuoteLink(
+        match_id="m2", forecast_generated_at_utc=T - timedelta(minutes=20),
+        forecast_source="archive", forecast_source_record_id="f2",
+        quote_source="feed", bookmaker="book", market="correct_score",
+        period="full_time", line=None, quote_phase="snapshot",
+        quoted_at_utc=T - timedelta(hours=1),
+        retrieved_at_utc=T - timedelta(minutes=30),
+        quotes=(
+            MarketQuote(match_id="m2", source="feed", bookmaker="book", market="correct_score",
+                selection="2-1", period="full_time", line=None, decimal_odds=Decimal("4.0"),
+                quote_phase="snapshot", quoted_at_utc=T - timedelta(hours=1),
+                retrieved_at_utc=T - timedelta(minutes=30)),
+            MarketQuote(match_id="m2", source="feed", bookmaker="book", market="correct_score",
+                selection="0-0", period="full_time", line=None, decimal_odds=Decimal("5.0"),
+                quote_phase="snapshot", quoted_at_utc=T - timedelta(hours=1),
+                retrieved_at_utc=T - timedelta(minutes=30)),
+            MarketQuote(match_id="m2", source="feed", bookmaker="book", market="correct_score",
+                selection="other", period="full_time", line=None, decimal_odds=Decimal("1.4"),
+                quote_phase="snapshot", quoted_at_utc=T - timedelta(hours=1),
+                retrieved_at_utc=T - timedelta(minutes=30)),
+        ),
+    )
+    forecasts = [
+        ModelMarketForecast(match_id="m1", forecast_source_record_id="f1",
+            quote_source="feed", bookmaker="book", market="correct_score",
+            period="full_time", line=None, quote_phase="snapshot",
+            quoted_at_utc=T - timedelta(hours=1), probabilities={"1-0": 0.4, "other": 0.6}),
+        ModelMarketForecast(match_id="m2", forecast_source_record_id="f2",
+            quote_source="feed", bookmaker="book", market="correct_score",
+            period="full_time", line=None, quote_phase="snapshot",
+            quoted_at_utc=T - timedelta(hours=1), probabilities={"2-1": 0.3, "0-0": 0.2, "other": 0.5}),
+    ]
+    outcomes = [
+        SettledMarketOutcome(match_id="m1", quote_source="feed", bookmaker="book",
+            market="correct_score", period="full_time", line=None, quote_phase="snapshot",
+            quoted_at_utc=T - timedelta(hours=1), settled_at_utc=T + timedelta(hours=3),
+            settlement_source="results-feed", settlement_record_id="r1", winning_selection="other"),
+        SettledMarketOutcome(match_id="m2", quote_source="feed", bookmaker="book",
+            market="correct_score", period="full_time", line=None, quote_phase="snapshot",
+            quoted_at_utc=T - timedelta(hours=1), settled_at_utc=T + timedelta(hours=3),
+            settlement_source="results-feed", settlement_record_id="r2", winning_selection="2-1"),
+    ]
+    result = evaluate_settled_market_snapshots([first_link, second_link], forecasts, outcomes)
+    contracts = {tuple(item["identity"]["selection_contract"]) for item in result["market_probability_metrics"]}
+    assert contracts == {("1-0", "other"), ("0-0", "2-1", "other")}
+    assert len(result["market_probability_metrics"]) == 2
+
