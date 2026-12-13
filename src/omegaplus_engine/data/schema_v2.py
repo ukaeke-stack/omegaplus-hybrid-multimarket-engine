@@ -20,6 +20,7 @@ V2_COLUMNS = (
     "upstream_source", "upstream_source_url", "upstream_licence",
     "source_row_number",
 )
+V2_LEGACY_COLUMNS = V2_COLUMNS[:-1]
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,7 +210,9 @@ def read_v2_snapshot(path: str | Path) -> list[CanonicalMatchV2]:
     records = []
     with Path(path).open("r", encoding="utf-8-sig", newline="") as handle:
         reader = csv.DictReader(handle)
-        if reader.fieldnames is None or tuple(reader.fieldnames) != V2_COLUMNS:
+        if reader.fieldnames is None or tuple(reader.fieldnames) not in (
+            V2_COLUMNS, V2_LEGACY_COLUMNS
+        ):
             raise ValueError("CSV header does not match canonical-match-v2")
         for line, row in enumerate(reader, start=2):
             try:
@@ -228,7 +231,8 @@ def read_v2_snapshot(path: str | Path) -> list[CanonicalMatchV2]:
                     upstream_source_url=row["upstream_source_url"],
                     upstream_licence=row["upstream_licence"],
                     source_row_number=(
-                        int(row["source_row_number"]) if row["source_row_number"] else None
+                        int(row["source_row_number"])
+                        if row.get("source_row_number") else None
                     ),
                 )
             except (ValueError, TypeError, KeyError) as exc:
