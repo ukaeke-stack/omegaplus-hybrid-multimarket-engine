@@ -126,7 +126,7 @@ def _winning_selection(
     if market == "team_total_goals":
         raise ValueError(
             "team_total_goals cannot be settled as one market; "
-            "use separate line-specific home-team and away-team contracts"
+            "use separate home-team and away-team line-specific contracts"
         )
 
     if market == "correct_score":
