@@ -67,7 +67,7 @@ def test_settles_first_half_market_from_first_half_score():
 
 def test_settles_correct_score_and_requires_actual_score_selection():
     outcome = settle_score_based_market(
-        quotes("correct_score", ["2-1", "1-0", "0-0"]), result()
+        quotes("correct_score", ["2-1", "1-0", "0-0", "other"]), result()
     )
     assert outcome.winning_selection == "2-1"
 
@@ -112,3 +112,17 @@ def test_rejects_mixed_quote_snapshots():
 def test_rejects_invalid_score_values():
     with pytest.raises(ValueError, match="non-negative integer"):
         result(full_time_home_goals=True)
+
+def test_correct_score_unlisted_result_settles_to_other_bucket():
+    outcome = settle_score_based_market(
+        quotes("correct_score", ["2-1", "1-0", "0-0", "other"]),
+        result(full_time_home_goals=4, full_time_away_goals=2),
+    )
+    assert outcome.winning_selection == "other"
+
+
+def test_correct_score_requires_exhaustive_other_bucket():
+    with pytest.raises(ValueError, match="other bucket"):
+        settle_score_based_market(
+            quotes("correct_score", ["2-1", "1-0", "0-0"]), result()
+        )
