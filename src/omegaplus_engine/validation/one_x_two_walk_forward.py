@@ -64,7 +64,9 @@ def evaluate_1x2_walk_forward(
         if not isinstance(row.match_id, str) or not row.match_id.strip() or row.match_id in outcome_by_id:
             raise ValueError("outcome match_id values must be unique and non-empty")
         _utc(row.kickoff_utc, "outcome kickoff_utc")
-        _utc(row.result_available_at_utc, "result_available_at_utc")
+        available = _utc(row.result_available_at_utc, "result_available_at_utc")
+        if available < _utc(row.kickoff_utc, "outcome kickoff_utc"):
+            raise ValueError(f"result for {row.match_id} is marked available before kickoff")
         if isinstance(row.outcome, bool) or not isinstance(row.outcome, int) or row.outcome not in (0, 1, 2):
             raise ValueError("1X2 outcome must be 0 (home), 1 (draw), or 2 (away)")
         outcome_by_id[row.match_id] = row
@@ -80,6 +82,8 @@ def evaluate_1x2_walk_forward(
             raise ValueError(f"forecast {row.match_id} was generated after kickoff")
         if fit_cutoff >= kickoff:
             raise ValueError(f"forecast {row.match_id} has a non-pre-match fit cutoff")
+        if fit_cutoff > generated:
+            raise ValueError(f"forecast {row.match_id} was generated before its model fit cutoff")
         try:
             probs = tuple(float(value) for value in row.probabilities)
         except (TypeError, ValueError, OverflowError) as exc:
