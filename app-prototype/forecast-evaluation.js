@@ -7,7 +7,7 @@
  "use strict";
  const isRecord=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
  const nonEmpty=(v,max=160)=>typeof v==="string"&&v.trim().length>0&&v.length<=max;
- const validDate=v=>typeof v==="string"&&Number.isFinite(Date.parse(v))&&/^\\d{4}-\\d{2}-\\d{2}T/.test(v);
+ const validDate=v=>typeof v==="string"&&Number.isFinite(Date.parse(v))&&/^\d{4}-\d{2}-\d{2}T/.test(v);
  const SOURCE_TYPES=["fixture_provider","statistics_provider","team_news","manual","other"];
  const NON_SETTLED=["void","postponed","abandoned","unverified"];
  function validateSettlement(value){
