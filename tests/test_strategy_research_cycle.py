@@ -298,3 +298,78 @@ def test_checkpoint_restore_rejects_refinement_stop_after_final_round():
             expected_candidate_ids=[seed.candidate_id],
             max_rounds=2,
         )
+
+
+def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manifest():
+    import hashlib
+    import json
+
+    seed = candidate(90)
+    evidence = {
+        "candidate_id": seed.candidate_id,
+        "market_id": seed.market_id,
+        "metrics": {"brier_score": 0.21, "log_loss": 0.61},
+    }
+    fingerprint = "sha256:" + hashlib.sha256(
+        json.dumps(evidence, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    ).hexdigest()
+    evidence["evidence_fingerprint"] = fingerprint
+    experiment_id = "experiment-recovery-1"
+    artifact_id = "evaluation_" + hashlib.sha256(
+        json.dumps(
+            {"experiment_id": experiment_id, "evidence": evidence},
+            sort_keys=True, separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")
+    ).hexdigest()[:24]
+    cycle_inputs = {
+        "dataset_fingerprint": "sha256:" + "a" * 64,
+        "feature_version": "features:v1",
+        "fit_cutoff_utc": (BASE + timedelta(days=2)).isoformat(),
+        "holdout_id": "sealed-v1",
+        "policy_version": "research-v1",
+    }
+    manifest = {
+        **cycle_inputs,
+        "evaluation_windows": [{"start_utc": "2025-01-03T00:00:00Z", "end_utc": "2025-01-04T00:00:00Z"}],
+        "fold_fit_cutoffs_utc": [cycle_inputs["fit_cutoff_utc"]],
+        "benchmark_ids": ["league_prevalence"],
+        "metric_names": ["brier_score", "log_loss"],
+    }
+    stored = {
+        "status": "evaluated",
+        "candidate_id": seed.candidate_id,
+        "manifest": manifest,
+        "evaluation_artifact": {
+            "artifact_id": artifact_id,
+            "evidence_fingerprint": fingerprint,
+            "evidence": evidence,
+        },
+    }
+
+    class RegistryStub:
+        def get(self, requested_id):
+            assert requested_id == experiment_id
+            return stored
+
+    round_result = {
+        "experiment_ids": [experiment_id],
+        "ranking": [{
+            "candidate_id": seed.candidate_id,
+            "experiment_id": experiment_id,
+            "evaluation_artifact_id": artifact_id,
+            "evidence_fingerprint": fingerprint,
+        }],
+    }
+    cycle._verify_checkpoint_registry_evidence(
+        RegistryStub(), round_result,
+        expected_candidate_ids=[seed.candidate_id],
+        cycle_inputs=cycle_inputs,
+    )
+
+    round_result["ranking"][0]["evidence_fingerprint"] = "sha256:" + "f" * 64
+    with pytest.raises(ValueError, match="ranking does not match"):
+        cycle._verify_checkpoint_registry_evidence(
+            RegistryStub(), round_result,
+            expected_candidate_ids=[seed.candidate_id],
+            cycle_inputs=cycle_inputs,
+        )
