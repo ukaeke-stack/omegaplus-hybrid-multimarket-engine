@@ -85,7 +85,7 @@ class ResearchHypothesisRegistry:
                 job_id TEXT NOT NULL,
                 linked_at_utc TEXT NOT NULL
             );
-            CREATE UNIQUE INDEX IF NOT EXISTS idx_hypothesis_execution_queue_job
+            CREATE INDEX IF NOT EXISTS idx_hypothesis_execution_queue_job
                 ON research_hypothesis_execution_queue_links(job_id);
             CREATE TRIGGER IF NOT EXISTS research_hypothesis_execution_queue_links_no_update
                 BEFORE UPDATE ON research_hypothesis_execution_queue_links
