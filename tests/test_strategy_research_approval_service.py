@@ -177,3 +177,69 @@ def test_malformed_permission_claims_fail_closed(tmp_path):
         )
     assert registry.get(hypothesis_id)["current_status"] == "awaiting_research_review"
     registry.close()
+
+
+def research_result(hypothesis_id):
+    return {
+        "hypothesis_id": hypothesis_id,
+        "research_only": True,
+        "candidate_modified": False,
+        "experiment_created": False,
+        "promotion_eligible": False,
+        "deployment_authorized": False,
+        "production_model_changed": False,
+        "evaluation_status": "completed",
+    }
+
+
+def test_service_revocation_committed_first_blocks_atomic_result_acceptance(tmp_path):
+    from omegaplus_engine.strategy.hypothesis_registry import ApprovalAuthorizationError
+
+    registry = ResearchHypothesisRegistry(tmp_path / "registry.sqlite")
+    hypothesis_id = registry.enqueue(make_proposal(), created_at_utc=NOW)
+    principal = AuthenticatedResearchPrincipal(
+        "reviewer:77",
+        frozenset({"research_approval:review", "research_approval:revoke"}),
+    )
+    service = ResearchApprovalService(registry, lambda _credential: principal)
+    approval_id = service.approve_or_reject(
+        "session", hypothesis_id, "approved_for_validation",
+        note="Approved.", occurred_at_utc=NOW,
+    )
+    service.revoke(
+        "session", hypothesis_id, note="Withdrawn before acceptance.",
+        occurred_at_utc=NOW.replace(second=1),
+    )
+
+    with pytest.raises(ApprovalAuthorizationError, match="no longer current"):
+        registry.accept_result(hypothesis_id, approval_id, research_result(hypothesis_id))
+
+    assert registry.get_accepted_result(hypothesis_id, approval_id) is None
+    registry.close()
+
+
+def test_atomic_result_accepted_before_service_revocation_remains_canonical(tmp_path):
+    registry = ResearchHypothesisRegistry(tmp_path / "registry.sqlite")
+    hypothesis_id = registry.enqueue(make_proposal(), created_at_utc=NOW)
+    principal = AuthenticatedResearchPrincipal(
+        "reviewer:77",
+        frozenset({"research_approval:review", "research_approval:revoke"}),
+    )
+    service = ResearchApprovalService(registry, lambda _credential: principal)
+    approval_id = service.approve_or_reject(
+        "session", hypothesis_id, "approved_for_validation",
+        note="Approved.", occurred_at_utc=NOW,
+    )
+    result = research_result(hypothesis_id)
+
+    accepted = registry.accept_result(hypothesis_id, approval_id, result)
+    service.revoke(
+        "session", hypothesis_id, note="Withdrawn after acceptance.",
+        occurred_at_utc=NOW.replace(hour=1),
+    )
+    replay = registry.accept_result(hypothesis_id, approval_id, result)
+
+    assert accepted["result_id"] == replay["result_id"]
+    assert replay["result"] == result
+    assert registry.get_accepted_result(hypothesis_id, approval_id)["result"] == result
+    registry.close()
