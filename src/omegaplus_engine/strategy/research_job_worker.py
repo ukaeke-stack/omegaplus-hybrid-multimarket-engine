@@ -10,6 +10,10 @@ from typing import Callable, Mapping, Any
 
 from omegaplus_engine.strategy.research_job_queue import ResearchJobQueue
 
+class PermanentResearchJobError(ValueError):
+    """Authorization is permanently invalid; retrying this job is unsafe."""
+
+
 ResearchExecutor = Callable[[Mapping[str, Any]], Mapping[str, Any]]
 UtcClock = Callable[[], datetime]
 
@@ -62,10 +66,15 @@ def run_research_job_batch(
             if finished_at is None:
                 finished_at = current_time()
             try:
-                stored = queue.fail(
-                    job["job_id"], worker_id, str(exc) or exc.__class__.__name__,
-                    now_utc=finished_at, retry_delay_seconds=retry_delay_seconds,
-                )
+                if isinstance(exc, PermanentResearchJobError):
+                    stored = queue.fail_permanently(
+                        job["job_id"], worker_id, str(exc) or exc.__class__.__name__, now_utc=finished_at,
+                    )
+                else:
+                    stored = queue.fail(
+                        job["job_id"], worker_id, str(exc) or exc.__class__.__name__,
+                        now_utc=finished_at, retry_delay_seconds=retry_delay_seconds,
+                    )
             except RuntimeError as lease_error:
                 lease_lost.append({"job_id": job["job_id"], "error": str(lease_error)})
                 continue
