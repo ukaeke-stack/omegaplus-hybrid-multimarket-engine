@@ -3,6 +3,7 @@ import hashlib
 import json
 import sqlite3
 import threading
+from types import MappingProxyType
 
 import pytest
 
@@ -84,6 +85,34 @@ def test_worker_executes_only_through_current_human_approval_guard(tmp_path):
     assert executed == [job["payload"]["hypothesis_id"]]
     assert queue.get_job(job["job_id"])["status"] == "completed"
     registry.close()
+
+
+
+def test_approved_executor_accepts_read_only_mapping_results(tmp_path):
+    registry, queue, job = approved_job(tmp_path)
+    result_payload = MappingProxyType({
+        "research_only": True,
+        "candidate_modified": False,
+        "experiment_created": False,
+        "promotion_eligible": False,
+        "deployment_authorized": False,
+        "production_model_changed": False,
+        "evaluation_fingerprint": "sha256:" + "c" * 64,
+    })
+    guarded = bind_approved_hypothesis_executor(registry, lambda payload: result_payload)
+
+    output = run_research_job_batch(
+        queue, "approved-hypothesis-worker", guarded, now_utc=NOW, max_jobs=1
+    )
+
+    assert len(output["jobs_completed"]) == 1
+    accepted = registry.get_accepted_result(
+        job["payload"]["hypothesis_id"], job["payload"]["approval"]["event_id"]
+    )
+    assert accepted is not None
+    assert accepted["result"]["evaluation_fingerprint"] == "sha256:" + "c" * 64
+    registry.close()
+
 
 
 def test_result_acceptance_is_durable_idempotent_and_ordered_before_revocation(tmp_path):
