@@ -203,7 +203,7 @@ def test_research_candidate_is_shadowed_against_active_champion_and_persisted(mo
     assert rows[0]["home_team"] == "A" and rows[0]["away_team"] == "B"
     ledger.settle_fixture(
         "over_2_5", research_candidate.candidate_id, "prospective-fixture-001",
-        outcome=True, settled_at_utc=NOW + timedelta(days=2, hours=3),
+        outcome=True, source_provenance="official-results:test", settled_at_utc=NOW + timedelta(days=2, hours=3), retrieved_at_utc=NOW + timedelta(days=2, hours=4),
     )
     summary = ledger.build_evidence("over_2_5", research_candidate.candidate_id)
     assert summary["evidence"].settled_count == 1
