@@ -163,3 +163,50 @@ def test_completed_result_fingerprint_is_recomputed_and_tampering_detected():
     assert report["expected_fingerprint"] != report["actual_fingerprint"]
     ledger.close()
     registry.close()
+
+
+def test_monitoring_summary_classifies_runs_and_detects_interrupted_work():
+    registry, manifest, permit = _approved()
+    ledger = ResearchExecutionLedger()
+    completed = execute_approved_research_replay(
+        registry, manifest, permit, ledger, lambda: {"ok": True},
+        run_key="monitor-completed", started_at_utc=STAMP, finished_at_utc=STAMP,
+    )
+    with pytest.raises(RuntimeError):
+        execute_approved_research_replay(
+            registry, manifest, permit, ledger,
+            lambda: (_ for _ in ()).throw(RuntimeError("not persisted")),
+            run_key="monitor-failed", started_at_utc=STAMP, finished_at_utc=STAMP,
+        )
+    interrupted_id = ledger.reserve(permit, "monitor-interrupted", started_at_utc=STAMP)
+
+    summary = ledger.monitoring_summary()
+    assert summary["total_runs"] == 3
+    assert summary["status_counts"] == {"running": 1, "completed": 1, "failed": 1}
+    assert summary["failed_by_error_type"] == {"RuntimeError": 1}
+    assert summary["interrupted_run_ids"] == [interrupted_id]
+    assert summary["reviewed_no_retry_count"] == 0
+    assert summary["result_integrity_failure_run_ids"] == []
+    assert summary["healthy"] is False
+    assert [r["run_id"] for r in ledger.list_runs()] == sorted(r["run_id"] for r in ledger.list_runs())
+    ledger.close()
+    registry.close()
+
+
+def test_monitoring_summary_reports_result_integrity_failure():
+    registry, manifest, permit = _approved()
+    ledger = ResearchExecutionLedger()
+    receipt = execute_approved_research_replay(
+        registry, manifest, permit, ledger, lambda: {"score": 0.4},
+        run_key="monitor-integrity", started_at_utc=STAMP, finished_at_utc=STAMP,
+    )
+    ledger._db.execute("DROP TRIGGER research_run_results_no_update")
+    ledger._db.execute(
+        "UPDATE research_run_results SET result_json=? WHERE run_id=?",
+        ('{"score":0.8}', receipt.run_id),
+    )
+    summary = ledger.monitoring_summary()
+    assert summary["result_integrity_failure_run_ids"] == [receipt.run_id]
+    assert summary["healthy"] is False
+    ledger.close()
+    registry.close()
