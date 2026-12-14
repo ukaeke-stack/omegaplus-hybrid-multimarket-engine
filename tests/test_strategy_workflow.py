@@ -215,3 +215,26 @@ def test_refinement_rechecks_ranking_claims_against_immutable_registry_artifacts
             registry, parents, forged_decision, "test:forged-decision",
         )
     registry.close()
+
+
+
+def test_refinement_rejects_registry_artifact_content_that_fails_fingerprint(monkeypatch):
+    from copy import deepcopy
+    from omegaplus_engine.strategy.workflow import generate_refined_candidates_from_registered_cohort
+
+    registry = ExperimentRegistry()
+    parents = (candidate(), candidate("dixon_coles_decay"))
+    result = run(registry)
+    original_get = registry.get
+
+    def tampered_get(experiment_id):
+        stored = deepcopy(original_get(experiment_id))
+        stored["evaluation_artifact"]["evidence"]["sample_size"] += 1
+        return stored
+
+    monkeypatch.setattr(registry, "get", tampered_get)
+    with pytest.raises(ValueError, match="content does not match its SHA-256 fingerprint"):
+        generate_refined_candidates_from_registered_cohort(
+            registry, parents, result, "test:tampered-artifact",
+        )
+    registry.close()
