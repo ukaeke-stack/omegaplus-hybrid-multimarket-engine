@@ -402,7 +402,7 @@ def test_registry_rejects_artifact_with_forged_self_fingerprint():
         )
     registry.record_evaluation_artifact(
         item.experiment_id,
-        {"candidate_id": item.candidate_id, "market_id": item.market_id,
+        {"candidate_id": item.candidate.candidate_id, "market_id": item.candidate.market_id,
          "evidence_fingerprint": "sha256:" + "0" * 64},
         recorded_at_utc=datetime(2024, 2, 2, tzinfo=UTC),
     )
