@@ -315,9 +315,7 @@ def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manif
         "promotion_eligible": False,
         "status": "registered_cohort_research_only",
     }
-    fingerprint = "sha256:" + hashlib.sha256(
-        json.dumps(evidence, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
-    ).hexdigest()
+    fingerprint = cycle.compute_evidence_fingerprint(evidence)
     evidence["evidence_fingerprint"] = fingerprint
     experiment_id = "experiment-recovery-1"
     artifact_id = "evaluation_" + hashlib.sha256(
@@ -374,6 +372,44 @@ def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manif
 
     round_result["ranking"][0]["evidence_fingerprint"] = "sha256:" + "f" * 64
     with pytest.raises(ValueError, match="ranking does not match"):
+        cycle._verify_checkpoint_registry_evidence(
+            RegistryStub(), round_result,
+            expected_candidate_ids=[seed.candidate_id],
+            cycle_inputs=cycle_inputs,
+        )
+
+    # Recovery must reject tampering in the persisted registry record itself.
+    round_result["ranking"][0]["evidence_fingerprint"] = fingerprint
+
+    stored["evaluation_artifact"]["evidence"]["metrics"]["brier_score"] = 0.99
+    with pytest.raises(ValueError, match="failed SHA-256"):
+        cycle._verify_checkpoint_registry_evidence(
+            RegistryStub(), round_result,
+            expected_candidate_ids=[seed.candidate_id],
+            cycle_inputs=cycle_inputs,
+        )
+    stored["evaluation_artifact"]["evidence"]["metrics"]["brier_score"] = 0.21
+
+    stored["evaluation_artifact"]["artifact_id"] = "evaluation_" + "0" * 24
+    with pytest.raises(ValueError, match="artifact identity failed"):
+        cycle._verify_checkpoint_registry_evidence(
+            RegistryStub(), round_result,
+            expected_candidate_ids=[seed.candidate_id],
+            cycle_inputs=cycle_inputs,
+        )
+    stored["evaluation_artifact"]["artifact_id"] = artifact_id
+
+    stored["manifest"]["feature_version"] = "features:tampered"
+    with pytest.raises(ValueError, match="manifest differs"):
+        cycle._verify_checkpoint_registry_evidence(
+            RegistryStub(), round_result,
+            expected_candidate_ids=[seed.candidate_id],
+            cycle_inputs=cycle_inputs,
+        )
+    stored["manifest"]["feature_version"] = "features:v1"
+
+    stored["candidate_id"] = "candidate:tampered"
+    with pytest.raises(ValueError, match="candidate identity differs"):
         cycle._verify_checkpoint_registry_evidence(
             RegistryStub(), round_result,
             expected_candidate_ids=[seed.candidate_id],
