@@ -1072,3 +1072,33 @@ def test_interrupted_worker_lease_blocks_takeover_until_expiry_then_allows_recov
             stop_reason="stale worker", now_utc=started + timedelta(seconds=10, milliseconds=1),
         )
 
+
+def test_journal_detects_checkpoint_payload_tampering_after_storage(tmp_path):
+    import sqlite3
+
+    from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
+
+    database = tmp_path / "tampered-checkpoint.sqlite3"
+    journal = ResearchCycleJournal(database)
+    cycle_id = "cycle-checkpoint-tamper"
+    now = datetime.now(UTC)
+    journal.create_or_get_cycle(cycle_id, {"policy_version": "test-v1"}, now_utc=now)
+    journal.acquire_lease(cycle_id, "worker-a", now_utc=now, lease_seconds=30)
+    journal.append_round(
+        cycle_id, 1, {"result": "original"},
+        owner_id="worker-a", now_utc=now,
+    )
+
+    # Simulate out-of-band database modification by an actor able to alter
+    # the SQLite schema. The stored digest must still detect changed payload.
+    with sqlite3.connect(database) as db:
+        db.execute("DROP TRIGGER research_cycle_rounds_no_update")
+        db.execute(
+            "UPDATE research_cycle_rounds SET checkpoint_json=? "
+            "WHERE cycle_id=? AND round_index=1",
+            ('{"result":"tampered"}', cycle_id),
+        )
+
+    with pytest.raises(ValueError, match="SHA-256 verification failed"):
+        journal.get_round(cycle_id, 1)
+
