@@ -196,6 +196,12 @@ class ResearchJobQueue:
                 raise KeyError(job_id)
             self._assert_live_owner(row, worker_id, now)
             previous_expiry = row["lease_expires_utc"]
+            # A renewal may extend a live lease, but must never shorten it.
+            # Early heartbeat calls that would not extend the current deadline
+            # are harmless no-ops and do not create misleading audit events.
+            if datetime.fromisoformat(expiry) <= datetime.fromisoformat(previous_expiry):
+                db.commit()
+                return self.get_job(job_id)
             db.execute(
                 """UPDATE research_jobs SET lease_expires_utc=?,updated_at_utc=?
                    WHERE job_id=?""",
