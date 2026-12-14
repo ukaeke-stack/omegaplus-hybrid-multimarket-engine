@@ -129,6 +129,9 @@ def _restore_checkpoint_candidates(
             raise ValueError("research cycle checkpoint ranking decision must be boolean")
         ranked_candidates.add(candidate_id)
 
+    if ranked_candidates != set(expected_candidate_ids):
+        raise ValueError("research cycle checkpoint ranking must cover every candidate exactly once")
+
     stop_reason = checkpoint.get("stop_reason")
     next_specs = checkpoint.get("next_candidates")
     if stop_reason is not None and stop_reason != "no_evidence_qualified_refinements":
