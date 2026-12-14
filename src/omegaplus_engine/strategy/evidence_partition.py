@@ -7,6 +7,7 @@ does not independently certify the provenance or authenticity of upstream data.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import hashlib
 import json
 from typing import Iterable, Mapping
@@ -197,6 +198,10 @@ def assess_registered_promotion_eligibility_with_partitions(
         raise ValueError("registered candidate identity does not match its experiment record")
     if evidence.get("candidate_id") != candidate_id or evidence.get("market_id") != market_id:
         raise ValueError("persisted research evidence does not match the frozen candidate identity")
+    registered_at = datetime.fromisoformat(stored["created_at_utc"].replace("Z", "+00:00")).astimezone(timezone.utc)
+    if (holdout.candidate_frozen_at_utc.astimezone(timezone.utc) != registered_at
+            or shadow.candidate_frozen_at_utc.astimezone(timezone.utc) != registered_at):
+        raise ValueError("holdout and shadow candidate freeze timestamps must match registered experiment creation")
     if evidence.get("promotion_eligible") is not False:
         raise ValueError("registered research evidence must remain explicitly non-promotable")
     candidate_ids = evidence.get("candidate_ids")
