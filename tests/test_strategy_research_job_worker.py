@@ -5,8 +5,10 @@ from omegaplus_engine.strategy.research_job_queue import ResearchJobQueue
 from omegaplus_engine.strategy.research_job_worker import run_research_job_batch
 
 NOW = datetime(2026, 12, 14, tzinfo=timezone.utc)
-SAFE_RESULT = {"rounds_completed": 1, "promotion_eligible": False,
-               "deployment_authorized": False, "production_model_changed": False}
+SAFE_RESULT = {"rounds_completed": 1, "research_only": True,
+               "candidate_modified": False, "experiment_created": False,
+               "promotion_eligible": False, "deployment_authorized": False,
+               "production_model_changed": False}
 
 
 def queue_with_jobs(tmp_path, count=2):
