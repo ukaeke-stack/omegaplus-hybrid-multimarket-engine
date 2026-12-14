@@ -1,0 +1,140 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from omegaplus_engine.strategy import research_cycle as cycle
+from omegaplus_engine.strategy.contracts import StrategyCandidate
+from omegaplus_engine.strategy.evaluation import EvaluationFold
+from omegaplus_engine.strategy.registry import ExperimentRegistry
+
+UTC = timezone.utc
+BASE = datetime(2025, 1, 1, tzinfo=UTC)
+
+
+def candidate(half_life: int, parent: str | None = None) -> StrategyCandidate:
+    return StrategyCandidate(
+        "over_2_5",
+        "poisson_decay",
+        {"half_life_days": half_life, "prior_strength": 8},
+        "test:cycle",
+        f"Cycle candidate {half_life}",
+        parent_strategy_id=parent,
+    )
+
+
+def fold() -> EvaluationFold:
+    return EvaluationFold(
+        "fold-1",
+        BASE + timedelta(days=2),
+        BASE + timedelta(days=3),
+        BASE + timedelta(days=4),
+    )
+
+
+def kwargs(registry, *, max_rounds=2):
+    return {
+        "registry": registry,
+        "seed_candidates": (candidate(90),),
+        "matches": (),
+        "folds": (fold(),),
+        "dataset_fingerprint": "sha256:" + "a" * 64,
+        "feature_version": "features:v1",
+        "fit_cutoff_utc": BASE + timedelta(days=2),
+        "holdout_id": "sealed-v1",
+        "policy_version": "research-v1",
+        "evaluated_at_utc": BASE + timedelta(days=5),
+        "max_rounds": max_rounds,
+    }
+
+
+def test_bounded_cycle_evaluates_then_refines_only_from_registry_verified_evidence(monkeypatch):
+    registry = ExperimentRegistry()
+    seed = candidate(90)
+    child = candidate(120, seed.candidate_id)
+    calls = []
+
+    def evaluate(current, matches, folds, active_registry, **options):
+        calls.append(tuple(item.candidate_id for item in current))
+        return {
+            "status": "research_cohort_only",
+            "experiment_ids": [f"experiment-{len(calls)}"],
+            "evidence_fingerprint": f"sha256:{len(calls):064d}",
+            "ranking": [],
+            "promotion_eligible": False,
+            "deployment_authorized": False,
+        }
+
+    def refine(active_registry, parents, result, code_version, *, max_candidates):
+        assert parents == (seed,)
+        assert result["promotion_eligible"] is False
+        assert code_version.startswith("research-cycle:sha256:")
+        return (child,)
+
+    monkeypatch.setattr(cycle, "run_registered_candidate_cohort", evaluate)
+    monkeypatch.setattr(cycle, "generate_refined_candidates_from_registered_cohort", refine)
+    result = cycle.run_bounded_research_cycle(**kwargs(registry))
+
+    assert calls == [(seed.candidate_id,), (child.candidate_id,)]
+    assert result["rounds_completed"] == 2
+    assert result["stop_reason"] == "maximum_rounds_reached"
+    assert result["promotion_eligible"] is False
+    assert result["deployment_authorized"] is False
+    assert result["production_model_changed"] is False
+    registry.close()
+
+
+def test_cycle_stops_when_no_refinement_is_supported_by_evidence(monkeypatch):
+    registry = ExperimentRegistry()
+    monkeypatch.setattr(
+        cycle,
+        "run_registered_candidate_cohort",
+        lambda *args, **kwargs: {
+            "experiment_ids": ["experiment-1"],
+            "evidence_fingerprint": "sha256:" + "b" * 64,
+            "ranking": [],
+            "promotion_eligible": False,
+            "deployment_authorized": False,
+        },
+    )
+    monkeypatch.setattr(
+        cycle, "generate_refined_candidates_from_registered_cohort",
+        lambda *args, **kwargs: (),
+    )
+    result = cycle.run_bounded_research_cycle(**kwargs(registry))
+    assert result["rounds_completed"] == 1
+    assert result["stop_reason"] == "no_evidence_qualified_refinements"
+    registry.close()
+
+
+def test_cycle_rejects_any_cohort_that_claims_promotion_or_deployment(monkeypatch):
+    registry = ExperimentRegistry()
+    monkeypatch.setattr(
+        cycle,
+        "run_registered_candidate_cohort",
+        lambda *args, **kwargs: {
+            "promotion_eligible": True,
+            "deployment_authorized": False,
+        },
+    )
+    with pytest.raises(ValueError, match="research-only authorization boundary"):
+        cycle.run_bounded_research_cycle(**kwargs(registry, max_rounds=1))
+    registry.close()
+
+
+def test_cycle_fingerprint_is_stable_for_identical_frozen_inputs(monkeypatch):
+    registry = ExperimentRegistry()
+    monkeypatch.setattr(
+        cycle,
+        "run_registered_candidate_cohort",
+        lambda *args, **kwargs: {
+            "experiment_ids": ["experiment-1"],
+            "evidence_fingerprint": "sha256:" + "c" * 64,
+            "ranking": [],
+            "promotion_eligible": False,
+            "deployment_authorized": False,
+        },
+    )
+    first = cycle.run_bounded_research_cycle(**kwargs(registry, max_rounds=1))
+    second = cycle.run_bounded_research_cycle(**kwargs(registry, max_rounds=1))
+    assert first["research_cycle_fingerprint"] == second["research_cycle_fingerprint"]
+    registry.close()
