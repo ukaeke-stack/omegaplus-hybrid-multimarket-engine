@@ -43,7 +43,12 @@ class ApprovalAuthorizationError(ValueError):
 
 
 class ResearchHypothesisRegistry:
-    """Persist proposal records and human decisions without editing history."""
+    """Persist immutable proposals and review-event labels.
+
+    The actor field is a caller-supplied audit label, not an authenticated
+    identity. Authentication must be enforced at the service boundary before
+    invoking review or revocation methods.
+    """
     def __init__(self, database: str | Path = ":memory:") -> None:
         self._connection = sqlite3.connect(str(database), check_same_thread=False, isolation_level=None)
         self._connection.row_factory = sqlite3.Row
@@ -233,7 +238,12 @@ class ResearchHypothesisRegistry:
 
     def revoke_approval(self, hypothesis_id: str, *, actor: str, note: str,
                         occurred_at_utc: datetime | None = None) -> str:
-        """Append a human revocation; never rewrite the original approval event."""
+        """Append a revocation with a caller-supplied actor label.
+
+        The actor string is not proof of reviewer identity; callers must
+        authenticate and authorize the principal at the service boundary.
+        Never rewrite the original approval event.
+        """
         if not isinstance(actor, str) or not actor.strip() or actor.strip().casefold() == "system":
             raise ValueError("approval revocation requires an explicitly named human actor")
         if not isinstance(note, str) or not note.strip():
@@ -289,8 +299,12 @@ class ResearchHypothesisRegistry:
             raise ValueError("accepted research result must be a mapping")
         result_data = dict(result)
         result_hypothesis_id = result_data.get("hypothesis_id")
-        if result_hypothesis_id is not None and result_hypothesis_id != hypothesis_id:
-            raise ValueError("accepted result does not match the approved hypothesis identity")
+        if (not isinstance(result_hypothesis_id, str)
+                or not result_hypothesis_id.strip()
+                or result_hypothesis_id != hypothesis_id):
+            raise ValueError(
+                "accepted result must include the matching approved hypothesis identity"
+            )
         if (result_data.get("research_only") is not True
                 or result_data.get("candidate_modified") is not False
                 or result_data.get("experiment_created") is not False
