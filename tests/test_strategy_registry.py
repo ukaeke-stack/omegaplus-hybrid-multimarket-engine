@@ -380,9 +380,9 @@ def test_registry_verifies_each_artifact_and_reconstructs_complete_cohort_finger
     )
     assert len(refined) == 6
     assert all(item.parent_strategy_id == models[0].candidate_id for item in refined)
-    with pytest.raises(ValueError, match="cohort experiment order"):
+    with pytest.raises(ValueError, match="registered experiment order"):
         registry.get_verified_cohort_ranking([manifests[1].experiment_id, manifests[0].experiment_id])
-    with pytest.raises(ValueError, match="cohort experiment order"):
+    with pytest.raises(ValueError, match="registered experiment order"):
         registry.get_verified_cohort_ranking([manifests[0].experiment_id])
     registry.close()
 
