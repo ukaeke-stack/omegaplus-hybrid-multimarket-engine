@@ -144,8 +144,6 @@ class ForecastRequestRegistry:
         normalized_markets = tuple(_required(item, "market_id") for item in market_ids)
         if len(set(normalized_markets)) != len(normalized_markets):
             raise ValueError("market_ids must not contain duplicates")
-        if purpose != "research":
-            raise ValueError("purpose must be research until serving is approved")
         as_of = _utc(as_of_utc, "as_of_utc")
         created = _utc(created_at_utc, "created_at_utc")
         if not isinstance(fixture_eligible, bool):
@@ -172,6 +170,8 @@ class ForecastRequestRegistry:
                         )
                     self._db.execute("COMMIT")
                     return self._from_row(existing)
+                if purpose != "research":
+                    raise ValueError("purpose must be research until serving is approved")
                 request_id = "request_" + uuid4().hex
                 self._db.execute(
                     "INSERT INTO forecast_requests VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL)",
