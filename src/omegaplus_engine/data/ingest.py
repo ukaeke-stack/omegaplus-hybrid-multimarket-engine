@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import csv
+import hashlib
+import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -121,3 +123,57 @@ def load_matches_csv(path: str | Path) -> list[MatchRecord]:
     if not records:
         raise ValueError("CSV contains no match records")
     return records
+
+
+def fingerprint_match_records(records: Iterable[MatchRecord]) -> str:
+    """Return a deterministic SHA-256 fingerprint for validated settled records.
+
+    Records are sorted by match_id so input ordering does not affect identity.
+    Every field that can change the evaluated sample or its provenance is bound
+    into the digest. Duplicate IDs and malformed records are rejected.
+    """
+    canonical = []
+    seen: set[str] = set()
+    for record in records:
+        if not isinstance(record, MatchRecord):
+            raise ValueError("dataset fingerprint requires MatchRecord values")
+        if not isinstance(record.match_id, str) or not record.match_id.strip():
+            raise ValueError("match_id must be non-empty")
+        if record.match_id in seen:
+            raise ValueError(f"duplicate match_id {record.match_id!r}")
+        seen.add(record.match_id)
+        for name, value in (("kickoff_utc", record.kickoff_utc),
+                            ("retrieved_at_utc", record.retrieved_at_utc)):
+            if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+                raise ValueError(f"{name} must be timezone-aware")
+        kickoff = record.kickoff_utc.astimezone(timezone.utc)
+        retrieved = record.retrieved_at_utc.astimezone(timezone.utc)
+        if retrieved < kickoff:
+            raise ValueError("retrieved_at_utc precedes kickoff_utc")
+        for name in ("competition", "home_team", "away_team", "source"):
+            value = getattr(record, name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be non-empty")
+        for name in ("home_goals", "away_goals"):
+            value = getattr(record, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a non-negative integer")
+        canonical.append({
+            "match_id": record.match_id,
+            "kickoff_utc": kickoff.isoformat().replace("+00:00", "Z"),
+            "competition": record.competition,
+            "home_team": record.home_team,
+            "away_team": record.away_team,
+            "home_goals": record.home_goals,
+            "away_goals": record.away_goals,
+            "source": record.source,
+            "retrieved_at_utc": retrieved.isoformat().replace("+00:00", "Z"),
+        })
+    if not canonical:
+        raise ValueError("dataset fingerprint requires at least one match record")
+    canonical.sort(key=lambda item: item["match_id"])
+    payload = json.dumps(
+        {"schema": "omegaplus.match-record-dataset.v1", "records": canonical},
+        sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False,
+    ).encode("utf-8")
+    return "sha256:" + hashlib.sha256(payload).hexdigest()
