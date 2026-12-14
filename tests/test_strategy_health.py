@@ -205,7 +205,7 @@ def test_insufficient_samples_do_not_count_as_degradation(monkeypatch):
 
 
 def test_rollback_is_blocked_when_pre_authorization_disallows_it(monkeypatch):
-    registry, previous, current, authorization, promoted_at = registry_with_two_champions(rollback=False)
+    registry, previous, current, authorization, promoted_at = registry_with_two_champions(monkeypatch, rollback=False)
     monitor = ChampionHealthMonitor()
     first = window(current, previous, "blocked-1", promoted_at + timedelta(days=1),
                    promoted_at + timedelta(days=2))
