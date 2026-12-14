@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import sqlite3
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 
 class PermanentResearchJobError(ValueError):
@@ -120,7 +120,8 @@ class ResearchJobQueue:
             db.commit()
         return self.get_job(job_id)
 
-    def claim_next(self, worker_id: str, *, now_utc: datetime, lease_seconds: int = 300) -> dict | None:
+    def claim_next(self, worker_id: str, *, now_utc: datetime, lease_seconds: int = 300,
+                  expired_lease_guard: Callable[[Mapping[str, Any]], bool] | None = None) -> dict | None:
         now = _utc(now_utc, "now_utc")
         if not isinstance(worker_id, str) or not worker_id.strip():
             raise ValueError("worker_id must be non-empty")
@@ -135,6 +136,11 @@ class ResearchJobQueue:
                    AND lease_expires_utc IS NOT NULL AND lease_expires_utc<=?""", (now_s,)
             ).fetchall()
             for row in expired:
+                # An expired lease is not proof that the previous worker stopped.
+                # Domain-specific guards can require durable acceptance evidence
+                # before this job is made claimable by another worker.
+                if expired_lease_guard is not None and expired_lease_guard(dict(row)) is not True:
+                    continue
                 status = "failed" if row["attempts"] >= row["max_attempts"] else "queued"
                 next_at = now_s
                 db.execute(
