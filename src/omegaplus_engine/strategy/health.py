@@ -164,20 +164,6 @@ class ChampionHealthMonitor:
         recorded = _utc(recorded_at_utc, "recorded_at_utc")
         if recorded < evidence.window_end_utc:
             raise ValueError("health evidence cannot be evaluated before its window ends")
-        champion = registry.get_champion(evidence.market_id)
-        if champion is None:
-            raise LookupError("no active champion exists for health assessment")
-        if champion["candidate_id"] != evidence.candidate_id:
-            raise ValueError("health evidence candidate is not the active champion")
-        previous_candidate_id = registry.get_previous_champion_candidate(evidence.market_id)
-        if previous_candidate_id is None:
-            raise ValueError("health monitoring requires a previous champion benchmark")
-        if previous_candidate_id != evidence.benchmark_candidate_id:
-            raise ValueError("health evidence benchmark is not the previous champion")
-        promoted_at = datetime.fromisoformat(champion["promoted_at_utc"].replace("Z", "+00:00"))
-        if evidence.window_start_utc < promoted_at.astimezone(timezone.utc):
-            raise ValueError("health window cannot begin before current champion activation")
-
         encoded_evidence = json.dumps(evidence.to_dict(), sort_keys=True, separators=(",", ":"), allow_nan=False)
         with self._lock:
             self._connection.execute("BEGIN IMMEDIATE")
@@ -191,6 +177,20 @@ class ChampionHealthMonitor:
                         raise ValueError("window_id already exists with conflicting health evidence")
                     self._connection.execute("COMMIT")
                     return self._row_to_dict(existing)
+
+                champion = registry.get_champion(evidence.market_id)
+                if champion is None:
+                    raise LookupError("no active champion exists for health assessment")
+                if champion["candidate_id"] != evidence.candidate_id:
+                    raise ValueError("health evidence candidate is not the active champion")
+                previous_candidate_id = registry.get_previous_champion_candidate(evidence.market_id)
+                if previous_candidate_id is None:
+                    raise ValueError("health monitoring requires a previous champion benchmark")
+                if previous_candidate_id != evidence.benchmark_candidate_id:
+                    raise ValueError("health evidence benchmark is not the previous champion")
+                promoted_at = datetime.fromisoformat(champion["promoted_at_utc"].replace("Z", "+00:00"))
+                if evidence.window_start_utc < promoted_at.astimezone(timezone.utc):
+                    raise ValueError("health window cannot begin before current champion activation")
 
                 last = self._connection.execute(
                     "SELECT window_end_utc, decision_status, degradation_streak "
@@ -277,6 +277,10 @@ class ChampionHealthMonitor:
             "market_id": row["market_id"],
             "window_id": row["window_id"],
             "candidate_id": row["candidate_id"],
+            "benchmark_candidate_id": row["benchmark_candidate_id"],
+            "window_start_utc": row["window_start_utc"],
+            "window_end_utc": row["window_end_utc"],
+            "sample_size": row["sample_size"],
             "decision_status": row["decision_status"],
             "degradation_streak": row["degradation_streak"],
             "evidence_fingerprint": row["evidence_fingerprint"],
