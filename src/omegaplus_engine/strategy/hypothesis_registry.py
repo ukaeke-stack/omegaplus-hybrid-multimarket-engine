@@ -355,8 +355,8 @@ class ResearchHypothesisRegistry:
             raise ValueError("accepted research result must be a mapping")
         result_data = dict(result)
         result_hypothesis_id = result_data.get("hypothesis_id")
-        if result_hypothesis_id is not None and result_hypothesis_id != hypothesis_id:
-            raise ValueError("accepted result does not match the approved hypothesis identity")
+        if result_hypothesis_id != hypothesis_id:
+            raise ValueError("accepted result must identify the exact approved hypothesis")
         if (result_data.get("research_only") is not True
                 or result_data.get("candidate_modified") is not False
                 or result_data.get("experiment_created") is not False
