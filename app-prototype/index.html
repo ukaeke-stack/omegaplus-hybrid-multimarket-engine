@@ -27,7 +27,7 @@
       </header>
       <div class="content">
         <section class="view active" id="view-overview">
-          <div class="page-heading"><div><div class="eyebrow">MONDAY · RESEARCH WORKSPACE</div><h1>Football intelligence</h1><p>One workspace for fixtures, market research and forecast review.</p></div><button class="button button-primary" data-go="fixtures">Explore fixtures <span>→</span></button></div>
+          <div class="page-heading"><div><div class="eyebrow">RESEARCH WORKSPACE</div><h1>Football intelligence</h1><p>One workspace for fixtures, market research and forecast review.</p></div><button class="button button-primary" data-go="fixtures">Explore fixtures <span>→</span></button></div>
           <div class="notice"><span class="notice-icon">i</span><div><b>Prototype environment</b><p>All displayed fixtures are illustrative sample data. No live feeds, probabilities or predictions are connected.</p></div><span class="tag">MOCK DATA</span></div>
           <div class="stats-grid">
             <article class="stat-card"><span>Fixtures in sample</span><strong>06</strong><small>Illustrative records only</small></article>
@@ -51,10 +51,12 @@
           <div class="filter-panel">
             <label class="search-field"><span>⌕</span><input id="fixture-search" type="search" placeholder="Search team or competition"></label>
             <select id="competition-filter" aria-label="Filter competition"><option value="">All competitions</option><option>Premier Division</option><option>Continental Cup</option><option>National League</option></select>
+            <select id="country-filter" aria-label="Filter country"><option value="">All countries</option><option>Nigeria</option><option>England</option><option>Spain</option></select>
             <select id="status-filter" aria-label="Filter status"><option value="">All statuses</option><option value="scheduled">Scheduled</option><option value="live">Live</option></select>
           </div>
-          <div class="list-toolbar"><span id="result-count">6 sample fixtures</span><span>Select a row to add or remove it from your set.</span></div>
+          <div class="list-toolbar"><span id="result-count">6 sample fixtures</span><div class="bulk-actions"><button class="text-button" id="select-visible">Select visible</button><button class="text-button" id="clear-visible">Clear visible</button></div></div>
           <div class="fixture-list" id="all-fixtures"></div>
+          <section class="fixture-detail" id="fixture-detail" hidden aria-live="polite"></section>
         </section>
 
         <section class="view" id="view-predictions">
