@@ -10,9 +10,9 @@ The authorization record is immutable. A new policy requires a new authorization
 
 ## Promotion preconditions
 
-`ChampionRegistry.promote` requires:
-- The candidate to match the candidate ID in the evidence assessment.
-- The independent promotion gate to report eligibility.
+`ChampionRegistry.promote_from_registered_evidence` is the only accepted promotion entry point. Direct caller-assembled assessment mappings are rejected. The method loads the evaluated experiment and immutable artifact from the experiment registry, verifies the fixture partition manifest and candidate fingerprint, and then applies the authorization checks. It requires:
+- The candidate to match the candidate ID and frozen candidate-artifact fingerprint in the registry-bound assessment.
+- The registry-bound independent holdout/shadow/fixture-partition gate to report eligibility.
 - The assessment to remain non-deployment-authorizing.
 - A valid, active authorization that allows the candidate's market.
 - Rate-limit and minimum-interval checks to pass.
@@ -27,4 +27,4 @@ Rollback requires an active authorization with rollback enabled, the expected cu
 
 The artifact fingerprint currently identifies the immutable strategy configuration (candidate manifest and code version), not a packaged executable or trained weight file. The registry returns `champion_registered_not_deployed`; the prediction-serving runtime is not yet wired to load this pointer. A separate runtime adapter, deployment health checks, live performance monitor, and automatic rollback trigger remain required.
 
-Authorization and evidence objects are persisted declarations. They are not cryptographic signatures or proof that external data sources are authentic. Production activation must place authorization registration behind a trusted administrative control and independently verify evidence provenance.
+The raw assessment-mapping promotion API is disabled. Authorization and evidence objects are persisted declarations. They are not cryptographic signatures or proof that external data sources are authentic. Production activation must place authorization registration behind a trusted administrative control and independently verify evidence provenance.
