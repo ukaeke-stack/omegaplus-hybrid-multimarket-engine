@@ -122,7 +122,7 @@ def test_shadow_runtime_rejects_missing_champion_and_wrong_code_version(monkeypa
         )
     registry.close()
 
-    registry, _ = register_champion()
+    registry, _ = register_champion(monkeypatch)
     with pytest.raises(RuntimeError, match="code version"):
         run_champion_shadow_forecast(
             registry, "over_2_5", records(),
@@ -135,7 +135,7 @@ def test_shadow_runtime_rejects_missing_champion_and_wrong_code_version(monkeypa
 
 
 def test_shadow_runtime_rejects_cutoff_at_or_after_forecast_time(monkeypatch):
-    registry, _ = register_champion()
+    registry, _ = register_champion(monkeypatch)
     with pytest.raises(ValueError, match="earlier than forecast_at_utc"):
         run_champion_shadow_forecast(
             registry, "over_2_5", records(),
@@ -148,7 +148,7 @@ def test_shadow_runtime_rejects_cutoff_at_or_after_forecast_time(monkeypatch):
 
 
 def test_shadow_runtime_rejects_market_mismatch(monkeypatch):
-    registry, _ = register_champion()
+    registry, _ = register_champion(monkeypatch)
     with pytest.raises(LookupError, match="no registered champion"):
         run_champion_shadow_forecast(
             registry, "btts", records(),
@@ -162,7 +162,7 @@ def test_shadow_runtime_rejects_market_mismatch(monkeypatch):
 
 
 def test_shadow_runtime_rejects_forecasts_before_champion_activation(monkeypatch):
-    registry, _ = register_champion()
+    registry, _ = register_champion(monkeypatch)
     with pytest.raises(ValueError, match="cannot precede champion activation"):
         run_champion_shadow_forecast(
             registry, "over_2_5", records(),
