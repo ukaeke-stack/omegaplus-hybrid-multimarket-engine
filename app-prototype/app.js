@@ -266,3 +266,57 @@ window.renderOmegaForecastObservation=function(job){
  if(!window.OmegaForecastResultView)return {ok:false,kind:"invalid",code:"renderer_unavailable"};
  return window.OmegaForecastResultView.mount(target,job);
 };
+
+
+// APP-21: validated observation history and model/result comparison.
+let forecastHistoryStorage=null;
+try{
+ const store=window.sessionStorage;
+ forecastHistoryStorage={getItem:key=>store.getItem(key),setItem:(key,value)=>store.setItem(key,value)};
+}catch(_){}
+const forecastHistory=window.OmegaForecastHistory?window.OmegaForecastHistory.createForecastHistory({storage:forecastHistoryStorage}):null;
+function renderForecastHistory(){
+ const host=$("forecast-history-list"),summary=$("forecast-history-summary");
+ if(!host||!forecastHistory)return;
+ const records=forecastHistory.list().slice().reverse(),stats=forecastHistory.summary();
+ $("forecast-history-count").textContent=String(stats.total);
+ $("forecast-history-storage").textContent=stats.persistence==="session"?"session storage":stats.persistence==="memory_fallback"?"memory fallback":"memory only";
+ summary.innerHTML=Object.entries(stats.counts).filter(([,count])=>count>0).map(([state,count])=>'<span class="forecast-history-count"><small>'+escapeHTML(state.replaceAll("_"," "))+'</small><b>'+count+'</b></span>').join("")||'<span class="small-note">No observations recorded.</span>';
+ host.innerHTML=records.length?records.map(item=>{
+  const job=item.job,status=job.status;
+  const detail=status==="completed"?'<small>Result '+escapeHTML(job.result.result_id)+' · '+escapeHTML(job.result.model.name)+' '+escapeHTML(job.result.model.version)+'</small>':status==="failed"?'<small>Failure: '+escapeHTML(job.error.code)+'</small>':status==="abstained"?'<small>Abstention: '+escapeHTML(job.abstention.reason_code)+'</small>':'<small>Awaiting terminal outcome</small>';
+  const compare=records.filter(x=>x.job.request_id===job.request_id&&x.job.status==="completed").length>=2?'<button class="text-button" data-forecast-compare="'+escapeHTML(job.request_id)+'">Compare latest completed</button>':"";
+  return '<article class="history-card forecast-observation-row"><div class="history-top"><div><b>'+escapeHTML(job.request_id)+'</b><small>Job '+escapeHTML(job.job_id)+' · '+escapeHTML(job.updated_at)+'</small></div><span class="history-status status-'+escapeHTML(status)+'">'+escapeHTML(status)+'</span></div>'+detail+'<small>Recorded locally: '+escapeHTML(item.recorded_at)+'</small><div class="history-actions">'+compare+'</div></article>';
+ }).join(""):'<div class="empty-state">No validated forecast observations have been recorded in this tab.</div>';
+}
+function renderForecastComparison(requestId){
+ const panel=$("forecast-comparison"),diff=forecastHistory&&forecastHistory.compare(requestId);
+ if(!panel)return;
+ panel.hidden=false;
+ if(!diff||!diff.ok){panel.innerHTML='<h2>Comparison unavailable</h2><p>'+escapeHTML(diff?.code||"history_unavailable")+'</p>';return;}
+ const model='<div class="forecast-compare-meta"><div><small>Earlier model</small><b>'+escapeHTML(diff.model.before.name)+' '+escapeHTML(diff.model.before.version)+'</b><small>'+escapeHTML(diff.model.before.calibration)+'</small></div><div><small>Latest model</small><b>'+escapeHTML(diff.model.after.name)+' '+escapeHTML(diff.model.after.version)+'</b><small>'+escapeHTML(diff.model.after.calibration)+'</small></div></div>';
+ const fixtures=diff.fixtures.map(f=>{
+  if(f.status!=="compared")return '<article class="forecast-compare-card"><h4>'+escapeHTML(f.fixture_id)+'</h4><p>Fixture '+escapeHTML(f.status)+'; no market deltas calculated.</p></article>';
+  const markets=f.markets.map(m=>{
+   if(m.status!=="compared")return '<div class="forecast-compare-market"><b>'+escapeHTML(m.market_key)+'</b><p>Market '+escapeHTML(m.status)+'; no deltas calculated.</p></div>';
+   const probs=m.probabilities.map(p=>'<li><span>'+escapeHTML(p.key)+'</span><b>'+(p.delta===null?'Not comparable':(p.delta>0?'+':'')+(p.delta*100).toFixed(1)+' percentage points')+'</b><small>'+(p.before===null||p.after===null?'Missing in one snapshot':(p.before*100).toFixed(1)+'% → '+(p.after*100).toFixed(1)+'%')+'</small></li>').join("");
+   const confidence=m.confidence.status==="compared"?(m.confidence.delta>0?'+':'')+(m.confidence.delta*100).toFixed(1)+' points':'Not comparable';
+   return '<div class="forecast-compare-market"><h5>'+escapeHTML(m.market_key)+'</h5><ul>'+probs+'</ul><p>Confidence change: <b>'+escapeHTML(confidence)+'</b></p><p>Uncertainty: '+escapeHTML(m.uncertainty.before)+' → '+escapeHTML(m.uncertainty.after)+'</p><p>Selected outcome: '+escapeHTML(m.selected_outcome.before)+' → '+escapeHTML(m.selected_outcome.after)+'</p></div>';
+  }).join("");
+  return '<article class="forecast-compare-card"><h4>Fixture '+escapeHTML(f.fixture_id)+'</h4>'+markets+'</article>';
+ }).join("");
+ panel.innerHTML='<div class="section-heading"><div><h2>Snapshot comparison</h2><p>'+escapeHTML(diff.older.updated_at)+' → '+escapeHTML(diff.newer.updated_at)+'</p></div></div>'+model+'<p>Data timestamps: '+escapeHTML(diff.provenance.before_data_as_of)+' → '+escapeHTML(diff.provenance.after_data_as_of)+'</p><p class="small-note">Only matching supplied values are compared. Deltas are descriptive changes, not evidence of model accuracy or improvement.</p>'+fixtures;
+}
+window.recordOmegaForecastObservation=function(job){
+ if(!forecastHistory)return {ok:false,code:"history_unavailable"};
+ const result=forecastHistory.append(job);
+ if(result.ok){renderForecastHistory();const feedback=$("forecast-history-feedback");if(feedback)feedback.textContent=result.duplicate?"This observation was already recorded.":"Validated observation recorded locally; no network request was made.";}
+ else{const feedback=$("forecast-history-feedback");if(feedback)feedback.textContent="Observation rejected: "+result.code;}
+ return result;
+};
+$("refresh-forecast-history")?.addEventListener("click",renderForecastHistory);
+document.addEventListener("click",event=>{
+ const compare=event.target.closest("[data-forecast-compare]");
+ if(compare)renderForecastComparison(compare.dataset.forecastCompare);
+});
+renderForecastHistory();
