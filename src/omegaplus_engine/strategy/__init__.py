@@ -10,6 +10,10 @@ from omegaplus_engine.strategy.research_job_worker import run_research_job_batch
 from omegaplus_engine.strategy.approved_hypothesis_jobs import (
     bind_approved_hypothesis_executor, enqueue_approved_hypothesis_job,
 )
+from omegaplus_engine.strategy.review_service import (
+    AuthenticatedReviewer, HypothesisReviewService,
+    ReviewerAuthenticationError, ReviewerAuthorizationError,
+)
 from omegaplus_engine.strategy.generator import generate_candidates, generate_refined_candidates
 from omegaplus_engine.strategy.registry import ExperimentRegistry
 from omegaplus_engine.strategy.health import ChampionHealthMonitor, ChampionHealthPolicy, ChampionHealthWindow
@@ -38,6 +42,8 @@ from omegaplus_engine.strategy.evaluation import (
 
 __all__ = [
     "bind_approved_hypothesis_executor", "enqueue_approved_hypothesis_job",
+    "AuthenticatedReviewer", "HypothesisReviewService",
+    "ReviewerAuthenticationError", "ReviewerAuthorizationError",
     "run_research_job_batch", "ResearchJobQueue", "ResearchCycleJournal", "AutoPromotionAuthorization", "ChampionHealthMonitor", "ChampionHealthPolicy", "ChampionHealthWindow", "ChampionRegistry", "DecayedGoalRateModel", "EvaluationFold", "ExperimentManifest", "ExperimentRegistry", "FoldComparison",
     "StrategyCandidate", "IndependentValidationEvidence", "PromotionPolicy",
     "generate_refined_candidates_from_registered_cohort",
