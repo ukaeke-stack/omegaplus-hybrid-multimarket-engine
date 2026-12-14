@@ -401,19 +401,33 @@ class ResearchHypothesisRegistry:
             lifecycle = row["latest_event_type"] if row["latest_event_type"] in {"completed", "failed"} else "unresolved"
             item["lifecycle_status"] = lifecycle
             if queue is not None and row["job_id"] is not None:
-                job = queue.get_job(row["job_id"])
-                item["queue_status"] = job["status"]
-                if lifecycle == "completed" and job["status"] == "completed":
-                    consistency = "consistent_completed"
-                elif lifecycle == "failed" and job["status"] in {"failed", "queued"}:
-                    consistency = "execution_failed_queue_pending_or_failed"
-                elif lifecycle == "completed":
-                    consistency = "execution_completed_queue_not_completed"
-                elif job["status"] == "completed":
-                    consistency = "queue_completed_execution_unresolved"
+                try:
+                    job = queue.get_job(row["job_id"])
+                except KeyError:
+                    item["queue_status"] = "missing"
+                    item["reconciliation_status"] = "queue_job_missing"
                 else:
-                    consistency = "execution_unresolved_queue_" + job["status"]
-                item["reconciliation_status"] = consistency
+                    queue_status = job["status"]
+                    item["queue_status"] = queue_status
+                    if lifecycle == "completed":
+                        consistency = (
+                            "consistent_completed" if queue_status == "completed"
+                            else "execution_completed_queue_" + queue_status
+                        )
+                    elif lifecycle == "failed":
+                        if queue_status == "failed":
+                            consistency = "consistent_failed"
+                        elif queue_status in {"queued", "leased"}:
+                            consistency = "execution_failed_queue_retry_pending"
+                        elif queue_status == "completed":
+                            consistency = "queue_completed_after_execution_failed"
+                        else:
+                            consistency = "execution_failed_queue_" + queue_status
+                    elif queue_status == "completed":
+                        consistency = "queue_completed_execution_unresolved"
+                    else:
+                        consistency = "execution_unresolved_queue_" + queue_status
+                    item["reconciliation_status"] = consistency
             elif queue is not None:
                 item["queue_status"] = "unlinked"
                 item["reconciliation_status"] = "missing_queue_link"
