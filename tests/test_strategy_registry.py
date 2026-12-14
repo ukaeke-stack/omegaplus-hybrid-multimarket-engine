@@ -255,3 +255,139 @@ def test_evaluation_artifact_is_immutable_and_idempotent():
         registry._connection.execute("DELETE FROM experiment_evaluation_artifacts")
     assert registry.get(item.experiment_id)["evaluation_artifact"]["artifact_id"] == first
     registry.close()
+
+
+def test_registry_verifies_each_artifact_and_reconstructs_complete_cohort_fingerprint():
+    import hashlib
+    import json
+
+    registry = ExperimentRegistry()
+    models = (
+        candidate(parameters={"half_life_days": 90, "prior_strength": 8}),
+        candidate(parameters={"half_life_days": 120, "prior_strength": 8}),
+    )
+    manifests = tuple(manifest(model=model) for model in models)
+    for item in manifests:
+        registry.register(item, created_at_utc=datetime(2024, 1, 1, tzinfo=UTC))
+        for benchmark_id in item.benchmark_ids:
+            registry.record_fold_comparison(
+                item.experiment_id,
+                FoldComparison(
+                    fold_index=0, benchmark_id=benchmark_id, sample_size=120,
+                    candidate_log_loss=0.61, candidate_brier_score=0.21,
+                    benchmark_log_loss=0.64, benchmark_brier_score=0.23,
+                    evaluated_at_utc=datetime(2024, 2, 2, tzinfo=UTC),
+                ),
+            )
+
+    candidate_ids = [item.candidate_id for item in models]
+    adjusted = 0.9875
+    comparison_count = 4
+    ranking = [
+        {
+            "rank": 1,
+            "candidate_id": candidate_ids[0],
+            "brier_score": 0.20,
+            "log_loss": 0.60,
+            "comparison_benchmark": "league_prevalence",
+            "familywise_adjusted_confidence_level": adjusted,
+            "comparison_count": comparison_count,
+            "beats_benchmark_on_both_metrics_with_adjusted_intervals": True,
+            "research_status": "candidate_research_rank_only",
+        },
+        {
+            "rank": 2,
+            "candidate_id": candidate_ids[1],
+            "brier_score": 0.22,
+            "log_loss": 0.63,
+            "comparison_benchmark": "league_prevalence",
+            "familywise_adjusted_confidence_level": adjusted,
+            "comparison_count": comparison_count,
+            "beats_benchmark_on_both_metrics_with_adjusted_intervals": False,
+            "research_status": "candidate_research_rank_only",
+        },
+    ]
+    evaluations = [
+        {
+            "candidate_id": item.candidate_id,
+            "market_id": item.market_id,
+            "champion_candidate_id": None,
+            "forecast_rows": [{"match_id": f"fixture-{index}"}],
+            "sample_size": 120,
+        }
+        for index, item in enumerate(models)
+    ]
+    cohort = {
+        "market_id": "over_2_5",
+        "candidate_ids": candidate_ids,
+        "benchmark_candidate_id": None,
+        "requested_confidence_level": 0.95,
+        "familywise_adjusted_confidence_level": adjusted,
+        "comparison_count": comparison_count,
+        "ranking": ranking,
+        "candidate_evaluations": evaluations,
+        "promotion_eligible": False,
+        "status": "research_cohort_not_promotion_evidence",
+    }
+    cohort_fingerprint = "sha256:" + hashlib.sha256(
+        json.dumps(cohort, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    ).hexdigest()
+
+    for item, evaluation in zip(manifests, evaluations):
+        artifact = {
+            **evaluation,
+            "candidate_ids": candidate_ids,
+            "ranking": ranking,
+            "familywise_adjusted_confidence_level": adjusted,
+            "comparison_count": comparison_count,
+            "cohort_evidence_fingerprint": cohort_fingerprint,
+            "promotion_eligible": False,
+            "status": "registered_cohort_research_only",
+        }
+        artifact["evidence_fingerprint"] = "sha256:" + hashlib.sha256(
+            json.dumps(artifact, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+        ).hexdigest()
+        registry.record_evaluation_artifact(
+            item.experiment_id, artifact, recorded_at_utc=datetime(2024, 2, 2, tzinfo=UTC)
+        )
+        registry.record_event(
+            item.experiment_id, "evaluated", actor="cohort_evaluation_runner",
+            note="Cohort evidence persisted", occurred_at_utc=datetime(2024, 2, 3, tzinfo=UTC),
+        )
+
+    verified = registry.get_verified_cohort_ranking([item.experiment_id for item in manifests])
+    assert verified == ranking
+    with pytest.raises(ValueError, match="cohort experiment order"):
+        registry.get_verified_cohort_ranking([manifests[1].experiment_id, manifests[0].experiment_id])
+    with pytest.raises(ValueError, match="cohort experiment order"):
+        registry.get_verified_cohort_ranking([manifests[0].experiment_id])
+    registry.close()
+
+
+def test_registry_rejects_artifact_with_forged_self_fingerprint():
+    registry = ExperimentRegistry()
+    item = manifest()
+    registry.register(item, created_at_utc=datetime(2024, 1, 1, tzinfo=UTC))
+    for benchmark_id in item.benchmark_ids:
+        registry.record_fold_comparison(
+            item.experiment_id,
+            FoldComparison(
+                fold_index=0, benchmark_id=benchmark_id, sample_size=100,
+                candidate_log_loss=0.6, candidate_brier_score=0.2,
+                benchmark_log_loss=0.7, benchmark_brier_score=0.25,
+                evaluated_at_utc=datetime(2024, 2, 2, tzinfo=UTC),
+            ),
+        )
+    registry.record_evaluation_artifact(
+        item.experiment_id,
+        {"candidate_id": item.candidate_id, "market_id": item.market_id,
+         "evidence_fingerprint": "sha256:" + "0" * 64},
+        recorded_at_utc=datetime(2024, 2, 2, tzinfo=UTC),
+    )
+    registry.record_event(
+        item.experiment_id, "evaluated", actor="runner", note="Artifact persisted",
+        occurred_at_utc=datetime(2024, 2, 3, tzinfo=UTC),
+    )
+    with pytest.raises(ValueError, match="fingerprint verification failed"):
+        registry.get_verified_cohort_ranking([item.experiment_id])
+    registry.close()
