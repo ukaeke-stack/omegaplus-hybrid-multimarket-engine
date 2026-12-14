@@ -91,6 +91,10 @@ class ResearchApprovalService(Generic[Credential]):
             raise PermissionError("authenticated principal has no stable subject identifier")
         if principal.subject_id.strip().casefold() == "system":
             raise PermissionError("system identity cannot perform human approval actions")
+        if (not isinstance(principal.permissions, frozenset)
+                or any(not isinstance(item, str) or not item.strip()
+                       for item in principal.permissions)):
+            raise PermissionError("authenticated principal permissions are malformed")
         if required_permission not in principal.permissions:
             raise PermissionError(f"missing required permission: {required_permission}")
         return AuthenticatedResearchPrincipal(
