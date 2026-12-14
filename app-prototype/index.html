@@ -48,6 +48,7 @@
 
         <section class="view" id="view-fixtures">
           <div class="page-heading"><div><div class="eyebrow">DISCOVERY</div><h1>Fixtures</h1><p>Find fixtures and add them to a research set.</p></div><span class="tag">SAMPLE DATA</span></div>
+          <div id="data-provider-status" class="provider-status" role="status" aria-live="polite"><b>Provider: illustrative sample catalogue</b><span>Source: local static prototype data · verification: none · live feed: unavailable</span></div>
           <div class="filter-panel">
             <label class="search-field"><span>⌕</span><input id="fixture-search" type="search" placeholder="Search team or competition"></label>
             <input id="date-filter" type="date" aria-label="Filter fixture date">
@@ -62,6 +63,7 @@
 
         <section class="view" id="view-predictions">
           <div class="page-heading"><div><div class="eyebrow">FORECAST WORKSPACE</div><h1>Prediction Centre</h1><p>Configure a forecast request and inspect the response structure.</p></div><span class="tag tag-amber">SERVICE OFFLINE</span></div>
+          <div id="prediction-provider-status" class="provider-status provider-offline"><b>Forecast provider: not configured</b><span>No endpoint, authentication, model service or live response source is connected.</span></div>
           <div class="notice notice-amber"><span class="notice-icon">!</span><div><b>Forecast requests are blocked</b><p>This prototype has no deployed prediction endpoint. Checking readiness below will not submit a request or generate a prediction.</p></div></div>
           <div class="prediction-layout">
             <div class="request-panel">
