@@ -348,3 +348,39 @@ def test_checkpoint_restore_rejects_forged_ranking_identity_and_nonfinite_metric
             checkpoint, expected_round=1,
             expected_candidate_ids=[seed.candidate_id], max_rounds=2,
         )
+
+
+def test_checkpoint_restore_rejects_ranking_candidate_outside_evaluated_cohort():
+    seed = candidate(90)
+    other = candidate(95)
+    checkpoint = {
+        "round_result": {
+            "round": 1,
+            "candidate_ids": [seed.candidate_id],
+            "experiment_ids": ["experiment-1"],
+            "evidence_fingerprint": "sha256:" + "f" * 64,
+            "ranking": [{
+                "rank": 1,
+                "candidate_id": other.candidate_id,
+                "market_id": "over_2_5",
+                "brier_score": 0.2,
+                "log_loss": 0.5,
+                "comparison_benchmark": "league_prevalence",
+                "familywise_adjusted_confidence_level": 0.95,
+                "comparison_count": 2,
+                "beats_benchmark_on_both_metrics_with_adjusted_intervals": False,
+                "research_status": "candidate_research_rank_only",
+                "experiment_id": "experiment-1",
+                "evaluation_artifact_id": "evaluation_test",
+                "evidence_fingerprint": "sha256:" + "a" * 64,
+            }],
+        },
+        "next_candidates": [candidate(120, seed.candidate_id).to_dict()],
+        "stop_reason": None,
+    }
+
+    with pytest.raises(ValueError, match="ranking candidate identities"):
+        cycle._restore_checkpoint_candidates(
+            checkpoint, expected_round=1,
+            expected_candidate_ids=[seed.candidate_id], max_rounds=2,
+        )
