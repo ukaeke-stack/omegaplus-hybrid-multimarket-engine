@@ -108,7 +108,7 @@
    return {total:entries.length,counts,persistence};
   }
   hydrate();
-  return Object.freeze({append,list,compare,summary,clear:()=>{entries=[];persist();return summary();}});
+  return Object.freeze({append,list,compare,summary});
  }
  return Object.freeze({STORAGE_KEY,validateJob,createForecastHistory});
 });
