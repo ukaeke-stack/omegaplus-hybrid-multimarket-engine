@@ -338,6 +338,8 @@ class ShadowForecastLedger:
         market_id: str,
         candidate_id: str,
         match: MatchRecord,
+        *,
+        source_provenance: str | None = None,
     ) -> dict:
         """Settle from a canonical full-time MatchRecord matching the frozen fixture.
 
@@ -382,7 +384,7 @@ class ShadowForecastLedger:
             candidate_id,
             match.match_id,
             outcome=match.over_2_5,
-            source_provenance=match.source,
+            source_provenance=source_provenance or match.source,
             settled_at_utc=retrieved,
             retrieved_at_utc=retrieved,
         )

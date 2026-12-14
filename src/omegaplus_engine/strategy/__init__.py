@@ -7,7 +7,11 @@ from omegaplus_engine.strategy.contracts import ExperimentManifest, FoldComparis
 from omegaplus_engine.strategy.generator import generate_candidates
 from omegaplus_engine.strategy.registry import ExperimentRegistry
 from omegaplus_engine.strategy.health import ChampionHealthMonitor, ChampionHealthPolicy, ChampionHealthWindow
-from omegaplus_engine.strategy.runtime import run_candidate_shadow_forecast, run_champion_shadow_forecast
+from omegaplus_engine.strategy.runtime import (
+    run_candidate_shadow_forecast,
+    run_champion_shadow_forecast,
+    settle_shadow_forecast_from_consensus_sources,
+)
 from omegaplus_engine.strategy.shadow import ShadowForecastLedger
 from omegaplus_engine.strategy.champion import AutoPromotionAuthorization, ChampionRegistry
 from omegaplus_engine.strategy.experiment import evaluate_registered_cohort, evaluate_registered_experiment
@@ -31,7 +35,7 @@ __all__ = [
     "ProspectiveShadowEvidence", "assess_promotion_eligibility",
     "evaluate_candidate_cohort", "evaluate_rolling_origin",
     "fit_decayed_goal_rate_model", "generate_candidates",
-    "run_strategy_candidate", "run_candidate_shadow_forecast", "ShadowForecastLedger",
+    "run_strategy_candidate", "run_candidate_shadow_forecast", "settle_shadow_forecast_from_consensus_sources", "ShadowForecastLedger",
 ]
 
 from omegaplus_engine.strategy.runner import (
