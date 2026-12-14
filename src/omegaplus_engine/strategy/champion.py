@@ -46,7 +46,7 @@ class AutoPromotionAuthorization:
     minimum_hours_between_promotions: int
     valid_from_utc: datetime
     expires_at_utc: datetime
-    enabled: bool = False
+    enabled: bool = True
     allow_automatic_rollback: bool = True
 
     def __post_init__(self) -> None:
