@@ -63,6 +63,8 @@ def test_worker_executes_only_through_current_human_approval_guard(tmp_path):
     domain_executor = lambda payload: executed.append(payload["hypothesis_id"]) or {
         "hypothesis_id": payload["hypothesis_id"],
         "research_only": True,
+        "candidate_modified": False,
+        "experiment_created": False,
         "promotion_eligible": False,
         "deployment_authorized": False,
         "production_model_changed": False,
@@ -95,6 +97,9 @@ def test_worker_fails_closed_on_forged_approval_snapshot(tmp_path):
     guarded = bind_approved_hypothesis_executor(
         registry,
         lambda payload: executed.append(payload["hypothesis_id"]) or {
+            "research_only": True,
+            "candidate_modified": False,
+            "experiment_created": False,
             "promotion_eligible": False,
             "deployment_authorized": False,
             "production_model_changed": False,
@@ -110,4 +115,27 @@ def test_worker_fails_closed_on_forged_approval_snapshot(tmp_path):
     assert len(result["jobs_failed_or_requeued"]) == 1
     assert executed == [original["hypothesis_id"]]
     assert queue.get_job("forged-validation-job")["status"] == "queued"
+    registry.close()
+
+def test_worker_rejects_executor_result_claiming_candidate_mutation(tmp_path):
+    registry, queue, job = approved_job(tmp_path)
+    guarded = bind_approved_hypothesis_executor(
+        registry,
+        lambda payload: {
+            "research_only": True,
+            "candidate_modified": True,
+            "experiment_created": False,
+            "promotion_eligible": False,
+            "deployment_authorized": False,
+            "production_model_changed": False,
+        },
+    )
+
+    result = run_research_job_batch(
+        queue, "approved-hypothesis-worker", guarded, now_utc=NOW, max_jobs=1
+    )
+
+    assert result["jobs_completed"] == []
+    assert len(result["jobs_failed_or_requeued"]) == 1
+    assert queue.get_job(job["job_id"])["status"] == "queued"
     registry.close()
