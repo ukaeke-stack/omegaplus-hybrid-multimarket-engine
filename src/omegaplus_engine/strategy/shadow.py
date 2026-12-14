@@ -1,0 +1,443 @@
+"""Append-only paired prospective shadow forecasts and settlements."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import hashlib
+import json
+import math
+from pathlib import Path
+import sqlite3
+import threading
+from typing import Mapping
+
+from omegaplus_engine.strategy.contracts import StrategyCandidate
+from omegaplus_engine.strategy.promotion import ProspectiveShadowEvidence
+
+
+def _utc(value: datetime, name: str) -> datetime:
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"{name} must be timezone-aware")
+    return value.astimezone(timezone.utc)
+
+
+def _fingerprint(value: str, name: str) -> str:
+    if not isinstance(value, str) or not value.startswith("sha256:") or len(value) != 71:
+        raise ValueError(f"{name} must be a SHA-256 fingerprint")
+    try:
+        int(value[7:], 16)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be a SHA-256 fingerprint") from exc
+    return value
+
+
+def _json(value: object) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _sha(value: object) -> str:
+    return "sha256:" + hashlib.sha256(_json(value).encode("utf-8")).hexdigest()
+
+
+def _calibration(probabilities: list[float], outcomes: list[int], bins: int = 10) -> tuple[float, float]:
+    if not probabilities:
+        raise ValueError("calibration requires at least one settled forecast")
+    groups: list[list[tuple[float, int]]] = [[] for _ in range(bins)]
+    for probability, outcome in zip(probabilities, outcomes):
+        index = min(int(probability * bins), bins - 1)
+        groups[index].append((probability, outcome))
+    total = len(probabilities)
+    weighted_error = 0.0
+    maximum_error = 0.0
+    for group in groups:
+        if not group:
+            continue
+        predicted = sum(item[0] for item in group) / len(group)
+        observed = sum(item[1] for item in group) / len(group)
+        error = abs(predicted - observed)
+        weighted_error += len(group) / total * error
+        maximum_error = max(maximum_error, error)
+    return weighted_error, maximum_error
+
+
+def _scores(probabilities: list[float], outcomes: list[int]) -> dict:
+    if not probabilities:
+        raise ValueError("scoring requires at least one settled forecast")
+    epsilon = 1e-15
+    brier = sum((p - y) ** 2 for p, y in zip(probabilities, outcomes)) / len(outcomes)
+    log_loss = -sum(
+        y * math.log(max(p, epsilon)) + (1 - y) * math.log(max(1 - p, epsilon))
+        for p, y in zip(probabilities, outcomes)
+    ) / len(outcomes)
+    return {"brier_score": brier, "log_loss": log_loss}
+
+
+class ShadowForecastLedger:
+    """Immutable paired candidate/champion forecasts with one settlement per fixture.
+
+    This ledger records forecast-time evidence. It does not fetch results or
+    certify their source; settlement provenance must be supplied by a trusted
+    upstream results process.
+    """
+
+    def __init__(self, database: str | Path = ":memory:") -> None:
+        self._connection = sqlite3.connect(
+            str(database), check_same_thread=False, isolation_level=None,
+        )
+        self._connection.row_factory = sqlite3.Row
+        self._connection.execute("PRAGMA foreign_keys = ON")
+        self._lock = threading.RLock()
+        self._connection.executescript("""
+            CREATE TABLE IF NOT EXISTS shadow_forecasts (
+                market_id TEXT NOT NULL,
+                candidate_id TEXT NOT NULL,
+                match_id TEXT NOT NULL,
+                benchmark_id TEXT NOT NULL,
+                competition TEXT NOT NULL,
+                kickoff_utc TEXT NOT NULL,
+                forecast_at_utc TEXT NOT NULL,
+                candidate_frozen_at_utc TEXT NOT NULL,
+                research_dataset_fingerprint TEXT NOT NULL,
+                candidate_artifact_fingerprint TEXT NOT NULL,
+                benchmark_artifact_fingerprint TEXT NOT NULL,
+                candidate_probability REAL NOT NULL CHECK(candidate_probability >= 0 AND candidate_probability <= 1),
+                benchmark_probability REAL NOT NULL CHECK(benchmark_probability >= 0 AND benchmark_probability <= 1),
+                payload_json TEXT NOT NULL,
+                forecast_fingerprint TEXT NOT NULL,
+                PRIMARY KEY(market_id, candidate_id, match_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_shadow_forecasts_candidate_time
+                ON shadow_forecasts(market_id, candidate_id, forecast_at_utc);
+            CREATE TABLE IF NOT EXISTS shadow_settlements (
+                market_id TEXT NOT NULL,
+                candidate_id TEXT NOT NULL,
+                match_id TEXT NOT NULL,
+                outcome INTEGER NOT NULL CHECK(outcome IN (0, 1)),
+                settled_at_utc TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                settlement_fingerprint TEXT NOT NULL,
+                PRIMARY KEY(market_id, candidate_id, match_id),
+                FOREIGN KEY(market_id, candidate_id, match_id)
+                    REFERENCES shadow_forecasts(market_id, candidate_id, match_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_shadow_settlements_candidate_time
+                ON shadow_settlements(market_id, candidate_id, settled_at_utc);
+            CREATE TRIGGER IF NOT EXISTS shadow_forecasts_no_update
+                BEFORE UPDATE ON shadow_forecasts
+                BEGIN SELECT RAISE(ABORT, 'shadow forecasts are immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS shadow_forecasts_no_delete
+                BEFORE DELETE ON shadow_forecasts
+                BEGIN SELECT RAISE(ABORT, 'shadow forecasts are immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS shadow_settlements_no_update
+                BEFORE UPDATE ON shadow_settlements
+                BEGIN SELECT RAISE(ABORT, 'shadow settlements are immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS shadow_settlements_no_delete
+                BEFORE DELETE ON shadow_settlements
+                BEGIN SELECT RAISE(ABORT, 'shadow settlements are immutable'); END;
+        """)
+
+    def close(self) -> None:
+        with self._lock:
+            self._connection.close()
+
+    def record_paired_forecast(
+        self,
+        candidate: StrategyCandidate,
+        benchmark: StrategyCandidate,
+        *,
+        match_id: str,
+        competition: str,
+        kickoff_utc: datetime,
+        forecast_at_utc: datetime,
+        candidate_frozen_at_utc: datetime,
+        research_dataset_fingerprint: str,
+        candidate_probability: float,
+        benchmark_probability: float,
+    ) -> dict:
+        if not isinstance(candidate, StrategyCandidate) or not isinstance(benchmark, StrategyCandidate):
+            raise ValueError("candidate and benchmark must be StrategyCandidate values")
+        if candidate.market_id != benchmark.market_id:
+            raise ValueError("candidate and benchmark must use the same market")
+        if candidate.candidate_id == benchmark.candidate_id:
+            raise ValueError("candidate and benchmark must be distinct strategies")
+        for name, value in (("match_id", match_id), ("competition", competition)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be non-empty")
+        kickoff = _utc(kickoff_utc, "kickoff_utc")
+        forecast_at = _utc(forecast_at_utc, "forecast_at_utc")
+        frozen = _utc(candidate_frozen_at_utc, "candidate_frozen_at_utc")
+        if frozen > forecast_at:
+            raise ValueError("candidate must be frozen before its first shadow forecast")
+        if forecast_at >= kickoff:
+            raise ValueError("shadow forecast must be recorded before fixture kickoff")
+        research_fp = _fingerprint(research_dataset_fingerprint, "research_dataset_fingerprint")
+        for name, value in (
+            ("candidate_probability", candidate_probability),
+            ("benchmark_probability", benchmark_probability),
+        ):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 <= value <= 1:
+                raise ValueError(f"{name} must be finite and within [0, 1]")
+        payload = {
+            "market_id": candidate.market_id,
+            "candidate_id": candidate.candidate_id,
+            "match_id": match_id.strip(),
+            "benchmark_id": benchmark.candidate_id,
+            "competition": competition.strip(),
+            "kickoff_utc": kickoff.isoformat().replace("+00:00", "Z"),
+            "forecast_at_utc": forecast_at.isoformat().replace("+00:00", "Z"),
+            "candidate_frozen_at_utc": frozen.isoformat().replace("+00:00", "Z"),
+            "research_dataset_fingerprint": research_fp,
+            "candidate_artifact_fingerprint": candidate.artifact_fingerprint,
+            "benchmark_artifact_fingerprint": benchmark.artifact_fingerprint,
+            "candidate_probability": float(candidate_probability),
+            "benchmark_probability": float(benchmark_probability),
+        }
+        encoded = _json(payload)
+        fingerprint = _sha(payload)
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                existing = self._connection.execute(
+                    "SELECT payload_json, forecast_fingerprint FROM shadow_forecasts "
+                    "WHERE market_id = ? AND candidate_id = ? AND match_id = ?",
+                    (candidate.market_id, candidate.candidate_id, match_id.strip()),
+                ).fetchone()
+                if existing is not None:
+                    if existing["payload_json"] != encoded:
+                        raise ValueError("fixture already has a conflicting candidate shadow forecast")
+                    self._connection.execute("COMMIT")
+                    return {
+                        "forecast_fingerprint": existing["forecast_fingerprint"],
+                        "status": "existing_forecast_reused",
+                        "match_id": match_id.strip(),
+                    }
+                prior = self._connection.execute(
+                    "SELECT benchmark_id, candidate_artifact_fingerprint, benchmark_artifact_fingerprint, "
+                    "candidate_frozen_at_utc, research_dataset_fingerprint "
+                    "FROM shadow_forecasts WHERE market_id = ? AND candidate_id = ? LIMIT 1",
+                    (candidate.market_id, candidate.candidate_id),
+                ).fetchone()
+                if prior is not None:
+                    expected = (
+                        payload["benchmark_id"], payload["candidate_artifact_fingerprint"],
+                        payload["benchmark_artifact_fingerprint"], payload["candidate_frozen_at_utc"],
+                        payload["research_dataset_fingerprint"],
+                    )
+                    actual = (
+                        prior["benchmark_id"], prior["candidate_artifact_fingerprint"],
+                        prior["benchmark_artifact_fingerprint"], prior["candidate_frozen_at_utc"],
+                        prior["research_dataset_fingerprint"],
+                    )
+                    if actual != expected:
+                        raise ValueError("candidate shadow cohort cannot mix benchmark, artifact, freeze time or research dataset")
+                self._connection.execute(
+                    "INSERT INTO shadow_forecasts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        payload["market_id"], payload["candidate_id"], payload["match_id"],
+                        payload["benchmark_id"], payload["competition"], payload["kickoff_utc"],
+                        payload["forecast_at_utc"], payload["candidate_frozen_at_utc"],
+                        payload["research_dataset_fingerprint"], payload["candidate_artifact_fingerprint"],
+                        payload["benchmark_artifact_fingerprint"], payload["candidate_probability"],
+                        payload["benchmark_probability"], encoded, fingerprint,
+                    ),
+                )
+                self._connection.execute("COMMIT")
+                return {
+                    "forecast_fingerprint": fingerprint,
+                    "status": "forecast_recorded",
+                    "match_id": match_id.strip(),
+                }
+            except Exception:
+                self._connection.execute("ROLLBACK")
+                raise
+
+    def settle_fixture(
+        self,
+        market_id: str,
+        candidate_id: str,
+        match_id: str,
+        *,
+        outcome: bool | int,
+        settled_at_utc: datetime,
+    ) -> dict:
+        for name, value in (("market_id", market_id), ("candidate_id", candidate_id), ("match_id", match_id)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be non-empty")
+        if isinstance(outcome, bool):
+            normalized_outcome = int(outcome)
+        elif isinstance(outcome, int) and outcome in (0, 1):
+            normalized_outcome = outcome
+        else:
+            raise ValueError("outcome must be a boolean or binary integer")
+        settled = _utc(settled_at_utc, "settled_at_utc")
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                forecast = self._connection.execute(
+                    "SELECT kickoff_utc FROM shadow_forecasts "
+                    "WHERE market_id = ? AND candidate_id = ? AND match_id = ?",
+                    (market_id.strip(), candidate_id.strip(), match_id.strip()),
+                ).fetchone()
+                if forecast is None:
+                    raise KeyError("no prospective shadow forecast exists for this fixture")
+                kickoff = datetime.fromisoformat(forecast["kickoff_utc"].replace("Z", "+00:00"))
+                if settled < kickoff.astimezone(timezone.utc):
+                    raise ValueError("fixture cannot be settled before kickoff")
+                payload = {
+                    "market_id": market_id.strip(),
+                    "candidate_id": candidate_id.strip(),
+                    "match_id": match_id.strip(),
+                    "outcome": normalized_outcome,
+                    "settled_at_utc": settled.isoformat().replace("+00:00", "Z"),
+                }
+                encoded = _json(payload)
+                fingerprint = _sha(payload)
+                existing = self._connection.execute(
+                    "SELECT payload_json, settlement_fingerprint FROM shadow_settlements "
+                    "WHERE market_id = ? AND candidate_id = ? AND match_id = ?",
+                    (payload["market_id"], payload["candidate_id"], payload["match_id"]),
+                ).fetchone()
+                if existing is not None:
+                    if existing["payload_json"] != encoded:
+                        raise ValueError("fixture already has a conflicting shadow settlement")
+                    self._connection.execute("COMMIT")
+                    return {"settlement_fingerprint": existing["settlement_fingerprint"], "status": "existing_settlement_reused"}
+                self._connection.execute(
+                    "INSERT INTO shadow_settlements VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        payload["market_id"], payload["candidate_id"], payload["match_id"],
+                        payload["outcome"], payload["settled_at_utc"], encoded, fingerprint,
+                    ),
+                )
+                self._connection.execute("COMMIT")
+                return {"settlement_fingerprint": fingerprint, "status": "settlement_recorded"}
+            except Exception:
+                self._connection.execute("ROLLBACK")
+                raise
+
+    def build_evidence(
+        self,
+        market_id: str,
+        candidate_id: str,
+        *,
+        benchmark_id: str | None = None,
+    ) -> dict:
+        if not isinstance(market_id, str) or not market_id.strip():
+            raise ValueError("market_id must be non-empty")
+        if not isinstance(candidate_id, str) or not candidate_id.strip():
+            raise ValueError("candidate_id must be non-empty")
+        with self._lock:
+            forecasts = self._connection.execute(
+                "SELECT * FROM shadow_forecasts WHERE market_id = ? AND candidate_id = ? "
+                "ORDER BY kickoff_utc, match_id",
+                (market_id.strip(), candidate_id.strip()),
+            ).fetchall()
+            if not forecasts:
+                raise LookupError("no shadow forecasts are registered for this candidate")
+            settlements = self._connection.execute(
+                "SELECT * FROM shadow_settlements WHERE market_id = ? AND candidate_id = ? "
+                "ORDER BY settled_at_utc, match_id",
+                (market_id.strip(), candidate_id.strip()),
+            ).fetchall()
+        forecast_rows = [dict(row) for row in forecasts]
+        settlement_rows = [dict(row) for row in settlements]
+        first = forecast_rows[0]
+        benchmark_ids = {row["benchmark_id"] for row in forecast_rows}
+        if len(benchmark_ids) != 1:
+            raise ValueError("shadow forecast cohort contains multiple benchmark identities")
+        actual_benchmark = next(iter(benchmark_ids))
+        if benchmark_id is not None and benchmark_id != actual_benchmark:
+            raise ValueError("requested benchmark does not match registered shadow forecasts")
+        if not settlement_rows:
+            raise ValueError("at least one settled shadow forecast is required to build evidence")
+        by_match = {row["match_id"]: row for row in forecast_rows}
+        settled_ids = [row["match_id"] for row in settlement_rows]
+        if any(match_id not in by_match for match_id in settled_ids):
+            raise ValueError("settlement references a fixture outside the forecast cohort")
+        probabilities = [by_match[row["match_id"]]["candidate_probability"] for row in settlement_rows]
+        benchmark_probabilities = [by_match[row["match_id"]]["benchmark_probability"] for row in settlement_rows]
+        outcomes = [row["outcome"] for row in settlement_rows]
+        ece, mce = _calibration(probabilities, outcomes)
+        candidate_scores = _scores(probabilities, outcomes)
+        benchmark_scores = _scores(benchmark_probabilities, outcomes)
+        forecast_payload = [
+            {
+                key: row[key] for key in (
+                    "market_id", "candidate_id", "match_id", "benchmark_id",
+                    "competition", "kickoff_utc", "forecast_at_utc",
+                    "candidate_frozen_at_utc", "research_dataset_fingerprint",
+                    "candidate_artifact_fingerprint", "benchmark_artifact_fingerprint",
+                    "candidate_probability", "benchmark_probability",
+                )
+            }
+            for row in forecast_rows
+        ]
+        forecast_dataset_fingerprint = _sha(forecast_payload)
+        evidence_payload = {
+            "forecast_dataset_fingerprint": forecast_dataset_fingerprint,
+            "settlements": [
+                {key: row[key] for key in ("match_id", "outcome", "settled_at_utc", "settlement_fingerprint")}
+                for row in settlement_rows
+            ],
+            "expected_calibration_error": ece,
+            "maximum_calibration_error": mce,
+            "candidate_scores": candidate_scores,
+            "benchmark_scores": benchmark_scores,
+        }
+        evidence_fingerprint = _sha(evidence_payload)
+        research_fingerprints = {row["research_dataset_fingerprint"] for row in forecast_rows}
+        candidate_fingerprints = {row["candidate_artifact_fingerprint"] for row in forecast_rows}
+        freeze_times = {row["candidate_frozen_at_utc"] for row in forecast_rows}
+        if len(research_fingerprints) != 1 or len(candidate_fingerprints) != 1 or len(freeze_times) != 1:
+            raise ValueError("shadow forecast cohort mixes research datasets, candidate artifacts or freeze times")
+        research_dataset_fingerprint = next(iter(research_fingerprints))
+        candidate_artifact_fingerprint = next(iter(candidate_fingerprints))
+        frozen_at = datetime.fromisoformat(next(iter(freeze_times)).replace("Z", "+00:00"))
+        first_forecast = min(datetime.fromisoformat(row["forecast_at_utc"].replace("Z", "+00:00")) for row in forecast_rows)
+        last_settled = max(datetime.fromisoformat(row["settled_at_utc"].replace("Z", "+00:00")) for row in settlement_rows)
+        evidence = ProspectiveShadowEvidence(
+            candidate_id=candidate_id.strip(),
+            candidate_artifact_fingerprint=candidate_artifact_fingerprint,
+            market_id=market_id.strip(),
+            benchmark_id=actual_benchmark,
+            evidence_fingerprint=evidence_fingerprint,
+            forecast_dataset_fingerprint=forecast_dataset_fingerprint,
+            research_dataset_fingerprint=research_dataset_fingerprint,
+            forecast_count=len(forecast_rows),
+            settled_count=len(settlement_rows),
+            expected_calibration_error=ece,
+            maximum_calibration_error=mce,
+            candidate_frozen_at_utc=frozen_at,
+            first_forecast_at_utc=first_forecast,
+            last_settled_at_utc=last_settled,
+            prospective=True,
+            immutable=True,
+        )
+        return {
+            "evidence": evidence,
+            "forecast_fixture_ids": tuple(row["match_id"] for row in forecast_rows),
+            "settled_fixture_ids": tuple(row["match_id"] for row in settlement_rows),
+            "candidate_scores": candidate_scores,
+            "benchmark_scores": benchmark_scores,
+            "brier_score_delta": candidate_scores["brier_score"] - benchmark_scores["brier_score"],
+            "log_loss_delta": candidate_scores["log_loss"] - benchmark_scores["log_loss"],
+            "forecast_dataset_fingerprint": forecast_dataset_fingerprint,
+            "evidence_fingerprint": evidence_fingerprint,
+        }
+
+    def list_forecasts(self, market_id: str, candidate_id: str) -> list[dict]:
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT * FROM shadow_forecasts WHERE market_id = ? AND candidate_id = ? "
+                "ORDER BY kickoff_utc, match_id",
+                (market_id, candidate_id),
+            ).fetchall()
+        return [
+            {key: row[key] for key in (
+                "market_id", "candidate_id", "match_id", "benchmark_id",
+                "competition", "kickoff_utc", "forecast_at_utc",
+                "candidate_frozen_at_utc", "research_dataset_fingerprint",
+                "candidate_artifact_fingerprint", "benchmark_artifact_fingerprint",
+                "candidate_probability", "benchmark_probability", "forecast_fingerprint",
+            )}
+            for row in rows
+        ]
