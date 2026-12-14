@@ -371,3 +371,34 @@ def test_monitoring_summary_uses_one_sqlite_read_snapshot_during_concurrent_writ
     second.close()
     ledger.close()
     registry.close()
+
+
+
+def test_monitoring_snapshot_rolls_back_read_transaction_after_inspection_error(monkeypatch):
+    registry, manifest, permit = _approved()
+    ledger = ResearchExecutionLedger()
+    execute_approved_research_replay(
+        registry, manifest, permit, ledger, lambda: {"score": 0.73},
+        run_key="monitor-rollback", started_at_utc=STAMP, finished_at_utc=STAMP,
+    )
+
+    original_verify = ledger.verify_result
+
+    def fail_during_snapshot(_run_id):
+        raise RuntimeError("simulated monitoring inspection failure")
+
+    monkeypatch.setattr(ledger, "verify_result", fail_during_snapshot)
+    with pytest.raises(RuntimeError, match="simulated monitoring inspection failure"):
+        ledger.monitoring_summary()
+
+    # A failed read-only snapshot must not leave the connection inside a
+    # transaction or poison later monitoring calls.
+    assert ledger._db.in_transaction is False
+    monkeypatch.setattr(ledger, "verify_result", original_verify)
+    summary = ledger.monitoring_summary()
+    assert summary["total_runs"] == 1
+    assert summary["status_counts"] == {"running": 0, "completed": 1, "failed": 0}
+    assert summary["healthy"] is True
+
+    ledger.close()
+    registry.close()
