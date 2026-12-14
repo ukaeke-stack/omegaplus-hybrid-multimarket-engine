@@ -323,8 +323,11 @@ def test_registry_verifies_each_artifact_and_reconstructs_complete_cohort_finger
             "status": "research_evaluation_not_promotion_evidence",
             "promotion_eligible": False,
         }
+        evaluation_payload = dict(evaluation)
+        evaluation_payload.pop("status")
+        evaluation_payload.pop("promotion_eligible")
         evaluation["evidence_fingerprint"] = "sha256:" + hashlib.sha256(
-            json.dumps(evaluation, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+            json.dumps(evaluation_payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
         ).hexdigest()
         evaluations.append(evaluation)
     cohort = {
