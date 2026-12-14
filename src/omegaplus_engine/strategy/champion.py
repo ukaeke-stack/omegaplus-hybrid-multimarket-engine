@@ -49,7 +49,7 @@ class AutoPromotionAuthorization:
     minimum_hours_between_promotions: int
     valid_from_utc: datetime
     expires_at_utc: datetime
-    enabled: bool = True
+    enabled: bool = False
     allow_automatic_rollback: bool = True
 
     def __post_init__(self) -> None:
@@ -326,6 +326,8 @@ class ChampionRegistry:
             self._connection.execute("BEGIN IMMEDIATE")
             try:
                 authorization = self._authorization_locked(authorization_id, occurred)
+                if assessment.get("policy_version") != authorization.policy_version:
+                    raise PermissionError("authorization policy version does not match registered evidence policy")
                 if candidate.market_id not in authorization.allowed_market_ids:
                     raise PermissionError("market is outside the pre-authorized market allowlist")
                 previous = self._connection.execute(
