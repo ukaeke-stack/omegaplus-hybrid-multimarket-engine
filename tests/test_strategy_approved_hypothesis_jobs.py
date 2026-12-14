@@ -389,3 +389,50 @@ def test_atomic_acceptance_uses_time_after_sqlite_write_lock_wait(tmp_path):
     assert registry.get_accepted_result(hypothesis_id, approval_id) is None
     blocker.close()
     registry.close()
+
+
+
+def test_revocation_committed_first_prevents_atomic_result_acceptance(tmp_path):
+    database = tmp_path / "revocation-first.sqlite"
+    approved_at = datetime.now(timezone.utc) - timedelta(seconds=2)
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=5)
+    registry, hypothesis_id, approval_id = _approved_registry_with_expiry(
+        database, approved_at=approved_at, expires_at=expires_at
+    )
+    revoker = ResearchHypothesisRegistry(database)
+
+    revoker.revoke_approval(
+        hypothesis_id, actor="reviewer-revoker",
+        note="Authorization withdrawn before acceptance.",
+    )
+    with pytest.raises(ValueError, match="no longer current"):
+        registry.accept_result(
+            hypothesis_id, approval_id, _safe_research_result(hypothesis_id)
+        )
+    assert registry.get_accepted_result(hypothesis_id, approval_id) is None
+    revoker.close()
+    registry.close()
+
+
+def test_result_accepted_first_remains_canonical_after_later_revocation(tmp_path):
+    database = tmp_path / "acceptance-first.sqlite"
+    approved_at = datetime.now(timezone.utc) - timedelta(seconds=2)
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=5)
+    registry, hypothesis_id, approval_id = _approved_registry_with_expiry(
+        database, approved_at=approved_at, expires_at=expires_at
+    )
+    revoker = ResearchHypothesisRegistry(database)
+    result = _safe_research_result(hypothesis_id)
+
+    accepted = registry.accept_result(hypothesis_id, approval_id, result)
+    revoker.revoke_approval(
+        hypothesis_id, actor="reviewer-revoker",
+        note="Authorization withdrawn after acceptance.",
+    )
+    replay = registry.accept_result(hypothesis_id, approval_id, result)
+
+    assert replay["result_id"] == accepted["result_id"]
+    assert replay["result"] == result
+    assert revoker.get(hypothesis_id)["current_status"] == "approval_revoked"
+    revoker.close()
+    registry.close()
