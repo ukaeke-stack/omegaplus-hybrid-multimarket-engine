@@ -7,7 +7,7 @@ This workflow is research-only and never promotes a candidate.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 import hashlib
 import json
 from typing import Iterable, Sequence
@@ -399,6 +399,35 @@ def generate_refined_candidates_from_registered_cohort(
 
 
 
+
+def compute_match_dataset_fingerprint(matches: Iterable[MatchRecord]) -> str:
+    """Hash the canonical content of a match dataset, independent of row order."""
+    records = tuple(matches)
+    if not records or any(not isinstance(item, MatchRecord) for item in records):
+        raise ValueError("matches must contain valid MatchRecord values")
+    identifiers = [item.match_id for item in records]
+    if len(identifiers) != len(set(identifiers)):
+        raise ValueError("match dataset must not contain duplicate match IDs")
+    payload = [
+        {
+            "match_id": item.match_id,
+            "kickoff_utc": item.kickoff_utc.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "competition": item.competition,
+            "home_team": item.home_team,
+            "away_team": item.away_team,
+            "home_goals": item.home_goals,
+            "away_goals": item.away_goals,
+            "source": item.source,
+            "retrieved_at_utc": item.retrieved_at_utc.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
+        }
+        for item in sorted(records, key=lambda value: value.match_id)
+    ]
+    digest = hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    ).hexdigest()
+    return "sha256:" + digest
+
+
 def run_prospective_refinement_validation(
     refined_candidates: Sequence[StrategyCandidate],
     parent_candidate: StrategyCandidate,
@@ -521,6 +550,8 @@ def run_prospective_refinement_validation(
         raise ValueError("prospective validation cannot reuse parent evaluation fixtures")
     if any(item.kickoff_utc <= previous_end for item in records):
         raise ValueError("prospective validation match records must be later than the parent evaluation window")
+    if dataset_fingerprint != compute_match_dataset_fingerprint(records):
+        raise ValueError("dataset_fingerprint does not match canonical prospective match records")
 
     windows = tuple(folds)
     if not windows or any(not isinstance(item, EvaluationFold) for item in windows):
