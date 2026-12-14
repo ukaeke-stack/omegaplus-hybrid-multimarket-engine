@@ -187,6 +187,54 @@ def test_result_acceptance_is_durable_idempotent_and_ordered_before_revocation(t
     registry.close()
 
 
+
+def test_worker_recovers_durable_acceptance_after_crash_and_later_revocation(tmp_path):
+    registry, queue, job = approved_job(tmp_path)
+    hypothesis_id = job["payload"]["hypothesis_id"]
+    approval_event_id = job["payload"]["approval"]["event_id"]
+    executions = []
+
+    def compute(payload):
+        executions.append(payload["hypothesis_id"])
+        return {
+            "research_only": True,
+            "candidate_modified": False,
+            "experiment_created": False,
+            "promotion_eligible": False,
+            "deployment_authorized": False,
+            "production_model_changed": False,
+            "evaluation_fingerprint": "sha256:" + "d" * 64,
+        }
+
+    guarded = bind_approved_hypothesis_executor(registry, compute)
+
+    # Simulate a worker dying after durable acceptance but before queue completion.
+    accepted_result = guarded(job["payload"])
+    assert registry.get_accepted_result(hypothesis_id, approval_event_id)["result"] == accepted_result
+    assert queue.get_job(job["job_id"])["status"] == "queued"
+
+    registry.revoke_approval(
+        hypothesis_id,
+        actor="independent-reviewer",
+        note="Approval withdrawn after acceptance; reconcile prior commit.",
+        occurred_at_utc=NOW.replace(second=1),
+    )
+
+    recovered = run_research_job_batch(
+        queue, "replacement-worker", guarded,
+        now_utc=NOW.replace(second=2), max_jobs=1,
+    )
+
+    assert len(recovered["jobs_completed"]) == 1
+    assert recovered["jobs_failed_or_requeued"] == []
+    assert executions == [hypothesis_id]
+    assert queue.get_job(job["job_id"])["status"] == "completed"
+    assert registry.get_accepted_result(hypothesis_id, approval_event_id)["result"] == accepted_result
+    assert registry.get(hypothesis_id)["current_status"] == "approval_revoked"
+    registry.close()
+
+
+
 def test_worker_fails_closed_on_forged_approval_snapshot(tmp_path):
     registry, queue, job = approved_job(tmp_path)
     original = job["payload"]
