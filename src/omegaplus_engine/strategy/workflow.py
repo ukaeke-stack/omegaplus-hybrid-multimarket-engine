@@ -396,3 +396,134 @@ def generate_refined_candidates_from_registered_cohort(
     return generate_refined_candidates(
         parents, verified_rows, code_version, max_candidates=max_candidates
     )
+
+
+
+def run_prospective_refinement_validation(
+    refined_candidates: Sequence[StrategyCandidate],
+    parent_candidate: StrategyCandidate,
+    parent_cohort_result: dict,
+    parent_registry: ExperimentRegistry,
+    matches: Iterable[MatchRecord],
+    folds: Sequence[EvaluationFold],
+    registry: ExperimentRegistry,
+    *,
+    dataset_fingerprint: str,
+    feature_version: str,
+    holdout_id: str,
+    policy_version: str,
+    evaluated_at_utc: datetime,
+    minimum_total_samples: int = 1,
+    minimum_samples_per_fold: int = 1,
+    bootstrap_iterations: int = 2000,
+    confidence_level: float = 0.95,
+    bootstrap_seed: int = 1729,
+) -> dict:
+    """Evaluate refined children against their parent on a strictly later cohort.
+
+    The parent's registered evaluation window is the temporal boundary.
+    Children must use a new dataset fingerprint, holdout ID, later fit cutoffs
+    and later evaluation windows. Parent evaluation fixtures cannot reappear
+    in the prospective input. The parent is the explicit champion benchmark.
+    """
+    if not isinstance(parent_registry, ExperimentRegistry) or not isinstance(registry, ExperimentRegistry):
+        raise ValueError("parent_registry and registry must be ExperimentRegistry instances")
+    if not isinstance(parent_candidate, StrategyCandidate):
+        raise ValueError("parent_candidate must be a StrategyCandidate")
+    children = tuple(refined_candidates)
+    if not children or any(not isinstance(item, StrategyCandidate) for item in children):
+        raise ValueError("refined_candidates must contain StrategyCandidate values")
+    if any(item.market_id != parent_candidate.market_id for item in children):
+        raise ValueError("parent and refined candidates must use the same market")
+    if any(item.parent_strategy_id != parent_candidate.candidate_id for item in children):
+        raise ValueError("every refined candidate must identify the supplied parent")
+    if not isinstance(parent_cohort_result, dict) or parent_cohort_result.get("promotion_eligible") is not False:
+        raise ValueError("parent cohort must be an explicitly research-only result")
+    if parent_cohort_result.get("deployment_authorized") is not False:
+        raise ValueError("parent cohort must not authorize deployment")
+    parent_experiment_ids = parent_cohort_result.get("experiment_ids")
+    if not isinstance(parent_experiment_ids, (list, tuple)) or not parent_experiment_ids:
+        raise ValueError("parent cohort must identify its registered experiments")
+
+    parent_manifests = []
+    parent_evaluation_ids = set()
+    for experiment_id in parent_experiment_ids:
+        stored = parent_registry.get(experiment_id)
+        manifest = stored.get("manifest")
+        artifact = stored.get("evaluation_artifact")
+        if (
+            stored.get("candidate_id") != parent_candidate.candidate_id
+            or stored.get("market_id") != parent_candidate.market_id
+            or stored.get("status") != "evaluated"
+            or not isinstance(manifest, dict)
+            or not isinstance(artifact, dict)
+            or not isinstance(artifact.get("evidence"), dict)
+        ):
+            continue
+        parent_manifests.append(manifest)
+        ids = artifact["evidence"].get("evaluation_fixture_ids", [])
+        if not isinstance(ids, list):
+            raise ValueError("parent evaluation fixture IDs are malformed")
+        parent_evaluation_ids.update(ids)
+    if not parent_manifests:
+        raise ValueError("parent candidate has no evaluated registered experiment in the supplied cohort")
+    parent_windows = [
+        window
+        for manifest in parent_manifests
+        for window in manifest.get("evaluation_windows", [])
+    ]
+    if not parent_windows:
+        raise ValueError("parent manifest has no registered evaluation windows")
+    previous_end = max(
+        datetime.fromisoformat(item["end_utc"].replace("Z", "+00:00"))
+        for item in parent_windows
+    )
+    parent_dataset_fingerprints = {item.get("dataset_fingerprint") for item in parent_manifests}
+    parent_holdout_ids = {item.get("holdout_id") for item in parent_manifests}
+    if dataset_fingerprint in parent_dataset_fingerprints:
+        raise ValueError("prospective validation requires a new dataset fingerprint")
+    if holdout_id in parent_holdout_ids:
+        raise ValueError("prospective validation requires a new holdout ID")
+
+    records = tuple(matches)
+    if not records:
+        raise ValueError("prospective validation requires new match records")
+    new_match_ids = [item.match_id for item in records]
+    if len(new_match_ids) != len(set(new_match_ids)):
+        raise ValueError("prospective match IDs must be unique")
+    if parent_evaluation_ids.intersection(new_match_ids):
+        raise ValueError("prospective validation cannot reuse parent evaluation fixtures")
+    if any(item.kickoff_utc <= previous_end for item in records):
+        raise ValueError("prospective validation match records must be later than the parent evaluation window")
+
+    windows = tuple(folds)
+    if not windows or any(not isinstance(item, EvaluationFold) for item in windows):
+        raise ValueError("prospective validation requires valid evaluation folds")
+    if any(item.fit_cutoff_utc < previous_end for item in windows):
+        raise ValueError("prospective fit cutoffs must not precede the parent evaluation boundary")
+    if any(item.evaluation_start_utc < previous_end for item in windows):
+        raise ValueError("prospective evaluation windows must start after the parent evaluation boundary")
+    if any(left.evaluation_end_utc > right.evaluation_start_utc for left, right in zip(windows, windows[1:])):
+        raise ValueError("prospective evaluation folds must be chronological and non-overlapping")
+
+    result = run_registered_candidate_cohort(
+        children, records, windows, registry,
+        dataset_fingerprint=dataset_fingerprint,
+        feature_version=feature_version,
+        fit_cutoff_utc=windows[0].fit_cutoff_utc,
+        holdout_id=holdout_id,
+        policy_version=policy_version,
+        evaluated_at_utc=evaluated_at_utc,
+        champion=parent_candidate,
+        minimum_total_samples=minimum_total_samples,
+        minimum_samples_per_fold=minimum_samples_per_fold,
+        bootstrap_iterations=bootstrap_iterations,
+        confidence_level=confidence_level,
+        bootstrap_seed=bootstrap_seed,
+    )
+    result["validation_mode"] = "prospective_parent_comparison"
+    result["parent_candidate_id"] = parent_candidate.candidate_id
+    result["parent_evaluation_boundary_utc"] = previous_end.isoformat().replace("+00:00", "Z")
+    result["promotion_eligible"] = False
+    result["deployment_authorized"] = False
+    return result
