@@ -343,9 +343,21 @@ class ExperimentRegistry:
                 raise ValueError("evaluation artifact candidate identity does not match its manifest")
             if evidence.get("market_id") != record["market_id"]:
                 raise ValueError("evaluation artifact market does not match its manifest")
-            artifacts.append(evidence)
+            evaluation = dict(evidence)
+            for key in (
+                "candidate_ids", "ranking", "familywise_adjusted_confidence_level",
+                "comparison_count", "cohort_evidence_fingerprint", "evidence_fingerprint",
+            ):
+                evaluation.pop(key, None)
+            # Cohort persistence intentionally labels the enclosing artifact as
+            # research-only; restore the original rolling-origin evaluation status.
+            evaluation["status"] = "research_evaluation_not_promotion_evidence"
+            evaluation["evidence_fingerprint"] = "sha256:" + hashlib.sha256(
+                json.dumps(evaluation, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+            ).hexdigest()
+            artifacts.append((evidence, evaluation))
 
-        first = artifacts[0]
+        first = artifacts[0][0]
         expected_ids = first.get("candidate_ids")
         ranking = first.get("ranking")
         cohort_fingerprint = first.get("cohort_evidence_fingerprint")
@@ -390,7 +402,7 @@ class ExperimentRegistry:
             "familywise_adjusted_confidence_level": adjusted,
             "comparison_count": comparison_count,
             "ranking": ranking,
-            "candidate_evaluations": artifacts,
+            "candidate_evaluations": [evaluation for _evidence, evaluation in artifacts],
             "promotion_eligible": False,
             "status": "research_cohort_not_promotion_evidence",
         }
