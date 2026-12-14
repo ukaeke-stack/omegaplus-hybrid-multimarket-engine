@@ -109,15 +109,6 @@ def bind_approved_hypothesis_executor(
             raise ValueError("approved research job lacks its approval or proposal snapshot")
 
         current = registry.get(hypothesis_id)
-        try:
-            registry.assert_current_approval(
-                hypothesis_id, approval.get("event_id"),
-                now_utc=datetime.now(timezone.utc),
-            )
-        except ApprovalAuthorizationError as exc:
-            raise PermanentResearchJobError(str(exc)) from exc
-        if current["current_status"] != "approved_for_validation":
-            raise PermanentResearchJobError("hypothesis is not currently approved for validation")
         current_proposal = current["proposal"]
         if dict(proposal) != current_proposal:
             raise ValueError("queued proposal does not match the immutable registry record")
@@ -125,32 +116,46 @@ def bind_approved_hypothesis_executor(
             raise ValueError("queued hypothesis fingerprint does not match the registry record")
 
         events = current["events"]
-        latest = events[-1] if events else None
+        approval_event = next(
+            (event for event in events if event["event_id"] == approval.get("event_id")),
+            None,
+        )
         expected_approval = {
-            "event_id": latest["event_id"],
-            "actor": latest["actor"],
-            "note": latest["note"],
-            "occurred_at_utc": latest["occurred_at_utc"],
-        } if latest else None
-        if (latest is None or latest["status"] != "approved_for_validation"
-                or latest["actor"].strip().casefold() == "system"
+            "event_id": approval_event["event_id"],
+            "actor": approval_event["actor"],
+            "note": approval_event["note"],
+            "occurred_at_utc": approval_event["occurred_at_utc"],
+        } if approval_event else None
+        if (approval_event is None
+                or approval_event["status"] != "approved_for_validation"
+                or approval_event["actor"].strip().casefold() == "system"
                 or dict(approval) != expected_approval):
-            raise ValueError("queued approval does not match the current human approval event")
+            raise ValueError("queued approval does not match the current human approval event record")
 
-        result = executor(payload)
-        if not isinstance(result, Mapping):
-            raise ValueError("approved hypothesis executor must return a mapping")
-        if result.get("hypothesis_id") != hypothesis_id:
-            raise ValueError("executor result does not match the approved hypothesis identity")
+        # Replay a durable result even if approval has since expired or been revoked.
+        accepted = registry.get_accepted_result(hypothesis_id, approval_event["event_id"])
+        if accepted is not None:
+            return accepted["result"]
+
         try:
             registry.assert_current_approval(
-                hypothesis_id, approval["event_id"],
+                hypothesis_id, approval_event["event_id"],
                 now_utc=datetime.now(timezone.utc),
             )
         except ApprovalAuthorizationError as exc:
+            raise PermanentResearchJobError(str(exc)) from exc
+
+        result = executor(payload)
+        if not isinstance(result, Mapping):
+            raise ValueError("approved research executor must return a mapping")
+        try:
+            accepted = registry.accept_result(
+                hypothesis_id, approval["event_id"], dict(result)
+            )
+        except ApprovalAuthorizationError as exc:
             raise PermanentResearchJobError(
-                "approval expired or became invalid during research; result discarded"
+                "approval expired, was revoked, or became invalid before atomic result acceptance; result discarded"
             ) from exc
-        return result
+        return accepted["result"]
 
     return guarded
