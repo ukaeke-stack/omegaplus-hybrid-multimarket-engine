@@ -27,6 +27,20 @@ def _encode(value: Any) -> str:
         raise ValueError("job payload must be finite JSON data") from exc
 
 
+def _execute_script_transactionally(db: sqlite3.Connection, script: str) -> None:
+    """Execute SQL statements without executescript's implicit transaction commit."""
+    statement = ""
+    for line in script.splitlines():
+        statement += line + "\n"
+        if sqlite3.complete_statement(statement):
+            sql = statement.strip()
+            if sql:
+                db.execute(sql)
+            statement = ""
+    if statement.strip():
+        raise ValueError("incomplete SQLite schema statement")
+
+
 class ResearchJobQueue:
     """SQLite queue with idempotent enqueue, atomic claims, retries, and audit events."""
 
@@ -36,54 +50,85 @@ class ResearchJobQueue:
             raise ValueError("job queue requires a file-backed SQLite database")
         Path(self.database).parent.mkdir(parents=True, exist_ok=True)
         with closing(self._connect()) as db:
-            db.executescript("""
-                CREATE TABLE IF NOT EXISTS research_jobs (
-                    job_id TEXT PRIMARY KEY,
-                    idempotency_key TEXT NOT NULL UNIQUE,
-                    payload_json TEXT NOT NULL,
-                    status TEXT NOT NULL CHECK(status IN ('queued','running','completed','failed')),
-                    scheduled_at_utc TEXT NOT NULL,
-                    next_attempt_at_utc TEXT NOT NULL,
-                    attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0),
-                    max_attempts INTEGER NOT NULL CHECK(max_attempts BETWEEN 1 AND 10),
-                    lease_owner TEXT,
-                    lease_expires_utc TEXT,
-                    last_error TEXT,
-                    created_at_utc TEXT NOT NULL,
-                    updated_at_utc TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS idx_research_jobs_due
-                    ON research_jobs(status, next_attempt_at_utc, scheduled_at_utc);
-                CREATE TABLE IF NOT EXISTS research_job_events (
-                    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    job_id TEXT NOT NULL REFERENCES research_jobs(job_id),
-                    event_type TEXT NOT NULL,
-                    worker_id TEXT,
-                    details_json TEXT NOT NULL,
-                    occurred_at_utc TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS research_job_checkpoints (
-                    checkpoint_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    job_id TEXT NOT NULL REFERENCES research_jobs(job_id),
-                    checkpoint_key TEXT NOT NULL,
-                    sequence INTEGER NOT NULL CHECK(sequence >= 1),
-                    payload_json TEXT NOT NULL,
-                    fingerprint TEXT NOT NULL,
-                    created_at_utc TEXT NOT NULL,
-                    UNIQUE(job_id, checkpoint_key),
-                    UNIQUE(job_id, sequence)
-                );
-                CREATE TRIGGER IF NOT EXISTS research_job_checkpoints_no_update
-                BEFORE UPDATE ON research_job_checkpoints
-                BEGIN
-                    SELECT RAISE(ABORT, 'research job checkpoints are immutable');
-                END;
-                CREATE TRIGGER IF NOT EXISTS research_job_checkpoints_no_delete
-                BEFORE DELETE ON research_job_checkpoints
-                BEGIN
-                    SELECT RAISE(ABORT, 'research job checkpoints are immutable');
-                END;
-            """)
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                _execute_script_transactionally(db, """
+                    DROP TRIGGER IF EXISTS research_job_checkpoints_no_update;
+                    DROP TRIGGER IF EXISTS research_job_checkpoints_no_delete;
+                    CREATE TABLE IF NOT EXISTS research_jobs (
+                        job_id TEXT PRIMARY KEY,
+                        idempotency_key TEXT NOT NULL UNIQUE,
+                        payload_json TEXT NOT NULL,
+                        status TEXT NOT NULL CHECK(status IN ('queued','running','completed','failed')),
+                        scheduled_at_utc TEXT NOT NULL,
+                        next_attempt_at_utc TEXT NOT NULL,
+                        attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0),
+                        max_attempts INTEGER NOT NULL CHECK(max_attempts BETWEEN 1 AND 10),
+                        lease_owner TEXT,
+                        lease_expires_utc TEXT,
+                        last_error TEXT,
+                        created_at_utc TEXT NOT NULL,
+                        updated_at_utc TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_research_jobs_due
+                        ON research_jobs(status, next_attempt_at_utc, scheduled_at_utc);
+                    CREATE TABLE IF NOT EXISTS research_job_events (
+                        event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        job_id TEXT NOT NULL REFERENCES research_jobs(job_id),
+                        event_type TEXT NOT NULL,
+                        worker_id TEXT,
+                        details_json TEXT NOT NULL,
+                        occurred_at_utc TEXT NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS research_job_checkpoints (
+                        checkpoint_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        job_id TEXT NOT NULL REFERENCES research_jobs(job_id),
+                        checkpoint_key TEXT NOT NULL,
+                        sequence INTEGER NOT NULL CHECK(sequence >= 1),
+                        payload_json TEXT NOT NULL,
+                        fingerprint TEXT NOT NULL,
+                        created_at_utc TEXT NOT NULL,
+                        UNIQUE(job_id, checkpoint_key),
+                        UNIQUE(job_id, sequence)
+                    );
+                """)
+                # Migrate legacy hashes while holding the writer lock.
+                rows = db.execute(
+                    "SELECT * FROM research_job_checkpoints ORDER BY job_id, sequence"
+                ).fetchall()
+                for row in rows:
+                    payload_hash = "sha256:" + hashlib.sha256(
+                        row["payload_json"].encode("utf-8")
+                    ).hexdigest()
+                    if row["fingerprint"] == payload_hash:
+                        envelope = {
+                            "job_id": row["job_id"], "checkpoint_key": row["checkpoint_key"],
+                            "sequence": row["sequence"], "payload_json": row["payload_json"],
+                            "created_at_utc": row["created_at_utc"],
+                        }
+                        fingerprint = "sha256:" + hashlib.sha256(
+                            _encode(envelope).encode("utf-8")
+                        ).hexdigest()
+                        db.execute(
+                            "UPDATE research_job_checkpoints SET fingerprint=? WHERE checkpoint_id=?",
+                            (fingerprint, row["checkpoint_id"]),
+                        )
+                _execute_script_transactionally(db, """
+                    CREATE TRIGGER research_job_checkpoints_no_update
+                    BEFORE UPDATE ON research_job_checkpoints
+                    BEGIN
+                        SELECT RAISE(ABORT, 'research job checkpoints are immutable');
+                    END;
+                    CREATE TRIGGER research_job_checkpoints_no_delete
+                    BEFORE DELETE ON research_job_checkpoints
+                    BEGIN
+                        SELECT RAISE(ABORT, 'research job checkpoints are immutable');
+                    END;
+                """)
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.database, timeout=10, isolation_level=None)
@@ -285,7 +330,6 @@ class ResearchJobQueue:
         if not isinstance(payload, Mapping):
             raise ValueError("checkpoint payload must be a mapping")
         encoded = _encode(dict(payload))
-        fingerprint = "sha256:" + hashlib.sha256(encoded.encode("utf-8")).hexdigest()
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             job = db.execute("SELECT * FROM research_jobs WHERE job_id=?", (job_id,)).fetchone()
@@ -305,6 +349,12 @@ class ResearchJobQueue:
                 "SELECT COALESCE(MAX(sequence), 0) + 1 AS next_sequence "
                 "FROM research_job_checkpoints WHERE job_id=?", (job_id,)
             ).fetchone()["next_sequence"]
+            envelope = {
+                "job_id": job_id, "checkpoint_key": checkpoint_key,
+                "sequence": sequence, "payload_json": encoded,
+                "created_at_utc": now.isoformat(),
+            }
+            fingerprint = "sha256:" + hashlib.sha256(_encode(envelope).encode("utf-8")).hexdigest()
             cursor = db.execute(
                 """INSERT INTO research_job_checkpoints(
                     job_id,checkpoint_key,sequence,payload_json,fingerprint,created_at_utc
@@ -331,35 +381,55 @@ class ResearchJobQueue:
             payload = json.loads(payload_json)
         except (TypeError, ValueError) as exc:
             raise ValueError("research job checkpoint payload is corrupt") from exc
-        expected = "sha256:" + hashlib.sha256(payload_json.encode("utf-8")).hexdigest()
+        envelope = {
+            "job_id": result["job_id"], "checkpoint_key": result["checkpoint_key"],
+            "sequence": result["sequence"], "payload_json": payload_json,
+            "created_at_utc": result["created_at_utc"],
+        }
+        expected = "sha256:" + hashlib.sha256(_encode(envelope).encode("utf-8")).hexdigest()
         if result.get("fingerprint") != expected:
             raise ValueError("research job checkpoint fingerprint verification failed")
         result["payload"] = payload
         return result
 
     def get_latest_checkpoint(self, job_id: str) -> dict | None:
-        """Return the most recent durable checkpoint, if one exists."""
-        with closing(self._connect()) as db:
-            job = db.execute("SELECT 1 FROM research_jobs WHERE job_id=?", (job_id,)).fetchone()
-            if job is None:
-                raise KeyError(job_id)
-            row = db.execute(
-                "SELECT * FROM research_job_checkpoints WHERE job_id=? "
-                "ORDER BY sequence DESC LIMIT 1", (job_id,)
-            ).fetchone()
-        return None if row is None else self._checkpoint_dict(row)
+        """Return the latest checkpoint only after validating the complete history."""
+        checkpoints = self.list_checkpoints(job_id)
+        return None if not checkpoints else checkpoints[-1]
 
     def list_checkpoints(self, job_id: str) -> list[dict]:
-        """List immutable progress checkpoints in their persisted order."""
+        """List checkpoints and reconcile them against audit events in one snapshot."""
         with closing(self._connect()) as db:
-            job = db.execute("SELECT 1 FROM research_jobs WHERE job_id=?", (job_id,)).fetchone()
-            if job is None:
-                raise KeyError(job_id)
-            rows = db.execute(
-                "SELECT * FROM research_job_checkpoints WHERE job_id=? ORDER BY sequence",
-                (job_id,),
-            ).fetchall()
-        return [self._checkpoint_dict(row) for row in rows]
+            db.execute("BEGIN")
+            try:
+                job = db.execute(
+                    "SELECT 1 FROM research_jobs WHERE job_id=?", (job_id,)
+                ).fetchone()
+                if job is None:
+                    raise KeyError(job_id)
+                rows = db.execute(
+                    "SELECT * FROM research_job_checkpoints WHERE job_id=? ORDER BY sequence",
+                    (job_id,),
+                ).fetchall()
+                saved_events = db.execute(
+                    "SELECT COUNT(*) FROM research_job_events "
+                    "WHERE job_id=? AND event_type='checkpoint_saved'",
+                    (job_id,),
+                ).fetchone()[0]
+                checkpoints = [self._checkpoint_dict(row) for row in rows]
+                if [item["sequence"] for item in checkpoints] != list(
+                    range(1, len(checkpoints) + 1)
+                ):
+                    raise ValueError("research job checkpoint sequence is incomplete")
+                if saved_events != len(checkpoints):
+                    raise ValueError(
+                        "research job checkpoint history does not match its audit events"
+                    )
+                db.commit()
+                return checkpoints
+            except Exception:
+                db.rollback()
+                raise
 
     def list_events(self, job_id: str) -> list[dict]:
         with closing(self._connect()) as db:
