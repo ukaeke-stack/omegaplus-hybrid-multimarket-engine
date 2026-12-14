@@ -23,11 +23,11 @@ document.addEventListener("click",e=>{const nav=e.target.closest("[data-view]");
 ["fixture-search","competition-filter","country-filter","status-filter","date-filter"].forEach(id=>$(id).addEventListener(id==="fixture-search"?"input":"change",renderFixtures));
 $("select-visible").addEventListener("click",()=>{filteredFixtures().forEach(f=>selected.add(f.id));saveSelection();renderFixtures();renderSelected();renderOverview();});
 $("clear-visible").addEventListener("click",()=>{filteredFixtures().forEach(f=>selected.delete(f.id));saveSelection();renderFixtures();renderSelected();renderOverview();});
-$("clear-selections").addEventListener("click",()=>{selected.clear();saveSelection();renderSelected();renderFixtures();renderOverview();});
+
 $("run-command").addEventListener("click",()=>runCommand($("command-input").value));
 $("command-input").addEventListener("keydown",e=>{if(e.key==="Enter")runCommand(e.target.value);});
 $("menu-toggle").addEventListener("click",()=>{document.querySelector(".sidebar").classList.toggle("open");$("menu-toggle").setAttribute("aria-expanded",String(document.querySelector(".sidebar").classList.contains("open")));});
-loadSelection();renderOverview();renderFixtures();renderSelected();
+loadSelection();renderOverview();renderFixtures();
 
 
 // APP-3 Prediction Centre: request configuration and honest offline state.
