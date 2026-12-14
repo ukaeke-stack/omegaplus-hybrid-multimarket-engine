@@ -346,6 +346,7 @@ def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manif
         "champion_candidate_id": None,
         "holdout_id": "sealed-v1",
         "policy_version": "research-v1",
+        "evaluated_at_utc": (BASE + timedelta(days=5)).isoformat(),
     }
     manifest = {
         key: value for key, value in cycle_inputs.items()
@@ -504,6 +505,7 @@ def test_checkpoint_recovery_verifies_real_append_only_registry_records():
         "champion_candidate_id": None,
         "holdout_id": "sealed-v1",
         "policy_version": "research-v1",
+        "evaluated_at_utc": (BASE + timedelta(days=5)).isoformat(),
     }
     manifest = ExperimentManifest(
         candidate=seed,
