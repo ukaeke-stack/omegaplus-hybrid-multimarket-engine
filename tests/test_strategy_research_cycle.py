@@ -313,6 +313,10 @@ def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manif
         "market_id": seed.market_id,
         "metrics": {"candidate": {"sample_size": 12, "brier_score": 0.21, "log_loss": 0.61}},
         "folds": [{
+            "fit_cutoff_utc": (BASE + timedelta(days=1)).isoformat().replace("+00:00", "Z"),
+            "evaluation_start_utc": (BASE + timedelta(days=2)).isoformat().replace("+00:00", "Z"),
+            "evaluation_end_utc": (BASE + timedelta(days=3)).isoformat().replace("+00:00", "Z"),
+            "evaluation_sample_size": 12,
             "metrics": {
                 "candidate": {"sample_size": 12, "brier_score": 0.21, "log_loss": 0.61},
                 "league_prevalence": {"sample_size": 12, "brier_score": 0.24, "log_loss": 0.68},
@@ -545,7 +549,17 @@ def test_checkpoint_recovery_verifies_real_append_only_registry_records():
     evidence = {
         "candidate_id": seed.candidate_id,
         "market_id": seed.market_id,
-        "metrics": {"candidate": {"brier_score": 0.21, "log_loss": 0.61}},
+        "metrics": {"candidate": {"sample_size": 12, "brier_score": 0.21, "log_loss": 0.61}},
+        "folds": [{
+            "fit_cutoff_utc": fit_cutoff.isoformat().replace("+00:00", "Z"),
+            "evaluation_start_utc": window_start.isoformat().replace("+00:00", "Z"),
+            "evaluation_end_utc": window_end.isoformat().replace("+00:00", "Z"),
+            "evaluation_sample_size": 12,
+            "metrics": {
+                "candidate": {"sample_size": 12, "brier_score": 0.21, "log_loss": 0.61},
+                "league_prevalence": {"sample_size": 12, "brier_score": 0.24, "log_loss": 0.68},
+            },
+        }],
         "paired_deltas": {"league_prevalence": {
             "brier_score_delta_confidence_interval": {"upper": -0.01},
             "log_loss_delta_confidence_interval": {"upper": -0.02},
