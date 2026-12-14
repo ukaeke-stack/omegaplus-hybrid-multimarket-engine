@@ -77,6 +77,8 @@ def shadow(**overrides):
         research_dataset_fingerprint=RESEARCH_FP,
         forecast_count=400, settled_count=350,
         expected_calibration_error=0.04, maximum_calibration_error=0.10,
+        candidate_brier_delta_ci_upper=-0.01, candidate_log_loss_delta_ci_upper=-0.01,
+        familywise_confidence_level=0.995,
         candidate_frozen_at_utc=FROZEN,
         first_forecast_at_utc=FROZEN + timedelta(days=1),
         last_settled_at_utc=FROZEN + timedelta(days=45),
