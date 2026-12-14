@@ -214,6 +214,7 @@ def evaluate_registered_cohort(
             "candidate_ids": list(cohort_evidence["candidate_ids"]),
             "ranking": [ranking_by_id[item.candidate_id] for item in cohort],
             "familywise_adjusted_confidence_level": cohort_evidence["familywise_adjusted_confidence_level"],
+            "requested_confidence_level": cohort_evidence["requested_confidence_level"],
             "comparison_count": cohort_evidence["comparison_count"],
             "cohort_evidence_fingerprint": cohort_evidence["evidence_fingerprint"],
             "promotion_eligible": False,
