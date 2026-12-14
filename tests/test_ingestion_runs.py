@@ -149,3 +149,40 @@ def test_lease_and_completion_validation():
     with pytest.raises(ValueError, match="SHA-256"):
         registry.complete_run(run.run_id, "worker-a", "bad", now_utc=NOW)
     registry.close()
+
+
+def test_expired_worker_lease_is_recovered_after_process_restart(tmp_path):
+    path = tmp_path / "restart-recovery.sqlite"
+    first = DurableIngestionRunRegistry(path)
+    run = create(first)
+    first.claim_run(run.run_id, "worker-before-crash", now_utc=NOW, lease_seconds=30)
+    first.close()
+
+    restarted = DurableIngestionRunRegistry(path)
+    recovered = restarted.claim_run(
+        run.run_id, "recovery-worker", now_utc=NOW + timedelta(seconds=31),
+        lease_seconds=45,
+    )
+    assert recovered.status == "running"
+    assert recovered.attempts == 2
+    assert recovered.lease_owner == "recovery-worker"
+    assert [event["event_type"] for event in restarted.list_events(run.run_id)] == [
+        "queued", "claimed", "claimed"
+    ]
+    assert restarted.list_events(run.run_id)[-1]["payload"]["reclaimed_expired_lease"] is True
+    restarted.close()
+
+
+def test_separate_registry_connections_cannot_claim_same_live_lease(tmp_path):
+    path = tmp_path / "two-workers.sqlite"
+    first = DurableIngestionRunRegistry(path)
+    second = DurableIngestionRunRegistry(path)
+    run = create(first)
+    claimed = first.claim_run(run.run_id, "worker-a", now_utc=NOW, lease_seconds=90)
+    competing = second.claim_run(
+        run.run_id, "worker-b", now_utc=NOW + timedelta(seconds=1), lease_seconds=90
+    )
+    assert claimed.lease_owner == "worker-a"
+    assert competing is None
+    first.close()
+    second.close()
