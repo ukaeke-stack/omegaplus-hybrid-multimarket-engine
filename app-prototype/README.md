@@ -29,3 +29,13 @@ All fixture rows are illustrative sample records, not verified real-world fixtur
 - Added country and venue attributes to the six illustrative records.
 
 All fixture attributes remain fictional sample data. No provider feed, API endpoint, authentication or prediction service is connected. Date filtering is ready for a future date-picker control but currently uses a date value supplied by the interface; no verified schedule is implied.
+
+
+## APP-3 Prediction Centre increment
+- Added fixture and market request configuration controls using the illustrative local fixture catalogue.
+- Added a request-readiness action that explicitly blocks submission because no forecast provider is configured; it sends no network request.
+- Added a forecast response empty state with slots for outcome, probability, calibration/confidence, uncertainty, model version, timestamp, provenance and warnings.
+- Added abstention presentation guidance and example reason codes.
+- Added a visible request lifecycle concept (validate, queue, process, return).
+
+No prediction, probability, confidence score, request ID, queue job or result is fabricated. The Prediction Centre remains an interface prototype until API-1 is approved and a real provider/model service is implemented and deployed.
