@@ -16,3 +16,10 @@ Promotion assessment must use `assess_registered_promotion_eligibility_with_part
 The partition manifest includes research training IDs, research evaluation IDs, protected holdout IDs, prospective shadow forecast IDs and settled shadow IDs. Rolling-origin training and evaluation IDs may overlap across different folds; both research sets must remain disjoint from the protected holdout and shadow sets. The wrapper only qualifies evidence for human review and never authorizes promotion or deployment.
 
 Candidate artifact fingerprints bind the canonical candidate manifest, including its declared code version and parameters. They do not independently attest to executable binary contents or upstream data provenance.
+
+
+## Generated research cycles
+
+`generate_and_evaluate_registered_cohort` uses the bounded strategy grammar to create a deterministic candidate set, then passes the complete set to the family-wise cohort evaluator. The evaluator freezes every manifest before scoring, evaluates candidates on identical chronological folds and benchmark IDs, and persists each candidate's rank, cohort fingerprint, match-level forecasts, and exact training/evaluation fixture IDs. The search-space fingerprint records the generator version, candidate IDs, market, code version and parameter constraints.
+
+Generated results are research-only. They cannot change the active champion. A separate registry-bound promotion assessment must validate protected holdout and prospective shadow evidence, and a separate explicit authorization is required before a champion pointer can change.

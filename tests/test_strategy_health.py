@@ -1,9 +1,11 @@
 from datetime import datetime, timedelta, timezone
 import hashlib
+import json
 import sqlite3
 
 import pytest
 
+import omegaplus_engine.strategy.champion as champion_module
 from omegaplus_engine.strategy.champion import AutoPromotionAuthorization, ChampionRegistry
 from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.health import (
@@ -42,25 +44,55 @@ def auth(rollback=True):
 
 
 def assessment(item):
-    return {
+    payload = {
         "candidate_id": item.candidate_id,
+        "candidate_artifact_fingerprint": item.artifact_fingerprint,
         "eligible_for_human_promotion_review": True,
         "promotion_eligible": False,
         "deployment_authorized": False,
-        "assessment_fingerprint": "sha256:" + "a" * 64,
+        "fixture_partition_verified": True,
+        "fixture_partition_fingerprint": "sha256:" + "b" * 64,
+        "experiment_id": "health-experiment-" + item.candidate_id,
+        "research_artifact_id": "evaluation_" + "c" * 24,
+        "research_artifact_fingerprint": "sha256:" + "d" * 64,
+        "policy_version": "health-monitor-v1",
+        "reasons": [],
     }
+    payload["assessment_fingerprint"] = "sha256:" + hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    ).hexdigest()
+    return payload
 
 
-def registry_with_two_champions(rollback=True):
+def promote_verified(registry, item, authorization, when, monkeypatch):
+    verified = assessment(item)
+    monkeypatch.setattr(
+        champion_module,
+        "assess_registered_promotion_eligibility_with_partitions",
+        lambda *args: verified,
+    )
+    return registry.promote_from_registered_evidence(
+        item,
+        experiment_registry=object(),
+        experiment_id=verified["experiment_id"],
+        holdout=object(),
+        shadow=object(),
+        policy=object(),
+        partitions=object(),
+        authorization_id=authorization.authorization_id,
+        occurred_at_utc=when,
+    )
+
+
+def registry_with_two_champions(monkeypatch, rollback=True):
     registry = ChampionRegistry()
     authorization = auth(rollback)
     registry.register_authorization(authorization, registered_at_utc=NOW)
     first, second = candidate(90), candidate(180)
-    registry.promote(first, assessment(first), authorization_id=authorization.authorization_id, occurred_at_utc=NOW)
+    promote_verified(registry, first, authorization, NOW, monkeypatch)
     promoted_at = NOW + timedelta(days=2)
-    registry.promote(second, assessment(second), authorization_id=authorization.authorization_id, occurred_at_utc=promoted_at)
+    promote_verified(registry, second, authorization, promoted_at, monkeypatch)
     return registry, first, second, authorization, promoted_at
-
 
 def policy(**overrides):
     values = dict(
@@ -94,8 +126,8 @@ def window(item, benchmark, name, start, end, **overrides):
     return ChampionHealthWindow(**values)
 
 
-def test_automatic_rollback_requires_consecutive_degraded_windows():
-    registry, previous, current, authorization, promoted_at = registry_with_two_champions()
+def test_automatic_rollback_requires_consecutive_degraded_windows(monkeypatch):
+    registry, previous, current, authorization, promoted_at = registry_with_two_champions(monkeypatch)
     monitor = ChampionHealthMonitor()
     first = window(current, previous, "window-1", promoted_at + timedelta(days=1),
                    promoted_at + timedelta(days=2))
@@ -130,8 +162,8 @@ def test_automatic_rollback_requires_consecutive_degraded_windows():
     registry.close()
 
 
-def test_single_bad_window_does_not_trigger_rollback_and_healthy_window_resets_streak():
-    registry, previous, current, authorization, promoted_at = registry_with_two_champions()
+def test_single_bad_window_does_not_trigger_rollback_and_healthy_window_resets_streak(monkeypatch):
+    registry, previous, current, authorization, promoted_at = registry_with_two_champions(monkeypatch)
     monitor = ChampionHealthMonitor()
     first = window(current, previous, "bad-1", promoted_at + timedelta(days=1),
                    promoted_at + timedelta(days=2))
@@ -157,8 +189,8 @@ def test_single_bad_window_does_not_trigger_rollback_and_healthy_window_resets_s
     registry.close()
 
 
-def test_insufficient_samples_do_not_count_as_degradation():
-    registry, previous, current, authorization, promoted_at = registry_with_two_champions()
+def test_insufficient_samples_do_not_count_as_degradation(monkeypatch):
+    registry, previous, current, authorization, promoted_at = registry_with_two_champions(monkeypatch)
     monitor = ChampionHealthMonitor()
     item = window(current, previous, "small", promoted_at + timedelta(days=1),
                   promoted_at + timedelta(days=2), sample_size=20)
@@ -172,8 +204,8 @@ def test_insufficient_samples_do_not_count_as_degradation():
     registry.close()
 
 
-def test_rollback_is_blocked_when_pre_authorization_disallows_it():
-    registry, previous, current, authorization, promoted_at = registry_with_two_champions(rollback=False)
+def test_rollback_is_blocked_when_pre_authorization_disallows_it(monkeypatch):
+    registry, previous, current, authorization, promoted_at = registry_with_two_champions(monkeypatch, rollback=False)
     monitor = ChampionHealthMonitor()
     first = window(current, previous, "blocked-1", promoted_at + timedelta(days=1),
                    promoted_at + timedelta(days=2))
@@ -191,8 +223,8 @@ def test_rollback_is_blocked_when_pre_authorization_disallows_it():
     registry.close()
 
 
-def test_health_evidence_must_match_active_champion_and_previous_benchmark():
-    registry, previous, current, authorization, promoted_at = registry_with_two_champions()
+def test_health_evidence_must_match_active_champion_and_previous_benchmark(monkeypatch):
+    registry, previous, current, authorization, promoted_at = registry_with_two_champions(monkeypatch)
     monitor = ChampionHealthMonitor()
     invalid = window(previous, current, "wrong-candidate", promoted_at + timedelta(days=1),
                      promoted_at + timedelta(days=2))
@@ -212,8 +244,8 @@ def test_health_evidence_must_match_active_champion_and_previous_benchmark():
     registry.close()
 
 
-def test_health_windows_are_chronological_and_immutable():
-    registry, previous, current, authorization, promoted_at = registry_with_two_champions()
+def test_health_windows_are_chronological_and_immutable(monkeypatch):
+    registry, previous, current, authorization, promoted_at = registry_with_two_champions(monkeypatch)
     monitor = ChampionHealthMonitor()
     first = window(current, previous, "first", promoted_at + timedelta(days=1),
                    promoted_at + timedelta(days=2))
