@@ -497,6 +497,44 @@ def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manif
             cycle_inputs=cycle_inputs,
         )
 
+    round_result["ranking"][0]["beats_benchmark_on_both_metrics_with_adjusted_intervals"] = True
+
+    def refresh_artifact_identity():
+        evidence = stored["evaluation_artifact"]["evidence"]
+        evidence["evidence_fingerprint"] = cycle.compute_evidence_fingerprint(
+            {key: value for key, value in evidence.items() if key != "evidence_fingerprint"}
+        )
+        refreshed_id = "evaluation_" + hashlib.sha256(
+            json.dumps(
+                {"experiment_id": experiment_id, "evidence": evidence},
+                sort_keys=True, separators=(",", ":"), allow_nan=False,
+            ).encode("utf-8")
+        ).hexdigest()[:24]
+        stored["evaluation_artifact"]["artifact_id"] = refreshed_id
+        stored["evaluation_artifact"]["evidence_fingerprint"] = evidence["evidence_fingerprint"]
+        round_result["ranking"][0]["evaluation_artifact_id"] = refreshed_id
+        round_result["ranking"][0]["evidence_fingerprint"] = evidence["evidence_fingerprint"]
+
+    stored["evaluation_artifact"]["evidence"]["folds"][0]["evaluation_end_utc"] = "2025-01-04T00:00:00Z"
+    refresh_artifact_identity()
+    with pytest.raises(ValueError, match="fold metadata differs"):
+        cycle._verify_checkpoint_registry_evidence(
+            RegistryStub(), round_result,
+            expected_candidate_ids=[seed.candidate_id],
+            cycle_inputs=cycle_inputs,
+        )
+    stored["evaluation_artifact"]["evidence"]["folds"][0]["evaluation_end_utc"] = "2025-01-03T00:00:00Z"
+    refresh_artifact_identity()
+
+    stored["evaluation_artifact"]["evidence"]["folds"][0]["evaluation_sample_size"] = 11
+    refresh_artifact_identity()
+    with pytest.raises(ValueError, match="sample size differs"):
+        cycle._verify_checkpoint_registry_evidence(
+            RegistryStub(), round_result,
+            expected_candidate_ids=[seed.candidate_id],
+            cycle_inputs=cycle_inputs,
+        )
+
 
 
 def test_checkpoint_recovery_verifies_real_append_only_registry_records():
