@@ -385,3 +385,83 @@ def test_reconciliation_reports_missing_queue_job_without_crashing(tmp_path):
     assert reconciled[0]["queue_status"] == "missing"
     assert reconciled[0]["reconciliation_status"] == "queue_job_missing"
     registry.close()
+
+
+def test_unresolved_execution_blocks_expired_lease_until_human_safe_retry_review(tmp_path):
+    from datetime import timedelta
+
+    registry, queue, job = approved_job(tmp_path)
+    first_claim = queue.claim_next("worker-a", now_utc=NOW, lease_seconds=10)
+    assert first_claim["job_id"] == job["job_id"]
+
+    execution_id = registry.authorize_execution(
+        job["payload"]["hypothesis_id"], job["payload"]["approval"]["event_id"]
+    )
+    registry.link_execution_job(execution_id, job["job_id"])
+
+    blocked = queue.claim_next(
+        "worker-b", now_utc=NOW + timedelta(seconds=11), lease_seconds=10,
+        expired_lease_guard=registry.allow_expired_job_retry,
+    )
+    assert blocked is None
+    assert queue.get_job(job["job_id"])["status"] == "running"
+    assert queue.get_job(job["job_id"])["attempts"] == 1
+
+    review_time = NOW + timedelta(days=2)
+    review_id = registry.record_recovery_review(
+        execution_id, "safe_to_retry", reviewer="independent-recovery-reviewer",
+        note="Prior worker process was confirmed stopped; external side effects were ruled out.",
+        reviewed_at_utc=review_time,
+    )
+    assert registry.list_recovery_reviews(execution_id)[0]["review_id"] == review_id
+
+    guarded = bind_approved_hypothesis_executor(
+        registry,
+        lambda payload: {
+            "hypothesis_id": payload["hypothesis_id"],
+            "research_only": True, "candidate_modified": False,
+            "experiment_created": False, "promotion_eligible": False,
+            "deployment_authorized": False, "production_model_changed": False,
+        },
+    )
+    retried = run_research_job_batch(
+        queue, "worker-b", guarded, now_utc=review_time + timedelta(seconds=1),
+        max_jobs=1, expired_lease_guard=registry.allow_expired_job_retry,
+    )
+    assert len(retried["jobs_completed"]) == 1
+    assert queue.get_job(job["job_id"])["attempts"] == 2
+    assert len(registry.reconcile_executions(queue)) == 2
+    registry.close()
+
+
+def test_unknown_recovery_review_blocks_retry_and_duplicate_review_is_rejected(tmp_path):
+    from datetime import timedelta
+    import pytest
+
+    registry, queue, job = approved_job(tmp_path)
+    queue.claim_next("worker-a", now_utc=NOW, lease_seconds=10)
+    execution_id = registry.authorize_execution(
+        job["payload"]["hypothesis_id"], job["payload"]["approval"]["event_id"]
+    )
+    registry.link_execution_job(execution_id, job["job_id"])
+
+    review_time = NOW + timedelta(days=2)
+    registry.record_recovery_review(
+        execution_id, "outcome_unknown", reviewer="independent-recovery-reviewer",
+        note="The prior executor outcome cannot be established.",
+        reviewed_at_utc=review_time,
+    )
+    with pytest.raises(ValueError, match="UNIQUE constraint"):
+        registry.record_recovery_review(
+            execution_id, "safe_to_retry", reviewer="second-reviewer",
+            note="Conflicting second decision.", reviewed_at_utc=review_time,
+        )
+
+    blocked = queue.claim_next(
+        "worker-b", now_utc=review_time + timedelta(seconds=1),
+        expired_lease_guard=registry.allow_expired_job_retry,
+    )
+    assert blocked is None
+    assert queue.get_job(job["job_id"])["status"] == "running"
+    assert queue.get_job(job["job_id"])["attempts"] == 1
+    registry.close()
