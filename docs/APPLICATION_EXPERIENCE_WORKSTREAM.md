@@ -96,7 +96,7 @@ Performance views must distinguish predictions issued, predictions eligible for 
 
 ## API and integration contracts
 
-A first proposal is recorded in [API_CONTRACT_V1_DRAFT.md](API_CONTRACT_V1_DRAFT.md). It defines fixture discovery, market lifecycle and fixture availability, forecast submission and job polling, immutable result/abstention shapes, error semantics, idempotency, security boundaries, and versioning. It remains a draft: endpoint implementation, OpenAPI validation, owner approval, and provider/consumer contract tests are outstanding.
+A first proposal is recorded in [API_CONTRACT_V1_DRAFT.md](API_CONTRACT_V1_DRAFT.md). Its machine-readable translation is [openapi/omegaplus-v1.yaml](../openapi/omegaplus-v1.yaml), with validation notes in [API_CONTRACT_AUTOMATION.md](API_CONTRACT_AUTOMATION.md). The OpenAPI document and synthetic consumer/provider schema tests are now committed for review. They do not exercise an HTTP provider: endpoint implementation, authentication provider, persistence, workers, and live prediction service do not exist. Owner approval and real provider integration tests remain outstanding.
 
 Before production frontend integration, define and version contracts for:
 
@@ -126,9 +126,9 @@ All request/response timestamps must be timezone-aware. The API must identify st
 - Acceptance: clickable prototype supports fixture search/selection and a mocked request preview; mock data is visibly labelled and cannot be mistaken for real forecasts.
 
 ### API-1 — Contract alignment
-- Status: **In progress — draft v1 contract authored; not approved or implemented.**
-- Agree request/response schemas and error semantics with backend; validate lifecycle mapping against the current catalogue.
-- Next: convert the approved draft to OpenAPI 3.x and add provider/consumer contract tests.
+- Status: **In progress — draft OpenAPI 3.0.3 and schema contract tests authored; engineering approval pending.**
+- OpenAPI lint/validation and consumer request plus provider response-fixture checks are wired into GitHub Actions.
+- The current provider checks validate synthetic payloads against schemas only; they do not claim a running provider.
 - Acceptance: contract tests cover supported, planned, research-only, unavailable, stale, and abstaining market states.
 
 ### APP-1 — Frontend foundation
@@ -165,7 +165,7 @@ All request/response timestamps must be timezone-aware. The API must identify st
 |---|---|---|
 | UX-1 Product requirements and navigation | In progress | `APP_SCREEN_FLOWS.md` contains first-pass text wireframes and interaction contracts; product-owner review and terminology confirmation remain. |
 | UX-2 Visual system and interactive prototype | Not started | Requires approved UX-1 flows and a visual design/prototype artefact. |
-| API-1 Contract alignment | In progress | `API_CONTRACT_V1_DRAFT.md` defines proposed v1 resource and error semantics; owner approval, OpenAPI validation, and contract tests remain. |
+| API-1 Contract alignment | In progress | `openapi/omegaplus-v1.yaml` and `tests/test_api_contracts.py` provide a draft machine-readable contract and schema checks; engineering approval, lifecycle/query/probability decisions, and HTTP provider verification remain. |
 | APP-1 to APP-5 | Not started | Production implementation remains gated by API, security, operational and market release readiness. |
 
 Track each stage independently as Not started, In progress, Blocked, or Complete. Report evidence (design link, contract, code, tests, or release artefact) for every completion claim. Do not report a percentage based only on planned screens or document volume.
