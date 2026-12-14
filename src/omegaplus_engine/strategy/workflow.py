@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime
 import hashlib
+import math
 import json
 from typing import Iterable, Sequence
 
@@ -340,8 +341,12 @@ def generate_refined_candidates_from_registered_cohort(
             "manifest": manifest,
         }
 
+    if len(ranking) != len(stored_by_candidate):
+        raise ValueError("cohort ranking must cover every registered candidate exactly once")
     verified_rows = []
     seen = set()
+    seen_ranks = set()
+    ranking_order = []
     for row in ranking:
         if not isinstance(row, dict):
             raise ValueError("cohort ranking rows must be mappings")
@@ -361,6 +366,31 @@ def generate_refined_candidates_from_registered_cohort(
         evidence = stored["evidence"]
         if evidence.get("candidate_id") != candidate_id or evidence.get("market_id") != cohort_result.get("market_id"):
             raise ValueError("ranking candidate does not match the registered evidence market")
+        rank = row.get("rank")
+        if (
+            isinstance(rank, bool) or not isinstance(rank, int)
+            or rank != len(seen_ranks) + 1 or rank in seen_ranks
+        ):
+            raise ValueError("ranking ranks must be unique, contiguous, and ordered")
+        seen_ranks.add(rank)
+        candidate_metrics = evidence.get("metrics", {}).get("candidate")
+        if not isinstance(candidate_metrics, dict):
+            raise ValueError("registered evidence lacks candidate summary metrics")
+        row_metrics = []
+        for metric in ("brier_score", "log_loss"):
+            value = row.get(metric)
+            expected_value = candidate_metrics.get(metric)
+            if (
+                isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+                or isinstance(expected_value, bool)
+                or not isinstance(expected_value, (int, float))
+                or not math.isfinite(expected_value)
+                or value != expected_value
+            ):
+                raise ValueError("ranking metrics differ from immutable candidate evidence")
+            row_metrics.append(float(value))
+        ranking_order.append((*row_metrics, candidate_id))
         paired = evidence.get("paired_deltas")
         benchmark_key = row.get("comparison_benchmark")
         if not isinstance(paired, dict) or not isinstance(benchmark_key, str) or benchmark_key not in paired:
@@ -393,6 +423,10 @@ def generate_refined_candidates_from_registered_cohort(
 
     if set(stored_by_candidate) != seen:
         raise ValueError("cohort ranking must cover every registered candidate exactly once")
+    if seen_ranks != set(range(1, len(ranking) + 1)):
+        raise ValueError("cohort ranking positions must be contiguous")
+    if ranking_order != sorted(ranking_order):
+        raise ValueError("cohort ranking order differs from immutable metric ordering")
     return generate_refined_candidates(
         parents, verified_rows, code_version, max_candidates=max_candidates
     )

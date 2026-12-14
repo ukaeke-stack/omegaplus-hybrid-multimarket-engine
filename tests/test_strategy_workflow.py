@@ -218,4 +218,66 @@ def test_refinement_rechecks_ranking_claims_against_immutable_registry_artifacts
         generate_refined_candidates_from_registered_cohort(
             registry, parents, forged_decision, "test:forged-decision",
         )
+
+    forged_metric = deepcopy(result)
+    forged_metric["ranking"][0]["brier_score"] += 0.01
+    with pytest.raises(ValueError, match="ranking metrics differ"):
+        generate_refined_candidates_from_registered_cohort(
+            registry, parents, forged_metric, "test:forged-metric",
+        )
+
+    forged_rank = deepcopy(result)
+    forged_rank["ranking"][0]["rank"] = 2
+    forged_rank["ranking"][1]["rank"] = 1
+    with pytest.raises(ValueError, match="contiguous, and ordered"):
+        generate_refined_candidates_from_registered_cohort(
+            registry, parents, forged_rank, "test:forged-rank",
+        )
     registry.close()
+
+
+def test_partial_cohort_retry_does_not_duplicate_persisted_candidate_evidence(monkeypatch):
+    import omegaplus_engine.strategy.workflow as workflow
+
+    registry = ExperimentRegistry()
+    original = workflow.evaluate_registered_experiment
+    calls = {"count": 0, "interrupted": False}
+
+    def interrupt_after_first_candidate(*args, **kwargs):
+        calls["count"] += 1
+        if calls["count"] == 2 and not calls["interrupted"]:
+            calls["interrupted"] = True
+            raise RuntimeError("simulated worker interruption after first candidate")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(
+        workflow, "evaluate_registered_experiment", interrupt_after_first_candidate,
+    )
+
+    with pytest.raises(RuntimeError, match="simulated worker interruption"):
+        run(registry)
+
+    partially_written = registry.list_experiments()
+    assert len(partially_written) == 2
+    evaluated_before_retry = [
+        item for item in partially_written if item["status"] == "evaluated"
+    ]
+    assert len(evaluated_before_retry) == 1
+    assert len(evaluated_before_retry[0]["fold_comparisons"]) == 4
+    assert evaluated_before_retry[0]["evaluation_artifact"] is not None
+
+    # Same frozen inputs and timestamp make the retry idempotent: the first
+    # candidate's immutable evidence is reused, not appended a second time.
+    monkeypatch.setattr(workflow, "evaluate_registered_experiment", original)
+    result = run(registry)
+    assert result["registry_status"] == "evaluated"
+    assert len(result["experiment_ids"]) == 2
+    for experiment_id in result["experiment_ids"]:
+        stored = registry.get(experiment_id)
+        assert stored["status"] == "evaluated"
+        assert len(stored["fold_comparisons"]) == 4
+        assert stored["evaluation_artifact"] is not None
+        assert sum(event["status"] == "evaluated" for event in stored["events"]) == 1
+
+    registry.close()
+
