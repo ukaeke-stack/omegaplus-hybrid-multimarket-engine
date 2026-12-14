@@ -61,7 +61,7 @@ def test_expired_lease_is_reclaimed_and_attempt_budget_enforced(tmp_path):
     queue.enqueue("job-1", "key-1", {}, scheduled_at_utc=NOW, now_utc=NOW,
                   max_attempts=2)
     queue.claim_next("worker-a", now_utc=NOW, lease_seconds=10)
-    reclaimed = queue.claim_next("worker-b", now_utc=NOW + timedelta(seconds=11))
+    reclaimed = queue.claim_next("worker-b", now_utc=NOW + timedelta(seconds=11), lease_seconds=10)
     assert reclaimed["lease_owner"] == "worker-b"
     assert reclaimed["attempts"] == 2
     assert queue.claim_next("worker-c", now_utc=NOW + timedelta(seconds=22)) is None
