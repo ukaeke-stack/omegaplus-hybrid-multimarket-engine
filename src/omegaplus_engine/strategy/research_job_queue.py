@@ -180,6 +180,23 @@ class ResearchJobQueue:
             db.commit()
         return self.get_job(job_id)
 
+    def fail_permanently(self, job_id: str, worker_id: str, error: str, *, now_utc: datetime) -> dict:
+        """Fail a live job immediately when its authorization is permanently invalid."""
+        now = _utc(now_utc, "now_utc")
+        if not isinstance(error, str) or not error.strip():
+            raise ValueError("error must be non-empty")
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM research_jobs WHERE job_id=?", (job_id,)).fetchone()
+            if row is None:
+                raise KeyError(job_id)
+            self._assert_live_owner(row, worker_id, now)
+            db.execute("UPDATE research_jobs SET status='failed',last_error=?,lease_owner=NULL,lease_expires_utc=NULL,updated_at_utc=? WHERE job_id=?",
+                       (error[:2000], now.isoformat(), job_id))
+            self._event(db, job_id, "failed", worker_id, {"error": error[:2000], "permanent": True}, now.isoformat())
+            db.commit()
+        return self.get_job(job_id)
+
     def fail(self, job_id: str, worker_id: str, error: str, *, now_utc: datetime,
              retry_delay_seconds: int = 60) -> dict:
         now = _utc(now_utc, "now_utc")
