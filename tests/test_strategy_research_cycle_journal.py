@@ -111,3 +111,59 @@ def test_checkpoint_rows_are_protected_by_append_only_database_triggers(tmp_path
             )
         with pytest.raises(Exception, match="append-only"):
             db.execute("DELETE FROM research_cycle_rounds WHERE cycle_id='cycle-immutable'")
+
+
+
+def test_active_owner_can_renew_lease_and_competing_worker_remains_blocked(tmp_path):
+    journal = ResearchCycleJournal(tmp_path / "cycles.sqlite3")
+    journal.create_or_get_cycle("cycle-renew", {}, now_utc=NOW)
+    initial = journal.acquire_lease("cycle-renew", "worker-1", now_utc=NOW, lease_seconds=10)
+    renewed_at = NOW + timedelta(seconds=5)
+    renewed = journal.renew_lease(
+        "cycle-renew", "worker-1", now_utc=renewed_at, lease_seconds=40
+    )
+    assert renewed["lease_expires_utc"] == (renewed_at + timedelta(seconds=40)).isoformat()
+    assert renewed["lease_expires_utc"] > initial["lease_expires_utc"]
+    with pytest.raises(RuntimeError, match="held by another worker"):
+        journal.acquire_lease(
+            "cycle-renew", "worker-2", now_utc=renewed_at + timedelta(seconds=20)
+        )
+
+
+def test_expired_or_wrong_owner_cannot_renew_lease(tmp_path):
+    journal = ResearchCycleJournal(tmp_path / "cycles.sqlite3")
+    journal.create_or_get_cycle("cycle-renew-expired", {}, now_utc=NOW)
+    journal.acquire_lease(
+        "cycle-renew-expired", "worker-1", now_utc=NOW, lease_seconds=10
+    )
+    with pytest.raises(RuntimeError, match="active, unexpired lease"):
+        journal.renew_lease(
+            "cycle-renew-expired", "worker-1",
+            now_utc=NOW + timedelta(seconds=10), lease_seconds=30,
+        )
+    with pytest.raises(RuntimeError, match="active, unexpired lease"):
+        journal.renew_lease(
+            "cycle-renew-expired", "worker-2",
+            now_utc=NOW + timedelta(seconds=1), lease_seconds=30,
+        )
+
+
+def test_lease_renewal_rejects_invalid_duration_and_terminal_cycles(tmp_path):
+    journal = ResearchCycleJournal(tmp_path / "cycles.sqlite3")
+    journal.create_or_get_cycle("cycle-renew-terminal", {}, now_utc=NOW)
+    journal.acquire_lease("cycle-renew-terminal", "worker-1", now_utc=NOW)
+    for invalid in (0, -1, 3601, True):
+        with pytest.raises(ValueError, match="lease_seconds"):
+            journal.renew_lease(
+                "cycle-renew-terminal", "worker-1",
+                now_utc=NOW, lease_seconds=invalid,
+            )
+    journal.finish(
+        "cycle-renew-terminal", owner_id="worker-1", status="completed",
+        stop_reason="done", now_utc=NOW,
+    )
+    with pytest.raises(RuntimeError, match="active, unexpired lease"):
+        journal.renew_lease(
+            "cycle-renew-terminal", "worker-1",
+            now_utc=NOW, lease_seconds=30,
+        )
