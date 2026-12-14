@@ -1,10 +1,11 @@
 from datetime import datetime, timedelta, timezone
+from dataclasses import replace
 import hashlib
 import json
 
 import pytest
 
-from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.ingest import MatchRecord, fingerprint_match_records
 from omegaplus_engine.strategy.approved_validation import (
     prepare_approved_hypothesis_validation,
     run_approved_hypothesis_validation,
@@ -60,7 +61,7 @@ def setup(tmp_path, *, approved=True):
         )
     experiments = ExperimentRegistry(tmp_path / "experiments.sqlite")
     protocol = {
-        "dataset_fingerprint": "sha256:" + "e" * 64,
+        "dataset_fingerprint": fingerprint_match_records(records()),
         "feature_version": "features-v3",
         "fit_cutoff_utc": BASE + timedelta(days=8),
         "evaluation_windows": (
@@ -179,3 +180,38 @@ def test_runner_rejects_manifest_not_registered_in_experiment_registry(tmp_path)
     assert experiments.get(manifest.experiment_id)["status"] == "proposed"
     hypotheses.close()
     experiments.close()
+
+
+
+def test_dataset_fingerprint_is_order_independent_and_binds_provenance():
+    original = records()
+    assert fingerprint_match_records(original) == fingerprint_match_records(list(reversed(original)))
+    changed = list(original)
+    changed[0] = replace(changed[0], source="different-source")
+    assert fingerprint_match_records(original) != fingerprint_match_records(changed)
+
+
+def test_runner_rejects_dataset_mismatch_before_persisting_evidence(tmp_path):
+    item, hypothesis_id, hypotheses, experiments, receipt, _ = setup(tmp_path)
+    manifest = _manifest_from_receipt(receipt, item)
+    altered_records = list(records())
+    altered_records[0] = replace(altered_records[0], home_goals=altered_records[0].home_goals + 1)
+    with pytest.raises(ValueError, match="dataset fingerprint differs"):
+        run_approved_hypothesis_validation(
+            hypotheses, experiments, hypothesis_id, manifest, altered_records, folds(),
+            benchmark_id_map={"league_prevalence": "league_prevalence"},
+            evaluated_at_utc=BASE + timedelta(days=24),
+        )
+    stored = experiments.get(manifest.experiment_id)
+    assert stored["status"] == "proposed"
+    assert stored["fold_comparisons"] == []
+    assert stored["evaluation_artifact"] is None
+    hypotheses.close()
+    experiments.close()
+
+
+def test_dataset_fingerprint_rejects_duplicate_match_ids():
+    duplicate = records()
+    duplicate.append(duplicate[0])
+    with pytest.raises(ValueError, match="duplicate match_id"):
+        fingerprint_match_records(duplicate)
