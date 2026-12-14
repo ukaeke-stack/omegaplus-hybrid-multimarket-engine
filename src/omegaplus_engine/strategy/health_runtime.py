@@ -62,11 +62,9 @@ def evaluate_active_champion_health_window(
     if end <= activation:
         raise ValueError("health window must end after active champion activation")
 
-    cohort = ledger.build_evidence(
+    settled_count = ledger.count_settled_forecasts(
         market_id.strip(), active["candidate_id"],
-        benchmark_id=previous["candidate_id"],
     )
-    settled_count = cohort["evidence"].settled_count
     if settled_count < 1:
         raise ValueError("health monitoring requires at least one settled paired fixture")
     effective_block_size = min(block_size, settled_count)
