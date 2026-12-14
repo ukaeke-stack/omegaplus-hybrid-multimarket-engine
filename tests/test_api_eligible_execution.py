@@ -93,3 +93,19 @@ def test_eligible_request_invokes_shadow_runtime_with_fixture_identity(monkeypat
     assert result["model_execution_started"] is True
     assert result["production_eligible"] is False
     assert result["deployment_authorized"] is False
+
+
+def test_market_without_current_shadow_runtime_support_abstains_before_gate_or_model(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        execution,
+        "run_champion_shadow_forecast",
+        lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
+    result = execution.execute_eligible_shadow_forecast(
+        **_args(market_id="both_teams_to_score", supported_market_ids=["both_teams_to_score"])
+    )
+    assert result["status"] == "abstained"
+    assert result["abstention"]["code"] == "SHADOW_RUNTIME_MARKET_UNSUPPORTED"
+    assert result["model_execution_started"] is False
+    assert calls == []
