@@ -9,7 +9,7 @@
 </head>
 <body>
   <div class="app-shell">
-    <aside class="sidebar" aria-label="Main navigation">
+    <aside class="sidebar" id="main-navigation" aria-label="Main navigation">
       <a class="brand" href="#" data-view="overview"><span class="brand-mark">Ω</span><span>OMEGA<span class="brand-light">PLUS</span><small>FOOTBALL INTELLIGENCE</small></span></a>
       <div class="nav-label">WORKSPACE</div>
       <button class="nav-item active" data-view="overview"><span>▦</span> Overview</button>
@@ -22,7 +22,7 @@
     </aside>
     <main class="main">
       <header class="topbar">
-        <button class="mobile-menu" id="menu-toggle" aria-label="Toggle navigation">☰</button>
+        <button class="mobile-menu" id="menu-toggle" type="button" aria-label="Toggle navigation" aria-controls="main-navigation" aria-expanded="false">☰</button>
         <div class="breadcrumb">Workspace <span>/</span> <b id="page-name">Overview</b></div>
         <div class="top-actions"><span class="draft-pill">DRAFT INTERFACE</span><button class="avatar" aria-label="Account">UE</button></div>
       </header>
@@ -41,6 +41,7 @@
             <button class="shortcut-card" data-go="fixtures"><span class="shortcut-icon">◷</span><b>Fixture discovery</b><small>Search and filter the sample fixture list.</small><span class="card-arrow">→</span></button>
             <button class="shortcut-card" data-go="predictions"><span class="shortcut-icon">⌁</span><b>Prediction Centre</b><small>Review the proposed forecast workflow.</small><span class="card-arrow">→</span></button>
             <button class="shortcut-card" data-go="builder"><span class="shortcut-icon">▤</span><b>Multi-Match Builder</b><small>Select fixtures for a research set.</small><span class="card-arrow">→</span></button>
+            <button class="shortcut-card" data-go="history"><span class="shortcut-icon">◫</span><b>Request History</b><small>Inspect and recover prepared research requests.</small><span class="card-arrow">→</span></button>
             <button class="shortcut-card" data-go="command"><span class="shortcut-icon">⌘</span><b>Command Centre</b><small>Use guided commands to navigate.</small><span class="card-arrow">→</span></button>
           </div>
           <div class="section-heading"><div><h2>Upcoming sample fixtures</h2><p>Illustrative records · not verified real-world schedules.</p></div><button class="text-button" data-go="fixtures">View all →</button></div>
@@ -114,7 +115,7 @@
           <div class="page-heading"><div><div class="eyebrow">GUIDED NAVIGATION</div><h1>Command Centre</h1><p>Use plain-language shortcuts to navigate the application.</p></div></div>
           <div class="command-box"><label for="command-input">What do you want to do?</label><div class="command-input-row"><input id="command-input" autocomplete="off" placeholder="e.g. find Northbridge, add Kingsport to research set"><button class="button button-primary" id="run-command">Run command →</button></div><small>Commands can search the sample catalogue, navigate screens and edit this session's research set. Forecasts and external actions remain unavailable.</small><div id="command-feedback" class="command-feedback" role="status" aria-live="polite">Try: “find Northbridge”, “open market Over 2.5”, or “validate research set”.</div></div>
           <div class="section-heading"><div><h2>Command examples</h2><p>Select an example to run it.</p></div></div>
-          <div class="command-grid"><button data-command="show fixtures"><b>Show fixtures</b><small>Open fixture discovery</small><span>→</span></button><button data-command="open market Over 2.5"><b>Open Over 2.5 market</b><small>Configure the Prediction Centre</small><span>→</span></button><button data-command="find Northbridge"><b>Find Northbridge</b><small>Search the sample fixture catalogue</small><span>→</span></button><button data-command="open builder"><b>Open research builder</b><small>Inspect selected fixtures and markets</small><span>→</span></button><button data-command="validate research set"><b>Validate research set</b><small>Check fixture and market assignments</small><span>→</span></button><button data-command="clear research set"><b>Clear research set</b><small>Remove this session's selections</small><span>→</span></button></div>
+          <div class="command-grid"><button data-command="show fixtures"><b>Show fixtures</b><small>Open fixture discovery</small><span>→</span></button><button data-command="open market Over 2.5"><b>Open Over 2.5 market</b><small>Configure the Prediction Centre</small><span>→</span></button><button data-command="find Northbridge"><b>Find Northbridge</b><small>Search the sample fixture catalogue</small><span>→</span></button><button data-command="open builder"><b>Open research builder</b><small>Inspect selected fixtures and markets</small><span>→</span></button><button data-command="open request history"><b>Open request history</b><small>Inspect or recover prepared exports</small><span>→</span></button><button data-command="validate research set"><b>Validate research set</b><small>Check fixture and market assignments</small><span>→</span></button><button data-command="clear research set"><b>Clear research set</b><small>Remove this session's selections</small><span>→</span></button></div>
         </section>
         <footer>OMEGAPLUS · Application shell prototype · No live data or predictions · Draft pending product and engineering review</footer>
       </div>
