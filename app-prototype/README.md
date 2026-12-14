@@ -59,3 +59,12 @@ The export is a local research artifact, not a betting slip, odds accumulator, A
 - Commands operate only on the six fictional sample fixture records and browser-session research state.
 - Market selection changes only the local Prediction Centre form; no prediction call, API request, booking, bet or external operation is performed.
 - Unsupported commands return a supported-command hint. Feedback uses a live status region for accessibility.
+
+
+## APP-6 Application data-provider boundary
+- Adds an explicit fixture-provider adapter and forecast-provider adapter. UI fixture discovery reads normalized records through the fixture adapter.
+- Provider status includes provider kind, source identity, verification state, live-connection state and source timestamp availability.
+- The only fixture adapter currently available is a local illustrative sample catalogue; every record is explicitly unverified and non-live.
+- The forecast adapter is deliberately unconfigured and returns a structured unavailable result with reason code `forecast_provider_not_configured`. It makes no HTTP request.
+- UI surfaces fixture provenance and forecast-provider availability. No production credentials, endpoints, live feed or model service are introduced.
+- Future provider implementations must conform to these adapter methods and must preserve source timestamps, provenance and verification flags; an unavailable or stale source must remain unavailable rather than being silently replaced with sample data.
