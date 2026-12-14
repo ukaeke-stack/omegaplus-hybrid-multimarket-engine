@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -107,3 +107,13 @@ def test_cutoff_at_or_after_kickoff_is_rejected():
 def test_request_timestamps_must_be_timezone_aware(field):
     with pytest.raises(ValueError, match="timezone-aware"):
         _evaluate(**{field: datetime(2026, 12, 20, 11)})
+
+
+def test_evaluated_at_timestamp_is_normalized_to_utc():
+    offset = timezone(timedelta(hours=2))
+    result = _evaluate(
+        requested_at_utc=datetime(2026, 12, 20, 14, tzinfo=offset),
+        forecast_cutoff_utc=datetime(2026, 12, 20, 13, 55, tzinfo=offset),
+    )
+    assert result.evaluated_at_utc == datetime(2026, 12, 20, 12, tzinfo=UTC)
+    assert result.evaluated_at_utc.utcoffset().total_seconds() == 0
