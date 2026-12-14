@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 import hashlib
 import json
+import sqlite3
 
 import pytest
 
@@ -214,19 +215,54 @@ def test_new_approval_without_expiry_persists_explicit_no_expiry(tmp_path):
 
 
 def test_legacy_approval_without_policy_is_reported_as_legacy_no_expiry(tmp_path):
-    registry = ResearchHypothesisRegistry(tmp_path / "hypotheses.sqlite")
-    hypothesis_id = registry.enqueue(make_proposal(), created_at_utc=NOW)
-    approval_id = registry.record_review(
-        hypothesis_id, "approved_for_validation", actor="reviewer-legacy",
-        note="Legacy-compatible approval.", occurred_at_utc=NOW,
+    database = tmp_path / "legacy-hypotheses.sqlite"
+    proposal = make_proposal()
+    connection = sqlite3.connect(database)
+    connection.executescript("""
+        CREATE TABLE research_hypotheses (
+            hypothesis_id TEXT PRIMARY KEY,
+            hypothesis_fingerprint TEXT NOT NULL UNIQUE,
+            proposal_json TEXT NOT NULL,
+            created_at_utc TEXT NOT NULL
+        );
+        CREATE TABLE research_hypothesis_events (
+            event_id TEXT PRIMARY KEY,
+            hypothesis_id TEXT NOT NULL REFERENCES research_hypotheses(hypothesis_id),
+            status TEXT NOT NULL CHECK(status IN (
+                'awaiting_research_review','approved_for_validation','rejected','approval_revoked'
+            )),
+            actor TEXT NOT NULL,
+            note TEXT NOT NULL,
+            occurred_at_utc TEXT NOT NULL
+        );
+    """)
+    connection.execute(
+        "INSERT INTO research_hypotheses VALUES (?, ?, ?, ?)",
+        (proposal["hypothesis_id"], proposal["hypothesis_fingerprint"],
+         json.dumps(proposal, sort_keys=True), NOW.isoformat().replace("+00:00", "Z")),
     )
-    registry._connection.execute(
-        "DELETE FROM research_approval_expiry_policies WHERE approval_event_id = ?",
-        (approval_id,),
+    connection.executemany(
+        "INSERT INTO research_hypothesis_events VALUES (?, ?, ?, ?, ?, ?)",
+        [
+            ("legacy-created", proposal["hypothesis_id"], "awaiting_research_review",
+             "system", "proposal persisted", NOW.isoformat().replace("+00:00", "Z")),
+            ("legacy-approval", proposal["hypothesis_id"], "approved_for_validation",
+             "reviewer-legacy", "Legacy-compatible approval.",
+             NOW.isoformat().replace("+00:00", "Z")),
+        ],
     )
-    policy = registry.get_approval_expiry_policy(approval_id)
+    connection.commit()
+    connection.close()
+
+    registry = ResearchHypothesisRegistry(database)
+    policy = registry.get_approval_expiry_policy("legacy-approval")
     assert policy["policy_type"] == "no_expiry"
     assert policy["legacy"] is True
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        registry._connection.execute(
+            "UPDATE research_approval_expiry_policies SET policy_type = 'expires_at' "
+            "WHERE approval_event_id = 'legacy-approval'"
+        )
     registry.close()
 
 
