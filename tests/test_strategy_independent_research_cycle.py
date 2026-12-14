@@ -287,3 +287,34 @@ def test_durable_cycle_renews_lease_during_long_cohort_evaluation(tmp_path, monk
     assert result["deployment_authorized"] is False
     assert result["production_model_changed"] is False
     registry.close()
+
+
+def test_cycle_scope_separates_hypothesis_approval_identities(monkeypatch):
+    registry = ExperimentRegistry()
+    first = dataset(1, "scope-holdout")
+
+    def cohort(*args, **kwargs):
+        return {
+            "experiment_ids": [], "evidence_fingerprint": "sha256:" + "3" * 64,
+            "ranking": [], "promotion_eligible": False,
+            "deployment_authorized": False,
+        }
+
+    monkeypatch.setattr(cycle, "run_registered_candidate_cohort", cohort)
+    first_result = cycle.run_independent_research_cycles(
+        registry, (candidate(90),), (first,),
+        cycle_scope={"hypothesis_id": "hypothesis-a", "approval_event_id": "approval-1"},
+    )
+    second_result = cycle.run_independent_research_cycles(
+        registry, (candidate(90),), (first,),
+        cycle_scope={"hypothesis_id": "hypothesis-a", "approval_event_id": "approval-2"},
+    )
+    assert first_result["research_cycle_fingerprint"] != second_result["research_cycle_fingerprint"]
+    assert first_result["promotion_eligible"] is False
+    assert second_result["deployment_authorized"] is False
+    with pytest.raises(ValueError, match="cycle_scope"):
+        cycle.run_independent_research_cycles(
+            registry, (candidate(90),), (first,),
+            cycle_scope={"hypothesis_id": "hypothesis-a"},
+        )
+    registry.close()
