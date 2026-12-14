@@ -30,8 +30,9 @@ class ResearchCycleJournal:
 
     def __init__(self, database: str | Path):
         self.database = str(database)
-        if self.database != ":memory:":
-            Path(self.database).parent.mkdir(parents=True, exist_ok=True)
+        if not self.database.strip() or self.database == ":memory:":
+            raise ValueError("durable research-cycle journal requires a filesystem database path")
+        Path(self.database).parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
 
     def _connect(self) -> sqlite3.Connection:
@@ -54,7 +55,10 @@ class ResearchCycleJournal:
                     created_at_utc TEXT NOT NULL,
                     updated_at_utc TEXT NOT NULL
                 );
-                CREATE TABLE IF NOT EXISTS research_cycle_rounds (
+                CREATE TRIGGER IF NOT EXISTS research_cycle_manifest_immutable
+                BEFORE UPDATE OF manifest_json ON research_cycles
+                BEGIN SELECT RAISE(ABORT, 'research-cycle manifests are immutable'); END;
+            CREATE TABLE IF NOT EXISTS research_cycle_rounds (
                     cycle_id TEXT NOT NULL REFERENCES research_cycles(cycle_id),
                     round_index INTEGER NOT NULL CHECK(round_index > 0),
                     checkpoint_json TEXT NOT NULL,
@@ -62,6 +66,12 @@ class ResearchCycleJournal:
                     completed_at_utc TEXT NOT NULL,
                     PRIMARY KEY(cycle_id, round_index)
                 );
+                CREATE TRIGGER IF NOT EXISTS research_cycle_rounds_no_update
+                    BEFORE UPDATE ON research_cycle_rounds
+                    BEGIN SELECT RAISE(ABORT, 'research-cycle checkpoints are append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS research_cycle_rounds_no_delete
+                    BEFORE DELETE ON research_cycle_rounds
+                    BEGIN SELECT RAISE(ABORT, 'research-cycle checkpoints are append-only'); END;
             """)
 
     def create_or_get_cycle(self, cycle_id: str, manifest: Mapping[str, Any], *, now_utc: datetime) -> dict:
@@ -152,8 +162,9 @@ class ResearchCycleJournal:
             row = db.execute("SELECT * FROM research_cycles WHERE cycle_id=?", (cycle_id,)).fetchone()
             if row is None:
                 raise KeyError(cycle_id)
-            if row["lease_owner"] != owner_id:
-                raise RuntimeError("only the lease owner may finish a research cycle")
+            if (row["lease_owner"] != owner_id or not row["lease_expires_utc"]
+                    or datetime.fromisoformat(row["lease_expires_utc"]) <= now):
+                raise RuntimeError("an active lease is required to finish a research cycle")
             db.execute(
                 "UPDATE research_cycles SET status=?,stop_reason=?,lease_owner=NULL,lease_expires_utc=NULL,updated_at_utc=? WHERE cycle_id=?",
                 (status, stop_reason, now.isoformat(), cycle_id),
@@ -168,8 +179,9 @@ class ResearchCycleJournal:
             row = db.execute("SELECT * FROM research_cycles WHERE cycle_id=?", (cycle_id,)).fetchone()
             if row is None:
                 raise KeyError(cycle_id)
-            if row["lease_owner"] != owner_id:
-                raise RuntimeError("only the lease owner may release a research cycle lease")
+            if (row["lease_owner"] != owner_id or not row["lease_expires_utc"]
+                    or datetime.fromisoformat(row["lease_expires_utc"]) <= now):
+                raise RuntimeError("an active lease is required to release a research cycle lease")
             db.execute(
                 "UPDATE research_cycles SET status='pending',lease_owner=NULL,lease_expires_utc=NULL,updated_at_utc=? WHERE cycle_id=?",
                 (now.isoformat(), cycle_id),
