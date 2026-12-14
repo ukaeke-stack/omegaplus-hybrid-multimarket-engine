@@ -17,11 +17,23 @@
   if(Object.keys(v).some(k=>!required.includes(k))||required.some(k=>!(k in v)))errors.push("invalid_shape");
   if(v.schema_version!=="1.0")errors.push("unsupported_version");
   for(const k of ["evaluation_id","result_id","request_id","fixture_id","market_key"])if(typeof v[k]!=="string"||!v[k].trim())errors.push("invalid_"+k);
-  if(!Number.isFinite(Date.parse(v.evaluated_at)))errors.push("invalid_evaluated_at");
-  if(!isRecord(v.forecast)||!Array.isArray(v.forecast.outcomes)||v.forecast.outcomes.length<2)errors.push("invalid_forecast_snapshot");
-  else{const total=v.forecast.outcomes.reduce((s,o)=>s+(typeof o.probability==="number"?o.probability:NaN),0);if(v.forecast.outcomes.some(o=>!isRecord(o)||typeof o.key!=="string"||!Number.isFinite(o.probability)||o.probability<0||o.probability>1)||!Number.isFinite(total)||Math.abs(total-1)>0.0001)errors.push("invalid_probability_snapshot");}
-  if(!isRecord(v.actual)||typeof v.actual.outcome_key!=="string"||v.actual.status!=="final"||!isRecord(v.actual.source))errors.push("invalid_final_outcome_snapshot");
-  if(!isRecord(v.metrics)||!Number.isFinite(v.metrics.brier_score)||v.metrics.brier_score<0||!Number.isFinite(v.metrics.log_loss)||v.metrics.log_loss<0||typeof v.metrics.most_likely_correct!=="boolean"||typeof v.metrics.selection_correct!=="boolean")errors.push("invalid_metrics");
+  if(typeof v.evaluated_at!=="string"||!Number.isFinite(Date.parse(v.evaluated_at)))errors.push("invalid_evaluated_at");
+  const f=v.forecast,a=v.actual,m=v.metrics;
+  if(!isRecord(f)||typeof f.generated_at!=="string"||!Number.isFinite(Date.parse(f.generated_at))||!isRecord(f.model)||typeof f.model.name!=="string"||typeof f.model.version!=="string"||!Array.isArray(f.outcomes)||f.outcomes.length<2)errors.push("invalid_forecast_snapshot");
+  else{
+   const keys=new Set();let total=0;
+   for(const o of f.outcomes){if(!isRecord(o)||typeof o.key!=="string"||!o.key.trim()||keys.has(o.key)||!Number.isFinite(o.probability)||o.probability<0||o.probability>1){errors.push("invalid_probability_snapshot");break;}keys.add(o.key);total+=o.probability;}
+   if(Math.abs(total-1)>0.0001)errors.push("invalid_probability_sum");
+   if(typeof f.selected_outcome_key!=="string"||!keys.has(f.selected_outcome_key)||typeof f.most_likely_outcome_key!=="string"||!keys.has(f.most_likely_outcome_key))errors.push("invalid_forecast_selection");
+   if(isRecord(a)&&!keys.has(a.outcome_key))errors.push("actual_outcome_not_in_forecast_space");
+  }
+  if(!isRecord(a)||typeof a.outcome_key!=="string"||a.status!=="final"||typeof a.verified_at!=="string"||!Number.isFinite(Date.parse(a.verified_at))||!isRecord(a.source)||typeof a.source.source_id!=="string"||!a.source.source_id.trim()||!["fixture_provider","manual"].includes(a.source.source_type)||typeof a.source.retrieved_at!=="string"||!Number.isFinite(Date.parse(a.source.retrieved_at)))errors.push("invalid_final_outcome_snapshot");
+  if(!isRecord(m)||!Number.isFinite(m.brier_score)||m.brier_score<0||!Number.isFinite(m.log_loss)||m.log_loss<0||typeof m.most_likely_correct!=="boolean"||typeof m.selection_correct!=="boolean")errors.push("invalid_metrics");
+  else if(isRecord(f)&&Array.isArray(f.outcomes)&&isRecord(a)){
+   const p=f.outcomes.find(o=>o.key===a.outcome_key),winner=f.outcomes.reduce((best,o)=>o.probability>best.probability?o:best,f.outcomes[0]);
+   const brier=f.outcomes.reduce((sum,o)=>sum+Math.pow(o.probability-(o.key===a.outcome_key?1:0),2),0),loss=-Math.log(Math.max(p?.probability??0,1e-15));
+   if(!p||Math.abs(m.brier_score-brier)>1e-9||Math.abs(m.log_loss-loss)>1e-9||m.most_likely_correct!==(winner.key===a.outcome_key)||m.selection_correct!==(f.selected_outcome_key===a.outcome_key))errors.push("metrics_do_not_match_snapshots");
+  }
   return{valid:errors.length===0,errors};
  }
  return Object.freeze({createMemoryAdapter,createEvaluationRepository,validateEvaluation});
