@@ -338,6 +338,8 @@ class ShadowForecastLedger:
         market_id: str,
         candidate_id: str,
         match: MatchRecord,
+        *,
+        source_provenance: str | None = None,
     ) -> dict:
         """Settle from a canonical full-time MatchRecord matching the frozen fixture.
 
@@ -382,9 +384,47 @@ class ShadowForecastLedger:
             candidate_id,
             match.match_id,
             outcome=match.over_2_5,
-            source_provenance=match.source,
+            source_provenance=source_provenance or match.source,
             settled_at_utc=retrieved,
             retrieved_at_utc=retrieved,
+        )
+
+    def settle_from_verified_consensus(
+        self,
+        market_id: str,
+        candidate_id: str,
+        consensus,
+    ) -> dict:
+        """Settle only from a multi-source consensus produced by the trust layer.
+
+        The consensus fingerprint and sorted source IDs are retained in the
+        immutable settlement provenance. This does not authenticate providers;
+        the configured allowlist and ingestion adapters remain the trust boundary.
+        """
+        from omegaplus_engine.data.results_verification import VerifiedResultConsensus
+
+        if not isinstance(consensus, VerifiedResultConsensus):
+            raise ValueError("consensus must be a VerifiedResultConsensus")
+        fingerprint = _fingerprint(consensus.consensus_fingerprint, "consensus_fingerprint")
+        if not isinstance(consensus.policy_version, str) or not consensus.policy_version.strip():
+            raise ValueError("consensus policy_version must be non-empty")
+        source_ids = consensus.source_ids
+        if (
+            not isinstance(source_ids, tuple)
+            or len(source_ids) < 2
+            or any(not isinstance(source, str) or not source.strip() for source in source_ids)
+            or tuple(sorted(set(source_ids))) != source_ids
+        ):
+            raise ValueError("consensus source_ids must be at least two sorted unique identifiers")
+        match = consensus.match_record
+        if match.source != f"consensus:{fingerprint}":
+            raise ValueError("consensus match record fingerprint does not match consensus metadata")
+        provenance = (
+            f"result-consensus:v1|fingerprint={fingerprint}|"
+            f"policy={consensus.policy_version.strip()}|sources={','.join(source_ids)}"
+        )
+        return self.settle_from_match_record(
+            market_id, candidate_id, match, source_provenance=provenance,
         )
 
     def build_evidence(
