@@ -352,6 +352,7 @@ def test_registry_verifies_each_artifact_and_reconstructs_complete_cohort_finger
             "candidate_ids": candidate_ids,
             "ranking": ranking,
             "familywise_adjusted_confidence_level": adjusted,
+            "requested_confidence_level": 0.95,
             "comparison_count": comparison_count,
             "cohort_evidence_fingerprint": cohort_fingerprint,
             "promotion_eligible": False,
