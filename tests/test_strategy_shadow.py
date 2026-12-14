@@ -204,6 +204,7 @@ def test_health_window_uses_paired_chronological_block_bootstrap_and_is_determin
     )
     second = ledger.build_health_window(
         item.market_id, item.candidate_id, benchmark_id=benchmark.candidate_id,
+        window_start_utc=NOW, window_end_utc=NOW + timedelta(days=32),
         minimum_samples=20, bootstrap_replicates=300, block_size=4,
     )
     assert first == second
