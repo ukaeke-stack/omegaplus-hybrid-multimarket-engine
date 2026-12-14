@@ -10,6 +10,7 @@ import sqlite3
 import threading
 from typing import Mapping
 
+from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.promotion import ProspectiveShadowEvidence
 
@@ -331,6 +332,60 @@ class ShadowForecastLedger:
             except Exception:
                 self._connection.execute("ROLLBACK")
                 raise
+
+    def settle_from_match_record(
+        self,
+        market_id: str,
+        candidate_id: str,
+        match: MatchRecord,
+    ) -> dict:
+        """Settle from a canonical full-time MatchRecord matching the frozen fixture.
+
+        This validates record structure and fixture identity, then derives the
+        Over 2.5 outcome from the score. The record's retrieval timestamp is
+        used as the settlement-observation time. It does not authenticate the
+        provider or prove that the source is official; that trust decision
+        belongs to the upstream ingestion/provenance layer.
+        """
+        if not isinstance(match, MatchRecord):
+            raise ValueError("match must be a canonical MatchRecord")
+        for name in ("match_id", "competition", "home_team", "away_team", "source"):
+            value = getattr(match, name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"match.{name} must be non-empty")
+        for name in ("home_goals", "away_goals"):
+            value = getattr(match, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"match.{name} must be a non-negative integer")
+        kickoff = _utc(match.kickoff_utc, "match.kickoff_utc")
+        retrieved = _utc(match.retrieved_at_utc, "match.retrieved_at_utc")
+        if retrieved < kickoff:
+            raise ValueError("result record cannot be retrieved before fixture kickoff")
+        with self._lock:
+            forecast = self._connection.execute(
+                "SELECT competition, home_team, away_team, kickoff_utc FROM shadow_forecasts "
+                "WHERE market_id = ? AND candidate_id = ? AND match_id = ?",
+                (market_id.strip(), candidate_id.strip(), match.match_id.strip()),
+            ).fetchone()
+        if forecast is None:
+            raise KeyError("no prospective shadow forecast exists for this fixture")
+        expected_kickoff = datetime.fromisoformat(forecast["kickoff_utc"].replace("Z", "+00:00"))
+        if (
+            forecast["competition"] != match.competition.strip()
+            or forecast["home_team"] != match.home_team.strip()
+            or forecast["away_team"] != match.away_team.strip()
+            or expected_kickoff != kickoff
+        ):
+            raise ValueError("result record fixture identity does not match the frozen shadow forecast")
+        return self.settle_fixture(
+            market_id,
+            candidate_id,
+            match.match_id,
+            outcome=match.over_2_5,
+            source_provenance=match.source,
+            settled_at_utc=retrieved,
+            retrieved_at_utc=retrieved,
+        )
 
     def build_evidence(
         self,
