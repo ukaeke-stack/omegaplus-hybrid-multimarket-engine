@@ -73,6 +73,16 @@ class ResearchJobQueue:
                     UNIQUE(job_id, checkpoint_key),
                     UNIQUE(job_id, sequence)
                 );
+                CREATE TRIGGER IF NOT EXISTS research_job_checkpoints_no_update
+                BEFORE UPDATE ON research_job_checkpoints
+                BEGIN
+                    SELECT RAISE(ABORT, 'research job checkpoints are immutable');
+                END;
+                CREATE TRIGGER IF NOT EXISTS research_job_checkpoints_no_delete
+                BEFORE DELETE ON research_job_checkpoints
+                BEGIN
+                    SELECT RAISE(ABORT, 'research job checkpoints are immutable');
+                END;
             """)
 
     def _connect(self) -> sqlite3.Connection:
@@ -316,7 +326,15 @@ class ResearchJobQueue:
     @staticmethod
     def _checkpoint_dict(row: sqlite3.Row) -> dict:
         result = dict(row)
-        result["payload"] = json.loads(result.pop("payload_json"))
+        payload_json = result.pop("payload_json")
+        try:
+            payload = json.loads(payload_json)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("research job checkpoint payload is corrupt") from exc
+        expected = "sha256:" + hashlib.sha256(payload_json.encode("utf-8")).hexdigest()
+        if result.get("fingerprint") != expected:
+            raise ValueError("research job checkpoint fingerprint verification failed")
+        result["payload"] = payload
         return result
 
     def get_latest_checkpoint(self, job_id: str) -> dict | None:
