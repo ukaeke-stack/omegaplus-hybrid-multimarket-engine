@@ -11,10 +11,10 @@
   for(const key of required)if(typeof f?.[key]!=="string"||!f[key].trim())issues.push("required_"+key);
   if(typeof f?.home==="string"&&typeof f?.away==="string"&&f.home.trim().toLowerCase()===f.away.trim().toLowerCase())issues.push("teams_must_differ");
   if(typeof f?.date==="string"){
-   if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(f.date))issues.push("invalid_kickoff_date");
+   if(!/^\d{4}-\d{2}-\d{2}$/.test(f.date))issues.push("invalid_kickoff_date");
    else{const d=new Date(f.date+"T00:00:00Z");if(Number.isNaN(d.getTime())||d.toISOString().slice(0,10)!==f.date)issues.push("invalid_kickoff_date");}
   }
-  if(typeof f?.kickoff==="string"&&!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(f.kickoff))issues.push("invalid_kickoff_time");
+  if(typeof f?.kickoff==="string"&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(f.kickoff))issues.push("invalid_kickoff_time");
   if(typeof f?.time_zone==="string"){try{new Intl.DateTimeFormat("en",{timeZone:f.time_zone});}catch(_){issues.push("invalid_time_zone");}}
   if(!STATUSES.has(f?.status))issues.push("invalid_fixture_status");
   if(typeof f?.verified!=="boolean")issues.push("verification_flag_required");
