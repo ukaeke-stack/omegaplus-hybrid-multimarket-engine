@@ -51,18 +51,18 @@ def test_paired_forecast_and_settlement_are_idempotent_but_conflicts_fail():
     kickoff = NOW + timedelta(days=1)
     settlement = ledger.settle_fixture(
         item.market_id, item.candidate_id, "fixture-0",
-        outcome=True, settled_at_utc=kickoff + timedelta(hours=3),
+        outcome=True, source_provenance="official-results:test", settled_at_utc=kickoff + timedelta(hours=3), retrieved_at_utc=kickoff + timedelta(hours=3, minutes=5),
     )
     repeated_settlement = ledger.settle_fixture(
         item.market_id, item.candidate_id, "fixture-0",
-        outcome=True, settled_at_utc=kickoff + timedelta(hours=3),
+        outcome=True, source_provenance="official-results:test", settled_at_utc=kickoff + timedelta(hours=3), retrieved_at_utc=kickoff + timedelta(hours=3, minutes=5),
     )
     assert settlement["settlement_fingerprint"] == repeated_settlement["settlement_fingerprint"]
     assert repeated_settlement["status"] == "existing_settlement_reused"
     with pytest.raises(ValueError, match="conflicting shadow settlement"):
         ledger.settle_fixture(
             item.market_id, item.candidate_id, "fixture-0",
-            outcome=False, settled_at_utc=kickoff + timedelta(hours=3),
+            outcome=False, source_provenance="official-results:test", settled_at_utc=kickoff + timedelta(hours=3), retrieved_at_utc=kickoff + timedelta(hours=3, minutes=5),
         )
     ledger.close()
 
@@ -97,13 +97,13 @@ def test_settlement_requires_registered_forecast_and_cannot_precede_kickoff():
     with pytest.raises(KeyError, match="no prospective shadow forecast"):
         ledger.settle_fixture(
             item.market_id, item.candidate_id, "missing",
-            outcome=True, settled_at_utc=NOW,
+            outcome=True, source_provenance="official-results:test", settled_at_utc=NOW, retrieved_at_utc=NOW + timedelta(minutes=5),
         )
     record(ledger, item, benchmark, 0)
     with pytest.raises(ValueError, match="before kickoff"):
         ledger.settle_fixture(
             item.market_id, item.candidate_id, "fixture-0",
-            outcome=True, settled_at_utc=NOW,
+            outcome=True, source_provenance="official-results:test", settled_at_utc=NOW, retrieved_at_utc=NOW + timedelta(minutes=5),
         )
     ledger.close()
 
