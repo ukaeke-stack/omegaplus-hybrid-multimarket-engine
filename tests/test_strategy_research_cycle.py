@@ -311,7 +311,7 @@ def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manif
     evidence = {
         "candidate_id": seed.candidate_id,
         "market_id": seed.market_id,
-        "metrics": {"brier_score": 0.21, "log_loss": 0.61},
+        "metrics": {"candidate": {"brier_score": 0.21, "log_loss": 0.61}},
         "promotion_eligible": False,
         "status": "registered_cohort_research_only",
     }
@@ -373,6 +373,9 @@ def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manif
         "experiment_ids": [experiment_id],
         "ranking": [{
             "candidate_id": seed.candidate_id,
+            "market_id": seed.market_id,
+            "brier_score": 0.21,
+            "log_loss": 0.61,
             "experiment_id": experiment_id,
             "evaluation_artifact_id": artifact_id,
             "evidence_fingerprint": fingerprint,
@@ -433,6 +436,15 @@ def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manif
 
     stored["candidate_id"] = "candidate:tampered"
     with pytest.raises(ValueError, match="candidate identity differs"):
+        cycle._verify_checkpoint_registry_evidence(
+            RegistryStub(), round_result,
+            expected_candidate_ids=[seed.candidate_id],
+            cycle_inputs=cycle_inputs,
+        )
+
+    stored["candidate_id"] = seed.candidate_id
+    round_result["ranking"][0]["brier_score"] = 0.99
+    with pytest.raises(ValueError, match="ranking does not match"):
         cycle._verify_checkpoint_registry_evidence(
             RegistryStub(), round_result,
             expected_candidate_ids=[seed.candidate_id],
