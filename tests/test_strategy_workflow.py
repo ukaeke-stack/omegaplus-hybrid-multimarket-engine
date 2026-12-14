@@ -56,9 +56,13 @@ def run(registry, *, models=None, minimum_total_samples=1):
         holdout_id="sealed-holdout-v1",
         policy_version="research-policy-v1",
         evaluated_at_utc=datetime(2027, 1, 1, tzinfo=UTC),
-        champion=candidate("poisson_decay") if models else StrategyCandidate(
+        champion=StrategyCandidate(
+            "over_2_5", "poisson_decay",
+            {"half_life_days": 180, "prior_strength": 8},
+            "test:champion", "Independent frozen benchmark.",
+        ) if models else StrategyCandidate(
             "over_2_5", "dixon_coles_decay",
-            {"half_life_days": 90, "prior_strength": 8, "rho": -0.05},
+            {"half_life_days": 180, "prior_strength": 8, "rho": -0.05},
             "test:champion", "Independent frozen benchmark.",
         ),
         minimum_total_samples=minimum_total_samples,
