@@ -439,7 +439,7 @@ def test_unresolved_execution_blocks_expired_lease_until_human_safe_retry_review
 
 def test_unknown_recovery_review_blocks_retry_and_duplicate_review_is_rejected(tmp_path):
     from datetime import timedelta
-    import pytest
+    import sqlite3
 
     registry, queue, job = approved_job(tmp_path)
     queue.claim_next("worker-a", now_utc=NOW, lease_seconds=10)
@@ -454,7 +454,7 @@ def test_unknown_recovery_review_blocks_retry_and_duplicate_review_is_rejected(t
         note="The prior executor outcome cannot be established.",
         reviewed_at_utc=review_time,
     )
-    with pytest.raises(ValueError, match="UNIQUE constraint"):
+    with pytest.raises(sqlite3.IntegrityError, match="UNIQUE constraint"):
         registry.record_recovery_review(
             execution_id, "safe_to_retry", reviewer="second-reviewer",
             note="Conflicting second decision.", reviewed_at_utc=review_time,
