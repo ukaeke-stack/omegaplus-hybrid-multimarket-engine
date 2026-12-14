@@ -2,6 +2,8 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import sqlite3
+import threading
+import time
 
 import pytest
 
@@ -278,4 +280,99 @@ def test_approval_expiry_must_be_after_approval_timestamp(tmp_path):
             note="Invalid expiry.", occurred_at_utc=NOW, expires_at_utc=NOW,
         )
     assert registry.get(hypothesis_id)["current_status"] == "awaiting_research_review"
+    registry.close()
+
+
+def _approved_registry_with_expiry(database, *, approved_at, expires_at):
+    registry = ResearchHypothesisRegistry(database)
+    hypothesis_id = registry.enqueue(
+        make_proposal(), created_at_utc=approved_at
+    )
+    approval_id = registry.record_review(
+        hypothesis_id, "approved_for_validation", actor="reviewer-atomic",
+        note="Bounded research authorization.",
+        occurred_at_utc=approved_at, expires_at_utc=expires_at,
+    )
+    return registry, hypothesis_id, approval_id
+
+
+def _safe_research_result(hypothesis_id):
+    return {
+        "hypothesis_id": hypothesis_id,
+        "research_only": True,
+        "candidate_modified": False,
+        "experiment_created": False,
+        "promotion_eligible": False,
+        "deployment_authorized": False,
+        "production_model_changed": False,
+        "summary": "independent validation result",
+    }
+
+
+def test_atomic_result_acceptance_rejects_expired_approval_and_replays_prior_acceptance(tmp_path):
+    database = tmp_path / "atomic-expiry.sqlite"
+    approved_at = NOW
+    expires_at = NOW.replace(hour=1)
+    registry, hypothesis_id, approval_id = _approved_registry_with_expiry(
+        database, approved_at=approved_at, expires_at=expires_at
+    )
+    result = _safe_research_result(hypothesis_id)
+
+    with pytest.raises(ValueError, match="expired before result acceptance"):
+        registry.accept_result(
+            hypothesis_id, approval_id, result, accepted_at_utc=expires_at
+        )
+    assert registry.get_accepted_result(hypothesis_id, approval_id) is None
+
+    accepted = registry.accept_result(
+        hypothesis_id, approval_id, result,
+        accepted_at_utc=expires_at.replace(minute=59, second=59, microsecond=999999),
+    )
+    assert accepted["result"] == result
+
+    # A result committed while approval was valid remains the canonical result;
+    # replay after expiry returns that same durable record, not a new acceptance.
+    replay = registry.accept_result(
+        hypothesis_id, approval_id, result, accepted_at_utc=expires_at
+    )
+    assert replay["result_id"] == accepted["result_id"]
+    registry.close()
+
+
+def test_atomic_acceptance_uses_time_after_sqlite_write_lock_wait(tmp_path):
+    database = tmp_path / "atomic-expiry-lock.sqlite"
+    approved_at = datetime.now(timezone.utc) - __import__("datetime").timedelta(seconds=5)
+    expires_at = datetime.now(timezone.utc) + __import__("datetime").timedelta(milliseconds=350)
+    registry, hypothesis_id, approval_id = _approved_registry_with_expiry(
+        database, approved_at=approved_at, expires_at=expires_at
+    )
+    blocker = ResearchHypothesisRegistry(database)
+    blocker._connection.execute("BEGIN IMMEDIATE")
+    started = threading.Event()
+    outcomes = []
+
+    def attempt_acceptance():
+        started.set()
+        try:
+            registry.accept_result(
+                hypothesis_id, approval_id, _safe_research_result(hypothesis_id)
+            )
+        except Exception as exc:
+            outcomes.append(exc)
+        else:
+            outcomes.append("accepted")
+
+    worker = threading.Thread(target=attempt_acceptance)
+    worker.start()
+    assert started.wait(timeout=2)
+    time.sleep(0.6)
+    blocker._connection.execute("COMMIT")
+    worker.join(timeout=3)
+
+    assert not worker.is_alive()
+    assert len(outcomes) == 1
+    assert isinstance(outcomes[0], ValueError)
+    assert "expired before result acceptance" in str(outcomes[0])
+    assert registry.get_accepted_result(hypothesis_id, approval_id) is None
+    blocker.close()
     registry.close()
