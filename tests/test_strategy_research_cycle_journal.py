@@ -129,3 +129,19 @@ def test_expired_cycle_lease_cannot_finish(tmp_path):
             "cycle-a", owner_id="worker-1", status="completed",
             stop_reason="done", now_utc=NOW + timedelta(seconds=10),
         )
+
+
+def test_live_cycle_lease_can_be_renewed_but_expired_lease_cannot_be_revived(tmp_path):
+    journal = ResearchCycleJournal(tmp_path / "renew-cycle.sqlite3")
+    journal.create_or_get_cycle("cycle-a", {}, now_utc=NOW)
+    journal.acquire_lease("cycle-a", "worker-a", now_utc=NOW, lease_seconds=10)
+
+    renewed = journal.renew_lease(
+        "cycle-a", "worker-a", now_utc=NOW + timedelta(seconds=5), lease_seconds=20
+    )
+    assert renewed["lease_expires_utc"] == (NOW + timedelta(seconds=25)).isoformat()
+
+    with pytest.raises(RuntimeError, match="live research cycle lease"):
+        journal.renew_lease(
+            "cycle-a", "worker-a", now_utc=NOW + timedelta(seconds=26), lease_seconds=20
+        )

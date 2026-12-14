@@ -8,7 +8,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import hashlib
 import json
-from typing import Iterable, Sequence
+import threading
+from typing import Callable, Iterable, Sequence, TypeVar
 
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.contracts import StrategyCandidate
@@ -19,6 +20,45 @@ from omegaplus_engine.strategy.workflow import (
     generate_refined_candidates_from_registered_cohort,
     run_registered_candidate_cohort,
 )
+
+
+_T = TypeVar("_T")
+
+
+def _run_with_cycle_heartbeat(
+    journal: ResearchCycleJournal,
+    cycle_id: str,
+    worker_id: str,
+    lease_seconds: int,
+    operation: Callable[[], _T],
+) -> _T:
+    """Keep the durable lease alive during a potentially long evaluation."""
+    stop = threading.Event()
+    failures: list[BaseException] = []
+    interval = max(0.1, lease_seconds / 3)
+
+    def heartbeat() -> None:
+        while not stop.wait(interval):
+            try:
+                journal.renew_lease(
+                    cycle_id, worker_id, now_utc=datetime.now(timezone.utc),
+                    lease_seconds=lease_seconds,
+                )
+            except BaseException as exc:
+                failures.append(exc)
+                stop.set()
+                return
+
+    thread = threading.Thread(target=heartbeat, name="research-cycle-heartbeat", daemon=True)
+    thread.start()
+    try:
+        result = operation()
+    finally:
+        stop.set()
+        thread.join()
+    if failures:
+        raise RuntimeError("research cycle lease heartbeat failed; evaluation result rejected") from failures[0]
+    return result
 
 
 def run_bounded_research_cycle(
@@ -180,7 +220,7 @@ def run_bounded_research_cycle(
             }
 
     for round_index in range(completed_rounds, max_rounds):
-        cohort = run_registered_candidate_cohort(
+        evaluate_cohort = lambda: run_registered_candidate_cohort(
             current,
             records,
             normalized_folds,
@@ -197,6 +237,10 @@ def run_bounded_research_cycle(
             bootstrap_iterations=bootstrap_iterations,
             confidence_level=confidence_level,
             bootstrap_seed=bootstrap_seed + round_index * 100_003,
+        )
+        cohort = (
+            _run_with_cycle_heartbeat(journal, cycle_fingerprint, worker_id, lease_seconds, evaluate_cohort)
+            if journal is not None else evaluate_cohort()
         )
         if cohort.get("promotion_eligible") is not False or cohort.get("deployment_authorized") is not False:
             raise ValueError("candidate cohort violated the research-only authorization boundary")
