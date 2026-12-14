@@ -229,8 +229,13 @@ def settle_shadow_forecast_from_consensus_sources(
     if not isinstance(source_policy, ResultSourceTrustPolicy):
         raise ValueError("source_policy must be a ResultSourceTrustPolicy")
     consensus = reconcile_result_sources(result_records, source_policy)
+    provenance = (
+        f"result-consensus:v1|fingerprint={consensus.consensus_fingerprint}|"
+        f"policy={consensus.policy_version}|sources={','.join(consensus.source_ids)}"
+    )
     settlement = ledger.settle_from_match_record(
         market_id, candidate_id, consensus.match_record,
+        source_provenance=provenance,
     )
     return {
         "market_id": market_id,
