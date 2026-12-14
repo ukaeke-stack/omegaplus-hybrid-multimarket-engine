@@ -294,3 +294,51 @@ def test_checkpoint_history_detects_deleted_checkpoint_against_audit_events(tmp_
 
     with pytest.raises(ValueError, match="does not match its audit events"):
         queue.list_checkpoints("job-1")
+
+
+def test_latest_checkpoint_validates_deleted_tail_against_audit_history(tmp_path):
+    queue = make_queue(tmp_path)
+    queue.enqueue("job-1", "key-1", {}, scheduled_at_utc=NOW, now_utc=NOW)
+    queue.claim_next("worker-a", now_utc=NOW)
+    queue.save_checkpoint("job-1", "worker-a", "fold-1", {"score": 0.2}, now_utc=NOW)
+
+    import sqlite3
+    with sqlite3.connect(queue.database) as db:
+        db.execute("DROP TRIGGER research_job_checkpoints_no_delete")
+        db.execute("DELETE FROM research_job_checkpoints WHERE job_id=?", ("job-1",))
+
+    with pytest.raises(ValueError, match="does not match its audit events"):
+        queue.get_latest_checkpoint("job-1")
+
+
+def test_legacy_checkpoint_hash_migration_restores_immutability_guards(tmp_path):
+    queue = make_queue(tmp_path)
+    queue.enqueue("job-1", "key-1", {}, scheduled_at_utc=NOW, now_utc=NOW)
+    queue.claim_next("worker-a", now_utc=NOW)
+    saved = queue.save_checkpoint(
+        "job-1", "worker-a", "fold-1", {"score": 0.2}, now_utc=NOW
+    )
+
+    import hashlib
+    import sqlite3
+    with sqlite3.connect(queue.database) as db:
+        db.execute("DROP TRIGGER research_job_checkpoints_no_update")
+        db.execute(
+            "UPDATE research_job_checkpoints SET fingerprint=? WHERE checkpoint_id=?",
+            (
+                "sha256:" + hashlib.sha256(b'{"score":0.2}').hexdigest(),
+                saved["checkpoint_id"],
+            ),
+        )
+
+    reopened = ResearchJobQueue(queue.database)
+    migrated = reopened.get_latest_checkpoint("job-1")
+    assert migrated["fingerprint"] != "sha256:" + hashlib.sha256(
+        b'{"score":0.2}'
+    ).hexdigest()
+    with sqlite3.connect(queue.database) as db:
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute(
+                "UPDATE research_job_checkpoints SET checkpoint_key=? WHERE checkpoint_id=?",
+                ("mutated", saved["checkpoint_id"]),
+            )
