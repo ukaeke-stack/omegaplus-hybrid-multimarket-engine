@@ -184,6 +184,57 @@ def test_settlement_requires_nonempty_provenance_and_later_retrieval_time():
     ledger.close()
 
 
+
+def test_settle_from_canonical_match_record_derives_over_2_5_and_checks_fixture_identity():
+    from omegaplus_engine.data.ingest import MatchRecord
+
+    ledger = ShadowForecastLedger()
+    item, benchmark = candidate(), candidate(180)
+    record(ledger, item, benchmark, 0)
+    kickoff = NOW + timedelta(days=1)
+    match = MatchRecord(
+        match_id="fixture-0", kickoff_utc=kickoff, competition="League A",
+        home_team="Home 0", away_team="Away 0", home_goals=2, away_goals=1,
+        source="official-results:test", retrieved_at_utc=kickoff + timedelta(hours=3),
+    )
+    settled = ledger.settle_from_match_record(item.market_id, item.candidate_id, match)
+    assert settled["status"] == "settlement_recorded"
+    evidence = ledger.build_evidence(item.market_id, item.candidate_id)
+    assert evidence["candidate_scores"]["brier_score"] == pytest.approx((0.7 - 1) ** 2)
+
+    conflicting = MatchRecord(
+        match_id="fixture-0", kickoff_utc=kickoff, competition="League A",
+        home_team="Different Home", away_team="Away 0", home_goals=0, away_goals=0,
+        source="official-results:test", retrieved_at_utc=kickoff + timedelta(hours=3),
+    )
+    with pytest.raises(ValueError, match="fixture identity"):
+        ledger.settle_from_match_record(item.market_id, item.candidate_id, conflicting)
+    ledger.close()
+
+
+def test_settle_from_match_record_rejects_pre_kickoff_or_invalid_scores():
+    from omegaplus_engine.data.ingest import MatchRecord
+
+    ledger = ShadowForecastLedger()
+    item, benchmark = candidate(), candidate(180)
+    record(ledger, item, benchmark, 0)
+    kickoff = NOW + timedelta(days=1)
+    early = MatchRecord(
+        match_id="fixture-0", kickoff_utc=kickoff, competition="League A",
+        home_team="Home 0", away_team="Away 0", home_goals=2, away_goals=1,
+        source="results:test", retrieved_at_utc=kickoff - timedelta(minutes=1),
+    )
+    with pytest.raises(ValueError, match="retrieved before fixture kickoff"):
+        ledger.settle_from_match_record(item.market_id, item.candidate_id, early)
+    invalid = MatchRecord(
+        match_id="fixture-0", kickoff_utc=kickoff, competition="League A",
+        home_team="Home 0", away_team="Away 0", home_goals=-1, away_goals=1,
+        source="results:test", retrieved_at_utc=kickoff + timedelta(hours=3),
+    )
+    with pytest.raises(ValueError, match="non-negative integer"):
+        ledger.settle_from_match_record(item.market_id, item.candidate_id, invalid)
+    ledger.close()
+
 def test_health_window_uses_paired_chronological_block_bootstrap_and_is_deterministic():
     ledger = ShadowForecastLedger()
     item, benchmark = candidate(), candidate(180)
