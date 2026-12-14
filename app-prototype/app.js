@@ -46,3 +46,81 @@ function initPredictionCentre(){
  });
 }
 initPredictionCentre();
+
+
+// APP-4 Multi-Match Builder research workspace.
+const marketOptions=[
+ ["match_result","Match result"],["over_2_5","Over 2.5 goals"],["both_teams_to_score","Both teams to score"],["double_chance","Double chance"]
+];
+let marketAssignments={};
+let manualOrder=[];
+function persistBuilderState(){
+ saveSelection();
+ try{sessionStorage.setItem("omegaplus.market-assignments.v1",JSON.stringify(marketAssignments));sessionStorage.setItem("omegaplus.fixture-order.v1",JSON.stringify(manualOrder));}catch(_){}
+}
+function restoreBuilderState(){
+ try{marketAssignments=JSON.parse(sessionStorage.getItem("omegaplus.market-assignments.v1")||"{}");manualOrder=JSON.parse(sessionStorage.getItem("omegaplus.fixture-order.v1")||"[]");}catch(_){marketAssignments={};manualOrder=[];}
+ manualOrder=manualOrder.filter(id=>selected.has(id));
+ [...selected].forEach(id=>{if(!manualOrder.includes(id))manualOrder.push(id);});
+}
+function orderedSelection(){
+ const mode=$("builder-sort")?.value||"manual",list=manualOrder.map(id=>fixtures.find(f=>f.id===id)).filter(Boolean);
+ if(mode==="date")return list.sort((a,b)=>(a.date+" "+a.kickoff).localeCompare(b.date+" "+b.kickoff));
+ if(mode==="country")return list.sort((a,b)=>(a.country+a.date+a.kickoff).localeCompare(b.country+b.date+b.kickoff));
+ if(mode==="competition")return list.sort((a,b)=>(a.competition+a.date+a.kickoff).localeCompare(b.competition+b.date+b.kickoff));
+ return list;
+}
+function renderSelected(){
+ const list=orderedSelection();
+ $("selected-fixtures").innerHTML=list.length?list.map((f,index)=>{
+  const assigned=marketAssignments[f.id]||"";
+  const options=marketOptions.map(([key,label])=>`<option value="${key}" ${assigned===key?"selected":""}>${label}</option>`).join("");
+  return `<article class="builder-fixture-card"><div class="builder-fixture-top"><div><b>${f.home} vs ${f.away}</b><small>${f.competition} · ${f.country} · ${f.date} · ${f.kickoff} WAT</small></div><span class="sample-chip">SAMPLE</span></div><div class="builder-fixture-controls"><label>Market<select class="wide-select fixture-market" data-market-fixture="${f.id}"><option value="">Choose a market</option>${options}</select></label><div class="order-controls"><button class="icon-control" data-move-up="${f.id}" ${index===0?"disabled":""} aria-label="Move fixture up">↑</button><button class="icon-control" data-move-down="${f.id}" ${index===list.length-1?"disabled":""} aria-label="Move fixture down">↓</button><button class="text-button remove-fixture" data-remove-fixture="${f.id}">Remove</button></div></div></article>`;
+ }).join(""):'<div class="empty-state">No fixtures selected. Add fixtures from Fixture Discovery.</div>';
+ $("builder-total").textContent=list.length;$("builder-subtitle").textContent=list.length?list.length+" fixture(s) in this research set.":"No fixtures selected yet.";
+ $("slip-count").textContent=list.length;$("overview-selections").textContent=String(list.length).padStart(2,"0");
+ $("unique-fixture-count").textContent=new Set(list.map(f=>f.id)).size;
+ $("market-assignment-count").textContent=list.filter(f=>marketAssignments[f.id]).length;
+ $("unverified-fixture-count").textContent=list.length;
+}
+function toggle(id){
+ if(!fixtures.some(f=>f.id===id))return;
+ if(selected.has(id)){selected.delete(id);manualOrder=manualOrder.filter(x=>x!==id);delete marketAssignments[id];}
+ else{selected.add(id);manualOrder.push(id);}
+ persistBuilderState();renderFixtures();renderSelected();renderOverview();
+ if($("fixture-detail").dataset.fixtureId===id)showDetail(id);
+}
+function validateResearchSet(){
+ const list=orderedSelection(),missing=list.filter(f=>!marketAssignments[f.id]),duplicates=list.length-new Set(list.map(f=>f.id)).size;
+ const box=$("builder-validation");
+ if(!list.length){box.className="request-status blocked";box.textContent="Cannot validate an empty research set. Add at least one fixture.";return;}
+ if(missing.length||duplicates){box.className="request-status blocked";box.textContent=`Validation incomplete: ${missing.length} fixture(s) have no market; ${duplicates} duplicate fixture(s) detected.`;return;}
+ box.className="request-status blocked";box.textContent="Structure valid for local research export. Forecast submission remains blocked: sample fixtures are unverified and no production API is connected.";
+}
+function moveFixture(id,direction){
+ const index=manualOrder.indexOf(id),next=index+direction;
+ if(index<0||next<0||next>=manualOrder.length)return;
+ [manualOrder[index],manualOrder[next]]=[manualOrder[next],manualOrder[index]];
+ persistBuilderState();$("builder-sort").value="manual";renderSelected();
+}
+function exportResearchSet(){
+ const list=orderedSelection(),missing=list.filter(f=>!marketAssignments[f.id]);
+ if(!list.length||missing.length){$("export-status").textContent=!list.length?"Export blocked: add at least one fixture.":"Export blocked: assign a market to every selected fixture.";return;}
+ const payload={schema_version:"omegaplus.research-set.v1",record_type:"research_only_not_betting_slip",created_at:new Date().toISOString(),source:"static_app_prototype_sample_data",submission_enabled:false,fixtures:list.map(f=>({fixture_id:f.id,home_team:f.home,away_team:f.away,competition:f.competition,country:f.country,kickoff_date:f.date,kickoff_time:f.kickoff,time_zone:"Africa/Lagos",fixture_status:f.status,market_key:marketAssignments[f.id],data_verified:false})),validation:{unique_fixture_count:new Set(list.map(f=>f.id)).size,market_assignments_complete:true,fixtures_verified:false,forecast_api_connected:false}};
+ const blob=new Blob([JSON.stringify(payload,null,2)],{type:"application/json"}),url=URL.createObjectURL(blob),link=document.createElement("a");
+ link.href=url;link.download="omegaplus-research-set.json";document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);
+ $("export-status").textContent="JSON research export created. It contains unverified sample data and cannot be submitted as a live forecast request.";
+}
+document.addEventListener("change",e=>{
+ if(e.target.matches("[data-market-fixture]")){marketAssignments[e.target.dataset.marketFixture]=e.target.value;persistBuilderState();renderSelected();return;}
+ if(e.target.id==="builder-sort")renderSelected();
+});
+document.addEventListener("click",e=>{
+ const up=e.target.closest("[data-move-up]");if(up){moveFixture(up.dataset.moveUp,-1);return;}
+ const down=e.target.closest("[data-move-down]");if(down){moveFixture(down.dataset.moveDown,1);return;}
+ const remove=e.target.closest("[data-remove-fixture]");if(remove){toggle(remove.dataset.removeFixture);return;}
+});
+$("validate-research-set").addEventListener("click",validateResearchSet);
+$("export-research-set").addEventListener("click",exportResearchSet);
+$("clear-selections").addEventListener("click",()=>{selected.clear();manualOrder=[];marketAssignments={};persistBuilderState();renderSelected();renderFixtures();renderOverview();$("builder-validation").textContent="Research set cleared.";});
+restoreBuilderState();renderSelected();
