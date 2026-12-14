@@ -935,3 +935,49 @@ def test_expired_approved_job_reclaims_only_after_durable_result_acceptance(tmp_
     assert recovered["attempts"] == 2
     assert recovered["status"] == "running"
     registry.close()
+
+
+
+def test_worker_threads_approved_result_guard_into_expired_lease_claim(tmp_path):
+    registry, queue, job = approved_job(tmp_path)
+    hypothesis_id = job["payload"]["hypothesis_id"]
+    approval_event_id = job["payload"]["approval"]["event_id"]
+    executions = []
+
+    def compute(payload):
+        executions.append(payload["hypothesis_id"])
+        return {
+            "hypothesis_id": hypothesis_id,
+            "research_only": True,
+            "candidate_modified": False,
+            "experiment_created": False,
+            "promotion_eligible": False,
+            "deployment_authorized": False,
+            "production_model_changed": False,
+            "evaluation_fingerprint": "sha256:" + "f" * 64,
+        }
+
+    guarded_executor = bind_approved_hypothesis_executor(registry, compute)
+    lease_guard = bind_approved_hypothesis_expired_lease_guard(registry)
+    claimed = queue.claim_next("original-worker", now_utc=NOW, lease_seconds=1)
+    assert claimed is not None
+
+    # Simulate a crash after the registry accepted the result, before queue completion.
+    accepted = guarded_executor(job["payload"])
+    assert queue.get_job(job["job_id"])["status"] == "running"
+    recovered = run_research_job_batch(
+        queue,
+        "replacement-worker",
+        guarded_executor,
+        now_utc=NOW.replace(second=2),
+        max_jobs=1,
+        lease_seconds=30,
+        expired_lease_guard=lease_guard,
+    )
+
+    assert recovered["jobs_claimed"] == 1
+    assert len(recovered["jobs_completed"]) == 1
+    assert queue.get_job(job["job_id"])["status"] == "completed"
+    assert executions == [hypothesis_id]
+    assert registry.get_accepted_result(hypothesis_id, approval_event_id)["result"] == accepted
+    registry.close()
