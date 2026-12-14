@@ -32,12 +32,17 @@ def match(match_id: str, day: int) -> MatchRecord:
 
 def dataset(day: int, holdout: str):
     kickoff = BASE + timedelta(days=day)
-    matches = (match(f"fixture-{day}", day),)
+    # Each fold needs at least one leakage-safe training row before its cutoff
+    # and one distinct settled fixture inside its evaluation window.
+    matches = (
+        match(f"training-{day}", day - 2),
+        match(f"fixture-{day}", day),
+    )
     fold = EvaluationFold(
         f"fold-{day}",
+        kickoff - timedelta(days=1),
+        kickoff,
         kickoff + timedelta(days=1),
-        kickoff + timedelta(days=2),
-        kickoff + timedelta(days=3),
     )
     fingerprint = cycle._canonical_dataset_fingerprint(matches)
     return cycle.ResearchRoundDataset(
