@@ -312,6 +312,10 @@ def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manif
         "candidate_id": seed.candidate_id,
         "market_id": seed.market_id,
         "metrics": {"candidate": {"brier_score": 0.21, "log_loss": 0.61}},
+        "paired_deltas": {"league_prevalence": {
+            "brier_score_delta_confidence_interval": {"upper": -0.01},
+            "log_loss_delta_confidence_interval": {"upper": -0.02},
+        }},
         "promotion_eligible": False,
         "status": "registered_cohort_research_only",
     }
@@ -372,9 +376,12 @@ def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manif
     round_result = {
         "experiment_ids": [experiment_id],
         "ranking": [{
+            "rank": 1,
             "candidate_id": seed.candidate_id,
             "market_id": seed.market_id,
             "brier_score": 0.21,
+            "comparison_benchmark": "league_prevalence",
+            "beats_benchmark_on_both_metrics_with_adjusted_intervals": True,
             "log_loss": 0.61,
             "experiment_id": experiment_id,
             "evaluation_artifact_id": artifact_id,
@@ -503,6 +510,10 @@ def test_checkpoint_recovery_verifies_real_append_only_registry_records():
         "candidate_id": seed.candidate_id,
         "market_id": seed.market_id,
         "metrics": {"candidate": {"brier_score": 0.21, "log_loss": 0.61}},
+        "paired_deltas": {"league_prevalence": {
+            "brier_score_delta_confidence_interval": {"upper": -0.01},
+            "log_loss_delta_confidence_interval": {"upper": -0.02},
+        }},
         "promotion_eligible": False,
         "status": "registered_cohort_research_only",
     }
@@ -520,9 +531,12 @@ def test_checkpoint_recovery_verifies_real_append_only_registry_records():
     round_result = {
         "experiment_ids": [experiment_id],
         "ranking": [{
+            "rank": 1,
             "candidate_id": seed.candidate_id,
             "market_id": seed.market_id,
             "brier_score": 0.21,
+            "comparison_benchmark": "league_prevalence",
+            "beats_benchmark_on_both_metrics_with_adjusted_intervals": True,
             "log_loss": 0.61,
             "experiment_id": experiment_id,
             "evaluation_artifact_id": artifact_id,
