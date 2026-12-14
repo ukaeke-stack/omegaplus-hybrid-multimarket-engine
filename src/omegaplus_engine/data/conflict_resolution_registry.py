@@ -172,3 +172,28 @@ class ConflictDecisionRegistry:
             )
             for row in rows
         )
+
+    def reconcile(self, records):
+        """Reconcile records using the complete persisted decision history."""
+        from omegaplus_engine.data.conflict_resolution import (
+            FixtureIdentity,
+            reconcile_conflicts,
+        )
+
+        rows = list(records)
+        fixtures = {
+            FixtureIdentity.from_record(row)
+            for row in rows
+        }
+        decisions = tuple(
+            decision
+            for fixture in sorted(
+                fixtures,
+                key=lambda item: (
+                    item.kickoff_utc, item.competition,
+                    item.home_team, item.away_team,
+                ),
+            )
+            for decision in self.list_for_fixture(fixture)
+        )
+        return reconcile_conflicts(rows, decisions)
