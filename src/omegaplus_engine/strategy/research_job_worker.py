@@ -15,6 +15,11 @@ ResearchExecutor = Callable[[Mapping[str, Any]], Mapping[str, Any]]
 UtcClock = Callable[[], datetime]
 
 
+class LeaseHeartbeatError(RuntimeError):
+    """Raised when a worker can no longer prove it owns a live lease."""
+
+
+
 def run_research_job_batch(
     queue: ResearchJobQueue, worker_id: str, executor: ResearchExecutor, *,
     now_utc: datetime, max_jobs: int = 1, lease_seconds: int = 3600,
@@ -37,7 +42,9 @@ def run_research_job_batch(
     if isinstance(max_jobs, bool) or not isinstance(max_jobs, int) or not 1 <= max_jobs <= 10:
         raise ValueError("max_jobs must be an integer from 1 to 10")
     if heartbeat_interval_seconds is not None:
-        if (isinstance(heartbeat_interval_seconds, bool)
+        if (isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int)
+                or not 1 <= lease_seconds <= 3600
+                or isinstance(heartbeat_interval_seconds, bool)
                 or not isinstance(heartbeat_interval_seconds, int)
                 or not 1 <= heartbeat_interval_seconds < lease_seconds):
             raise ValueError("heartbeat_interval_seconds must be an integer shorter than lease_seconds")
@@ -80,7 +87,7 @@ def run_research_job_batch(
                 if heartbeat_thread is not None:
                     heartbeat_thread.join()
             if heartbeat_errors:
-                raise RuntimeError(
+                raise LeaseHeartbeatError(
                     f"research job lease heartbeat failed: {heartbeat_errors[0]}"
                 ) from heartbeat_errors[0]
             if not isinstance(result, Mapping):
@@ -95,6 +102,17 @@ def run_research_job_batch(
             completed.append({"job_id": job["job_id"], "status": stored["status"]})
         except Exception as exc:
             error = str(exc) or exc.__class__.__name__
+            if isinstance(exc, LeaseHeartbeatError):
+                try:
+                    current_status = queue.get_job(job["job_id"])["status"]
+                except Exception:
+                    current_status = "unknown"
+                lease_lost.append({
+                    "job_id": job["job_id"], "status": current_status,
+                    "error": error, "failure_recorded": False,
+                    "failure_recording_error": "lease ownership could not be verified",
+                })
+                continue
             try:
                 stored = queue.fail(
                     job["job_id"], worker_id, error, now_utc=current_time(),
