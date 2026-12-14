@@ -236,6 +236,42 @@ class ResearchHypothesisRegistry:
                 self._connection.execute("ROLLBACK")
                 raise
 
+    def execute_if_current_approval(self, hypothesis_id: str, approval_event_id: str, callback):
+        """Serialize approval authorization with revocation across SQLite connections.
+
+        The callback runs while a write transaction is held. A concurrent
+        revocation must wait and therefore linearizes either before authorization
+        (causing rejection) or after the callback commits. Keep callbacks bounded:
+        they must not call back into this registry or perform external side effects.
+        """
+        if not callable(callback):
+            raise ValueError("callback must be callable")
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._connection.execute(
+                    "SELECT event_id, status FROM research_hypothesis_events "
+                    "WHERE hypothesis_id = ? ORDER BY rowid DESC LIMIT 1",
+                    (hypothesis_id,),
+                ).fetchone()
+                if (row is None or row["status"] != "approved_for_validation"
+                        or row["event_id"] != approval_event_id):
+                    raise ValueError("current human approval is required for execution")
+                result = callback()
+                latest = self._connection.execute(
+                    "SELECT event_id, status FROM research_hypothesis_events "
+                    "WHERE hypothesis_id = ? ORDER BY rowid DESC LIMIT 1",
+                    (hypothesis_id,),
+                ).fetchone()
+                if (latest is None or latest["status"] != "approved_for_validation"
+                        or latest["event_id"] != approval_event_id):
+                    raise ValueError("approval changed during execution")
+                self._connection.execute("COMMIT")
+                return result
+            except Exception:
+                self._connection.execute("ROLLBACK")
+                raise
+
     def get(self, hypothesis_id: str) -> dict:
         with self._lock:
             proposal = self._connection.execute(
