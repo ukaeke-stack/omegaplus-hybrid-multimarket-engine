@@ -11,7 +11,11 @@ from omegaplus_engine.strategy.approved_hypothesis_jobs import (
     bind_approved_hypothesis_executor,
     enqueue_approved_hypothesis_job,
 )
-from omegaplus_engine.strategy.hypothesis_registry import ResearchHypothesisRegistry, _utc
+from omegaplus_engine.strategy.hypothesis_registry import (
+    ApprovalAuthorizationError,
+    ResearchHypothesisRegistry,
+    _utc,
+)
 from omegaplus_engine.strategy.research_job_queue import ResearchJobQueue
 from omegaplus_engine.strategy.research_job_worker import run_research_job_batch
 
