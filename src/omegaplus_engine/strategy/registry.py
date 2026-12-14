@@ -140,6 +140,8 @@ class ExperimentRegistry:
             raise ValueError("note must be non-empty")
         if not isinstance(human_approval, bool):
             raise ValueError("human_approval must be a boolean")
+        if status != "approved" and human_approval:
+            raise ValueError("human_approval can only be recorded on an approved event")
         if status == "approved" and (not human_approval or actor.strip().casefold() == "system"):
             raise ValueError("approval requires explicit human approval and a human actor")
         occurred = _timestamp(occurred_at_utc)
