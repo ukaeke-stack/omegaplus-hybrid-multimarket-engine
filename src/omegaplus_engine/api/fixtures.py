@@ -120,7 +120,20 @@ def market_availability_response(
     research_opt_in: bool,
 ) -> dict[str, list[dict[str, str]]]:
     """Resolve availability only when fixture state and all market gates permit it."""
-    supported = set(supported_market_ids)
+    requested_ids = list(market_ids)
+    if len(requested_ids) != len(set(requested_ids)):
+        raise ValueError("market_ids must not contain duplicates")
+    if not isinstance(research_opt_in, bool):
+        raise ValueError("research_opt_in must be an explicit boolean")
+
+    supported_ids = list(supported_market_ids)
+    if len(supported_ids) != len(set(supported_ids)):
+        raise ValueError("supported_market_ids must not contain duplicates")
+    # Treat stale or misspelled model registrations as configuration errors;
+    # they must not silently influence the availability result.
+    for supported_id in supported_ids:
+        get_market(supported_id)
+    supported = set(supported_ids)
     if fixture.stale:
         fixture_block_reason = "STALE_FIXTURE_DATA"
     elif fixture.verification != "verified":
@@ -131,7 +144,7 @@ def market_availability_response(
         fixture_block_reason = None
 
     results = []
-    for market_id in market_ids:
+    for market_id in requested_ids:
         market = get_market(market_id)
         if market.status == "planned":
             availability = "unavailable"
