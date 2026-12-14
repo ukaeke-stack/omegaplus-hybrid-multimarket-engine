@@ -363,7 +363,7 @@ def test_registered_promotion_assessment_rejects_policy_version_mismatch():
 def test_registered_promotion_assessment_requires_freeze_time_to_match_registry():
     registry = ExperimentRegistry()
     candidate, benchmark, manifest, _ = registered_research(registry)
-    with pytest.raises(ValueError, match="freeze timestamps must match"):
+    with pytest.raises(ValueError, match="holdout candidate freeze timestamp must match"):
         assess_registered_promotion_eligibility_with_partitions(
             registry,
             manifest.experiment_id,
