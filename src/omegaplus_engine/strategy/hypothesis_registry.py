@@ -19,6 +19,17 @@ def _utc(value: datetime | None) -> str:
     return stamp.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def _parse_utc(value: str) -> datetime:
+    """Parse stored ISO-8601 timestamps before chronological comparisons."""
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise ValueError("stored event timestamp is not valid ISO-8601") from exc
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError("stored event timestamp must be timezone-aware")
+    return parsed.astimezone(timezone.utc)
+
+
 def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
@@ -211,7 +222,7 @@ class ResearchHypothesisRegistry:
                     raise ValueError("hypothesis has no lifecycle event")
                 if row["status"] != "awaiting_research_review":
                     raise ValueError("only hypotheses awaiting review can receive a decision")
-                if occurred < row["occurred_at_utc"]:
+                if _parse_utc(occurred) < _parse_utc(row["occurred_at_utc"]):
                     raise ValueError("event timestamps must be non-decreasing")
                 event_id = self._append_event(hypothesis_id, decision, actor.strip(), note.strip(), occurred)
                 self._connection.execute("COMMIT")
@@ -326,7 +337,7 @@ class ResearchHypothesisRegistry:
                     raise ApprovalAuthorizationError(
                         "approval is no longer current; result cannot be accepted"
                     )
-                if accepted < current["occurred_at_utc"]:
+                if _parse_utc(accepted) < _parse_utc(current["occurred_at_utc"]):
                     raise ValueError("result acceptance timestamp cannot precede its approval")
                 self._connection.execute(
                     "INSERT INTO research_hypothesis_results "
