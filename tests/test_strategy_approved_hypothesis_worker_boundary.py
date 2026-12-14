@@ -319,3 +319,32 @@ def test_existing_registry_database_migrates_without_losing_approval_history(tmp
             "WHERE event_id = 'legacy-approved'"
         )
     registry.close()
+
+def test_lifecycle_timestamp_ordering_uses_utc_instants_at_fractional_precision(tmp_path):
+    review_registry = ResearchHypothesisRegistry(tmp_path / "fractional-review.sqlite")
+    review_hypothesis_id = review_registry.enqueue(
+        proposal(), created_at_utc=NOW
+    )
+    fractional_review_time = NOW.replace(microsecond=1)
+    review_registry.record_review(
+        review_hypothesis_id,
+        "approved_for_validation",
+        actor="independent-reviewer",
+        note="Approval follows proposal creation by one microsecond.",
+        occurred_at_utc=fractional_review_time,
+    )
+    assert review_registry.get(review_hypothesis_id)["current_status"] == "approved_for_validation"
+    review_registry.close()
+
+    revoke_registry, _queue, job = approved_job(tmp_path)
+    fractional_revocation_time = NOW.replace(microsecond=1)
+    revoke_registry.revoke_approval(
+        job["payload"]["hypothesis_id"],
+        actor="independent-reviewer",
+        note="Revocation follows approval by one microsecond.",
+        occurred_at_utc=fractional_revocation_time,
+    )
+    lifecycle = revoke_registry.get(job["payload"]["hypothesis_id"])
+    assert lifecycle["current_status"] == "approval_revoked"
+    assert lifecycle["events"][-1]["occurred_at_utc"].endswith(".000001Z")
+    revoke_registry.close()
