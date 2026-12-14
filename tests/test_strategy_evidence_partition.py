@@ -298,6 +298,7 @@ def test_registered_promotion_assessment_rejects_research_fixture_set_mismatch()
             holdout(
                 candidate_id=candidate.candidate_id,
                 candidate_artifact_fingerprint=candidate.artifact_fingerprint,
+                benchmark_id=benchmark.candidate_id,
             ),
             registered_shadow_ledger(candidate, benchmark),
             policy(minimum_shadow_settled_samples=2),
@@ -340,7 +341,7 @@ def test_research_training_and_evaluation_sets_may_overlap_across_rolling_folds(
 
 def test_registered_promotion_assessment_rejects_policy_version_mismatch():
     registry = ExperimentRegistry()
-    candidate, manifest, _ = registered_research(registry)
+    candidate, benchmark, manifest, _ = registered_research(registry)
     with pytest.raises(ValueError, match="policy version does not match"):
         assess_registered_promotion_eligibility_with_partitions(
             registry,
@@ -348,6 +349,7 @@ def test_registered_promotion_assessment_rejects_policy_version_mismatch():
             holdout(
                 candidate_id=candidate.candidate_id,
                 candidate_artifact_fingerprint=candidate.artifact_fingerprint,
+                benchmark_id=benchmark.candidate_id,
             ),
             registered_shadow_ledger(candidate, benchmark),
             policy(policy_version="unapproved-policy-v2", minimum_shadow_settled_samples=2),
@@ -359,7 +361,7 @@ def test_registered_promotion_assessment_rejects_policy_version_mismatch():
 
 def test_registered_promotion_assessment_requires_freeze_time_to_match_registry():
     registry = ExperimentRegistry()
-    candidate, manifest, _ = registered_research(registry)
+    candidate, benchmark, manifest, _ = registered_research(registry)
     with pytest.raises(ValueError, match="freeze timestamps must match"):
         assess_registered_promotion_eligibility_with_partitions(
             registry,
