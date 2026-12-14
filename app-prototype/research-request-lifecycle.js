@@ -88,5 +88,16 @@
   const records=new Map();
   return Object.freeze({save(record){records.set(record.request_id,clone(record));},get(id){const value=records.get(id);return value?clone(value):null;},list(){return [...records.values()].map(clone);}});
  }
- return Object.freeze({TRANSITIONS,createResearchRequestLifecycle,createMemoryRepository});
+ function createStorageRepository(storage,key){
+  if(!storage||typeof storage.getItem!=="function"||typeof storage.setItem!=="function")throw new Error("A compatible storage adapter is required.");
+  const storageKey=key||"omegaplus.request-lifecycle.v1";
+  function read(){const raw=storage.getItem(storageKey);if(!raw)return [];const parsed=JSON.parse(raw);if(!Array.isArray(parsed))throw new Error("Stored request lifecycle data is malformed.");return parsed;}
+  function write(records){storage.setItem(storageKey,JSON.stringify(records));}
+  return Object.freeze({
+   save(record){const records=read(),index=records.findIndex(item=>item.request_id===record.request_id);if(index<0)records.push(clone(record));else records[index]=clone(record);write(records);},
+   get(id){const item=read().find(record=>record.request_id===id);return item?clone(item):null;},
+   list(){return read().map(clone);}
+  });
+ }
+ return Object.freeze({TRANSITIONS,createResearchRequestLifecycle,createMemoryRepository,createStorageRepository});
 });
