@@ -212,9 +212,7 @@ function renderRequestHistory(){
   return '<article class="history-card"><div class="history-top"><div><b>'+escapeHistoryText(record.request_id)+'</b><small>'+escapeHistoryText(record.created_at)+' · '+escapeHistoryText(record.correlation_id)+'</small></div><span class="history-status status-'+record.status+'">'+record.status.replaceAll("_"," ")+'</span></div><p>'+escapeHistoryText(summary)+'</p><div class="history-actions"><button class="text-button" data-request-inspect="'+record.request_id+'">Inspect</button>'+actions+cancel+'</div></article>';
  }).join(""):'<div class="empty-state">No research requests have been prepared in this browser session.</div>';
 }
-function escapeHistoryText(value){
- return String(value??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
-}
+function escapeHistoryText(value){return escapeHTML(value);}
 function inspectResearchRequest(id){
  const record=requestLifecycle.get(id),panel=$("request-history-detail");if(!panel)return;
  if(!record){panel.hidden=false;panel.textContent="Request not found in this session.";return;}
