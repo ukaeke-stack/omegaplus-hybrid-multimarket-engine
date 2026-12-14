@@ -640,6 +640,20 @@ class ShadowForecastLedger:
             evidence_fingerprint=fingerprint,
         )
 
+    def count_settled_forecasts(self, market_id: str, candidate_id: str) -> int:
+        """Return the number of immutable settled observations for one candidate cohort."""
+        if not isinstance(market_id, str) or not market_id.strip():
+            raise ValueError("market_id must be non-empty")
+        if not isinstance(candidate_id, str) or not candidate_id.strip():
+            raise ValueError("candidate_id must be non-empty")
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT COUNT(*) AS settled_count FROM shadow_settlements "
+                "WHERE market_id=? AND candidate_id=?",
+                (market_id.strip(), candidate_id.strip()),
+            ).fetchone()
+        return int(row["settled_count"])
+
     def list_forecasts(self, market_id: str, candidate_id: str) -> list[dict]:
         with self._lock:
             rows = self._connection.execute(
