@@ -292,6 +292,7 @@ def test_interrupted_execution_remains_unresolved_not_completed(tmp_path):
     approval_id = job["payload"]["approval"]["event_id"]
 
     execution_id = registry.authorize_execution(hypothesis_id, approval_id)
+    registry.link_execution_job(execution_id, job["job_id"])
 
     reconciled = registry.reconcile_executions(queue)
     assert reconciled == [{
