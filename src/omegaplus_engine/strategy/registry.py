@@ -352,8 +352,12 @@ class ExperimentRegistry:
             # Cohort persistence intentionally labels the enclosing artifact as
             # research-only; restore the original rolling-origin evaluation status.
             evaluation["status"] = "research_evaluation_not_promotion_evidence"
+            evaluation["promotion_eligible"] = False
+            evaluation_payload = dict(evaluation)
+            evaluation_payload.pop("status", None)
+            evaluation_payload.pop("promotion_eligible", None)
             evaluation["evidence_fingerprint"] = "sha256:" + hashlib.sha256(
-                json.dumps(evaluation, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+                json.dumps(evaluation_payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
             ).hexdigest()
             artifacts.append((evidence, evaluation))
 
