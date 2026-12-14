@@ -37,6 +37,50 @@ class ResearchHypothesisRegistry:
         self._initialize()
 
     def _initialize(self) -> None:
+        # Older persisted databases have a CHECK constraint that predates revocation.
+        # Rebuild only that event table while preserving every immutable event row.
+        table = self._connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'research_hypothesis_events'"
+        ).fetchone()
+        if table is not None and "'approval_revoked'" not in (table["sql"] or ""):
+            self._connection.execute("PRAGMA foreign_keys = OFF")
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                for trigger in (
+                    "research_hypothesis_events_no_update",
+                    "research_hypothesis_events_no_delete",
+                ):
+                    self._connection.execute(f"DROP TRIGGER IF EXISTS {trigger}")
+                self._connection.execute("DROP INDEX IF EXISTS idx_research_hypothesis_events_order")
+                self._connection.execute(
+                    "ALTER TABLE research_hypothesis_events RENAME TO research_hypothesis_events_legacy"
+                )
+                self._connection.execute("""
+                    CREATE TABLE research_hypothesis_events (
+                        event_id TEXT PRIMARY KEY,
+                        hypothesis_id TEXT NOT NULL REFERENCES research_hypotheses(hypothesis_id),
+                        status TEXT NOT NULL CHECK(status IN (
+                            'awaiting_research_review','approved_for_validation','rejected','approval_revoked'
+                        )),
+                        actor TEXT NOT NULL,
+                        note TEXT NOT NULL,
+                        occurred_at_utc TEXT NOT NULL
+                    )
+                """)
+                self._connection.execute("""
+                    INSERT INTO research_hypothesis_events
+                    (event_id, hypothesis_id, status, actor, note, occurred_at_utc)
+                    SELECT event_id, hypothesis_id, status, actor, note, occurred_at_utc
+                    FROM research_hypothesis_events_legacy
+                """)
+                self._connection.execute("DROP TABLE research_hypothesis_events_legacy")
+                self._connection.execute("COMMIT")
+            except Exception:
+                self._connection.execute("ROLLBACK")
+                raise
+            finally:
+                self._connection.execute("PRAGMA foreign_keys = ON")
+
         self._connection.executescript("""
             CREATE TABLE IF NOT EXISTS research_hypotheses (
                 hypothesis_id TEXT PRIMARY KEY,
