@@ -18,8 +18,64 @@ function renderSelected(){const list=fixtures.filter(f=>selected.has(f.id));$("s
 function renderOverview(){$("overview-fixtures").innerHTML=fixtures.slice(0,3).map(row).join("");$("fixture-count").textContent=fixtures.length;}
 function showDetail(id){const f=fixtures.find(item=>item.id===id);if(!f)return;const panel=$("fixture-detail");panel.dataset.fixtureId=id;panel.hidden=false;panel.innerHTML=`<div class="detail-heading"><div><span class="eyebrow">FIXTURE DETAILS · SAMPLE RECORD</span><h2>${f.home} vs ${f.away}</h2><p>${f.competition} · ${f.country}</p></div><button class="text-button" data-close-detail>Close ×</button></div><div class="detail-grid"><div><small>Date</small><b>${f.date}</b></div><div><small>Kick-off</small><b>${f.kickoff} WAT</b></div><div><small>Status</small><b>${f.status}</b></div><div><small>Venue (illustrative)</small><b>${f.venue}</b></div></div><p class="detail-warning">Illustrative sample only. Team, venue, competition, date and status are not verified fixture information.</p><button class="button button-primary" data-select="${f.id}">${selected.has(f.id)?"Remove from research set":"Add to research set"}</button>`;}
 function toggle(id){if(!fixtures.some(f=>f.id===id))return;if(selected.has(id))selected.delete(id);else selected.add(id);saveSelection();renderFixtures();renderSelected();renderOverview();if($("fixture-detail").dataset.fixtureId===id)showDetail(id);}
-function runCommand(raw){const value=raw.trim().toLowerCase(),map=[["fixture","fixtures"],["prediction","predictions"],["forecast","predictions"],["builder","builder"],["multi-match","builder"],["overview","overview"],["dashboard","overview"]],match=map.find(([word])=>value.includes(word));if(match){$("command-feedback").textContent="Opening "+names[match[1]]+".";go(match[1]);}else $("command-feedback").textContent="Command not recognised. Try one of the examples below.";}
-document.addEventListener("click",e=>{const nav=e.target.closest("[data-view]");if(nav){go(nav.dataset.view);return;}const target=e.target.closest("[data-go]");if(target){go(target.dataset.go);return;}const pick=e.target.closest("[data-select]");if(pick){toggle(pick.dataset.select);return;}const detail=e.target.closest("[data-detail]");if(detail){showDetail(detail.dataset.detail);return;}if(e.target.closest("[data-close-detail]")){$("fixture-detail").hidden=true;return;}const cmd=e.target.closest("[data-command]");if(cmd)runCommand(cmd.dataset.command);});
+
+function commandFeedback(message,kind="info"){const el=$("command-feedback");el.textContent=message;el.dataset.kind=kind;}
+function resolveFixture(query){
+ const q=query.trim().toLowerCase();
+ if(!q)return {kind:"none"};
+ const hits=fixtures.filter(f=>[f.home,f.away,f.competition,f.country].some(v=>v.toLowerCase().includes(q)));
+ return hits.length===1?{kind:"one",fixture:hits[0]}:hits.length?{kind:"many",fixtures:hits}:{kind:"none"};
+}
+function resolveMarket(query){
+ const q=query.trim().toLowerCase();
+ const aliases=[["over_2_5",["over 2.5","over 2.5 goals","over2.5"]],["both_teams_to_score",["btts","both teams to score"]],["match_result",["match result","1x2","winner"]],["double_chance",["double chance"]]];
+ return aliases.find(([,terms])=>terms.some(t=>q===t||q.includes(t)))?.[0]||null;
+}
+function runCommand(raw){
+ const value=raw.trim(),v=value.toLowerCase();
+ if(!v){commandFeedback("Enter a command first.","warning");return;}
+ const nav=[["fixtures",["show fixtures","open fixtures","find fixtures"]],["predictions",["open prediction centre","open predictions","prediction centre"]],["builder",["open builder","open research builder","show research set"]],["overview",["show overview","open overview","dashboard"]]];
+ const route=nav.find(([,terms])=>terms.includes(v));
+ if(route){go(route[0]);commandFeedback("Opened "+names[route[0]]+".","success");return;}
+ if(v==="validate research set"||v==="validate set"){go("builder");validateResearchSet();commandFeedback($("builder-validation").textContent,"warning");return;}
+ if(v==="clear research set"||v==="clear selections"){
+  selected.clear();manualOrder=[];marketAssignments={};persistBuilderState();renderSelected();renderFixtures();renderOverview();go("builder");commandFeedback("Research set cleared for this browser session. No external data was changed.","success");return;
+ }
+ if(v.startsWith("open market ")||v.startsWith("select market ")){
+  const market=resolveMarket(value.replace(/^(open|select) market\s+/i,""));
+  if(!market){commandFeedback("Market not recognised. Supported markets: match result, Over 2.5 goals, BTTS, double chance.","warning");return;}
+  go("predictions");$("forecast-market").value=market;
+  commandFeedback("Selected "+$("forecast-market").selectedOptions[0].text+" in Prediction Centre. This only configures the local request preview; no forecast was requested.","success");return;
+ }
+ if(v.startsWith("find ")||v.startsWith("search fixtures for ")){
+  const q=value.replace(/^find\s+/i,"").replace(/^search fixtures for\s+/i,"");
+  const found=resolveFixture(q);
+  if(found.kind==="one"){go("fixtures");$("fixture-search").value=q;renderFixtures();showDetail(found.fixture.id);commandFeedback("Found one matching sample fixture: "+found.fixture.home+" vs "+found.fixture.away+". Record is illustrative and unverified.","success");return;}
+  if(found.kind==="many"){go("fixtures");$("fixture-search").value=q;renderFixtures();commandFeedback("More than one fixture matched. Refine the search: "+found.fixtures.map(f=>f.home+" vs "+f.away).join("; "),"warning");return;}
+  commandFeedback("No sample fixture matched “"+q+"”. Try a team, competition or country name.","warning");return;
+ }
+ if(v.startsWith("add ")&&v.endsWith(" to research set")){
+  const q=value.slice(4,-" to research set".length).trim(),found=resolveFixture(q);
+  if(found.kind==="one"){if(selected.has(found.fixture.id)){commandFeedback("That fixture is already in the research set.","warning");return;}toggle(found.fixture.id);go("builder");commandFeedback("Added "+found.fixture.home+" vs "+found.fixture.away+" to the local research set. Assign a market in the builder.","success");return;}
+  if(found.kind==="many"){commandFeedback("Ambiguous fixture name. Specify a unique team or fixture: "+found.fixtures.map(f=>f.home+" vs "+f.away).join("; "),"warning");return;}
+  commandFeedback("No matching sample fixture found; nothing was added.","warning");return;
+ }
+ if(v.startsWith("remove ")&&v.endsWith(" from research set")){
+  const q=value.slice(7,-" from research set".length).trim(),found=resolveFixture(q);
+  if(found.kind==="one"&&selected.has(found.fixture.id)){toggle(found.fixture.id);commandFeedback("Removed "+found.fixture.home+" vs "+found.fixture.away+" from the local research set.","success");return;}
+  commandFeedback(found.kind==="many"?"More than one fixture matched. Refine the command.":"No selected matching fixture found; nothing was removed.","warning");return;
+ }
+ if(v.startsWith("assign ")&&v.includes(" market to ")){
+  const match=value.match(/^assign\s+(.+?)\s+market to\s+(.+)$/i),market=match&&resolveMarket(match[1]),found=match&&resolveFixture(match[2]);
+  if(!match||!market){commandFeedback("Could not identify that market. Use: assign Over 2.5 market to Northbridge.","warning");return;}
+  if(!found||found.kind!=="one"){commandFeedback(found?.kind==="many"?"Fixture name is ambiguous; refine it.":"No matching fixture found.","warning");return;}
+  if(!selected.has(found.fixture.id)){commandFeedback("That fixture is not in the research set. Add it first.","warning");return;}
+  marketAssignments[found.fixture.id]=market;persistBuilderState();go("builder");renderSelected();commandFeedback("Assigned "+$("forecast-market").querySelector('option[value="'+market+'"]')?.textContent+" to "+found.fixture.home+" vs "+found.fixture.away+". Research only.","success");return;
+ }
+ commandFeedback("Command not recognised or not supported. Try “find [team]”, “add [team] to research set”, “open market Over 2.5”, “assign BTTS market to [team]”, or “validate research set”.","warning");
+}
+
+document.addEventListener("click",e=>{const nav=e.target.closest("[data-view]");if(nav){go(nav.dataset.view);return;}const target=e.target.closest("[data-go]");if(target){go(target.dataset.go);return;}const pick=e.target.closest("[data-select]");if(pick){toggle(pick.dataset.select);return;}const detail=e.target.closest("[data-detail]");if(detail){showDetail(detail.dataset.detail);return;}if(e.target.closest("[data-close-detail]")){$("fixture-detail").hidden=true;return;}const cmd=e.target.closest("[data-command]");if(cmd){runCommand(cmd.dataset.command);return;}});
 ["fixture-search","competition-filter","country-filter","status-filter","date-filter"].forEach(id=>$(id).addEventListener(id==="fixture-search"?"input":"change",renderFixtures));
 $("select-visible").addEventListener("click",()=>{filteredFixtures().forEach(f=>selected.add(f.id));saveSelection();renderFixtures();renderSelected();renderOverview();});
 $("clear-visible").addEventListener("click",()=>{filteredFixtures().forEach(f=>selected.delete(f.id));saveSelection();renderFixtures();renderSelected();renderOverview();});
