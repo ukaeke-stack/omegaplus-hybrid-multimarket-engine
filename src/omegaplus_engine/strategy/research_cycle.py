@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 import threading
 from typing import Callable, Iterable, Sequence, TypeVar
 
@@ -118,7 +119,7 @@ def _restore_checkpoint_candidates(
             raise ValueError("research cycle checkpoint ranking market identity is invalid")
         for metric in ("brier_score", "log_loss"):
             value = row.get(metric)
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or not __import__("math").isfinite(value):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
                 raise ValueError("research cycle checkpoint ranking metrics must be finite numbers")
         comparison_count = row.get("comparison_count")
         adjusted_confidence = row.get("familywise_adjusted_confidence_level")
