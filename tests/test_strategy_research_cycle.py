@@ -210,3 +210,112 @@ def test_durable_cycle_heartbeat_keeps_lease_alive_during_long_evaluation(monkey
     assert result["rounds_completed"] == 1
     assert journal.get_cycle(result["research_cycle_fingerprint"])["status"] == "completed"
     registry.close()
+
+
+def test_durable_cycle_heartbeat_covers_refinement_and_checkpoint_writes(monkeypatch, tmp_path):
+    import time
+    from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
+
+    registry = ExperimentRegistry()
+    journal = ResearchCycleJournal(tmp_path / "full-round-heartbeat.sqlite3")
+    seed = candidate(90)
+    child = candidate(120, seed.candidate_id)
+    renewal_times = []
+    original_renew = journal.renew_lease
+    original_append = journal.append_round
+
+    def tracked_renew(*args, **kwargs):
+        renewal_times.append(kwargs["now_utc"])
+        return original_renew(*args, **kwargs)
+
+    def slow_append(*args, **kwargs):
+        time.sleep(1.2)
+        return original_append(*args, **kwargs)
+
+    def evaluate(*args, **kwargs):
+        return {
+            "experiment_ids": ["full-round-experiment"],
+            "evidence_fingerprint": "sha256:" + "9" * 64,
+            "ranking": [],
+            "promotion_eligible": False,
+            "deployment_authorized": False,
+        }
+
+    def slow_refine(*args, **kwargs):
+        time.sleep(1.2)
+        return (child,)
+
+    monkeypatch.setattr(journal, "renew_lease", tracked_renew)
+    monkeypatch.setattr(journal, "append_round", slow_append)
+    monkeypatch.setattr(cycle, "run_registered_candidate_cohort", evaluate)
+    monkeypatch.setattr(cycle, "generate_refined_candidates_from_registered_cohort", slow_refine)
+
+    options = kwargs(registry, max_rounds=2)
+    options.update(journal=journal, worker_id="full-round-worker", lease_seconds=1)
+    result = cycle.run_bounded_research_cycle(**options)
+
+    assert result["rounds_completed"] == 2
+    assert len(renewal_times) >= 6
+    assert journal.get_cycle(result["research_cycle_fingerprint"])["status"] == "completed"
+    assert result["promotion_eligible"] is False
+    assert result["deployment_authorized"] is False
+    assert result["production_model_changed"] is False
+    registry.close()
+
+
+def test_full_round_aborts_before_checkpoint_when_heartbeat_fails_during_refinement(monkeypatch, tmp_path):
+    import threading
+    import time
+    from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
+
+    registry = ExperimentRegistry()
+    journal = ResearchCycleJournal(tmp_path / "refinement-heartbeat-failure.sqlite3")
+    cycle_ids = []
+    original_create = journal.create_or_get_cycle
+    original_append = journal.append_round
+    append_calls = []
+    renewal_failed = threading.Event()
+
+    def capture_cycle(cycle_id, manifest, **options):
+        cycle_ids.append(cycle_id)
+        return original_create(cycle_id, manifest, **options)
+
+    def fail_renewal(*args, **options):
+        renewal_failed.set()
+        raise RuntimeError("simulated renewal outage")
+
+    def evaluate(*args, **options):
+        return {
+            "experiment_ids": ["evaluated-before-renewal-failure"],
+            "evidence_fingerprint": "sha256:" + "8" * 64,
+            "ranking": [],
+            "promotion_eligible": False,
+            "deployment_authorized": False,
+        }
+
+    def slow_refine(*args, **options):
+        time.sleep(0.7)
+        return (candidate(120, candidate(90).candidate_id),)
+
+    def track_append(*args, **options):
+        append_calls.append(True)
+        return original_append(*args, **options)
+
+    monkeypatch.setattr(journal, "create_or_get_cycle", capture_cycle)
+    monkeypatch.setattr(journal, "renew_lease", fail_renewal)
+    monkeypatch.setattr(journal, "append_round", track_append)
+    monkeypatch.setattr(cycle, "run_registered_candidate_cohort", evaluate)
+    monkeypatch.setattr(cycle, "generate_refined_candidates_from_registered_cohort", slow_refine)
+
+    options = kwargs(registry, max_rounds=2)
+    options.update(journal=journal, worker_id="refinement-worker", lease_seconds=1)
+    with pytest.raises(RuntimeError, match="heartbeat failed"):
+        cycle.run_bounded_research_cycle(**options)
+
+    assert renewal_failed.is_set()
+    assert append_calls == []
+    assert len(cycle_ids) == 1
+    stored = journal.get_cycle(cycle_ids[0])
+    assert stored["status"] == "running"
+    assert journal.list_rounds(cycle_ids[0]) == []
+    registry.close()
