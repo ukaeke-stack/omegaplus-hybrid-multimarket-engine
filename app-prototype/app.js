@@ -11,33 +11,8 @@ const DATA_PROVIDER_CONFIG=Object.freeze({
  fixture:{kind:"sample",id:"static-sample-catalogue",status:"available",verified:false,live:false,source:"Local illustrative fixture catalogue",asOf:null},
  forecast:{kind:"unconfigured",id:null,status:"unavailable",verified:false,live:false,source:null,asOf:null}
 });
-// APP-7: normalized fixture contract. Validation never upgrades provenance or verification.
-const FIXTURE_STATUSES=new Set(["scheduled","live","completed","postponed","cancelled","abandoned"]);
-function validateFixtureRecord(f,{now=Date.now(),maxAgeMs=6*60*60*1000}={}){
- const issues=[];
- const required=["id","home","away","competition","country","date","kickoff","time_zone","status","source_id","source_name"];
- for(const key of required)if(typeof f?.[key]!=="string"||!f[key].trim())issues.push("required_"+key);
- if(typeof f?.home==="string"&&typeof f?.away==="string"&&f.home.trim().toLowerCase()===f.away.trim().toLowerCase())issues.push("teams_must_differ");
- if(typeof f?.date==="string"&&!/^\\d{4}-\\d{2}-\\d{2}$/.test(f.date))issues.push("invalid_kickoff_date");
- else if(typeof f?.date==="string"){const d=new Date(f.date+"T00:00:00Z");if(Number.isNaN(d.getTime())||d.toISOString().slice(0,10)!==f.date)issues.push("invalid_kickoff_date");}
- if(typeof f?.kickoff==="string"&&!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(f.kickoff))issues.push("invalid_kickoff_time");
- try{if(typeof f?.time_zone==="string"&&new Intl.DateTimeFormat("en",{timeZone:f.time_zone}).resolvedOptions().timeZone!==f.time_zone)issues.push("invalid_time_zone");}catch(_){issues.push("invalid_time_zone");}
- if(!FIXTURE_STATUSES.has(f?.status))issues.push("invalid_fixture_status");
- if(typeof f?.verified!=="boolean")issues.push("verification_flag_required");
- if(typeof f?.live!=="boolean")issues.push("live_flag_required");
- if(f?.as_of!==null&&f?.as_of!==undefined&&(typeof f.as_of!=="string"||Number.isNaN(Date.parse(f.as_of))))issues.push("invalid_source_timestamp");
- if(issues.length)return {status:"invalid",issues};
- if(!f.as_of)return {status:"freshness_unknown",issues:["source_timestamp_missing"]};
- const age=now-Date.parse(f.as_of);
- if(age<0)return {status:"invalid",issues:["source_timestamp_in_future"]};
- if(age>maxAgeMs)return {status:"stale",issues:["source_data_stale"]};
- return {status:f.verified?"valid_verified":"valid_unverified",issues:[]};
-}
-function validateFixtureCatalogue(records,options={}){
- const seen=new Set(),duplicateIds=new Set();
- records.forEach(f=>{if(seen.has(f.id))duplicateIds.add(f.id);seen.add(f.id);});
- return records.map(f=>{const result=validateFixtureRecord(f,options);if(duplicateIds.has(f.id))return {fixture:f,...result,status:"invalid",issues:[...result.issues,"duplicate_fixture_id"]};return {fixture:f,...result};});
-}
+// APP-7 contract implementation is shared with the Node test suite.
+const {validateFixtureRecord,validateFixtureCatalogue}=window.OmegaFixtureContract;
 const DataProviders=Object.freeze({
  fixture:{getStatus:()=>({...DATA_PROVIDER_CONFIG.fixture}),list:()=>fixtures.map(f=>({...f,time_zone:"Africa/Lagos",source_id:DATA_PROVIDER_CONFIG.fixture.id,source_name:DATA_PROVIDER_CONFIG.fixture.source,verified:false,live:false,as_of:null}))},
  forecast:{getStatus:()=>({...DATA_PROVIDER_CONFIG.forecast}),isAvailable:()=>false,request:async()=>({ok:false,status:"unavailable",reason:"forecast_provider_not_configured",message:"No forecast provider is configured. No request was sent."})}
