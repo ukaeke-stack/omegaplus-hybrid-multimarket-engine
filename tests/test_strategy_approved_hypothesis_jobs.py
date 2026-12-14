@@ -111,3 +111,25 @@ def test_guarded_executor_rejects_wrong_job_type_and_unsafe_flags(tmp_path):
             "production_model_changed": False,
         })
     registry.close()
+
+def test_registry_does_not_allow_post_approval_reversal(tmp_path):
+    registry = ResearchHypothesisRegistry(tmp_path / "hypotheses.sqlite")
+    proposal = make_proposal()
+    hypothesis_id = registry.enqueue(proposal, created_at_utc=NOW)
+    registry.record_review(
+        hypothesis_id, "approved_for_validation", actor="reviewer-1",
+        note="Approved after protocol review.", occurred_at_utc=NOW,
+    )
+
+    with pytest.raises(ValueError, match="only hypotheses awaiting review"):
+        registry.record_review(
+            hypothesis_id, "rejected", actor="reviewer-2",
+            note="Attempted post-approval reversal.", occurred_at_utc=NOW,
+        )
+
+    record = registry.get(hypothesis_id)
+    assert record["current_status"] == "approved_for_validation"
+    assert [event["status"] for event in record["events"]] == [
+        "awaiting_research_review", "approved_for_validation"
+    ]
+    registry.close()
