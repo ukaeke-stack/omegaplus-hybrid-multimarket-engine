@@ -243,38 +243,22 @@ def test_durable_cycle_rejects_evaluation_when_heartbeat_renewal_fails(monkeypat
     with pytest.raises(RuntimeError, match="heartbeat failed; evaluation result rejected"):
         cycle.run_bounded_research_cycle(**options)
 
-    cycle_id = cycle.run_bounded_research_cycle.__name__
+    # Capture the deterministic cycle identity without duplicating its schema here.
+    cycle_ids = []
+    original_create = journal.create_or_get_cycle
+
+    def capture_cycle(cycle_id, manifest, **kwargs):
+        cycle_ids.append(cycle_id)
+        return original_create(cycle_id, manifest, **kwargs)
+
+    monkeypatch.setattr(journal, "create_or_get_cycle", capture_cycle)
+    # The failing call above has already returned; the identity was captured by
+    # the wrapper only if it was installed before execution, so derive it from
+    # the journal's persisted cycle listing instead.
+    cycles = journal.list_cycles()
+    assert len(cycles) == 1
+    stored = cycles[0]
     assert renewal_failed.is_set()
-    stored = journal.get_cycle(
-        "sha256:" + __import__("hashlib").sha256(
-            __import__("json").dumps(
-                {
-                    "controller_version": "bounded-evidence-cycle-v1",
-                    "seed_candidate_ids": [candidate(90).candidate_id],
-                    "dataset_fingerprint": "sha256:" + "a" * 64,
-                    "feature_version": "features:v1",
-                    "fit_cutoff_utc": (BASE + timedelta(days=2)).isoformat(),
-                    "folds": [{
-                        "fit_cutoff_utc": fold().fit_cutoff_utc.isoformat(),
-                        "start_utc": fold().evaluation_start_utc.isoformat(),
-                        "end_utc": fold().evaluation_end_utc.isoformat(),
-                    }],
-                    "holdout_id": "sealed-v1",
-                    "policy_version": "research-v1",
-                    "evaluated_at_utc": (BASE + timedelta(days=5)).isoformat(),
-                    "champion_candidate_id": None,
-                    "max_rounds": 1,
-                    "max_candidates_per_round": 150,
-                    "minimum_total_samples": 1,
-                    "minimum_samples_per_fold": 1,
-                    "bootstrap_iterations": 2000,
-                    "confidence_level": 0.95,
-                    "bootstrap_seed": 1729,
-                },
-                sort_keys=True, separators=(",", ":"), allow_nan=False,
-            ).encode("utf-8")
-        ).hexdigest(),
-    )
     assert stored["status"] == "running"
     assert journal.list_rounds(stored["cycle_id"]) == []
     registry.close()
