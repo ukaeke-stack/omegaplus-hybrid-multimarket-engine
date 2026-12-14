@@ -1,0 +1,113 @@
+from datetime import datetime, timezone
+import hashlib
+import json
+
+from omegaplus_engine.strategy.approved_hypothesis_jobs import (
+    bind_approved_hypothesis_executor,
+    enqueue_approved_hypothesis_job,
+)
+from omegaplus_engine.strategy.hypothesis_registry import ResearchHypothesisRegistry
+from omegaplus_engine.strategy.research_job_queue import ResearchJobQueue
+from omegaplus_engine.strategy.research_job_worker import run_research_job_batch
+
+NOW = datetime(2026, 12, 14, tzinfo=timezone.utc)
+
+
+def proposal():
+    identity = {
+        "market_id": "over_2_5",
+        "candidate_id": "candidate-worker-test",
+        "benchmark_id": "baseline-v1",
+        "evidence_fingerprint": "sha256:" + "f" * 64,
+    }
+    fingerprint = hashlib.sha256(
+        json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    return {
+        "hypothesis_id": "hypothesis_" + fingerprint[:24],
+        "hypothesis_fingerprint": fingerprint,
+        **identity,
+        "source_screening_cycle_id": "screening_worker_test",
+        "screening_as_of_utc": "2026-12-01T00:00:00Z",
+        "settled_samples": 150,
+        "question": "Validate the frozen hypothesis on a later independent cohort.",
+        "required_next_step": "independent_hypothesis_review_and_prospective_validation",
+        "status": "awaiting_research_review",
+        "candidate_modified": False,
+        "experiment_created": False,
+        "promotion_eligible": False,
+        "deployment_authorized": False,
+    }
+
+
+def approved_job(tmp_path):
+    registry = ResearchHypothesisRegistry(tmp_path / "hypotheses.sqlite")
+    queue = ResearchJobQueue(tmp_path / "jobs.sqlite")
+    hypothesis_id = registry.enqueue(proposal(), created_at_utc=NOW)
+    registry.record_review(
+        hypothesis_id,
+        "approved_for_validation",
+        actor="independent-reviewer",
+        note="Protocol and frozen evidence identity checked.",
+        occurred_at_utc=NOW,
+    )
+    job = enqueue_approved_hypothesis_job(
+        queue, registry, hypothesis_id, scheduled_at_utc=NOW, now_utc=NOW
+    )
+    return registry, queue, job
+
+
+def test_worker_executes_only_through_current_human_approval_guard(tmp_path):
+    registry, queue, job = approved_job(tmp_path)
+    executed = []
+    domain_executor = lambda payload: executed.append(payload["hypothesis_id"]) or {
+        "hypothesis_id": payload["hypothesis_id"],
+        "research_only": True,
+        "promotion_eligible": False,
+        "deployment_authorized": False,
+        "production_model_changed": False,
+    }
+    guarded = bind_approved_hypothesis_executor(registry, domain_executor)
+
+    result = run_research_job_batch(
+        queue, "approved-hypothesis-worker", guarded, now_utc=NOW, max_jobs=1
+    )
+
+    assert result["jobs_claimed"] == 1
+    assert len(result["jobs_completed"]) == 1
+    assert executed == [job["payload"]["hypothesis_id"]]
+    assert queue.get_job(job["job_id"])["status"] == "completed"
+    registry.close()
+
+
+def test_worker_fails_closed_on_forged_approval_snapshot(tmp_path):
+    registry, queue, job = approved_job(tmp_path)
+    original = job["payload"]
+    forged = {**original, "approval": {**original["approval"], "actor": "system"}}
+    queue.enqueue(
+        "forged-validation-job",
+        "forged-approval-snapshot",
+        forged,
+        scheduled_at_utc=NOW,
+        now_utc=NOW,
+    )
+    executed = []
+    guarded = bind_approved_hypothesis_executor(
+        registry,
+        lambda payload: executed.append(payload) or {
+            "promotion_eligible": False,
+            "deployment_authorized": False,
+            "production_model_changed": False,
+        },
+    )
+
+    result = run_research_job_batch(
+        queue, "approved-hypothesis-worker", guarded, now_utc=NOW, max_jobs=2
+    )
+
+    assert result["jobs_claimed"] == 2
+    assert len(result["jobs_completed"]) == 1
+    assert len(result["jobs_failed_or_requeued"]) == 1
+    assert executed == [original["hypothesis_id"]]
+    assert queue.get_job("forged-validation-job")["status"] == "queued"
+    registry.close()
