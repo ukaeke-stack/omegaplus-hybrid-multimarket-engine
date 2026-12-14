@@ -47,7 +47,8 @@ class ExperimentRegistry:
                 event_id TEXT PRIMARY KEY,
                 experiment_id TEXT NOT NULL REFERENCES experiments(experiment_id),
                 status TEXT NOT NULL CHECK(status IN ('proposed','evaluated','shadow','approved','rejected','retired')),
-                actor TEXT NOT NULL, note TEXT NOT NULL, occurred_at_utc TEXT NOT NULL
+                actor TEXT NOT NULL, note TEXT NOT NULL, occurred_at_utc TEXT NOT NULL,
+                human_approval INTEGER NOT NULL DEFAULT 0 CHECK(human_approval IN (0, 1))
             );
             CREATE INDEX IF NOT EXISTS idx_experiment_events_order
                 ON experiment_events(experiment_id, occurred_at_utc, event_id);
@@ -88,6 +89,12 @@ class ExperimentRegistry:
             CREATE TRIGGER IF NOT EXISTS experiment_events_no_delete BEFORE DELETE ON experiment_events
                 BEGIN SELECT RAISE(ABORT, 'experiment events are append-only'); END;
         """)
+        event_columns = {row["name"] for row in self._connection.execute("PRAGMA table_info(experiment_events)")}
+        if "human_approval" not in event_columns:
+            self._connection.execute(
+                "ALTER TABLE experiment_events ADD COLUMN human_approval INTEGER NOT NULL DEFAULT 0 "
+                "CHECK(human_approval IN (0, 1))"
+            )
 
     def close(self) -> None:
         with self._lock:
@@ -131,6 +138,8 @@ class ExperimentRegistry:
             raise ValueError("actor must be non-empty")
         if not isinstance(note, str) or not note.strip():
             raise ValueError("note must be non-empty")
+        if not isinstance(human_approval, bool):
+            raise ValueError("human_approval must be a boolean")
         if status == "approved" and (not human_approval or actor.strip().casefold() == "system"):
             raise ValueError("approval requires explicit human approval and a human actor")
         occurred = _timestamp(occurred_at_utc)
@@ -181,7 +190,10 @@ class ExperimentRegistry:
                         raise ValueError("evaluation requires a persisted complete evidence artifact")
                 if status not in _ALLOWED_TRANSITIONS[previous]:
                     raise ValueError(f"invalid experiment transition: {previous} -> {status}")
-                event_id = self._append_event_locked(experiment_id, status, actor.strip(), note.strip(), occurred)
+                event_id = self._append_event_locked(
+                    experiment_id, status, actor.strip(), note.strip(), occurred,
+                    human_approval=human_approval,
+                )
                 self._connection.execute("COMMIT")
                 return event_id
             except Exception:
@@ -306,10 +318,17 @@ class ExperimentRegistry:
             json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         ).hexdigest()[:24]
 
-    def _append_event_locked(self, experiment_id: str, status: str, actor: str, note: str, occurred: str) -> str:
+    def _append_event_locked(
+        self, experiment_id: str, status: str, actor: str, note: str, occurred: str,
+        *, human_approval: bool = False,
+    ) -> str:
         event_id = self._event_id(experiment_id, status, actor, note, occurred)
-        self._connection.execute("INSERT INTO experiment_events VALUES (?, ?, ?, ?, ?, ?)",
-                                 (event_id, experiment_id, status, actor, note, occurred))
+        self._connection.execute(
+            "INSERT INTO experiment_events "
+            "(event_id, experiment_id, status, actor, note, occurred_at_utc, human_approval) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (event_id, experiment_id, status, actor, note, occurred, int(human_approval)),
+        )
         return event_id
 
     def get(self, experiment_id: str) -> dict[str, Any]:
@@ -319,7 +338,7 @@ class ExperimentRegistry:
             if row is None:
                 raise KeyError(f"unknown experiment_id: {experiment_id}")
             events = self._connection.execute(
-                "SELECT event_id, status, actor, note, occurred_at_utc FROM experiment_events "
+                "SELECT event_id, status, actor, note, occurred_at_utc, human_approval FROM experiment_events "
                 "WHERE experiment_id = ? ORDER BY rowid", (experiment_id,)
             ).fetchall()
             comparisons = self._connection.execute(
@@ -334,7 +353,10 @@ class ExperimentRegistry:
                 "market_id": row["market_id"], "manifest": json.loads(row["manifest_json"]),
                 "created_at_utc": row["created_at_utc"],
                 "status": events[-1]["status"] if events else None,
-                "events": [dict(event) for event in events],
+                "events": [
+                    {**dict(event), "human_approval": bool(event["human_approval"])}
+                    for event in events
+                ],
                 "fold_comparisons": [
                     {"comparison_id": item["comparison_id"], **json.loads(item["comparison_json"])}
                     for item in comparisons
