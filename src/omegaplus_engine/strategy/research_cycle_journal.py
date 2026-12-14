@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import json
+import hashlib
 import sqlite3
 from pathlib import Path
 from typing import Any, Mapping
@@ -61,6 +62,16 @@ class ResearchCycleJournal:
                     completed_at_utc TEXT NOT NULL,
                     PRIMARY KEY(cycle_id, round_index)
                 );
+                CREATE TRIGGER IF NOT EXISTS research_cycle_rounds_no_update
+                BEFORE UPDATE ON research_cycle_rounds
+                BEGIN
+                    SELECT RAISE(ABORT, 'research cycle round checkpoints are immutable');
+                END;
+                CREATE TRIGGER IF NOT EXISTS research_cycle_rounds_no_delete
+                BEFORE DELETE ON research_cycle_rounds
+                BEGIN
+                    SELECT RAISE(ABORT, 'research cycle round checkpoints are immutable');
+                END;
             """)
 
     def create_or_get_cycle(self, cycle_id: str, manifest: Mapping[str, Any], *, now_utc: datetime) -> dict:
@@ -154,6 +165,9 @@ class ResearchCycleJournal:
                 raise KeyError(cycle_id)
             if row["lease_owner"] != owner_id:
                 raise RuntimeError("only the lease owner may finish a research cycle")
+            if (not row["lease_expires_utc"]
+                    or datetime.fromisoformat(row["lease_expires_utc"]) <= now):
+                raise RuntimeError("a live research cycle lease is required to finish")
             db.execute(
                 "UPDATE research_cycles SET status=?,stop_reason=?,lease_owner=NULL,lease_expires_utc=NULL,updated_at_utc=? WHERE cycle_id=?",
                 (status, stop_reason, now.isoformat(), cycle_id),
@@ -195,7 +209,14 @@ class ResearchCycleJournal:
         if row is None:
             raise KeyError((cycle_id, round_index))
         result = dict(row)
-        result["checkpoint"] = json.loads(result.pop("checkpoint_json"))
+        checkpoint_json = result.pop("checkpoint_json")
+        expected = hashlib.sha256(checkpoint_json.encode("utf-8")).hexdigest()
+        if result.get("checkpoint_sha256") != expected:
+            raise ValueError("research cycle checkpoint SHA-256 verification failed")
+        try:
+            result["checkpoint"] = json.loads(checkpoint_json)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("research cycle checkpoint payload is corrupt") from exc
         return result
 
     def list_rounds(self, cycle_id: str) -> list[dict]:
