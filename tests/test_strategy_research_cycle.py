@@ -325,7 +325,7 @@ def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manif
         "promotion_eligible": False,
         "status": "registered_cohort_research_only",
     }
-    fingerprint = cycle.compute_evidence_fingerprint({key: value for key, value in evidence.items() if key not in {"status", "promotion_eligible"}})
+    fingerprint = cycle.compute_evidence_fingerprint(evidence)
     evidence["evidence_fingerprint"] = fingerprint
     experiment_id = "experiment-recovery-1"
     artifact_id = "evaluation_" + hashlib.sha256(
@@ -367,6 +367,15 @@ def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manif
         "status": "evaluated",
         "candidate_id": seed.candidate_id,
         "manifest": manifest,
+        "fold_comparisons": [{
+            "fold_index": 0,
+            "benchmark_id": "league_prevalence",
+            "sample_size": 12,
+            "candidate_log_loss": 0.61,
+            "candidate_brier_score": 0.21,
+            "benchmark_log_loss": 0.68,
+            "benchmark_brier_score": 0.24,
+        }],
         "evaluation_artifact": {
             "artifact_id": artifact_id,
             "evidence_fingerprint": fingerprint,
