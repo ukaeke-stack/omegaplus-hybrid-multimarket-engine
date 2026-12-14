@@ -9,7 +9,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import json
-from typing import Iterable, Sequence
+import threading
+from typing import Callable, Iterable, Sequence
 
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.contracts import StrategyCandidate
@@ -20,6 +21,48 @@ from omegaplus_engine.strategy.workflow import (
     generate_refined_candidates_from_registered_cohort,
     run_registered_candidate_cohort,
 )
+
+
+def _run_with_lease_heartbeat(
+    operation: Callable[[], dict],
+    journal: ResearchCycleJournal | None,
+    cycle_id: str,
+    worker_id: str | None,
+    lease_seconds: int,
+) -> dict:
+    """Keep a durable cycle lease alive while a cohort evaluation is running."""
+    if journal is None:
+        return operation()
+    if not isinstance(worker_id, str) or not worker_id.strip():
+        raise ValueError("worker_id is required for lease heartbeats")
+    interval = max(0.1, lease_seconds / 3)
+    stopped = threading.Event()
+    heartbeat_errors: list[Exception] = []
+
+    def heartbeat() -> None:
+        while not stopped.wait(interval):
+            try:
+                journal.renew_lease(
+                    cycle_id, worker_id, now_utc=datetime.now(timezone.utc),
+                    lease_seconds=lease_seconds,
+                )
+            except Exception as exc:
+                heartbeat_errors.append(exc)
+                stopped.set()
+                return
+
+    thread = threading.Thread(
+        target=heartbeat, name="omegaplus-research-cycle-lease", daemon=True
+    )
+    thread.start()
+    try:
+        result = operation()
+    finally:
+        stopped.set()
+        thread.join()
+    if heartbeat_errors:
+        raise RuntimeError("research-cycle lease heartbeat failed") from heartbeat_errors[0]
+    return result
 
 
 @dataclass(frozen=True)
@@ -250,20 +293,23 @@ def run_independent_research_cycles(
 
     for index in range(completed_rounds, len(round_datasets)):
         dataset = round_datasets[index]
-        cohort = run_registered_candidate_cohort(
-            current, dataset.matches, dataset.folds, registry,
-            dataset_fingerprint=dataset.dataset_fingerprint,
-            feature_version=dataset.feature_version,
-            fit_cutoff_utc=dataset.fit_cutoff_utc,
-            holdout_id=dataset.holdout_id,
-            policy_version=dataset.policy_version,
-            evaluated_at_utc=dataset.evaluated_at_utc,
-            champion=champion,
-            minimum_total_samples=minimum_total_samples,
-            minimum_samples_per_fold=minimum_samples_per_fold,
-            bootstrap_iterations=bootstrap_iterations,
-            confidence_level=confidence_level,
-            bootstrap_seed=bootstrap_seed + index * 100_003,
+        cohort = _run_with_lease_heartbeat(
+            lambda: run_registered_candidate_cohort(
+                current, dataset.matches, dataset.folds, registry,
+                dataset_fingerprint=dataset.dataset_fingerprint,
+                feature_version=dataset.feature_version,
+                fit_cutoff_utc=dataset.fit_cutoff_utc,
+                holdout_id=dataset.holdout_id,
+                policy_version=dataset.policy_version,
+                evaluated_at_utc=dataset.evaluated_at_utc,
+                champion=champion,
+                minimum_total_samples=minimum_total_samples,
+                minimum_samples_per_fold=minimum_samples_per_fold,
+                bootstrap_iterations=bootstrap_iterations,
+                confidence_level=confidence_level,
+                bootstrap_seed=bootstrap_seed + index * 100_003,
+            ),
+            journal, cycle_fingerprint, worker_id, lease_seconds,
         )
         if cohort.get("promotion_eligible") is not False or cohort.get("deployment_authorized") is not False:
             raise ValueError("cohort violated the research-only authorization boundary")
