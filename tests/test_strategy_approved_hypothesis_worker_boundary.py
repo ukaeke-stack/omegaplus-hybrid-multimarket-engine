@@ -325,3 +325,42 @@ def test_reconciliation_detects_queue_completed_but_execution_unresolved(tmp_pat
     assert reconciled[0]["queue_status"] == "completed"
     assert reconciled[0]["reconciliation_status"] == "queue_completed_execution_unresolved"
     registry.close()
+
+
+def test_retried_queue_job_can_have_multiple_correlated_execution_attempts(tmp_path):
+    registry, queue, job = approved_job(tmp_path)
+
+    def failing_executor(_payload):
+        raise RuntimeError("first attempt fails")
+
+    failed_guard = bind_approved_hypothesis_executor(registry, failing_executor)
+    first = run_research_job_batch(
+        queue, "retry-worker", failed_guard, now_utc=NOW, max_jobs=1
+    )
+    assert len(first["jobs_failed_or_requeued"]) == 1
+    assert queue.get_job(job["job_id"])["status"] == "queued"
+
+    successful_guard = bind_approved_hypothesis_executor(
+        registry,
+        lambda payload: {
+            "hypothesis_id": payload["hypothesis_id"],
+            "research_only": True,
+            "candidate_modified": False,
+            "experiment_created": False,
+            "promotion_eligible": False,
+            "deployment_authorized": False,
+            "production_model_changed": False,
+        },
+    )
+    second = run_research_job_batch(
+        queue, "retry-worker", successful_guard,
+        now_utc=NOW.replace(minute=2), max_jobs=1,
+    )
+    assert len(second["jobs_completed"]) == 1
+
+    reconciled = registry.reconcile_executions(queue)
+    assert len(reconciled) == 2
+    assert {item["job_id"] for item in reconciled} == {job["job_id"]}
+    assert [item["lifecycle_status"] for item in reconciled] == ["failed", "completed"]
+    assert all(item["queue_status"] == "completed" for item in reconciled)
+    registry.close()
