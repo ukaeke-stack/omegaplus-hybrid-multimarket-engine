@@ -349,6 +349,21 @@ def test_checkpoint_restore_rejects_forged_ranking_identity_and_nonfinite_metric
             expected_candidate_ids=[seed.candidate_id], max_rounds=2,
         )
 
+    checkpoint["round_result"]["ranking"][0]["brier_score"] = 10 ** 10000
+    with pytest.raises(ValueError, match="finite and in range"):
+        cycle._restore_checkpoint_candidates(
+            checkpoint, expected_round=1,
+            expected_candidate_ids=[seed.candidate_id], max_rounds=2,
+        )
+
+    checkpoint["round_result"]["ranking"][0]["brier_score"] = 0.2
+    checkpoint["round_result"]["ranking"][0]["familywise_adjusted_confidence_level"] = 10 ** 10000
+    with pytest.raises(ValueError, match="confidence level is invalid"):
+        cycle._restore_checkpoint_candidates(
+            checkpoint, expected_round=1,
+            expected_candidate_ids=[seed.candidate_id], max_rounds=2,
+        )
+
 
 def test_checkpoint_restore_rejects_ranking_candidate_outside_evaluated_cohort():
     seed = candidate(90)
