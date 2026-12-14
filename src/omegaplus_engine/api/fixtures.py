@@ -115,17 +115,30 @@ def market_catalog_response() -> dict[str, list[dict[str, Any]]]:
 def market_availability_response(
     market_ids: Iterable[str],
     *,
+    fixture: FixtureSnapshot,
     supported_market_ids: Iterable[str],
     research_opt_in: bool,
 ) -> dict[str, list[dict[str, str]]]:
-    """Resolve fixture/request-specific market availability from explicit gates."""
+    """Resolve availability only when fixture state and all market gates permit it."""
     supported = set(supported_market_ids)
+    if fixture.stale:
+        fixture_block_reason = "STALE_FIXTURE_DATA"
+    elif fixture.verification != "verified":
+        fixture_block_reason = "FIXTURE_NOT_VERIFIED"
+    elif fixture.status != "scheduled":
+        fixture_block_reason = "FIXTURE_NOT_PREMATCH"
+    else:
+        fixture_block_reason = None
+
     results = []
     for market_id in market_ids:
         market = get_market(market_id)
         if market.status == "planned":
             availability = "unavailable"
             reason = "MARKET_PLANNED"
+        elif fixture_block_reason is not None:
+            availability = "unavailable"
+            reason = fixture_block_reason
         elif market_id not in supported:
             availability = "unavailable"
             reason = "NO_SPECIALIST_MODEL"
