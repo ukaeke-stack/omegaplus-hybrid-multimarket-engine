@@ -134,6 +134,9 @@ def test_shadow_evidence_uses_only_settled_rows_and_returns_partition_fixture_id
     assert 0 <= evidence.maximum_calibration_error <= 1
     assert result["candidate_scores"]["brier_score"] >= 0
     assert result["benchmark_scores"]["log_loss"] >= 0
+    assert result["candidate_brier_delta_ci_upper"] < 0
+    assert result["candidate_log_loss_delta_ci_upper"] < 0
+    assert result["familywise_confidence_level"] == pytest.approx(0.99)
     assert result["forecast_dataset_fingerprint"] != RESEARCH_FP
     assert len(ledger.list_forecasts(item.market_id, item.candidate_id)) == 4
     with pytest.raises(sqlite3.IntegrityError, match="immutable"):
