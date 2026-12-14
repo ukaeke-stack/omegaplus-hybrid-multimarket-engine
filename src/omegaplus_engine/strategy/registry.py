@@ -368,6 +368,7 @@ class ExperimentRegistry:
         ranking = first.get("ranking")
         cohort_fingerprint = first.get("cohort_evidence_fingerprint")
         adjusted = first.get("familywise_adjusted_confidence_level")
+        requested = first.get("requested_confidence_level")
         comparison_count = first.get("comparison_count")
         benchmark_id = first.get("champion_candidate_id")
         if expected_ids != candidate_ids:
@@ -377,7 +378,9 @@ class ExperimentRegistry:
         if (not isinstance(cohort_fingerprint, str) or not cohort_fingerprint.startswith("sha256:")
                 or isinstance(comparison_count, bool) or not isinstance(comparison_count, int)
                 or comparison_count < 1 or isinstance(adjusted, bool)
-                or not isinstance(adjusted, (int, float)) or not 0.5 < adjusted < 1):
+                or not isinstance(adjusted, (int, float)) or not 0.5 < adjusted < 1
+                or isinstance(requested, bool) or not isinstance(requested, (int, float))
+                or not 0.5 < requested < 1):
             raise ValueError("persisted cohort statistical metadata is invalid")
 
         for evidence, _evaluation in artifacts:
@@ -385,6 +388,7 @@ class ExperimentRegistry:
                     or evidence.get("ranking") != ranking
                     or evidence.get("cohort_evidence_fingerprint") != cohort_fingerprint
                     or evidence.get("familywise_adjusted_confidence_level") != adjusted
+                    or evidence.get("requested_confidence_level") != requested
                     or evidence.get("comparison_count") != comparison_count
                     or evidence.get("champion_candidate_id") != benchmark_id):
                 raise ValueError("candidate artifacts do not describe one identical evaluation cohort")
@@ -400,11 +404,14 @@ class ExperimentRegistry:
             if row.get("comparison_count") != comparison_count or row.get("familywise_adjusted_confidence_level") != adjusted:
                 raise ValueError("ranking row statistical metadata is inconsistent")
 
+        expected_adjusted = 1.0 - (1.0 - float(requested)) / comparison_count
+        if expected_adjusted != adjusted:
+            raise ValueError("persisted family-wise confidence adjustment is inconsistent")
         reconstructed = {
             "market_id": next(iter(market_ids)),
             "candidate_ids": expected_ids,
             "benchmark_candidate_id": benchmark_id,
-            "requested_confidence_level": 1.0 - (1.0 - float(adjusted)) * comparison_count,
+            "requested_confidence_level": requested,
             "familywise_adjusted_confidence_level": adjusted,
             "comparison_count": comparison_count,
             "ranking": ranking,
