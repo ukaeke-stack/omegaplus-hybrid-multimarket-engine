@@ -479,7 +479,8 @@ class ShadowForecastLedger:
         with self._lock:
             rows = self._connection.execute(
                 """SELECT f.match_id, f.kickoff_utc, f.candidate_probability,
-                          f.benchmark_probability, s.outcome
+                          f.benchmark_probability, f.benchmark_id, s.outcome,
+                          s.settlement_fingerprint, s.source_provenance
                    FROM shadow_forecasts f
                    JOIN shadow_settlements s
                      ON s.market_id=f.market_id AND s.candidate_id=f.candidate_id
@@ -500,6 +501,8 @@ class ShadowForecastLedger:
         if block_size > len(rows):
             raise ValueError("block_size cannot exceed settled sample size")
 
+        if {row["benchmark_id"] for row in rows} != {benchmark_id}:
+            raise ValueError("health window rows do not share the requested benchmark identity")
         outcomes = [int(row["outcome"]) for row in rows]
         candidate_probs = [float(row["candidate_probability"]) for row in rows]
         benchmark_probs = [float(row["benchmark_probability"]) for row in rows]
@@ -515,9 +518,23 @@ class ShadowForecastLedger:
             for cp, bp, outcome in zip(candidate_probs, benchmark_probs, outcomes)
         ]
         n = len(differences)
+        window_dataset_fingerprint = _sha([
+            {
+                "match_id": row["match_id"], "kickoff_utc": row["kickoff_utc"],
+                "candidate_probability": row["candidate_probability"],
+                "benchmark_probability": row["benchmark_probability"],
+                "outcome": row["outcome"],
+                "benchmark_id": row["benchmark_id"],
+                "settlement_fingerprint": row["settlement_fingerprint"],
+                "source_provenance": row["source_provenance"],
+            }
+            for row in rows
+        ])
         seed_payload = {
             "market_id": market_id, "candidate_id": candidate_id,
-            "benchmark_id": benchmark_id, "evidence_fingerprint": bundle["evidence_fingerprint"],
+            "benchmark_id": benchmark_id, "window_dataset_fingerprint": window_dataset_fingerprint,
+            "window_start_utc": start_bound.isoformat().replace("+00:00", "Z"),
+            "window_end_utc": end_bound.isoformat().replace("+00:00", "Z"),
             "block_size": block_size, "replicates": bootstrap_replicates,
             "confidence_level": float(confidence_level),
         }
@@ -552,7 +569,7 @@ class ShadowForecastLedger:
         start = start_bound
         end = end_bound
         evidence_payload = {
-            "base_evidence_fingerprint": bundle["evidence_fingerprint"],
+            "window_dataset_fingerprint": window_dataset_fingerprint,
             "fixture_ids": [row["match_id"] for row in rows],
             "bootstrap": seed_payload,
             "brier_ci_lower": percentile(bootstrap_brier, alpha),
