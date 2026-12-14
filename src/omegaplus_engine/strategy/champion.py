@@ -513,6 +513,28 @@ class ChampionRegistry:
             "status": "champion_registered_not_deployed",
         }
 
+    def get_previous_champion_candidate(self, market_id: str) -> str | None:
+        """Return the prior champion candidate for the currently active version."""
+        with self._lock:
+            current = self._connection.execute(
+                "SELECT version_id FROM champions WHERE market_id = ?", (market_id,)
+            ).fetchone()
+            if current is None:
+                return None
+            event = self._connection.execute(
+                "SELECT previous_version_id FROM champion_events "
+                "WHERE market_id = ? AND event_type = 'promotion' AND new_version_id = ? "
+                "ORDER BY occurred_at_utc DESC LIMIT 1",
+                (market_id, current["version_id"]),
+            ).fetchone()
+            if event is None or event["previous_version_id"] is None:
+                return None
+            previous = self._connection.execute(
+                "SELECT candidate_id FROM champion_versions WHERE version_id = ?",
+                (event["previous_version_id"],),
+            ).fetchone()
+        return previous["candidate_id"] if previous is not None else None
+
     def list_events(self, market_id: str) -> list[dict]:
         with self._lock:
             rows = self._connection.execute(
