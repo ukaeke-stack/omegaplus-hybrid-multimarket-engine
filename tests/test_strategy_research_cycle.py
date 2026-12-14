@@ -221,7 +221,21 @@ def test_checkpoint_restore_validates_candidate_lineage_and_evidence_identity():
             "candidate_ids": [seed.candidate_id],
             "experiment_ids": ["experiment-1"],
             "evidence_fingerprint": "sha256:" + "a" * 64,
-            "ranking": [],
+            "ranking": [{
+                "rank": 1,
+                "candidate_id": seed.candidate_id,
+                "market_id": "over_2_5",
+                "brier_score": 0.2,
+                "log_loss": 0.5,
+                "comparison_benchmark": "league_prevalence",
+                "familywise_adjusted_confidence_level": 0.95,
+                "comparison_count": 2,
+                "beats_benchmark_on_both_metrics_with_adjusted_intervals": False,
+                "research_status": "candidate_research_rank_only",
+                "experiment_id": "experiment-1",
+                "evaluation_artifact_id": "evaluation_test",
+                "evidence_fingerprint": "sha256:" + "c" * 64,
+            }],
         },
         "next_candidates": [child.to_dict()],
         "stop_reason": None,
@@ -255,7 +269,21 @@ def test_checkpoint_restore_rejects_candidate_manifest_identity_and_unknown_pare
             "candidate_ids": [seed.candidate_id],
             "experiment_ids": ["experiment-1"],
             "evidence_fingerprint": "sha256:" + "b" * 64,
-            "ranking": [],
+            "ranking": [{
+                "rank": 1,
+                "candidate_id": seed.candidate_id,
+                "market_id": "over_2_5",
+                "brier_score": 0.2,
+                "log_loss": 0.5,
+                "comparison_benchmark": "league_prevalence",
+                "familywise_adjusted_confidence_level": 0.95,
+                "comparison_count": 2,
+                "beats_benchmark_on_both_metrics_with_adjusted_intervals": False,
+                "research_status": "candidate_research_rank_only",
+                "experiment_id": "experiment-1",
+                "evaluation_artifact_id": "evaluation_test",
+                "evidence_fingerprint": "sha256:" + "c" * 64,
+            }],
         },
         "next_candidates": [child.to_dict()],
         "stop_reason": None,
@@ -275,4 +303,48 @@ def test_checkpoint_restore_rejects_candidate_manifest_identity_and_unknown_pare
             expected_round=1,
             expected_candidate_ids=[seed.candidate_id],
             max_rounds=2,
+        )
+
+
+def test_checkpoint_restore_rejects_forged_ranking_identity_and_nonfinite_metrics():
+    seed = candidate(90)
+    checkpoint = {
+        "round_result": {
+            "round": 1,
+            "candidate_ids": [seed.candidate_id],
+            "experiment_ids": ["experiment-1"],
+            "evidence_fingerprint": "sha256:" + "d" * 64,
+            "ranking": [{
+                "rank": 1,
+                "candidate_id": seed.candidate_id,
+                "market_id": "over_2_5",
+                "brier_score": 0.2,
+                "log_loss": 0.5,
+                "comparison_benchmark": "league_prevalence",
+                "familywise_adjusted_confidence_level": 0.95,
+                "comparison_count": 2,
+                "beats_benchmark_on_both_metrics_with_adjusted_intervals": False,
+                "research_status": "candidate_research_rank_only",
+                "experiment_id": "experiment-1",
+                "evaluation_artifact_id": "evaluation_test",
+                "evidence_fingerprint": "sha256:" + "e" * 64,
+            }],
+        },
+        "next_candidates": [candidate(120, seed.candidate_id).to_dict()],
+        "stop_reason": None,
+    }
+
+    checkpoint["round_result"]["ranking"][0]["experiment_id"] = "experiment-forged"
+    with pytest.raises(ValueError, match="ranking experiment identity"):
+        cycle._restore_checkpoint_candidates(
+            checkpoint, expected_round=1,
+            expected_candidate_ids=[seed.candidate_id], max_rounds=2,
+        )
+
+    checkpoint["round_result"]["ranking"][0]["experiment_id"] = "experiment-1"
+    checkpoint["round_result"]["ranking"][0]["brier_score"] = float("nan")
+    with pytest.raises(ValueError, match="finite numbers"):
+        cycle._restore_checkpoint_candidates(
+            checkpoint, expected_round=1,
+            expected_candidate_ids=[seed.candidate_id], max_rounds=2,
         )
