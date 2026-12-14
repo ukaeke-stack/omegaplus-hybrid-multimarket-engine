@@ -367,7 +367,7 @@ def test_checkpoint_restore_rejects_forged_or_malformed_ranking_rows():
 
     checkpoint["round_result"]["ranking"][0]["candidate_id"] = seed.candidate_id
     checkpoint["round_result"]["ranking"][0]["experiment_id"] = []
-    with pytest.raises(ValueError, match="unknown experiment"):
+    with pytest.raises(ValueError, match="does not match its candidate"):
         cycle._restore_checkpoint_candidates(
             checkpoint,
             expected_round=1,
