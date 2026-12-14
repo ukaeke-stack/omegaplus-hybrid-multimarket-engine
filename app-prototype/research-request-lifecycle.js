@@ -48,8 +48,8 @@
    const result=validator(record.request);
    if(!result.valid){
     record.errors=result.errors.slice();record.updated_at=clock();
-    const moved=transition(record,"rejected",{error_count:record.errors.length});
-    return {...moved,errors:record.errors.slice()};
+    transition(record,"rejected",{error_count:record.errors.length});
+    return {ok:false,record:clone(record),errors:record.errors.slice(),error:{code:"request_validation_failed"}};
    }
    record.updated_at=clock();return transition(record,"validated");
   }
