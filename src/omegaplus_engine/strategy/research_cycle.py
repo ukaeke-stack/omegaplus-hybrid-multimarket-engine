@@ -129,12 +129,25 @@ def run_bounded_research_cycle(
             raise ValueError("journal must be a ResearchCycleJournal")
         if not isinstance(worker_id, str) or not worker_id.strip():
             raise ValueError("worker_id is required when a durable journal is supplied")
-        journal.create_or_get_cycle(cycle_fingerprint, cycle_inputs, now_utc=datetime.now(timezone.utc))
+        stored_cycle = journal.create_or_get_cycle(
+            cycle_fingerprint, cycle_inputs, now_utc=datetime.now(timezone.utc)
+        )
+        saved = journal.list_rounds(cycle_fingerprint)
+        if stored_cycle["status"] in ("completed", "stopped"):
+            rounds.extend(record["checkpoint"]["round_result"] for record in saved)
+            terminal_reason = stored_cycle.get("stop_reason") or "maximum_rounds_reached"
+            return {
+                "research_cycle_fingerprint": cycle_fingerprint,
+                "controller_version": cycle_inputs["controller_version"],
+                "rounds_completed": len(rounds), "rounds": rounds,
+                "stop_reason": terminal_reason, "promotion_eligible": False,
+                "deployment_authorized": False, "production_model_changed": False,
+                "resumed_from_round": len(rounds),
+            }
         journal.acquire_lease(
             cycle_fingerprint, worker_id, now_utc=datetime.now(timezone.utc),
             lease_seconds=lease_seconds,
         )
-        saved = journal.list_rounds(cycle_fingerprint)
         if len(saved) > max_rounds:
             raise ValueError("journal contains more completed rounds than this cycle permits")
         for record in saved:
