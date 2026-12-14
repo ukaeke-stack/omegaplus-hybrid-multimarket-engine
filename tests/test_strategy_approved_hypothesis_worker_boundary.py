@@ -135,6 +135,12 @@ def test_result_acceptance_is_durable_idempotent_and_ordered_before_revocation(t
             hypothesis_id, approval_event_id, accepted_result,
             accepted_at_utc=NOW.replace(day=13),
         )
+    with pytest.raises(ValueError, match="hypothesis identity"):
+        registry.accept_result(
+            hypothesis_id, approval_event_id,
+            {**accepted_result, "hypothesis_id": "another-hypothesis"},
+            accepted_at_utc=NOW,
+        )
 
     first = registry.accept_result(
         hypothesis_id, approval_event_id, MappingProxyType(accepted_result),
