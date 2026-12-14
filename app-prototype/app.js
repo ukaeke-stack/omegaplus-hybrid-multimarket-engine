@@ -310,4 +310,4 @@ $("validate-research-set").addEventListener("click",validateResearchSet);
 $("export-research-set").addEventListener("click",exportResearchSet);
 $("clear-selections").addEventListener("click",()=>{selected.clear();manualOrder=[];marketAssignments={};persistBuilderState();renderSelected();renderFixtures();renderOverview();$("builder-validation").textContent="Research set cleared.";});
 restoreBuilderState();renderSelected();
-$("refresh-request-history")?.addEventListener("click",()=>{renderRequestHistory();renderForecastResultHistory();});
+$("refresh-request-history")?.addEventListener("click",()=>{renderRequestHistory();renderForecastResultHistory();renderForecastEvaluationDashboard();});
