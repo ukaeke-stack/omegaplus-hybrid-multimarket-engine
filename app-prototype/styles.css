@@ -50,3 +50,24 @@
 .forecast-observation.forecast-failed,.forecast-observation.forecast-abstained,.forecast-observation.forecast-invalid{border-color:#d97757}
 .forecast-failed .forecast-observation-header h3,.forecast-abstained .forecast-observation-header h3,.forecast-invalid .forecast-observation-header h3{color:#a43f2c}
 @media(max-width:640px){.forecast-observation{padding:14px}.forecast-fixture-card{padding:12px}.forecast-columns{grid-template-columns:1fr}}
+
+/* APP-21 forecast history and comparison */
+.forecast-history-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:10px;margin:16px 0}
+.forecast-history-count{display:flex;justify-content:space-between;align-items:center;padding:12px;border:1px solid var(--line,#dbe3ee);border-radius:10px;background:var(--panel,#fff)}
+.forecast-history-count small{color:var(--muted,#64748b);text-transform:capitalize}
+.forecast-history-count b{font-size:1.2rem}
+.forecast-observation-row>small{display:block;margin-top:7px;color:var(--muted,#64748b);overflow-wrap:anywhere}
+.forecast-comparison-panel{margin-top:20px;padding:18px;border:1px solid var(--line,#dbe3ee);border-radius:14px;background:var(--panel,#fff)}
+.forecast-comparison-panel h2{margin:0 0 8px}
+.forecast-compare-meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin:14px 0}
+.forecast-compare-meta>div{padding:12px;border:1px solid var(--line,#dbe3ee);border-radius:10px}
+.forecast-compare-meta small{display:block;color:var(--muted,#64748b);margin-bottom:5px}
+.forecast-compare-meta b{display:block;overflow-wrap:anywhere}
+.forecast-compare-card{margin-top:14px;padding:14px;border:1px solid var(--line,#dbe3ee);border-radius:10px}
+.forecast-compare-card h4{margin:0 0 10px}
+.forecast-compare-market{margin-top:10px;padding:12px;background:var(--surface,#f7f9fc);border-radius:8px}
+.forecast-compare-market h5{margin:0 0 8px;text-transform:capitalize}
+.forecast-compare-market ul{list-style:none;padding:0;margin:0}
+.forecast-compare-market li{display:grid;grid-template-columns:1fr auto;gap:4px 12px;padding:7px 0;border-bottom:1px solid var(--line,#dbe3ee)}
+.forecast-compare-market li small{grid-column:1/-1;color:var(--muted,#64748b)}
+.forecast-compare-market p{font-size:.86rem;color:var(--muted,#64748b);margin:8px 0 0;overflow-wrap:anywhere}
