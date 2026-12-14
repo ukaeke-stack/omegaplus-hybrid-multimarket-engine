@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 import hashlib
 import json
+import sqlite3
 
 from omegaplus_engine.strategy.approved_hypothesis_jobs import (
     bind_approved_hypothesis_executor,
@@ -192,4 +193,61 @@ def test_revoked_approval_is_append_only_and_blocks_queued_worker(tmp_path):
         assert "only currently approved" in str(exc)
     else:
         raise AssertionError("revoked approval was allowed to be revoked twice")
+    registry.close()
+
+
+def test_existing_registry_database_migrates_without_losing_approval_history(tmp_path):
+    database = tmp_path / "legacy-hypotheses.sqlite"
+    item = proposal()
+    created = "2026-12-14T00:00:00Z"
+    approved = "2026-12-14T00:00:01Z"
+    connection = sqlite3.connect(database)
+    connection.executescript("""
+        CREATE TABLE research_hypotheses (
+            hypothesis_id TEXT PRIMARY KEY,
+            hypothesis_fingerprint TEXT NOT NULL UNIQUE,
+            proposal_json TEXT NOT NULL,
+            created_at_utc TEXT NOT NULL
+        );
+        CREATE TABLE research_hypothesis_events (
+            event_id TEXT PRIMARY KEY,
+            hypothesis_id TEXT NOT NULL REFERENCES research_hypotheses(hypothesis_id),
+            status TEXT NOT NULL CHECK(status IN (
+                'awaiting_research_review','approved_for_validation','rejected'
+            )),
+            actor TEXT NOT NULL,
+            note TEXT NOT NULL,
+            occurred_at_utc TEXT NOT NULL
+        );
+    """)
+    connection.execute(
+        "INSERT INTO research_hypotheses VALUES (?, ?, ?, ?)",
+        (item["hypothesis_id"], item["hypothesis_fingerprint"], json.dumps(item, sort_keys=True), created),
+    )
+    connection.executemany(
+        "INSERT INTO research_hypothesis_events VALUES (?, ?, ?, ?, ?, ?)",
+        [
+            ("legacy-created", item["hypothesis_id"], "awaiting_research_review", "system", "proposal persisted", created),
+            ("legacy-approved", item["hypothesis_id"], "approved_for_validation", "reviewer", "approved", approved),
+        ],
+    )
+    connection.commit()
+    connection.close()
+
+    registry = ResearchHypothesisRegistry(database)
+    before = registry.get(item["hypothesis_id"])
+    assert [event["event_id"] for event in before["events"]] == [
+        "legacy-created", "legacy-approved"
+    ]
+    registry.revoke_approval(
+        item["hypothesis_id"],
+        actor="reviewer",
+        note="Approval withdrawn after migration.",
+        occurred_at_utc=NOW.replace(second=2),
+    )
+    after = registry.get(item["hypothesis_id"])
+    assert after["current_status"] == "approval_revoked"
+    assert [event["event_id"] for event in after["events"][:2]] == [
+        "legacy-created", "legacy-approved"
+    ]
     registry.close()
