@@ -106,7 +106,7 @@ def test_settled_ledger_drives_two_consecutive_health_windows_and_authorized_rol
         ledger.settle_fixture(
             active.market_id, active.candidate_id, match_id,
             outcome=False,
-            source_provenance="consensus:sha256:" + "f" * 64,
+            source_provenance="consensus:sha256:" + "f" * 64 + "|policy:trusted-v1|sources:provider-a,provider-b",
             settled_at_utc=kickoff + timedelta(hours=2),
             retrieved_at_utc=kickoff + timedelta(hours=2, minutes=5),
         )
