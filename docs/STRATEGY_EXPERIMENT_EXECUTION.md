@@ -55,3 +55,12 @@ This is a narrow authorization contract, not an execution scheduler or runner. I
 The ledger persists run identity, permit fingerprint, start time, append-only lifecycle events and (on success) the result. Failure records retain only the exception type, not arbitrary exception text. A process crash after reservation leaves a visible `running` record; this implementation intentionally does not auto-retry it because the runner may have performed partial work. Operational recovery must inspect the run and make an explicit decision.
 
 This executor is for controlled research replay only. The runner callback must not perform wagering, production release, champion promotion or deployment. The permit is revalidated against the registry, but this SQLite ledger is not a distributed lock across independent database copies or hosts; use one shared transactional ledger for concurrent workers.
+
+
+## Interrupted-run reconciliation and result integrity
+
+`ResearchExecutionLedger.list_interrupted()` lists unresolved records still marked `running`. It does not infer whether a callback began or completed side effects: the start event is committed before callback invocation, so a crash at any later point is ambiguous. No automatic retry or automatic abandonment is performed.
+
+`review_interrupted_research_run(...)` revalidates the current approved-evidence manifest and permit, verifies the run belongs to that permit, and records an append-only explicit `do_not_retry` review with a non-empty actor and reason. The original run remains `running` in the execution history; the review is a separate record and removes it from the unresolved listing. A review does not prove that the callback did no work and does not authorize a retry. Any later controlled replay must be separately reviewed and use a new run key.
+
+`verify_result(run_id)` recomputes the SHA-256 digest of a completed result and reports whether the stored payload matches its recorded fingerprint. It is a detection check, not a tamper-proof external audit anchor. Database administrators with direct file access can alter both data and local controls; production audit guarantees require protected storage and independently retained checkpoints.
