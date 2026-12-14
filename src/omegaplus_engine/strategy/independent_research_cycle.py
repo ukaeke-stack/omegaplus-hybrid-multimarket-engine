@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import threading
-from typing import Callable, Iterable, Sequence
+from typing import Callable, Iterable, Mapping, Sequence
 
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.contracts import StrategyCandidate
@@ -167,6 +167,7 @@ def run_independent_research_cycles(
     journal: ResearchCycleJournal | None = None,
     worker_id: str | None = None,
     lease_seconds: int = 3600,
+    cycle_scope: Mapping[str, str] | None = None,
 ) -> dict:
     """Evaluate, refine from verified evidence, then test children on later data.
 
@@ -184,6 +185,15 @@ def run_independent_research_cycles(
     if not 1 <= max_candidates_per_round <= 150:
         raise ValueError("max_candidates_per_round must be between 1 and 150")
     _validate_rounds(tuple(round_datasets))
+    if cycle_scope is not None:
+        if not isinstance(cycle_scope, Mapping):
+            raise ValueError("cycle_scope must be a mapping")
+        required_scope = {"hypothesis_id", "approval_event_id"}
+        if set(cycle_scope) != required_scope or any(
+            not isinstance(value, str) or not value.strip()
+            for value in cycle_scope.values()
+        ):
+            raise ValueError("cycle_scope requires non-empty hypothesis_id and approval_event_id only")
     market_ids = {item.market_id for item in candidates}
     if len(market_ids) != 1:
         raise ValueError("seed candidates must share one market")
@@ -192,6 +202,7 @@ def run_independent_research_cycles(
 
     cycle_payload = {
         "controller": "independent-chronological-research-cycle-v1",
+        "cycle_scope": dict(cycle_scope) if cycle_scope is not None else None,
         "seed_candidates": [item.to_dict() for item in candidates],
         "rounds": [
             {
