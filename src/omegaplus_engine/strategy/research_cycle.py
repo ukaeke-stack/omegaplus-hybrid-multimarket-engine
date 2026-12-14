@@ -205,6 +205,42 @@ def _restore_checkpoint_candidates(
     return tuple(restored), None
 
 
+def _verify_checkpoint_refinement(
+    registry: ExperimentRegistry,
+    parent_candidates: Sequence[StrategyCandidate],
+    checkpoint: dict,
+    restored_candidates: Sequence[StrategyCandidate],
+    *,
+    cycle_fingerprint: str,
+    round_index: int,
+    max_candidates: int,
+) -> None:
+    """Re-derive resumed candidates from immutable registry evidence."""
+    round_result = checkpoint["round_result"]
+    ranking = round_result["ranking"]
+    cohort_result = {
+        "status": "research_cohort_only",
+        "market_id": ranking[0]["market_id"],
+        "experiment_ids": round_result["experiment_ids"],
+        "ranking": ranking,
+        "promotion_eligible": False,
+        "deployment_authorized": False,
+    }
+    verified = generate_refined_candidates_from_registered_cohort(
+        registry,
+        parent_candidates,
+        cohort_result,
+        code_version=f"research-cycle:{cycle_fingerprint}:round-{round_index + 1}",
+        max_candidates=max_candidates,
+    )
+    if tuple(item.to_dict() for item in verified) != tuple(
+        item.to_dict() for item in restored_candidates
+    ):
+        raise ValueError(
+            "research cycle checkpoint next candidates differ from registry-verified refinement"
+        )
+
+
 def run_bounded_research_cycle(
     registry: ExperimentRegistry,
     seed_candidates: Sequence[StrategyCandidate],
@@ -329,6 +365,16 @@ def run_bounded_research_cycle(
                 expected_candidate_ids=[item.candidate_id for item in current],
                 max_rounds=max_rounds,
             )
+            if restored is not None:
+                _verify_checkpoint_refinement(
+                    registry,
+                    current,
+                    checkpoint,
+                    restored,
+                    cycle_fingerprint=cycle_fingerprint,
+                    round_index=expected_round,
+                    max_candidates=max_candidates_per_round,
+                )
             rounds.append(checkpoint["round_result"])
             completed_rounds += 1
             if checkpoint_stop:
