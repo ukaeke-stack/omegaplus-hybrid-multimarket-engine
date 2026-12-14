@@ -1,10 +1,13 @@
 """Bind queued research execution to an immutable, explicit human approval."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 
-from omegaplus_engine.strategy.hypothesis_registry import ResearchHypothesisRegistry
+from omegaplus_engine.strategy.hypothesis_registry import (
+    ApprovalAuthorizationError,
+    ResearchHypothesisRegistry,
+)
 from omegaplus_engine.strategy.research_job_queue import ResearchJobQueue
 from omegaplus_engine.strategy.research_job_worker import PermanentResearchJobError
 
@@ -35,6 +38,12 @@ def enqueue_approved_hypothesis_job(
             or not approval["actor"].strip()
             or approval["actor"].strip().casefold() == "system"):
         raise ValueError("a named human approval event is required")
+    try:
+        registry.assert_current_approval(
+            hypothesis_id, approval["event_id"], now_utc=now_utc
+        )
+    except ApprovalAuthorizationError as exc:
+        raise ValueError(str(exc)) from exc
 
     proposal = record["proposal"]
     payload = {
@@ -100,10 +109,15 @@ def bind_approved_hypothesis_executor(
             raise ValueError("approved research job lacks its approval or proposal snapshot")
 
         current = registry.get(hypothesis_id)
-        if current["current_status"] == "approval_revoked":
-            raise PermanentResearchJobError("hypothesis approval has been revoked")
+        try:
+            registry.assert_current_approval(
+                hypothesis_id, approval.get("event_id"),
+                now_utc=datetime.now(timezone.utc),
+            )
+        except ApprovalAuthorizationError as exc:
+            raise PermanentResearchJobError(str(exc)) from exc
         if current["current_status"] != "approved_for_validation":
-            raise ValueError("hypothesis is not currently approved for validation")
+            raise PermanentResearchJobError("hypothesis is not currently approved for validation")
         current_proposal = current["proposal"]
         if dict(proposal) != current_proposal:
             raise ValueError("queued proposal does not match the immutable registry record")
@@ -128,6 +142,15 @@ def bind_approved_hypothesis_executor(
             raise ValueError("approved hypothesis executor must return a mapping")
         if result.get("hypothesis_id") != hypothesis_id:
             raise ValueError("executor result does not match the approved hypothesis identity")
+        try:
+            registry.assert_current_approval(
+                hypothesis_id, approval["event_id"],
+                now_utc=datetime.now(timezone.utc),
+            )
+        except ApprovalAuthorizationError as exc:
+            raise PermanentResearchJobError(
+                "approval expired or became invalid during research; result discarded"
+            ) from exc
         return result
 
     return guarded
