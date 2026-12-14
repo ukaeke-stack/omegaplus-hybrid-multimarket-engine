@@ -279,7 +279,7 @@ def test_worker_records_failed_execution_lifecycle(tmp_path):
     assert executions[0]["job_id"] == job["job_id"]
     assert executions[0]["queue_status"] == "queued"
     assert executions[0]["lifecycle_status"] == "failed"
-    assert executions[0]["reconciliation_status"] == "execution_failed_queue_pending_or_failed"
+    assert executions[0]["reconciliation_status"] == "execution_failed_queue_retry_pending"
     events = registry.list_execution_events(executions[0]["execution_id"])
     assert [event["event_type"] for event in events] == ["started", "failed"]
     assert "controlled research executor failure" in events[-1]["note"]
@@ -364,4 +364,24 @@ def test_retried_queue_job_can_have_multiple_correlated_execution_attempts(tmp_p
     assert {item["job_id"] for item in reconciled} == {job["job_id"]}
     assert [item["lifecycle_status"] for item in reconciled] == ["failed", "completed"]
     assert all(item["queue_status"] == "completed" for item in reconciled)
+    assert reconciled[0]["reconciliation_status"] == "queue_completed_after_execution_failed"
+    assert reconciled[1]["reconciliation_status"] == "consistent_completed"
+    registry.close()
+
+
+
+def test_reconciliation_reports_missing_queue_job_without_crashing(tmp_path):
+    registry, queue, job = approved_job(tmp_path)
+    hypothesis_id = job["payload"]["hypothesis_id"]
+    approval_id = job["payload"]["approval"]["event_id"]
+    execution_id = registry.authorize_execution(hypothesis_id, approval_id)
+    registry.link_execution_job(execution_id, "deleted-job-id")
+
+    class MissingQueue:
+        def get_job(self, _job_id):
+            raise KeyError(_job_id)
+
+    reconciled = registry.reconcile_executions(MissingQueue())
+    assert reconciled[0]["queue_status"] == "missing"
+    assert reconciled[0]["reconciliation_status"] == "queue_job_missing"
     registry.close()
