@@ -199,3 +199,34 @@ def test_worker_permanently_fails_job_after_approval_revocation(tmp_path):
     assert events[-1]["event_type"] == "failed"
     assert events[-1]["details"]["permanent"] is True
     registry.close()
+
+
+def test_execution_authorization_is_audited_and_revocation_blocks_later_start(tmp_path):
+    registry, queue, job = approved_job(tmp_path)
+    hypothesis_id = job["payload"]["hypothesis_id"]
+    approval_id = job["payload"]["approval"]["event_id"]
+
+    execution_id = registry.authorize_execution(hypothesis_id, approval_id)
+    assert execution_id.startswith("hyp_exec_")
+    audit_rows = registry._connection.execute(
+        "SELECT execution_id, approval_event_id FROM research_hypothesis_executions"
+    ).fetchall()
+    assert [(row["execution_id"], row["approval_event_id"]) for row in audit_rows] == [
+        (execution_id, approval_id)
+    ]
+
+    registry.revoke_approval(
+        hypothesis_id,
+        actor="reviewer-2",
+        note="Authorization withdrawn after the first execution began.",
+        occurred_at_utc=NOW.replace(hour=1),
+    )
+    import pytest
+    with pytest.raises(ValueError, match="approval has been revoked"):
+        registry.authorize_execution(hypothesis_id, approval_id)
+
+    audit_count = registry._connection.execute(
+        "SELECT COUNT(*) FROM research_hypothesis_executions"
+    ).fetchone()[0]
+    assert audit_count == 1
+    registry.close()

@@ -123,6 +123,13 @@ def bind_approved_hypothesis_executor(
                 or dict(approval) != expected_approval):
             raise ValueError("queued approval does not match the current human approval event")
 
+        try:
+            registry.authorize_execution(hypothesis_id, latest["event_id"])
+        except ValueError as exc:
+            if "approval has been revoked" in str(exc):
+                raise PermanentResearchJobError(str(exc)) from exc
+            raise
+
         result = executor(payload)
         if not isinstance(result, Mapping):
             raise ValueError("approved hypothesis executor must return a mapping")
