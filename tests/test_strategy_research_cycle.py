@@ -407,14 +407,14 @@ def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manif
     # Recovery must reject tampering in the persisted registry record itself.
     round_result["ranking"][0]["evidence_fingerprint"] = fingerprint
 
-    stored["evaluation_artifact"]["evidence"]["metrics"]["brier_score"] = 0.99
+    stored["evaluation_artifact"]["evidence"]["metrics"]["candidate"]["brier_score"] = 0.99
     with pytest.raises(ValueError, match="failed SHA-256"):
         cycle._verify_checkpoint_registry_evidence(
             RegistryStub(), round_result,
             expected_candidate_ids=[seed.candidate_id],
             cycle_inputs=cycle_inputs,
         )
-    stored["evaluation_artifact"]["evidence"]["metrics"]["brier_score"] = 0.21
+    stored["evaluation_artifact"]["evidence"]["metrics"]["candidate"]["brier_score"] = 0.21
 
     stored["evaluation_artifact"]["artifact_id"] = "evaluation_" + "0" * 24
     with pytest.raises(ValueError, match="artifact identity failed"):
