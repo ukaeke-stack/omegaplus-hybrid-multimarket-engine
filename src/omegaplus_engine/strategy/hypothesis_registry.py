@@ -20,7 +20,7 @@ def _utc(value: datetime | None) -> str:
     stamp = value or datetime.now(timezone.utc)
     if not isinstance(stamp, datetime) or stamp.tzinfo is None or stamp.utcoffset() is None:
         raise ValueError("event timestamp must be timezone-aware")
-    return stamp.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return stamp.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 def _parse_utc(value: str) -> datetime:
