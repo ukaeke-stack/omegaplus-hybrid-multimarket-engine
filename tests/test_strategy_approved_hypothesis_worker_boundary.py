@@ -566,10 +566,11 @@ def test_result_acceptance_and_revocation_serialize_across_connections(tmp_path,
         def __getattr__(self, name):
             return getattr(self._connection, name)
 
+    acceptance_registry, revocation_registry = registry, second_registry
     first_registry, second_writer_registry = (
-        (registry, second_registry)
+        (acceptance_registry, revocation_registry)
         if first_writer == "acceptance"
-        else (second_registry, registry)
+        else (revocation_registry, acceptance_registry)
     )
     first_registry._connection = GatedConnection(
         first_registry._connection, first_writer_connection=True
@@ -579,12 +580,12 @@ def test_result_acceptance_and_revocation_serialize_across_connections(tmp_path,
     )
 
     def accept():
-        return first_registry.accept_result(
+        return acceptance_registry.accept_result(
             hypothesis_id, approval_event_id, accepted_result, accepted_at_utc=NOW
         )
 
     def revoke():
-        return second_writer_registry.revoke_approval(
+        return revocation_registry.revoke_approval(
             hypothesis_id,
             actor="independent-reviewer",
             note="Concurrent revocation serialization test.",
