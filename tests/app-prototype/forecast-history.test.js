@@ -46,7 +46,7 @@ test("duplicate observations are idempotent and conflicting identity reuse is re
  const history=createForecastHistory(),item=job("processing","2026-12-14T09:02:00Z");
  assert.equal(history.append(item).duplicate,false);
  assert.equal(history.append(item).duplicate,true);
- assert.equal(history.append({...item,updated_at:"2026-12-14T09:02:00Z",status:"failed",error:{code:"timeout"}}).code,"observation_identity_conflict");
+ assert.equal(history.append({...item,created_at:"2026-12-14T08:00:00Z"}).code,"observation_identity_conflict");
  assert.equal(history.summary().total,1);
 });
 test("session storage persists validated snapshots and restores after recreation",()=>{
