@@ -297,22 +297,18 @@ def test_audit_snapshot_reads_runs_and_reviews_in_one_transaction():
     )
 
     statements = []
-    original_execute = ledger._db.execute
-
-    def recording_execute(sql, *args):
-        statements.append(sql.strip().upper())
-        return original_execute(sql, *args)
-
-    ledger._db.execute = recording_execute
+    ledger._db.set_trace_callback(statements.append)
     try:
         exported = ledger.export_audit_snapshot()
     finally:
-        ledger._db.execute = original_execute
+        ledger._db.set_trace_callback(None)
 
-    begin_index = statements.index("BEGIN")
-    commit_index = statements.index("COMMIT")
-    assert begin_index < statements.index("SELECT REVIEW_ID") < commit_index
-    assert any("SELECT RUN_ID FROM RESEARCH_RUNS" in item for item in statements[begin_index:commit_index])
+    normalized = [statement.strip().upper() for statement in statements]
+    begin_index = normalized.index("BEGIN")
+    commit_index = normalized.index("COMMIT")
+    review_index = next(i for i, item in enumerate(normalized) if "SELECT REVIEW_ID" in item)
+    assert begin_index < review_index < commit_index
+    assert any("SELECT RUN_ID FROM RESEARCH_RUNS" in item for item in normalized[begin_index:commit_index])
     assert exported["snapshot"]["runs"][0]["run_id"] == run_id
     assert exported["snapshot"]["reviews"][0]["run_id"] == run_id
     assert ResearchExecutionLedger.verify_audit_snapshot(exported)["valid"] is True
