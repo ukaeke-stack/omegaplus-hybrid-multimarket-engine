@@ -62,6 +62,13 @@ def test_independent_source_consensus_flows_into_shadow_settlement_and_evidence(
     assert result["source_ids"] == ("provider-a", "provider-b")
     assert result["promotion_eligible"] is False
     assert result["deployment_authorized"] is False
+    settlement_row = ledger._connection.execute(
+        "SELECT source_provenance FROM shadow_settlements WHERE market_id=? AND candidate_id=? AND match_id=?",
+        (candidate_item.market_id, candidate_item.candidate_id, "fixture-consensus-1"),
+    ).fetchone()
+    assert f"fingerprint={result['consensus_fingerprint']}" in settlement_row["source_provenance"]
+    assert "policy=result-source-trust-v1" in settlement_row["source_provenance"]
+    assert "sources=provider-a,provider-b" in settlement_row["source_provenance"]
     evidence = ledger.build_evidence(
         candidate_item.market_id, candidate_item.candidate_id,
         benchmark_id=benchmark.candidate_id,
