@@ -201,7 +201,7 @@ def _verify_checkpoint_registry_evidence(
             raise ValueError("checkpoint evidence fingerprint metadata differs from registry")
         payload = {
             key: value for key, value in evidence.items()
-            if key not in {"evidence_fingerprint", "status", "promotion_eligible"}
+            if key != "evidence_fingerprint"
         }
         calculated = "sha256:" + hashlib.sha256(
             json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
