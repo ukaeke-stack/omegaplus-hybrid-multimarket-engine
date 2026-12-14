@@ -15,6 +15,7 @@ from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.evaluation import EvaluationFold
 from omegaplus_engine.strategy.registry import ExperimentRegistry
+from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
 from omegaplus_engine.strategy.workflow import (
     generate_refined_candidates_from_registered_cohort,
     run_registered_candidate_cohort,
@@ -120,6 +121,9 @@ def run_independent_research_cycles(
     bootstrap_iterations: int = 2000,
     confidence_level: float = 0.95,
     bootstrap_seed: int = 1729,
+    journal: ResearchCycleJournal | None = None,
+    worker_id: str | None = None,
+    lease_seconds: int = 3600,
 ) -> dict:
     """Evaluate, refine from verified evidence, then test children on later data.
 
@@ -145,7 +149,7 @@ def run_independent_research_cycles(
 
     cycle_payload = {
         "controller": "independent-chronological-research-cycle-v1",
-        "seed_candidate_ids": [item.candidate_id for item in candidates],
+        "seed_candidates": [item.to_dict() for item in candidates],
         "rounds": [
             {
                 "dataset_fingerprint": item.dataset_fingerprint,
@@ -155,10 +159,19 @@ def run_independent_research_cycles(
                 "policy_version": item.policy_version,
                 "evaluated_at_utc": _utc(item.evaluated_at_utc, "evaluated_at_utc").isoformat(),
                 "fixture_ids": sorted(match.match_id for match in item.matches),
+                "folds": [
+                    {
+                        "fold_id": fold.fold_id,
+                        "fit_cutoff_utc": _utc(fold.fit_cutoff_utc, "fold fit cutoff").isoformat(),
+                        "evaluation_start_utc": _utc(fold.evaluation_start_utc, "fold evaluation start").isoformat(),
+                        "evaluation_end_utc": _utc(fold.evaluation_end_utc, "fold evaluation end").isoformat(),
+                    }
+                    for fold in item.folds
+                ],
             }
             for item in round_datasets
         ],
-        "champion_candidate_id": champion.candidate_id if champion else None,
+        "champion": champion.to_dict() if champion else None,
         "max_candidates_per_round": max_candidates_per_round,
         "confidence_level": confidence_level,
         "bootstrap_iterations": bootstrap_iterations,
@@ -171,7 +184,72 @@ def run_independent_research_cycles(
     results = []
     current = candidates
     stop_reason = "all_independent_rounds_completed"
-    for index, dataset in enumerate(round_datasets):
+    completed_rounds = 0
+    if journal is not None:
+        if not isinstance(journal, ResearchCycleJournal):
+            raise ValueError("journal must be a ResearchCycleJournal")
+        if not isinstance(worker_id, str) or not worker_id.strip():
+            raise ValueError("worker_id is required when a durable journal is supplied")
+        manifest = {
+            "cycle_payload": cycle_payload,
+            "seed_candidates": [item.to_dict() for item in candidates],
+            "round_count": len(round_datasets),
+            "minimum_total_samples": minimum_total_samples,
+            "minimum_samples_per_fold": minimum_samples_per_fold,
+        }
+        stored = journal.create_or_get_cycle(
+            cycle_fingerprint, manifest, now_utc=datetime.now(timezone.utc)
+        )
+        saved = journal.list_rounds(cycle_fingerprint)
+        if stored["status"] in ("completed", "stopped"):
+            return {
+                "research_cycle_fingerprint": cycle_fingerprint,
+                "controller_version": cycle_payload["controller"],
+                "rounds_completed": len(saved),
+                "rounds": [record["checkpoint"]["round_result"] for record in saved],
+                "stop_reason": stored.get("stop_reason") or "all_independent_rounds_completed",
+                "promotion_eligible": False,
+                "deployment_authorized": False,
+                "production_model_changed": False,
+                "resumed_from_round": len(saved),
+            }
+        journal.acquire_lease(
+            cycle_fingerprint, worker_id, now_utc=datetime.now(timezone.utc),
+            lease_seconds=lease_seconds,
+        )
+        if len(saved) > len(round_datasets):
+            raise ValueError("journal contains more checkpoints than this cycle permits")
+        for record in saved:
+            checkpoint = record["checkpoint"]
+            results.append(checkpoint["round_result"])
+            completed_rounds += 1
+            if checkpoint.get("stop_reason"):
+                stop_reason = checkpoint["stop_reason"]
+            next_specs = checkpoint.get("next_candidates")
+            if next_specs is not None:
+                current = tuple(
+                    StrategyCandidate(
+                        item["market_id"], item["strategy_family"], item["parameters"],
+                        item["code_version"], item["hypothesis"], item.get("parent_strategy_id"),
+                    )
+                    for item in next_specs
+                )
+        if saved and saved[-1]["checkpoint"].get("stop_reason"):
+            journal.finish(
+                cycle_fingerprint, owner_id=worker_id, status="stopped",
+                stop_reason=stop_reason, now_utc=datetime.now(timezone.utc),
+            )
+            return {
+                "research_cycle_fingerprint": cycle_fingerprint,
+                "controller_version": cycle_payload["controller"],
+                "rounds_completed": len(results), "rounds": results,
+                "stop_reason": stop_reason, "promotion_eligible": False,
+                "deployment_authorized": False, "production_model_changed": False,
+                "resumed_from_round": completed_rounds,
+            }
+
+    for index in range(completed_rounds, len(round_datasets)):
+        dataset = round_datasets[index]
         cohort = run_registered_candidate_cohort(
             current, dataset.matches, dataset.folds, registry,
             dataset_fingerprint=dataset.dataset_fingerprint,
@@ -189,7 +267,7 @@ def run_independent_research_cycles(
         )
         if cohort.get("promotion_eligible") is not False or cohort.get("deployment_authorized") is not False:
             raise ValueError("cohort violated the research-only authorization boundary")
-        results.append({
+        round_result = {
             "round": index + 1,
             "candidate_ids": [item.candidate_id for item in current],
             "experiment_ids": list(cohort.get("experiment_ids", ())),
@@ -201,23 +279,46 @@ def run_independent_research_cycles(
             ).isoformat(),
             "ranking": cohort.get("ranking", []),
             "cohort": cohort,
-        })
-        if index + 1 == len(round_datasets):
+        }
+        next_candidates = None
+        round_stop_reason = None
+        if index + 1 < len(round_datasets):
+            refined = generate_refined_candidates_from_registered_cohort(
+                registry, current, cohort,
+                code_version=f"independent-cycle:{cycle_fingerprint}:round-{index + 2}",
+                max_candidates=max_candidates_per_round,
+            )
+            if not refined:
+                stop_reason = "no_evidence_qualified_refinements"
+                round_stop_reason = stop_reason
+            else:
+                parent_ids = {item.candidate_id for item in current}
+                if any(item.parent_strategy_id not in parent_ids for item in refined):
+                    raise ValueError("every refined candidate must identify a parent from the preceding evaluated cohort")
+                if len({item.candidate_id for item in refined}) != len(refined):
+                    raise ValueError("refinement produced duplicate candidate identities")
+                current = tuple(refined)
+                next_candidates = current
+        results.append(round_result)
+        if journal is not None:
+            checkpoint = {
+                "round_result": {key: value for key, value in round_result.items() if key != "cohort"},
+                "next_candidates": [item.to_dict() for item in next_candidates] if next_candidates else None,
+                "stop_reason": round_stop_reason,
+            }
+            journal.append_round(
+                cycle_fingerprint, index + 1, checkpoint,
+                owner_id=worker_id, now_utc=datetime.now(timezone.utc),
+            )
+        if round_stop_reason:
             break
-        refined = generate_refined_candidates_from_registered_cohort(
-            registry, current, cohort,
-            code_version=f"independent-cycle:{cycle_fingerprint}:round-{index + 2}",
-            max_candidates=max_candidates_per_round,
+
+    if journal is not None:
+        terminal = "stopped" if stop_reason == "no_evidence_qualified_refinements" else "completed"
+        journal.finish(
+            cycle_fingerprint, owner_id=worker_id, status=terminal,
+            stop_reason=stop_reason, now_utc=datetime.now(timezone.utc),
         )
-        if not refined:
-            stop_reason = "no_evidence_qualified_refinements"
-            break
-        parent_ids = {item.candidate_id for item in current}
-        if any(item.parent_strategy_id not in parent_ids for item in refined):
-            raise ValueError("every refined candidate must identify a parent from the preceding evaluated cohort")
-        if len({item.candidate_id for item in refined}) != len(refined):
-            raise ValueError("refinement produced duplicate candidate identities")
-        current = tuple(refined)
 
     return {
         "research_cycle_fingerprint": cycle_fingerprint,
@@ -225,6 +326,7 @@ def run_independent_research_cycles(
         "rounds_completed": len(results),
         "rounds": results,
         "stop_reason": stop_reason,
+        "resumed_from_round": completed_rounds,
         "promotion_eligible": False,
         "deployment_authorized": False,
         "production_model_changed": False,

@@ -4,6 +4,8 @@ Candidate discovery is deliberately separated from production model promotion.
 """
 
 from omegaplus_engine.strategy.contracts import ExperimentManifest, FoldComparison, StrategyCandidate
+from omegaplus_engine.strategy.independent_research_cycle import ResearchRoundDataset, run_independent_research_cycles
+from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
 from omegaplus_engine.strategy.generator import generate_candidates, generate_refined_candidates
 from omegaplus_engine.strategy.registry import ExperimentRegistry
 from omegaplus_engine.strategy.health import ChampionHealthMonitor, ChampionHealthPolicy, ChampionHealthWindow
@@ -31,6 +33,7 @@ from omegaplus_engine.strategy.evaluation import (
 )
 
 __all__ = [
+    "ResearchRoundDataset", "ResearchCycleJournal", "run_independent_research_cycles",
     "AutoPromotionAuthorization", "ChampionHealthMonitor", "ChampionHealthPolicy", "ChampionHealthWindow", "ChampionRegistry", "DecayedGoalRateModel", "EvaluationFold", "ExperimentManifest", "ExperimentRegistry", "FoldComparison",
     "StrategyCandidate", "IndependentValidationEvidence", "PromotionPolicy",
     "generate_refined_candidates_from_registered_cohort",
