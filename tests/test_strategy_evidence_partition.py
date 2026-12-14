@@ -42,6 +42,7 @@ def policy():
         maximum_shadow_mce=0.15,
         maximum_competition_brier_degradation=0.02,
         minimum_familywise_confidence_level=0.99,
+        policy_version="research-policy-v1",
     )
 
 
@@ -324,3 +325,25 @@ def test_research_training_and_evaluation_sets_may_overlap_across_rolling_folds(
     item = registered_partitions()
     assert set(item.research_training_ids) & set(item.research_evaluation_ids) == {"eval-1"}
     assert item.fingerprint().startswith("sha256:")
+
+
+
+def test_registered_promotion_assessment_rejects_policy_version_mismatch():
+    registry = ExperimentRegistry()
+    candidate, manifest, _ = registered_research(registry)
+    with pytest.raises(ValueError, match="policy version does not match"):
+        assess_registered_promotion_eligibility_with_partitions(
+            registry,
+            manifest.experiment_id,
+            holdout(
+                candidate_id=candidate.candidate_id,
+                candidate_artifact_fingerprint=candidate.artifact_fingerprint,
+            ),
+            shadow(
+                candidate_id=candidate.candidate_id,
+                candidate_artifact_fingerprint=candidate.artifact_fingerprint,
+            ),
+            policy(policy_version="unapproved-policy-v2"),
+            registered_partitions(),
+        )
+    registry.close()
