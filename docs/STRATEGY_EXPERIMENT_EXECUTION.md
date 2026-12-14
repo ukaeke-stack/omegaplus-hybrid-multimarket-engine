@@ -69,3 +69,8 @@ This executor is for controlled research replay only. The runner callback must n
 ## Research execution monitoring
 
 `list_runs()` returns a deterministic chronological snapshot. `monitoring_summary()` provides run totals by lifecycle status, failure counts grouped by bounded exception type, unresolved run IDs, reviewed no-retry count, and completed-result fingerprint failures. The summary is read-only: it does not invoke callbacks, retry runs, modify approvals, or promote models. A running record is conservatively treated as unresolved; an explicit no-retry review remains visible in the reviewed count but does not rewrite the original run status. The `healthy` flag is false whenever unresolved runs or result-integrity failures exist; it is a narrow ledger-health signal, not a claim that research quality or model performance is healthy.
+
+
+### Monitoring alerts and reviewed-run semantics
+
+`monitoring_summary()` emits deterministic alert records: unresolved running records and result-fingerprint mismatches are critical; failed executions are warnings classified by bounded exception type. A run with an append-only `do_not_retry` review remains `running` in historical status counts but is excluded from unresolved alerts. The `healthy` flag therefore measures unresolved work and result integrity only; warning-level failed runs remain visible without being conflated with ledger corruption or an unreviewed interruption. Alert records are returned to the caller; this library does not send notifications or contact external services.
