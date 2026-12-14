@@ -339,7 +339,6 @@ class ResearchHypothesisRegistry:
         approval_event_id: str,
         result: Any,
         *,
-        accepted_at_utc: datetime | None = None,
     ) -> dict:
         """Atomically accept one immutable result while its exact approval is current.
 
@@ -367,7 +366,6 @@ class ResearchHypothesisRegistry:
             raise ValueError("accepted research result violates the research-only boundary")
         encoded = _canonical(result_data)
         fingerprint = _hash(result_data)
-        accepted_override = _utc(accepted_at_utc) if accepted_at_utc is not None else None
         result_id = "accepted_" + _hash({
             "hypothesis_id": hypothesis_id,
             "approval_event_id": approval_event_id,
@@ -394,7 +392,7 @@ class ResearchHypothesisRegistry:
                 # Capture the default acceptance time only after BEGIN IMMEDIATE
                 # has acquired SQLite's write reservation. Waiting for another
                 # writer must not let a pre-expiry timestamp slip past expiry.
-                accepted = accepted_override or _utc(None)
+                accepted = _utc(None)
                 current = self._connection.execute(
                     "SELECT event_id, status, actor, occurred_at_utc FROM research_hypothesis_events "
                     "WHERE hypothesis_id = ? ORDER BY rowid DESC LIMIT 1",
@@ -444,18 +442,6 @@ class ResearchHypothesisRegistry:
             except Exception:
                 self._connection.execute("ROLLBACK")
                 raise
-
-    def get_accepted_result(self, hypothesis_id: str, approval_event_id: str) -> dict | None:
-        """Return the durable canonical result accepted for an exact approval."""
-        with self._lock:
-            row = self._connection.execute(
-                "SELECT * FROM research_hypothesis_results "
-                "WHERE hypothesis_id = ? AND approval_event_id = ?",
-                (hypothesis_id, approval_event_id),
-            ).fetchone()
-        if row is None:
-            return None
-        return {**dict(row), "result": json.loads(row["result_json"])}
 
     def get_accepted_result(self, hypothesis_id: str, approval_event_id: str) -> dict | None:
         """Return the durable canonical result accepted for an exact approval."""
