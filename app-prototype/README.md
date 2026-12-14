@@ -228,3 +228,15 @@ The export is a local research artifact, not a betting slip, odds accumulator, A
 ## APP-20 browser rendering integration
 - Added a real Chromium integration test that opens the Prediction Centre, mounts a validated completed response through the app's render handoff, verifies probability/confidence/provenance content, rejects malformed results, and checks HTML-injection escaping.
 - Added responsive presentation styles for forecast cards and explicit failed/abstained/invalid states.
+
+
+## APP-21 Forecast-result history and comparison
+- Added an append-only, session-scoped observation ledger for validated APP-18 job responses. Completed results must also pass APP-19 validation and match the request ID.
+- Records accepted, queued, processing, completed, failed and abstained observations. It enforces job state transitions, rejects conflicting duplicate identities and treats exact repeats as idempotent.
+- Uses browser session storage only through an explicit storage adapter; quota/security errors preserve in-memory access for the page lifetime. No server/account sync is implied.
+- Added Forecast History workspace with observation counts, timestamps, job status, failure/abstention reasons and comparison actions.
+- Compares the latest two completed snapshots for a request: model/version and calibration changes, data timestamps, fixture/market changes, selected outcome changes, uncertainty changes, and matching outcome probability/confidence deltas.
+- Missing outcomes or confidence are marked not comparable; the comparison does not infer, fill or renormalize values.
+- Added unit tests for validation, state transitions, idempotency, persistence fallback, result comparisons and missing values. Added browser integration coverage for history display and comparison.
+- Run all prototype tests with `node --test tests/app-prototype/*.test.js`.
+- History is not a model performance report. It does not establish prediction accuracy or calibration. No live API, polling, or forecast provider was connected.
