@@ -42,7 +42,7 @@ class MarketModelRouter:
         prediction = model.predict(request)
         if prediction.market_id != request.market_id or prediction.match_id != request.match_id:
             raise ValueError("Specialist model returned a prediction for a different match or market")
-        if prediction.generated_at_utc > request.kickoff_utc:
+        if prediction.generated_at_utc >= request.kickoff_utc:
             raise ValueError("Prediction was generated after kickoff")
         if prediction.fit_cutoff_utc >= request.kickoff_utc:
             raise ValueError("Model fit cutoff must be earlier than kickoff")
