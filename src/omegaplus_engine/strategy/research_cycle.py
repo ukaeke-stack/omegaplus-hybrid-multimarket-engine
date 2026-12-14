@@ -13,7 +13,7 @@ from typing import Callable, Iterable, Sequence, TypeVar
 
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.contracts import StrategyCandidate
-from omegaplus_engine.strategy.evaluation import EvaluationFold
+from omegaplus_engine.strategy.evaluation import EvaluationFold, compute_evidence_fingerprint
 from omegaplus_engine.strategy.registry import ExperimentRegistry
 from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
 from omegaplus_engine.strategy.workflow import (
@@ -203,9 +203,7 @@ def _verify_checkpoint_registry_evidence(
             key: value for key, value in evidence.items()
             if key != "evidence_fingerprint"
         }
-        calculated = "sha256:" + hashlib.sha256(
-            json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
-        ).hexdigest()
+        calculated = compute_evidence_fingerprint(payload)
         if calculated != fingerprint:
             raise ValueError("checkpoint registry evidence failed SHA-256 verification")
         calculated_artifact_id = "evaluation_" + hashlib.sha256(
