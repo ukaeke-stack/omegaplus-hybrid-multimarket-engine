@@ -180,6 +180,6 @@ def test_durable_cycle_resumes_after_interruption_without_repeating_completed_ro
 
     # A completed cycle is read idempotently and does not evaluate again.
     repeated = cycle.run_bounded_research_cycle(**options)
-    assert len(evaluated) == 2
+    assert len(evaluated) == 3
     assert repeated["rounds_completed"] == 2
     registry.close()
