@@ -13,7 +13,8 @@ from typing import Iterable, Sequence
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.evaluation import EvaluationFold
-from omegaplus_engine.strategy.registry import ExperimentRegistry\nfrom omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
+from omegaplus_engine.strategy.registry import ExperimentRegistry
+from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
 from omegaplus_engine.strategy.workflow import (
     generate_refined_candidates_from_registered_cohort,
     run_registered_candidate_cohort,
@@ -40,6 +41,9 @@ def run_bounded_research_cycle(
     bootstrap_iterations: int = 2000,
     confidence_level: float = 0.95,
     bootstrap_seed: int = 1729,
+    journal: ResearchCycleJournal | None = None,
+    worker_id: str | None = None,
+    lease_seconds: int = 3600,
 ) -> dict:
     """Evaluate a bounded cohort, verify its stored evidence, and refine iteratively.
 
@@ -119,7 +123,50 @@ def run_bounded_research_cycle(
     rounds: list[dict] = []
     current = candidates
     stop_reason = "maximum_rounds_reached"
-    for round_index in range(max_rounds):
+    completed_rounds = 0
+    if journal is not None:
+        if not isinstance(journal, ResearchCycleJournal):
+            raise ValueError("journal must be a ResearchCycleJournal")
+        if not isinstance(worker_id, str) or not worker_id.strip():
+            raise ValueError("worker_id is required when a durable journal is supplied")
+        journal.create_or_get_cycle(cycle_fingerprint, cycle_inputs, now_utc=datetime.now(timezone.utc))
+        journal.acquire_lease(
+            cycle_fingerprint, worker_id, now_utc=datetime.now(timezone.utc),
+            lease_seconds=lease_seconds,
+        )
+        saved = journal.list_rounds(cycle_fingerprint)
+        if len(saved) > max_rounds:
+            raise ValueError("journal contains more completed rounds than this cycle permits")
+        for record in saved:
+            checkpoint = record["checkpoint"]
+            rounds.append(checkpoint["round_result"])
+            completed_rounds += 1
+            if checkpoint.get("stop_reason"):
+                stop_reason = checkpoint["stop_reason"]
+            next_specs = checkpoint.get("next_candidates")
+            if next_specs is not None:
+                current = tuple(
+                    StrategyCandidate(
+                        item["market_id"], item["strategy_family"], item["parameters"],
+                        item["code_version"], item["hypothesis"], item.get("parent_strategy_id"),
+                    )
+                    for item in next_specs
+                )
+        if saved and saved[-1]["checkpoint"].get("stop_reason"):
+            journal.finish(
+                cycle_fingerprint, owner_id=worker_id, status="stopped",
+                stop_reason=stop_reason, now_utc=datetime.now(timezone.utc),
+            )
+            return {
+                "research_cycle_fingerprint": cycle_fingerprint,
+                "controller_version": cycle_inputs["controller_version"],
+                "rounds_completed": len(rounds), "rounds": rounds,
+                "stop_reason": stop_reason, "promotion_eligible": False,
+                "deployment_authorized": False, "production_model_changed": False,
+                "resumed_from_round": completed_rounds,
+            }
+
+    for round_index in range(completed_rounds, max_rounds):
         cohort = run_registered_candidate_cohort(
             current,
             records,
