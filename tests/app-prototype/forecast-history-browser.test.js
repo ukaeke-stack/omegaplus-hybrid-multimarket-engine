@@ -32,7 +32,7 @@ test("APP-21 browser workflow records validated snapshots and compares forecast 
   await page.locator('[data-view="forecast-history"]').click();
   assert.equal(await page.locator("#forecast-history-count").textContent(),"2");
   assert.equal(await page.locator("#forecast-history-list .history-card").count(),2);
-  await page.locator("[data-forecast-compare]").click();
+  await page.locator("[data-forecast-compare]").first().click();
   await page.locator("#forecast-comparison").getByText("1.0", {exact:false}).first().waitFor();
   assert.match(await page.locator("#forecast-comparison").innerText(),/2.0/);
   assert.match(await page.locator("#forecast-comparison").innerText(),/\+10.0 percentage points/);
