@@ -96,6 +96,8 @@ def prepare_approved_hypothesis_validation(
         holdout_id=holdout_id,
         policy_version=policy_version,
         fold_fit_cutoffs_utc=tuple(fold_fit_cutoffs_utc),
+        research_hypothesis_id=hypothesis_id,
+        approval_event_id=approval["event_id"],
     )
     experiment_id = experiment_registry.register(manifest, created_at_utc=registered_at)
     stored = experiment_registry.get(experiment_id)
@@ -162,6 +164,9 @@ def run_approved_hypothesis_validation(
     approval = hypothesis["events"][-1]
     if approval["status"] != "approved_for_validation" or approval["actor"].strip().casefold() == "system":
         raise ValueError("latest hypothesis event is not an explicit human approval")
+    if (manifest.research_hypothesis_id != hypothesis_id
+            or manifest.approval_event_id != approval["event_id"]):
+        raise ValueError("manifest is not bound to this hypothesis approval event")
     if manifest.candidate.candidate_id != hypothesis["proposal"]["candidate_id"]:
         raise ValueError("manifest candidate does not match the approved hypothesis")
     if manifest.candidate.market_id != hypothesis["proposal"]["market_id"]:
