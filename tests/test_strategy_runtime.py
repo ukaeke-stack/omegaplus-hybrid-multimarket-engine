@@ -1,6 +1,10 @@
 from datetime import datetime, timedelta, timezone
+import hashlib
+import json
 
 import pytest
+
+import omegaplus_engine.strategy.champion as champion_module
 
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.champion import AutoPromotionAuthorization, ChampionRegistry
@@ -37,7 +41,7 @@ def records():
     return result
 
 
-def register_champion():
+def register_champion(monkeypatch):
     registry = ChampionRegistry()
     authorization = AutoPromotionAuthorization(
         authorization_id="runtime-auth",
@@ -52,22 +56,43 @@ def register_champion():
     )
     registry.register_authorization(authorization, registered_at_utc=NOW)
     item = candidate()
-    assessment = {
+    verified = {
         "candidate_id": item.candidate_id,
+        "candidate_artifact_fingerprint": item.artifact_fingerprint,
         "eligible_for_human_promotion_review": True,
         "promotion_eligible": False,
         "deployment_authorized": False,
-        "assessment_fingerprint": "sha256:" + "a" * 64,
+        "fixture_partition_verified": True,
+        "fixture_partition_fingerprint": "sha256:" + "b" * 64,
+        "experiment_id": "experiment_runtime_verified",
+        "research_artifact_id": "evaluation_" + "c" * 24,
+        "research_artifact_fingerprint": "sha256:" + "d" * 64,
+        "policy_version": "shadow-runtime-v1",
+        "reasons": [],
     }
-    registry.promote(
-        item, assessment, authorization_id=authorization.authorization_id,
+    verified["assessment_fingerprint"] = "sha256:" + hashlib.sha256(
+        json.dumps(verified, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    ).hexdigest()
+    monkeypatch.setattr(
+        champion_module,
+        "assess_registered_promotion_eligibility_with_partitions",
+        lambda *args: verified,
+    )
+    registry.promote_from_registered_evidence(
+        item,
+        experiment_registry=object(),
+        experiment_id="experiment_runtime_verified",
+        holdout=object(),
+        shadow=object(),
+        policy=object(),
+        partitions=object(),
+        authorization_id=authorization.authorization_id,
         occurred_at_utc=NOW,
     )
     return registry, item
 
-
-def test_registered_champion_runs_as_version_checked_shadow_forecast():
-    registry, item = register_champion()
+def test_registered_champion_runs_as_version_checked_shadow_forecast(monkeypatch):
+    registry, item = register_champion(monkeypatch)
     result = run_champion_shadow_forecast(
         registry, "over_2_5", records(),
         fit_cutoff_utc=NOW - timedelta(days=1),
@@ -85,7 +110,7 @@ def test_registered_champion_runs_as_version_checked_shadow_forecast():
     registry.close()
 
 
-def test_shadow_runtime_rejects_missing_champion_and_wrong_code_version():
+def test_shadow_runtime_rejects_missing_champion_and_wrong_code_version(monkeypatch):
     registry = ChampionRegistry()
     with pytest.raises(LookupError, match="no registered champion"):
         run_champion_shadow_forecast(
@@ -97,7 +122,7 @@ def test_shadow_runtime_rejects_missing_champion_and_wrong_code_version():
         )
     registry.close()
 
-    registry, _ = register_champion()
+    registry, _ = register_champion(monkeypatch)
     with pytest.raises(RuntimeError, match="code version"):
         run_champion_shadow_forecast(
             registry, "over_2_5", records(),
@@ -109,8 +134,8 @@ def test_shadow_runtime_rejects_missing_champion_and_wrong_code_version():
     registry.close()
 
 
-def test_shadow_runtime_rejects_cutoff_at_or_after_forecast_time():
-    registry, _ = register_champion()
+def test_shadow_runtime_rejects_cutoff_at_or_after_forecast_time(monkeypatch):
+    registry, _ = register_champion(monkeypatch)
     with pytest.raises(ValueError, match="earlier than forecast_at_utc"):
         run_champion_shadow_forecast(
             registry, "over_2_5", records(),
@@ -122,8 +147,8 @@ def test_shadow_runtime_rejects_cutoff_at_or_after_forecast_time():
     registry.close()
 
 
-def test_shadow_runtime_rejects_market_mismatch():
-    registry, _ = register_champion()
+def test_shadow_runtime_rejects_market_mismatch(monkeypatch):
+    registry, _ = register_champion(monkeypatch)
     with pytest.raises(LookupError, match="no registered champion"):
         run_champion_shadow_forecast(
             registry, "btts", records(),
@@ -136,8 +161,8 @@ def test_shadow_runtime_rejects_market_mismatch():
 
 
 
-def test_shadow_runtime_rejects_forecasts_before_champion_activation():
-    registry, _ = register_champion()
+def test_shadow_runtime_rejects_forecasts_before_champion_activation(monkeypatch):
+    registry, _ = register_champion(monkeypatch)
     with pytest.raises(ValueError, match="cannot precede champion activation"):
         run_champion_shadow_forecast(
             registry, "over_2_5", records(),
