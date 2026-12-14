@@ -212,6 +212,7 @@ def test_durable_cycle_heartbeat_keeps_lease_alive_during_long_evaluation(monkey
     registry.close()
 
 
+
 def test_durable_cycle_rejects_evaluation_when_heartbeat_renewal_fails(monkeypatch, tmp_path):
     import threading
     import time
@@ -220,12 +221,18 @@ def test_durable_cycle_rejects_evaluation_when_heartbeat_renewal_fails(monkeypat
     registry = ExperimentRegistry()
     journal = ResearchCycleJournal(tmp_path / "failed-heartbeat-cycle.sqlite3")
     renewal_failed = threading.Event()
+    cycle_ids = []
+    original_create = journal.create_or_get_cycle
 
-    def fail_renewal(*args, **kwargs):
+    def capture_cycle(cycle_id, manifest, **options):
+        cycle_ids.append(cycle_id)
+        return original_create(cycle_id, manifest, **options)
+
+    def fail_renewal(*args, **options):
         renewal_failed.set()
         raise RuntimeError("simulated lease renewal failure")
 
-    def slow_evaluate(*args, **kwargs):
+    def slow_evaluate(*args, **options):
         time.sleep(0.7)
         return {
             "experiment_ids": ["must-not-be-accepted"],
@@ -235,6 +242,7 @@ def test_durable_cycle_rejects_evaluation_when_heartbeat_renewal_fails(monkeypat
             "deployment_authorized": False,
         }
 
+    monkeypatch.setattr(journal, "create_or_get_cycle", capture_cycle)
     monkeypatch.setattr(journal, "renew_lease", fail_renewal)
     monkeypatch.setattr(cycle, "run_registered_candidate_cohort", slow_evaluate)
     options = kwargs(registry, max_rounds=1)
@@ -243,22 +251,9 @@ def test_durable_cycle_rejects_evaluation_when_heartbeat_renewal_fails(monkeypat
     with pytest.raises(RuntimeError, match="heartbeat failed; evaluation result rejected"):
         cycle.run_bounded_research_cycle(**options)
 
-    # Capture the deterministic cycle identity without duplicating its schema here.
-    cycle_ids = []
-    original_create = journal.create_or_get_cycle
-
-    def capture_cycle(cycle_id, manifest, **kwargs):
-        cycle_ids.append(cycle_id)
-        return original_create(cycle_id, manifest, **kwargs)
-
-    monkeypatch.setattr(journal, "create_or_get_cycle", capture_cycle)
-    # The failing call above has already returned; the identity was captured by
-    # the wrapper only if it was installed before execution, so derive it from
-    # the journal's persisted cycle listing instead.
-    cycles = journal.list_cycles()
-    assert len(cycles) == 1
-    stored = cycles[0]
     assert renewal_failed.is_set()
+    assert len(cycle_ids) == 1
+    stored = journal.get_cycle(cycle_ids[0])
     assert stored["status"] == "running"
-    assert journal.list_rounds(stored["cycle_id"]) == []
+    assert journal.list_rounds(cycle_ids[0]) == []
     registry.close()
