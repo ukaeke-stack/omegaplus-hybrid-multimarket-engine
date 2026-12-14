@@ -74,7 +74,8 @@ def _restore_checkpoint_candidates(
     if not isinstance(checkpoint, dict):
         raise ValueError("research cycle checkpoint must be a mapping")
     result = checkpoint.get("round_result")
-    if not isinstance(result, dict) or result.get("round") != expected_round:
+    if (not isinstance(result, dict) or isinstance(result.get("round"), bool)
+            or result.get("round") != expected_round):
         raise ValueError("research cycle checkpoint round identity is inconsistent")
     candidate_ids = result.get("candidate_ids")
     if candidate_ids != list(expected_candidate_ids):
@@ -97,15 +98,18 @@ def _restore_checkpoint_candidates(
         raise ValueError("research cycle checkpoint ranking must cover every experiment")
     if len(set(experiment_ids)) != len(experiment_ids):
         raise ValueError("research cycle checkpoint experiment identities must be unique")
+    expected_candidates = set(expected_candidate_ids)
     seen_candidates = set()
     seen_experiments = set()
     for expected_rank, row in enumerate(ranking, start=1):
-        if not isinstance(row, dict) or row.get("rank") != expected_rank:
+        if (not isinstance(row, dict) or isinstance(row.get("rank"), bool)
+                or row.get("rank") != expected_rank):
             raise ValueError("research cycle checkpoint ranking order is invalid")
         candidate_id = row.get("candidate_id")
         experiment_id = row.get("experiment_id")
         row_fingerprint = row.get("evidence_fingerprint")
-        if not isinstance(candidate_id, str) or not candidate_id.strip() or candidate_id in seen_candidates:
+        if (not isinstance(candidate_id, str) or not candidate_id.strip()
+                or candidate_id not in expected_candidates or candidate_id in seen_candidates):
             raise ValueError("research cycle checkpoint ranking candidate identities are invalid")
         if not isinstance(experiment_id, str) or experiment_id not in experiment_ids or experiment_id in seen_experiments:
             raise ValueError("research cycle checkpoint ranking experiment identity is invalid")
@@ -119,7 +123,8 @@ def _restore_checkpoint_candidates(
             raise ValueError("research cycle checkpoint ranking market identity is invalid")
         for metric in ("brier_score", "log_loss"):
             value = row.get(metric)
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not math.isfinite(value) or value < 0):
                 raise ValueError("research cycle checkpoint ranking metrics must be finite numbers")
         comparison_count = row.get("comparison_count")
         adjusted_confidence = row.get("familywise_adjusted_confidence_level")
@@ -143,6 +148,8 @@ def _restore_checkpoint_candidates(
         seen_experiments.add(experiment_id)
     if seen_experiments != set(experiment_ids):
         raise ValueError("research cycle checkpoint ranking does not cover its experiments")
+    if seen_candidates != expected_candidates:
+        raise ValueError("research cycle checkpoint ranking does not cover its candidates")
 
     stop_reason = checkpoint.get("stop_reason")
     next_specs = checkpoint.get("next_candidates")
