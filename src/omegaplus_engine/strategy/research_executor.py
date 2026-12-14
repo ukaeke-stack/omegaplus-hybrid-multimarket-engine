@@ -229,78 +229,83 @@ class ResearchExecutionLedger:
         return [self.get(row["run_id"]) for row in rows]
 
     def monitoring_summary(self) -> dict[str, Any]:
-        """Summarize execution health without invoking runners or changing ledger state."""
-        runs = self.list_runs()
-        counts = {"running": 0, "completed": 0, "failed": 0}
-        failures: dict[str, int] = {}
-        integrity_failures: list[str] = []
-        for run in runs:
-            status = run["status"]
-            counts[status] += 1
-            if status == "failed":
-                failure_type = "UnknownError"
-                for event in reversed(run["events"]):
-                    if event["status"] == "failed":
-                        failure_type = event["payload"].get("error_type", failure_type)
-                        break
-                failures[failure_type] = failures.get(failure_type, 0) + 1
-            elif status == "completed":
-                if not self.verify_result(run["run_id"])["valid"]:
-                    integrity_failures.append(run["run_id"])
-        # A reviewed do_not_retry record remains historically running, but is no
-        # longer an unresolved operational alert.
-        interrupted = [run["run_id"] for run in self.list_interrupted()]
+        """Summarize one consistent ledger snapshot without invoking runners or mutating state."""
+        # Keep run rows, reviews, and result digests from one in-process ledger
+        # state. The RLock permits the read helpers below to be reused safely.
         with self._lock:
+            runs = self.list_runs()
+            counts = {"running": 0, "completed": 0, "failed": 0}
+            failures: dict[str, int] = {}
+            integrity_failures: list[str] = []
+            for run in runs:
+                status = run["status"]
+                counts[status] += 1
+                if status == "failed":
+                    failure_type = "UnknownError"
+                    for event in reversed(run["events"]):
+                        if event["status"] == "failed":
+                            failure_type = event["payload"].get("error_type", failure_type)
+                            break
+                    failures[failure_type] = failures.get(failure_type, 0) + 1
+                elif status == "completed":
+                    if not self.verify_result(run["run_id"])["valid"]:
+                        integrity_failures.append(run["run_id"])
+            # Reviewed do_not_retry runs remain in historical running counts,
+            # but are no longer unresolved operational alerts.
+            interrupted = [run["run_id"] for run in self.list_interrupted()]
             reviewed_count = self._db.execute(
                 "SELECT COUNT(*) AS total FROM research_run_reviews"
             ).fetchone()["total"]
-        alerts: list[dict[str, str]] = []
-        for run_id in interrupted:
-            alerts.append({"severity": "critical", "code": "interrupted_run", "run_id": run_id})
-        for run in runs:
-            if run["status"] == "failed":
-                error_type = next(
-                    (event["payload"].get("error_type", "UnknownError")
-                     for event in reversed(run["events"]) if event["status"] == "failed"),
-                    "UnknownError",
-                )
-                alerts.append({"severity": "warning", "code": "execution_failed",
-                               "run_id": run["run_id"], "error_type": error_type})
-        for run_id in integrity_failures:
-            alerts.append({"severity": "critical", "code": "result_integrity_failure", "run_id": run_id})
-        severity_order = {"critical": 0, "warning": 1}
-        alerts.sort(key=lambda item: (severity_order[item["severity"]], item["code"], item["run_id"]))
-        return {
-            "total_runs": len(runs),
-            "status_counts": counts,
-            "failed_by_error_type": dict(sorted(failures.items())),
-            "interrupted_run_ids": interrupted,
-            "reviewed_no_retry_count": reviewed_count,
-            "result_integrity_failure_run_ids": integrity_failures,
-            "alerts": alerts,
-            "healthy": not interrupted and not integrity_failures,
-        }
+            alerts: list[dict[str, str]] = []
+            for run_id in interrupted:
+                alerts.append({"severity": "critical", "code": "interrupted_run", "run_id": run_id})
+            for run in runs:
+                if run["status"] == "failed":
+                    error_type = next(
+                        (event["payload"].get("error_type", "UnknownError")
+                         for event in reversed(run["events"]) if event["status"] == "failed"),
+                        "UnknownError",
+                    )
+                    alerts.append({"severity": "warning", "code": "execution_failed",
+                                   "run_id": run["run_id"], "error_type": error_type})
+            for run_id in integrity_failures:
+                alerts.append({"severity": "critical", "code": "result_integrity_failure", "run_id": run_id})
+            severity_order = {"critical": 0, "warning": 1}
+            alerts.sort(key=lambda item: (severity_order[item["severity"]], item["code"], item["run_id"]))
+            return {
+                "total_runs": len(runs),
+                "status_counts": counts,
+                "failed_by_error_type": dict(sorted(failures.items())),
+                "interrupted_run_ids": interrupted,
+                "reviewed_no_retry_count": reviewed_count,
+                "result_integrity_failure_run_ids": integrity_failures,
+                "alerts": alerts,
+                "healthy": not interrupted and not integrity_failures,
+            }
 
     @staticmethod
     def _canonical_json(value: Any) -> str:
         return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
     def export_audit_snapshot(self) -> dict[str, Any]:
-        """Export a deterministic, content-addressed snapshot for independent retention."""
+        """Export one deterministic ledger snapshot for independent retention."""
+        # Capture runs, their events/results, and reviews while holding the same
+        # lock; otherwise a concurrent finish/review could create a mixed-time
+        # export whose fingerprint is valid but whose contents never coexisted.
         with self._lock:
             reviews = self._db.execute(
                 """SELECT review_id, run_id, decision, actor, reason, reviewed_at_utc
                    FROM research_run_reviews ORDER BY reviewed_at_utc, review_id"""
             ).fetchall()
-        snapshot = {
-            "schema_version": 1,
-            "runs": self.list_runs(),
-            "reviews": [dict(row) for row in reviews],
-        }
-        fingerprint = "sha256:" + hashlib.sha256(
-            self._canonical_json(snapshot).encode("utf-8")
-        ).hexdigest()
-        return {"snapshot": snapshot, "fingerprint": fingerprint}
+            snapshot = {
+                "schema_version": 1,
+                "runs": self.list_runs(),
+                "reviews": [dict(row) for row in reviews],
+            }
+            fingerprint = "sha256:" + hashlib.sha256(
+                self._canonical_json(snapshot).encode("utf-8")
+            ).hexdigest()
+            return {"snapshot": snapshot, "fingerprint": fingerprint}
 
     @classmethod
     def verify_audit_snapshot(cls, exported: dict[str, Any]) -> dict[str, Any]:
