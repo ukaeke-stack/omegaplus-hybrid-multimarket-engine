@@ -117,7 +117,9 @@ def test_shadow_evidence_uses_only_settled_rows_and_returns_partition_fixture_id
         ledger.settle_fixture(
             item.market_id, item.candidate_id, f"fixture-{index}",
             outcome=outcome,
+            source_provenance="official-results:test",
             settled_at_utc=NOW + timedelta(days=index + 1, hours=4),
+            retrieved_at_utc=NOW + timedelta(days=index + 1, hours=5),
         )
     result = ledger.build_evidence(item.market_id, item.candidate_id, benchmark_id=benchmark.candidate_id)
     evidence = result["evidence"]
@@ -136,6 +138,8 @@ def test_shadow_evidence_uses_only_settled_rows_and_returns_partition_fixture_id
     assert len(ledger.list_forecasts(item.market_id, item.candidate_id)) == 4
     with pytest.raises(sqlite3.IntegrityError, match="immutable"):
         ledger._connection.execute("DELETE FROM shadow_forecasts")
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        ledger._connection.execute("DELETE FROM shadow_settlements")
     ledger.close()
 
 
@@ -156,4 +160,25 @@ def test_evidence_requires_at_least_one_settled_forecast():
     record(ledger, item, benchmark, 0)
     with pytest.raises(ValueError, match="at least one settled"):
         ledger.build_evidence(item.market_id, item.candidate_id)
+    ledger.close()
+
+
+
+def test_settlement_requires_nonempty_provenance_and_later_retrieval_time():
+    ledger = ShadowForecastLedger()
+    item, benchmark = candidate(), candidate(180)
+    record(ledger, item, benchmark, 0)
+    settled = NOW + timedelta(days=1, hours=3)
+    with pytest.raises(ValueError, match="source_provenance"):
+        ledger.settle_fixture(
+            item.market_id, item.candidate_id, "fixture-0",
+            outcome=True, source_provenance=" ", settled_at_utc=settled,
+            retrieved_at_utc=settled + timedelta(minutes=5),
+        )
+    with pytest.raises(ValueError, match="retrieval cannot precede"):
+        ledger.settle_fixture(
+            item.market_id, item.candidate_id, "fixture-0",
+            outcome=True, source_provenance="official-results:test",
+            settled_at_utc=settled, retrieved_at_utc=settled - timedelta(minutes=1),
+        )
     ledger.close()
