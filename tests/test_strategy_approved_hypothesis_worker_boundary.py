@@ -778,7 +778,7 @@ def test_result_acceptance_rejects_expired_approval_at_atomic_commit_point(tmp_p
 def test_final_approval_guard_rejects_expired_policy(tmp_path):
     registry = ResearchHypothesisRegistry(tmp_path / "hypotheses.sqlite")
     hypothesis_id = registry.enqueue(proposal(), created_at_utc=NOW)
-    expiry = NOW.replace(minute=5)
+    expiry = NOW.replace(minute=5, second=10)
     approval_event_id = registry.record_review(
         hypothesis_id,
         "approved_for_validation",
@@ -802,7 +802,7 @@ def test_final_approval_guard_rejects_expired_policy(tmp_path):
 def test_identical_result_replay_remains_idempotent_after_approval_expiry(tmp_path):
     registry = ResearchHypothesisRegistry(tmp_path / "hypotheses.sqlite")
     hypothesis_id = registry.enqueue(proposal(), created_at_utc=NOW)
-    expiry = NOW.replace(minute=5)
+    expiry = NOW.replace(minute=5, second=10)
     approval_event_id = registry.record_review(
         hypothesis_id,
         "approved_for_validation",
