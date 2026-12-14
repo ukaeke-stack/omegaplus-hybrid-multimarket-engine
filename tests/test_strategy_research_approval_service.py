@@ -135,3 +135,20 @@ def test_system_principal_is_rejected_even_with_permissions(tmp_path):
             note="Must be rejected.", occurred_at_utc=NOW,
         )
     registry.close()
+
+
+def test_malformed_permission_claims_fail_closed(tmp_path):
+    registry = ResearchHypothesisRegistry(tmp_path / "registry.sqlite")
+    hypothesis_id = registry.enqueue(make_proposal(), created_at_utc=NOW)
+    principal = AuthenticatedResearchPrincipal(
+        "reviewer:42", ["research_approval:review"]
+    )
+    service = ResearchApprovalService(registry, lambda _credential: principal)
+
+    with pytest.raises(PermissionError, match="permissions are malformed"):
+        service.approve_or_reject(
+            "session", hypothesis_id, "approved_for_validation",
+            note="Malformed claims must fail.", occurred_at_utc=NOW,
+        )
+    assert registry.get(hypothesis_id)["current_status"] == "awaiting_research_review"
+    registry.close()
