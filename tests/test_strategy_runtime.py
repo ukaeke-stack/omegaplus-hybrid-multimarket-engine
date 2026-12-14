@@ -333,7 +333,7 @@ def test_previous_champion_lookup_uses_latest_transition_after_rollback(monkeypa
         occurred_at_utc=NOW + timedelta(days=3),
         reason="test rollback", expected_current_candidate_id=second.candidate_id,
     )
-    assert rollback["candidate_id"] == first.candidate_id
+    assert registry.get_champion("over_2_5")["candidate_id"] == first.candidate_id
     previous = registry.get_previous_champion("over_2_5")
     assert previous["candidate_id"] == second.candidate_id
     registry.close()
