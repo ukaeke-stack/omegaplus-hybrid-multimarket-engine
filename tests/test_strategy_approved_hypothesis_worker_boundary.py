@@ -11,7 +11,7 @@ from omegaplus_engine.strategy.approved_hypothesis_jobs import (
     bind_approved_hypothesis_executor,
     enqueue_approved_hypothesis_job,
 )
-from omegaplus_engine.strategy.hypothesis_registry import ResearchHypothesisRegistry
+from omegaplus_engine.strategy.hypothesis_registry import ResearchHypothesisRegistry, _utc
 from omegaplus_engine.strategy.research_job_queue import ResearchJobQueue
 from omegaplus_engine.strategy.research_job_worker import run_research_job_batch
 
@@ -492,3 +492,14 @@ def test_registry_orders_second_precision_and_fractional_utc_timestamps(tmp_path
 
     assert registry.get(hypothesis_id)["current_status"] == "approval_revoked"
     registry.close()
+
+
+def test_registry_timestamp_serialization_always_uses_fixed_microsecond_precision():
+    whole_second = _utc(datetime(2026, 12, 14, 12, 30, 0, tzinfo=timezone.utc))
+    fractional_second = _utc(
+        datetime(2026, 12, 14, 12, 30, 0, 1, tzinfo=timezone.utc)
+    )
+
+    assert whole_second == "2026-12-14T12:30:00.000000Z"
+    assert fractional_second == "2026-12-14T12:30:00.000001Z"
+    assert whole_second < fractional_second
