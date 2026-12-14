@@ -180,3 +180,14 @@ The export is a local research artifact, not a betting slip, odds accumulator, A
 - Transport failures, authentication failures and API error envelopes are normalized; arbitrary exception text and backend message bodies are not reflected to the UI.
 - Added tests for HTTPS enforcement, required adapters, no-submit prototype behavior, bearer-header construction, missing/failed authentication, error sanitization and malformed responses.
 - This is an isolated integration seam, not an implemented login/session system. No endpoint, token issuer, backend, CORS policy, refresh-token flow, authorization policy or production credentials exist. API-1 approval remains mandatory before connection.
+
+
+## APP-18 Authentication session lifecycle contract
+- Added an isolated in-memory session state manager for a future approved identity-provider adapter.
+- Session establishment validates opaque access-token syntax, subject, future expiry and bounded role labels. Public state snapshots never expose the access token.
+- Session reads enforce expiry and clear credentials; logout and explicit revocation also clear credentials and advance a generation counter.
+- Local role checks are presentation hints only; protected operations still require server-side authorization.
+- No login UI, token issuer, refresh flow, network call, browser storage, production credentials or backend authorization was added. The module is not loaded by the app shell.
+- Added automated tests for valid/invalid establishment, token non-disclosure, expiry, logout, revocation, role-hint behavior and the offline/no-storage boundary.
+- Run all app prototype checks with `node --test tests/app-prototype/*.test.js`.
+- API-1 approval, identity-provider integration, server-side authorization policy, live fixture provider and forecast service remain blockers.
