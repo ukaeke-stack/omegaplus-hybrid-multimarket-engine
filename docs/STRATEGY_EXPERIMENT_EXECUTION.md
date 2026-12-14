@@ -32,3 +32,10 @@ Generated results are research-only. They cannot change the active champion. A s
 The ledger allows one immutable forecast per candidate/fixture and one immutable settlement after kickoff. Conflicting replays are rejected. Its evidence builder computes settled-sample calibration, Brier score and log loss, and returns the exact forecast and settled fixture IDs. Those IDs must be copied into the fixture partition manifest; registry-bound promotion review verifies exact equality against the ledger.
 
 The ledger does not fetch results or authenticate the source of settlements. A trusted results-ingestion process must supply the binary outcome, settlement time, retrieval time and a non-empty source-provenance declaration; these are included in the immutable settlement fingerprint. The current paired runtime adapter supports only the `over_2_5` market; other markets require their own outcome-specific adapters and scoring rules. The shadow evidence is prospective and non-production; it cannot by itself authorize a champion change.
+
+
+## Trusted-source settlement consensus
+
+`settle_shadow_forecast_from_consensus_sources` reconciles independently configured result records before settling a prospective shadow fixture. The trust policy requires distinct allowlisted source identifiers and exact agreement on fixture identity, kickoff and full-time score. The resulting consensus fingerprint, policy version and source IDs are recorded in the immutable settlement provenance.
+
+The consensus contract validates the supplied records but does not authenticate provider HTTP responses, signatures or account ownership. Those guarantees must be established by the ingestion adapters and the operator-managed source allowlist.
