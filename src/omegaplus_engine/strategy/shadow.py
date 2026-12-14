@@ -542,6 +542,7 @@ class ShadowForecastLedger:
         window_id: str | None = None, minimum_samples: int = 100,
         bootstrap_replicates: int = 2000, block_size: int = 5,
         confidence_level: float = 0.95,
+        require_verified_sources: bool = False,
     ):
         """Build paired block-bootstrap health evidence for this exact fixture window.
 
@@ -599,6 +600,20 @@ class ShadowForecastLedger:
             )
         if len({row["match_id"] for row in rows}) != len(rows):
             raise ValueError("health window contains duplicate fixture identities")
+        if not isinstance(require_verified_sources, bool):
+            raise ValueError("require_verified_sources must be a boolean")
+        if require_verified_sources:
+            unverified = [
+                row["match_id"] for row in rows
+                if not row["source_provenance"].startswith("consensus:sha256:")
+                or "|policy:" not in row["source_provenance"]
+                or "|sources:" not in row["source_provenance"]
+            ]
+            if unverified:
+                raise ValueError(
+                    "health window contains settlements without verified result consensus: "
+                    + ", ".join(unverified[:5])
+                )
         if block_size > len(rows):
             raise ValueError("block_size cannot exceed settled sample size")
 
