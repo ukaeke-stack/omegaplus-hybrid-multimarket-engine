@@ -16,7 +16,7 @@
       <button class="nav-item" data-view="fixtures"><span>◷</span> Fixtures <b class="nav-count" id="fixture-count">6</b></button>
       <button class="nav-item" data-view="predictions"><span>⌁</span> Prediction Centre</button>
       <button class="nav-item" data-view="builder"><span>▤</span> Multi-Match Builder <b class="nav-count" id="slip-count">0</b></button>
-      <button class="nav-item" data-view="command"><span>⌘</span> Command Centre</button>
+      <button class="nav-item" data-view="history"><span>◫</span> Request History</button>\n      <button class="nav-item" data-view="command"><span>⌘</span> Command Centre</button>
       <div class="sidebar-bottom"><div class="system-state"><i></i><span><b>Research mode</b><small>No live prediction service</small></span></div><span class="version">APP SHELL · CONCEPT 0.1</span></div>
     </aside>
     <main class="main">
@@ -98,6 +98,15 @@
           <div class="notice"><span class="notice-icon">i</span><div><b>Research set only</b><p>Selections are stored in this browser session only. This is not a betting slip and does not calculate combined odds.</p></div></div>
           <div class="builder-toolbar"><div><label class="field-label" for="builder-sort">Order fixtures</label><select id="builder-sort" class="wide-select"><option value="manual">Manual order</option><option value="date">Kick-off date and time</option><option value="country">Country, then date</option><option value="competition">Competition, then date</option></select></div><div class="builder-toolbar-actions"><button class="text-button" id="validate-research-set">Validate set</button><button class="text-button" id="clear-selections">Clear all</button></div></div>
           <div class="builder-layout"><div><div class="section-heading"><div><h2>Selected fixtures</h2><p id="builder-subtitle">No fixtures selected yet.</p></div></div><div class="fixture-list" id="selected-fixtures"></div><div id="builder-validation" class="request-status" role="status" aria-live="polite">Add fixtures to begin building a research request.</div></div><aside class="builder-summary"><span class="eyebrow">RESEARCH SET SUMMARY</span><strong id="builder-total">0</strong><span>fixtures selected</span><div class="summary-stat"><small>Unique fixtures</small><b id="unique-fixture-count">0</b></div><div class="summary-stat"><small>Market assignments</small><b id="market-assignment-count">0</b></div><div class="summary-stat"><small>Sample / unverified fixtures</small><b id="unverified-fixture-count">0</b></div><hr><p>This is a research request only. It does not create a betting slip, calculate odds or submit predictions.</p><button class="button button-primary full" id="export-research-set">Export JSON request</button><button class="button button-secondary full" data-go="predictions">Review workflow →</button><p class="small-note" id="export-status">Export contains sample fixture identifiers and selected market keys.</p></aside></div>
+        </section>
+
+        <section class="view" id="view-history">
+          <div class="page-heading"><div><div class="eyebrow">LOCAL REQUEST RECORDS</div><h1>Request History</h1><p>Inspect, recover or cancel prepared research requests stored in this browser tab.</p></div><span class="tag">SESSION ONLY</span></div>
+          <div class="notice"><span class="notice-icon">i</span><div><b>Local history only</b><p>Records use browser session storage when available. They are not synced to an account or server and may disappear when the browser session ends. No request can be submitted from this screen.</p></div></div>
+          <div class="history-toolbar"><div><b id="request-history-count">0</b><span> request record(s)</span></div><button class="text-button" id="refresh-request-history" type="button">Refresh history</button></div>
+          <div id="request-history-list" class="history-list" aria-live="polite"><div class="empty-state">Loading request history…</div></div>
+          <div id="request-history-feedback" class="request-status" role="status" aria-live="polite">Select Inspect to review a request. Prepared exports can be downloaded again without creating duplicates.</div>
+          <section id="request-history-detail" class="history-detail" hidden aria-live="polite"></section>
         </section>
 
         <section class="view" id="view-command">
