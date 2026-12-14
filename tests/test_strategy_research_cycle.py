@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from omegaplus_engine.strategy import research_cycle as cycle
-from omegaplus_engine.strategy.contracts import StrategyCandidate
+from omegaplus_engine.strategy.contracts import ExperimentManifest, FoldComparison, StrategyCandidate
 from omegaplus_engine.strategy.evaluation import EvaluationFold
 from omegaplus_engine.strategy.registry import ExperimentRegistry
 
@@ -438,3 +438,102 @@ def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manif
             expected_candidate_ids=[seed.candidate_id],
             cycle_inputs=cycle_inputs,
         )
+
+
+
+def test_checkpoint_recovery_verifies_real_append_only_registry_records():
+    registry = ExperimentRegistry()
+    seed = candidate(90)
+    fit_cutoff = BASE + timedelta(days=1)
+    window_start = BASE + timedelta(days=2)
+    window_end = BASE + timedelta(days=3)
+    evaluated_at = BASE + timedelta(days=5)
+    cycle_inputs = {
+        "dataset_fingerprint": "sha256:" + "a" * 64,
+        "feature_version": "features:v1",
+        "fit_cutoff_utc": fit_cutoff.isoformat(),
+        "folds": [{
+            "fit_cutoff_utc": fit_cutoff.isoformat(),
+            "start_utc": window_start.isoformat(),
+            "end_utc": window_end.isoformat(),
+        }],
+        "champion_candidate_id": None,
+        "holdout_id": "sealed-v1",
+        "policy_version": "research-v1",
+    }
+    manifest = ExperimentManifest(
+        candidate=seed,
+        dataset_fingerprint=cycle_inputs["dataset_fingerprint"],
+        feature_version=cycle_inputs["feature_version"],
+        fit_cutoff_utc=fit_cutoff,
+        evaluation_windows=((window_start, window_end),),
+        fold_fit_cutoffs_utc=(fit_cutoff,),
+        benchmark_ids=("league_prevalence",),
+        metric_names=("brier_score", "log_loss"),
+        holdout_id="sealed-v1",
+        policy_version="research-v1",
+    )
+    experiment_id = registry.register(manifest)
+    registry.record_fold_comparison(
+        experiment_id,
+        FoldComparison(
+            fold_index=0,
+            benchmark_id="league_prevalence",
+            sample_size=12,
+            candidate_log_loss=0.61,
+            candidate_brier_score=0.21,
+            benchmark_log_loss=0.68,
+            benchmark_brier_score=0.24,
+            evaluated_at_utc=evaluated_at,
+        ),
+    )
+    evidence = {
+        "candidate_id": seed.candidate_id,
+        "market_id": seed.market_id,
+        "metrics": {"brier_score": 0.21, "log_loss": 0.61},
+        "promotion_eligible": False,
+        "status": "registered_cohort_research_only",
+    }
+    evidence["evidence_fingerprint"] = cycle.compute_evidence_fingerprint(evidence)
+    artifact_id = registry.record_evaluation_artifact(
+        experiment_id, evidence, recorded_at_utc=evaluated_at
+    )
+    registry.record_event(
+        experiment_id,
+        "evaluated",
+        actor="research-runner",
+        note="complete research evaluation persisted",
+        occurred_at_utc=evaluated_at,
+    )
+    round_result = {
+        "experiment_ids": [experiment_id],
+        "ranking": [{
+            "candidate_id": seed.candidate_id,
+            "experiment_id": experiment_id,
+            "evaluation_artifact_id": artifact_id,
+            "evidence_fingerprint": evidence["evidence_fingerprint"],
+        }],
+    }
+
+    cycle._verify_checkpoint_registry_evidence(
+        registry,
+        round_result,
+        expected_candidate_ids=[seed.candidate_id],
+        cycle_inputs=cycle_inputs,
+    )
+
+    altered_inputs = {
+        **cycle_inputs,
+        "folds": [{
+            **cycle_inputs["folds"][0],
+            "end_utc": (window_end + timedelta(days=1)).isoformat(),
+        }],
+    }
+    with pytest.raises(ValueError, match="frozen cycle inputs"):
+        cycle._verify_checkpoint_registry_evidence(
+            registry,
+            round_result,
+            expected_candidate_ids=[seed.candidate_id],
+            cycle_inputs=altered_inputs,
+        )
+    registry.close()
