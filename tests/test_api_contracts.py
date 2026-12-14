@@ -76,6 +76,28 @@ def assert_market_request_known(payload: dict) -> None:
         raise AssertionError(str(exc)) from exc
 
 
+def assert_forecast_request_eligible(payload: dict) -> None:
+    """Enforce request purpose against the catalogue's current approval state.
+
+    Research requests are limited to markets explicitly marked research.
+    Serving requires an approved lifecycle; the current catalogue has none.
+    """
+    assert_market_request_known(payload)
+    market = get_market(payload["market_id"])
+    purpose = payload["purpose"]
+    if purpose == "research":
+        assert market.status == "research", (
+            f"{market.market_id} is {market.status}; research requests require a research market"
+        )
+        return
+    if purpose == "serving":
+        assert market.status == "approved", (
+            f"{market.market_id} is not approved for serving (catalogue status: {market.status})"
+        )
+        return
+    raise AssertionError(f"Unsupported forecast purpose: {purpose}")
+
+
 def assert_forecast_market_alignment(payload: dict) -> None:
     """Bind a forecast response's distribution to its canonical market definition."""
     market = get_market(payload["market_id"])
@@ -100,7 +122,7 @@ def test_consumer_forecast_request_is_valid() -> None:
         "purpose": "research",
     }
     assert_valid("ForecastRequest", payload)
-    assert_market_request_known(payload)
+    assert_forecast_request_eligible(payload)
 
 
 def test_consumer_forecast_request_rejects_unknown_catalogue_market() -> None:
@@ -114,6 +136,18 @@ def test_consumer_forecast_request_rejects_unknown_catalogue_market() -> None:
     assert_valid("ForecastRequest", payload)
     with pytest.raises(AssertionError, match="Unknown market_id"):
         assert_market_request_known(payload)
+
+
+@pytest.mark.parametrize("market_id", ["over_0_5", "over_1_5", "over_3_5", "over_4_5", "match_result_1x2", "double_chance", "draw_no_bet", "both_teams_to_score", "home_team_over_0_5", "away_team_over_0_5", "half_time_result", "half_time_full_time", "total_corners_9_5", "total_cards_4_5", "correct_score", "asian_handicap"])
+def test_research_request_rejects_planned_markets(market_id: str) -> None:
+    with pytest.raises(AssertionError, match="research requests require a research market"):
+        assert_forecast_request_eligible({"market_id": market_id, "purpose": "research"})
+
+
+@pytest.mark.parametrize("market_id", ["over_2_5", "over_0_5", "match_result_1x2"])
+def test_serving_request_rejects_unapproved_markets(market_id: str) -> None:
+    with pytest.raises(AssertionError, match="not approved for serving"):
+        assert_forecast_request_eligible({"market_id": market_id, "purpose": "serving"})
 
 
 def test_every_catalogue_market_has_a_complete_contract_distribution() -> None:
