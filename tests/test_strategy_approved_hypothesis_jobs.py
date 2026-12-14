@@ -99,7 +99,7 @@ def test_guarded_executor_rechecks_registry_approval_and_exact_snapshot(tmp_path
         guarded(forged)
 
     forged_approval = {**job["payload"], "approval": {**job["payload"]["approval"], "actor": "system"}}
-    with pytest.raises(ValueError, match="immutable human approval"):
+    with pytest.raises(ValueError, match="current human approval event snapshot"):
         guarded(forged_approval)
     registry.close()
 
