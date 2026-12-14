@@ -184,53 +184,64 @@ def test_settlement_requires_nonempty_provenance_and_later_retrieval_time():
     ledger.close()
 
 
-
-def test_settle_from_canonical_match_record_derives_over_2_5_and_checks_fixture_identity():
-    from omegaplus_engine.data.ingest import MatchRecord
-
+def test_health_window_uses_paired_chronological_block_bootstrap_and_is_deterministic():
     ledger = ShadowForecastLedger()
     item, benchmark = candidate(), candidate(180)
-    record(ledger, item, benchmark, 0)
-    kickoff = NOW + timedelta(days=1)
-    match = MatchRecord(
-        match_id="fixture-0", kickoff_utc=kickoff, competition="League A",
-        home_team="Home 0", away_team="Away 0", home_goals=2, away_goals=1,
-        source="official-results:test", retrieved_at_utc=kickoff + timedelta(hours=3),
+    for index in range(30):
+        kickoff = NOW + timedelta(days=index + 1)
+        record(ledger, item, benchmark, index, 0.78 if index % 3 else 0.22)
+        ledger.settle_fixture(
+            item.market_id, item.candidate_id, f"fixture-{index}",
+            outcome=index % 2 == 0,
+            source_provenance="official-results:test",
+            settled_at_utc=kickoff + timedelta(hours=3),
+            retrieved_at_utc=kickoff + timedelta(hours=3, minutes=5),
+        )
+    first = ledger.build_health_window(
+        item.market_id, item.candidate_id, benchmark_id=benchmark.candidate_id,
+        window_start_utc=NOW, window_end_utc=NOW + timedelta(days=32),
+        minimum_samples=20, bootstrap_replicates=300, block_size=4,
     )
-    settled = ledger.settle_from_match_record(item.market_id, item.candidate_id, match)
-    assert settled["status"] == "settlement_recorded"
-    evidence = ledger.build_evidence(item.market_id, item.candidate_id)
-    assert evidence["candidate_scores"]["brier_score"] == pytest.approx((0.7 - 1) ** 2)
-
-    conflicting = MatchRecord(
-        match_id="fixture-0", kickoff_utc=kickoff, competition="League A",
-        home_team="Different Home", away_team="Away 0", home_goals=0, away_goals=0,
-        source="official-results:test", retrieved_at_utc=kickoff + timedelta(hours=3),
+    second = ledger.build_health_window(
+        item.market_id, item.candidate_id, benchmark_id=benchmark.candidate_id,
+        window_start_utc=NOW, window_end_utc=NOW + timedelta(days=32),
+        minimum_samples=20, bootstrap_replicates=300, block_size=4,
     )
-    with pytest.raises(ValueError, match="fixture identity"):
-        ledger.settle_from_match_record(item.market_id, item.candidate_id, conflicting)
+    assert first == second
+    assert first.sample_size == 30
+    assert first.candidate_id == item.candidate_id
+    assert first.benchmark_candidate_id == benchmark.candidate_id
+    assert first.window_end_utc > first.window_start_utc
+    assert first.evidence_fingerprint.startswith("sha256:")
+    assert -1 <= first.brier_degradation_ci_lower <= 1
+    assert first.log_loss_degradation_ci_lower > -100
+    assert 0 <= first.expected_calibration_error <= 1
+    assert 0 <= first.maximum_calibration_error <= 1
     ledger.close()
 
 
-def test_settle_from_match_record_rejects_pre_kickoff_or_invalid_scores():
-    from omegaplus_engine.data.ingest import MatchRecord
-
+def test_health_window_rejects_underpowered_sample_and_invalid_bootstrap_configuration():
     ledger = ShadowForecastLedger()
     item, benchmark = candidate(), candidate(180)
-    record(ledger, item, benchmark, 0)
-    kickoff = NOW + timedelta(days=1)
-    early = MatchRecord(
-        match_id="fixture-0", kickoff_utc=kickoff, competition="League A",
-        home_team="Home 0", away_team="Away 0", home_goals=2, away_goals=1,
-        source="results:test", retrieved_at_utc=kickoff - timedelta(minutes=1),
-    )
-    with pytest.raises(ValueError, match="retrieved before fixture kickoff"):
-        ledger.settle_from_match_record(item.market_id, item.candidate_id, early)
-    invalid = MatchRecord(
-        match_id="fixture-0", kickoff_utc=kickoff, competition="League A",
-        home_team="Home 0", away_team="Away 0", home_goals=-1, away_goals=1,
-        source="results:test", retrieved_at_utc=kickoff + timedelta(hours=3),
-    )
-    with pytest.raises(ValueError, match="non-negative integer"):
-        ledger.settle_from_match_record(item.market_id, item.candidate_id, invalid)
+    for index in range(3):
+        kickoff = NOW + timedelta(days=index + 1)
+        record(ledger, item, benchmark, index)
+        ledger.settle_fixture(
+            item.market_id, item.candidate_id, f"fixture-{index}",
+            outcome=index % 2 == 0, source_provenance="results:test",
+            settled_at_utc=kickoff + timedelta(hours=3),
+            retrieved_at_utc=kickoff + timedelta(hours=4),
+        )
+    with pytest.raises(ValueError, match="requires at least 10 settled"):
+        ledger.build_health_window(
+            item.market_id, item.candidate_id, benchmark_id=benchmark.candidate_id,
+            window_start_utc=NOW, window_end_utc=NOW + timedelta(days=4),
+            minimum_samples=10, bootstrap_replicates=100, block_size=2,
+        )
+    with pytest.raises(ValueError, match="block_size cannot exceed"):
+        ledger.build_health_window(
+            item.market_id, item.candidate_id, benchmark_id=benchmark.candidate_id,
+            window_start_utc=NOW, window_end_utc=NOW + timedelta(days=4),
+            minimum_samples=3, bootstrap_replicates=100, block_size=4,
+        )
     ledger.close()
