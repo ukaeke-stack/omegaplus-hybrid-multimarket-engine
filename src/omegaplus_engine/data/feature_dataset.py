@@ -92,7 +92,13 @@ def build_v2_feature_dataset(
     for source, target, home_name, away_name in normalized:
         history = []
         for historical_source, historical, _, _ in normalized:
+            # A past kickoff is not enough: its settled result must also have
+            # been available before this target's kickoff.
             if historical.kickoff_utc >= target.kickoff_utc:
+                continue
+            if historical.retrieved_at_utc.tzinfo is None or historical.retrieved_at_utc.utcoffset() is None:
+                raise ValueError("historical retrieved_at_utc must be timezone-aware")
+            if historical.retrieved_at_utc.astimezone(target.kickoff_utc.tzinfo) >= target.kickoff_utc:
                 continue
             history.append(type(historical)(
                 match_id=historical.match_id,
