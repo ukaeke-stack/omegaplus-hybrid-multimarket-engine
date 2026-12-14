@@ -271,7 +271,7 @@ def test_refined_candidate_is_compared_with_parent_only_on_later_fixtures():
 
     registry = ExperimentRegistry()
     parent = candidate()
-    parent_result = run(registry, models=(parent, candidate("dixon_coles_decay")))
+    parent_result = run(registry)
     child = StrategyCandidate(
         "over_2_5", "poisson_decay",
         {"half_life_days": 120, "prior_strength": 8},
@@ -294,7 +294,8 @@ def test_refined_candidate_is_compared_with_parent_only_on_later_fixtures():
     assert result["ranking"][0]["comparison_benchmark"] == "champion"
     stored = registry.get(result["experiment_ids"][0])
     assert stored["manifest"]["holdout_id"] == "future-holdout-v2"
-    assert stored["manifest"]["dataset_fingerprint"] != parent_result["candidate_results"][0]["evidence"]["evidence_fingerprint"]
+    parent_stored = registry.get(parent_result["experiment_ids"][0])
+    assert stored["manifest"]["dataset_fingerprint"] != parent_stored["manifest"]["dataset_fingerprint"]
     registry.close()
 
 
