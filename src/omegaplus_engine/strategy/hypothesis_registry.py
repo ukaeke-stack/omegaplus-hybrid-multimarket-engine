@@ -278,6 +278,29 @@ class ResearchHypothesisRegistry:
                 self._connection.execute("ROLLBACK")
                 raise
 
+    def list_executions(self, hypothesis_id: str | None = None) -> list[dict]:
+        """Return immutable execution-start audit records in deterministic order."""
+        with self._lock:
+            if hypothesis_id is not None:
+                exists = self._connection.execute(
+                    "SELECT 1 FROM research_hypotheses WHERE hypothesis_id = ?",
+                    (hypothesis_id,),
+                ).fetchone()
+                if exists is None:
+                    raise KeyError(f"unknown hypothesis_id: {hypothesis_id}")
+                rows = self._connection.execute(
+                    "SELECT execution_id, hypothesis_id, approval_event_id, started_at_utc "
+                    "FROM research_hypothesis_executions WHERE hypothesis_id = ? "
+                    "ORDER BY started_at_utc, execution_id",
+                    (hypothesis_id,),
+                ).fetchall()
+            else:
+                rows = self._connection.execute(
+                    "SELECT execution_id, hypothesis_id, approval_event_id, started_at_utc "
+                    "FROM research_hypothesis_executions ORDER BY started_at_utc, execution_id"
+                ).fetchall()
+            return [dict(row) for row in rows]
+
     def get(self, hypothesis_id: str) -> dict:
         with self._lock:
             proposal = self._connection.execute(
