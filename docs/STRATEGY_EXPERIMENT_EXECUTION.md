@@ -39,3 +39,10 @@ The ledger does not fetch results or authenticate the source of settlements. A t
 `build_approved_evidence_manifest(registry, experiment_id)` creates a deterministic, content-addressed reference only after the registered experiment reaches the human-approved lifecycle state. It binds the exact frozen experiment manifest, candidate artifact fingerprint, immutable evaluation artifact ID and evidence fingerprint to the approval event, its persisted human-approval marker, approver identifier and timestamp. The builder rejects non-approved experiments, mismatched candidate or market identity, inconsistent evidence fingerprints, and artifact payloads that no longer reproduce the immutable artifact ID.
 
 The resulting manifest is an audit and handoff contract, not a production authorization. It does not promote a champion, deploy a model, change market release status, or authorize wagering. Those actions remain behind their separate validation and explicit release controls.
+
+
+## Approved research execution gateway
+
+`authorize_approved_research_execution(registry, manifest)` re-resolves the experiment from the append-only registry at the controlled-execution boundary. It rebuilds the approved-evidence manifest and requires exact dataclass equality with the caller-supplied value; a forged, stale, retired or otherwise changed approval fails closed. The only accepted permit scope is `controlled_research_replay`. The returned immutable permit binds the experiment, candidate, market and evidence-manifest fingerprint.
+
+This is a narrow authorization contract, not an execution scheduler or runner. It does not execute a model, promote a champion, deploy a model, alter market release status, or authorize wagering. A permit is deterministic and replayable; consumers must still enforce their own run-level idempotency and operational controls before invoking any research runner.
