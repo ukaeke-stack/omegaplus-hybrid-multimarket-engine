@@ -292,3 +292,56 @@ def test_trusted_service_approval_is_consumed_by_worker_and_replay_is_idempotent
     assert second["hypothesis_id"] == hypothesis_id
     assert registry.get_accepted_result(hypothesis_id, approval_id)["result"] == second
     registry.close()
+
+
+def test_worker_rejects_approval_at_exact_expiry_boundary_before_executor(tmp_path):
+    from datetime import timedelta
+    from omegaplus_engine.strategy.research_approval_service import (
+        AuthenticatedResearchPrincipal,
+        ResearchApprovalService,
+    )
+
+    base = datetime.now(timezone.utc).replace(microsecond=0)
+    expiry = base + timedelta(minutes=5)
+    registry = ResearchHypothesisRegistry(tmp_path / "hypotheses.sqlite")
+    queue = ResearchJobQueue(tmp_path / "jobs.sqlite")
+    hypothesis_id = registry.enqueue(proposal(), created_at_utc=base)
+    principal = AuthenticatedResearchPrincipal(
+        "reviewer:expiry",
+        frozenset({"research_approval:review"}),
+    )
+    service = ResearchApprovalService(
+        registry, lambda credential: principal if credential == "valid-session" else None,
+    )
+    service.approve_or_reject(
+        "valid-session", hypothesis_id, "approved_for_validation",
+        note="Short-lived approval for expiry-boundary test.",
+        occurred_at_utc=base, expires_at_utc=expiry,
+    )
+    job = enqueue_approved_hypothesis_job(
+        queue, registry, hypothesis_id,
+        scheduled_at_utc=base, now_utc=base,
+    )
+    executed = []
+    guarded = bind_approved_hypothesis_executor(
+        registry,
+        lambda payload: executed.append(payload["hypothesis_id"]) or {
+            "hypothesis_id": payload["hypothesis_id"],
+            "research_only": True, "candidate_modified": False,
+            "experiment_created": False, "promotion_eligible": False,
+            "deployment_authorized": False, "production_model_changed": False,
+        },
+        clock=lambda: expiry,
+    )
+
+    result = run_research_job_batch(
+        queue, "expiry-boundary-worker", guarded,
+        now_utc=expiry, max_jobs=1,
+    )
+
+    assert result["jobs_completed"] == []
+    assert len(result["jobs_failed_or_requeued"]) == 1
+    assert queue.get_job(job["job_id"])["status"] == "failed"
+    assert executed == []
+    assert "expired" in queue.get_job(job["job_id"])["last_error"]
+    registry.close()
