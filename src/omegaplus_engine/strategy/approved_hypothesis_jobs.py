@@ -125,16 +125,17 @@ def bind_approved_hypothesis_executor(
                 or dict(approval) != expected_approval):
             raise ValueError("queued approval does not match the current human approval event")
 
-        # Hold a SQLite write transaction across the bounded callback. This
-        # serializes execution authorization against revocation from other
-        # registry connections/processes; revocation linearizes before or after.
+        # Run research computation outside SQLite transactions. The executor
+        # must be side-effect-free: compute a result, but do not persist, publish,
+        # or otherwise act on it. Revalidate immediately before returning so a
+        # result computed under a revoked approval is discarded by the worker.
+        result = executor(payload)
         try:
-            return registry.execute_if_current_approval(
-                hypothesis_id, approval["event_id"], lambda: executor(payload)
-            )
+            registry.assert_current_approval(hypothesis_id, approval["event_id"])
         except ApprovalAuthorizationError as exc:
             raise PermanentResearchJobError(
-                "hypothesis approval is no longer current; job cannot execute"
+                "approval was revoked during research; computed result discarded"
             ) from exc
+        return result
 
     return guarded
