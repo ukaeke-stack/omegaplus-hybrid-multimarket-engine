@@ -6,7 +6,7 @@ production-serving path.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Iterable
 
 from omegaplus_engine.api.eligibility import evaluate_forecast_request
@@ -29,6 +29,20 @@ def execute_eligible_shadow_forecast(
     market_id: str,
 ) -> dict:
     """Gate a request, then run the registered champion only if eligible."""
+    if market_id != "over_2_5":
+        return {
+            "status": "abstained",
+            "match_id": fixture.match_id,
+            "market_id": market_id,
+            "abstention": {
+                "code": "SHADOW_RUNTIME_MARKET_UNSUPPORTED",
+                "message": "The current champion shadow runtime supports only over_2_5.",
+            },
+            "model_execution_started": False,
+            "production_eligible": False,
+            "deployment_authorized": False,
+        }
+
     decision = evaluate_forecast_request(
         fixture=fixture,
         market_id=market_id,
@@ -68,7 +82,7 @@ def execute_eligible_shadow_forecast(
         "eligibility": {
             "status": "eligible_research_only",
             "reason_code": decision.reason_code,
-            "evaluated_at_utc": decision.evaluated_at_utc.astimezone().isoformat(),
+            "evaluated_at_utc": decision.evaluated_at_utc.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
         },
         "model_execution_started": True,
         "production_eligible": False,
