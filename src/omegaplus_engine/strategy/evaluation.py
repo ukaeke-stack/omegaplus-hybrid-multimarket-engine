@@ -19,6 +19,12 @@ from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.runner import fit_decayed_goal_rate_model
 
 
+def compute_evidence_fingerprint(payload: dict) -> str:
+    """Return the canonical SHA-256 fingerprint used for persisted research evidence."""
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return "sha256:" + hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
 @dataclass(frozen=True, slots=True)
 class EvaluationFold:
     """A predeclared chronological evaluation window and its training cutoff."""
@@ -395,12 +401,9 @@ def evaluate_rolling_origin(
         "evaluation_fixture_ids": sorted(evaluation_fixture_ids),
         "sample_size": total,
     }
-    fingerprint = hashlib.sha256(
-        json.dumps(evidence, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
-    ).hexdigest()
     return {
         **evidence,
-        "evidence_fingerprint": f"sha256:{fingerprint}",
+        "evidence_fingerprint": compute_evidence_fingerprint(evidence),
         "status": "research_evaluation_not_promotion_evidence",
         "promotion_eligible": False,
     }
@@ -486,7 +489,5 @@ def evaluate_candidate_cohort(
         "promotion_eligible": False,
         "status": "research_cohort_not_promotion_evidence",
     }
-    evidence["evidence_fingerprint"] = "sha256:" + hashlib.sha256(
-        json.dumps(evidence, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
-    ).hexdigest()
+    evidence["evidence_fingerprint"] = compute_evidence_fingerprint(evidence)
     return evidence
