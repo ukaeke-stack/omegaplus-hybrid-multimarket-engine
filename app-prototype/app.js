@@ -44,7 +44,7 @@ function forecastGate(ids,assignments,providerAvailable){return assessForecastRe
 const names={overview:"Overview",fixtures:"Fixtures",predictions:"Prediction Centre",builder:"Multi-Match Builder",history:"Request History",command:"Command Centre"},storeKey="omegaplus.research-set.v1";
 function loadSelection(){try{const saved=JSON.parse(sessionStorage.getItem(storeKey)||"[]");if(!Array.isArray(saved))throw new Error("invalid_selection_state");saved.filter(id=>typeof id==="string"&&fixtures.some(f=>f.id===id)).forEach(id=>selected.add(id));}catch(_){try{sessionStorage.removeItem(storeKey);}catch(__){}}}
 function saveSelection(){try{sessionStorage.setItem(storeKey,JSON.stringify([...selected]));}catch(_){}}
-function go(view){if(!names[view])return;document.querySelectorAll(".view").forEach(x=>x.classList.toggle("active",x.id==="view-"+view));document.querySelectorAll(".nav-item").forEach(x=>x.classList.toggle("active",x.dataset.view===view));$("page-name").textContent=names[view];$("menu-toggle").setAttribute("aria-expanded","false");document.querySelector(".sidebar").classList.remove("open");if(view==="builder")renderSelected();if(view==="history")renderRequestHistory();window.scrollTo({top:0,behavior:"smooth"});}
+function go(view){if(!names[view])return;document.querySelectorAll(".view").forEach(x=>x.classList.toggle("active",x.id==="view-"+view));document.querySelectorAll(".nav-item").forEach(x=>x.classList.toggle("active",x.dataset.view===view));$("page-name").textContent=names[view];$("menu-toggle").setAttribute("aria-expanded","false");document.querySelector(".sidebar").classList.remove("open");if(view==="builder")renderSelected();if(view==="history"){renderRequestHistory();renderForecastResultHistory();}window.scrollTo({top:0,behavior:"smooth"});}
 function row(f){const on=selected.has(f.id);return `<article class="fixture-row"><button class="fixture-open" data-detail="${escapeHTML(f.id)}" aria-label="View details for ${escapeHTML(f.home)} versus ${escapeHTML(f.away)}"><div class="fixture-main"><b>${escapeHTML(f.home)} <span style="color:#8294aa">vs</span> ${escapeHTML(f.away)}</b><small>${escapeHTML(f.competition)} · ${escapeHTML(f.country)} · ${escapeHTML(f.date)}</small></div></button><div class="fixture-meta">${escapeHTML(f.kickoff)} WAT<small>Kick-off</small></div><div class="fixture-status">${escapeHTML(f.status)}</div><button class="select-fixture ${on?"selected":""}" data-select="${escapeHTML(f.id)}">${on?"✓ Added":"+ Add to set"}</button></article>`;}
 function filteredFixtures(){const q=$("fixture-search").value.trim().toLowerCase(),comp=$("competition-filter").value,country=$("country-filter").value,status=$("status-filter").value,date=$("date-filter").value;return DataProviders.fixture.list().filter(f=>(!q||[f.home,f.away,f.competition,f.country].join(" ").toLowerCase().includes(q))&&(!comp||f.competition===comp)&&(!country||f.country===country)&&(!status||f.status===status)&&(!date||f.date===date));}
 function renderFixtures(){const list=filteredFixtures();$("all-fixtures").innerHTML=list.length?list.map(row).join(""):'<div class="empty-state">No sample fixtures match these filters.</div>';$("result-count").textContent=list.length+" sample fixtures";const detail=$("fixture-detail");if(!detail.hidden&&!list.some(f=>f.id===detail.dataset.fixtureId))detail.hidden=true;}
@@ -152,6 +152,7 @@ function renderForecastJobResponse(response){
 }
 window.OmegaPlusForecastPresentation=Object.freeze({render:renderForecastJobResponse});
 renderForecastJobResponse(null);
+renderForecastResultHistory();
 
 
 // APP-4 Multi-Match Builder research workspace.
@@ -215,6 +216,25 @@ function downloadPreparedRequest(record){
  const blob=new Blob([record.prepared.body],{type:record.prepared.content_type}),url=URL.createObjectURL(blob),link=document.createElement("a");
  link.href=url;link.download="omegaplus-research-set-"+record.request_id+".json";document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);return true;
 }
+// APP-22: read-only archive. No result insertion or forecast submission occurs here.
+let forecastHistoryRepository=null,forecastHistoryQuery="",forecastHistoryMarket="",forecastHistorySelected="";
+function getForecastHistoryRepository(){
+ if(forecastHistoryRepository)return forecastHistoryRepository;
+ const api=window.OmegaForecastResultRepository,job=window.ResearchJobResponse,result=window.ForecastResultContract;
+ if(!api||!job||!result||!window.sessionStorage)return null;
+ try{forecastHistoryRepository=api.createForecastResultRepository({adapter:api.createStorageAdapter(window.sessionStorage,"omegaplus.forecast-results.v1"),validateJob:job.validateResponse,validateResult:result.validateForecastResult});return forecastHistoryRepository;}catch(_){return null;}
+}
+function renderForecastResultHistory(){
+ const host=$("forecast-result-history");if(!host)return;
+ const renderer=window.OmegaForecastHistoryView,repository=getForecastHistoryRepository();
+ if(!renderer){host.textContent="History interface unavailable.";return;}
+ const output=renderer.render(repository,{query:forecastHistoryQuery,market:forecastHistoryMarket,selectedId:forecastHistorySelected,resultView:window.OmegaForecastResultView});
+ host.innerHTML=output.html;
+ const search=$("forecast-history-search"),market=$("forecast-history-market");
+ if(search)search.addEventListener("input",()=>{forecastHistoryQuery=search.value;renderForecastResultHistory();const next=$("forecast-history-search");if(next){next.focus();next.setSelectionRange(next.value.length,next.value.length);}});
+ if(market)market.addEventListener("change",()=>{forecastHistoryMarket=market.value;forecastHistorySelected="";renderForecastResultHistory();});
+}
+document.addEventListener("click",e=>{const item=e.target.closest("[data-forecast-history-id]");if(item){forecastHistorySelected=item.dataset.forecastHistoryId;renderForecastResultHistory();}});
 function renderRequestHistory(){
  const list=requestLifecycle.list().sort((a,b)=>b.created_at.localeCompare(a.created_at)),host=$("request-history-list"),count=$("request-history-count");
  if(!host)return;
@@ -270,4 +290,4 @@ $("validate-research-set").addEventListener("click",validateResearchSet);
 $("export-research-set").addEventListener("click",exportResearchSet);
 $("clear-selections").addEventListener("click",()=>{selected.clear();manualOrder=[];marketAssignments={};persistBuilderState();renderSelected();renderFixtures();renderOverview();$("builder-validation").textContent="Research set cleared.";});
 restoreBuilderState();renderSelected();
-$("refresh-request-history")?.addEventListener("click",renderRequestHistory);
+$("refresh-request-history")?.addEventListener("click",()=>{renderRequestHistory();renderForecastResultHistory();});
