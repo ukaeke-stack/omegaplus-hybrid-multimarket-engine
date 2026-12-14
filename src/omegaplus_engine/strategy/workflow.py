@@ -367,8 +367,11 @@ def generate_refined_candidates_from_registered_cohort(
         if evidence.get("candidate_id") != candidate_id or evidence.get("market_id") != cohort_result.get("market_id"):
             raise ValueError("ranking candidate does not match the registered evidence market")
         rank = row.get("rank")
-        if isinstance(rank, bool) or not isinstance(rank, int) or rank < 1 or rank in seen_ranks:
-            raise ValueError("ranking ranks must be unique positive integers")
+        if (
+            isinstance(rank, bool) or not isinstance(rank, int)
+            or rank != len(seen_ranks) + 1 or rank in seen_ranks
+        ):
+            raise ValueError("ranking ranks must be unique, contiguous, and ordered")
         seen_ranks.add(rank)
         candidate_metrics = evidence.get("metrics", {}).get("candidate")
         if not isinstance(candidate_metrics, dict):
