@@ -503,3 +503,118 @@ def test_registry_timestamp_serialization_always_uses_fixed_microsecond_precisio
     assert whole_second == "2026-12-14T12:30:00.000000Z"
     assert fractional_second == "2026-12-14T12:30:00.000001Z"
     assert whole_second < fractional_second
+
+
+@pytest.mark.parametrize("first_writer", ["acceptance", "revocation"])
+def test_result_acceptance_and_revocation_serialize_across_connections(tmp_path, first_writer):
+    registry, _queue, job = approved_job(tmp_path)
+    second_registry = ResearchHypothesisRegistry(tmp_path / "hypotheses.sqlite")
+    hypothesis_id = job["payload"]["hypothesis_id"]
+    approval_event_id = job["payload"]["approval"]["event_id"]
+    accepted_result = {
+        "hypothesis_id": hypothesis_id,
+        "research_only": True,
+        "candidate_modified": False,
+        "experiment_created": False,
+        "promotion_eligible": False,
+        "deployment_authorized": False,
+        "production_model_changed": False,
+        "evaluation_fingerprint": "sha256:" + "e" * 64,
+    }
+
+    lock_acquired = threading.Event()
+    competing_write_attempted = threading.Event()
+    release_first_writer = threading.Event()
+    outcomes = {"first": [], "second": []}
+    errors = {"first": [], "second": []}
+
+    class GatedConnection:
+        """Pause one writer only after SQLite has granted its write lock."""
+
+        def __init__(self, connection, *, first_writer_connection):
+            self._connection = connection
+            self._first_writer_connection = first_writer_connection
+
+        def execute(self, sql, *args):
+            if sql == "BEGIN IMMEDIATE":
+                if self._first_writer_connection:
+                    cursor = self._connection.execute(sql, *args)
+                    lock_acquired.set()
+                    release_first_writer.wait(timeout=10)
+                    return cursor
+                competing_write_attempted.set()
+            return self._connection.execute(sql, *args)
+
+        def __getattr__(self, name):
+            return getattr(self._connection, name)
+
+    first_registry, second_writer_registry = (
+        (registry, second_registry)
+        if first_writer == "acceptance"
+        else (second_registry, registry)
+    )
+    first_registry._connection = GatedConnection(
+        first_registry._connection, first_writer_connection=True
+    )
+    second_writer_registry._connection = GatedConnection(
+        second_writer_registry._connection, first_writer_connection=False
+    )
+
+    def accept():
+        return first_registry.accept_result(
+            hypothesis_id, approval_event_id, accepted_result, accepted_at_utc=NOW
+        )
+
+    def revoke():
+        return second_writer_registry.revoke_approval(
+            hypothesis_id,
+            actor="independent-reviewer",
+            note="Concurrent revocation serialization test.",
+            occurred_at_utc=NOW.replace(second=1),
+        )
+
+    first_operation, second_operation = (
+        (accept, revoke) if first_writer == "acceptance" else (revoke, accept)
+    )
+
+    def run(label, operation):
+        try:
+            outcomes[label].append(operation())
+        except Exception as exc:
+            errors[label].append(exc)
+
+    first_thread = threading.Thread(target=run, args=("first", first_operation))
+    second_thread = threading.Thread(target=run, args=("second", second_operation))
+    first_thread.start()
+    assert lock_acquired.wait(timeout=5), "first writer did not acquire SQLite write lock"
+    second_thread.start()
+    try:
+        assert competing_write_attempted.wait(timeout=5), (
+            "competing writer did not attempt its transaction"
+        )
+    finally:
+        release_first_writer.set()
+    first_thread.join(timeout=10)
+    second_thread.join(timeout=10)
+
+    assert not first_thread.is_alive()
+    assert not second_thread.is_alive()
+    assert errors["first"] == []
+    assert len(outcomes["first"]) == 1
+
+    if first_writer == "acceptance":
+        assert errors["second"] == []
+        assert len(outcomes["second"]) == 1
+        accepted = registry.get_accepted_result(hypothesis_id, approval_event_id)
+        assert accepted is not None
+        assert accepted["result"] == accepted_result
+        assert registry.get(hypothesis_id)["current_status"] == "approval_revoked"
+    else:
+        assert outcomes["second"] == []
+        assert len(errors["second"]) == 1
+        assert isinstance(errors["second"][0], ApprovalAuthorizationError)
+        assert registry.get_accepted_result(hypothesis_id, approval_event_id) is None
+        assert registry.get(hypothesis_id)["current_status"] == "approval_revoked"
+
+    second_registry.close()
+    registry.close()
