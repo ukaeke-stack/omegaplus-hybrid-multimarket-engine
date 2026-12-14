@@ -44,12 +44,17 @@ def run_research_job_batch(
         raise ValueError("max_jobs must be an integer from 1 to 10")
 
     current_time = clock or (lambda: now_utc)
+    effective_expired_lease_guard = expired_lease_guard
+    if effective_expired_lease_guard is None:
+        effective_expired_lease_guard = getattr(executor, "_expired_lease_guard", None)
+    if effective_expired_lease_guard is not None and not callable(effective_expired_lease_guard):
+        raise ValueError("executor expired-lease guard must be callable")
     completed, failed, lease_lost = [], [], []
     for _ in range(max_jobs):
         claimed_at = current_time()
         job = queue.claim_next(
             worker_id, now_utc=claimed_at, lease_seconds=lease_seconds,
-            expired_lease_guard=expired_lease_guard,
+            expired_lease_guard=effective_expired_lease_guard,
         )
         if job is None:
             break
