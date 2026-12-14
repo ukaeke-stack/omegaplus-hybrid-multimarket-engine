@@ -1,0 +1,210 @@
+"""Append-only, idempotency-guarded executor for approved research replays."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+import threading
+from typing import Any, Callable
+
+from omegaplus_engine.strategy.approved_evidence import ApprovedEvidenceManifest
+from omegaplus_engine.strategy.execution_gateway import (
+    ResearchExecutionPermit,
+    authorize_approved_research_execution,
+)
+from omegaplus_engine.strategy.registry import ExperimentRegistry
+
+
+def _utc(value: datetime | None) -> str:
+    stamp = value or datetime.now(timezone.utc)
+    if stamp.tzinfo is None or stamp.utcoffset() is None:
+        raise ValueError("timestamp must be timezone-aware")
+    return stamp.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+@dataclass(frozen=True, slots=True)
+class ResearchRunReceipt:
+    run_id: str
+    experiment_id: str
+    permit_fingerprint: str
+    status: str
+    result_fingerprint: str | None
+
+
+class ResearchExecutionLedger:
+    """Durable append-only run ledger; one run key can be claimed only once."""
+
+    def __init__(self, database: str | Path = ":memory:") -> None:
+        self._db = sqlite3.connect(str(database), check_same_thread=False, isolation_level=None)
+        self._db.row_factory = sqlite3.Row
+        self._lock = threading.RLock()
+        self._db.executescript("""
+            CREATE TABLE IF NOT EXISTS research_runs (
+                run_id TEXT PRIMARY KEY,
+                experiment_id TEXT NOT NULL,
+                permit_fingerprint TEXT NOT NULL,
+                run_key TEXT NOT NULL,
+                status TEXT NOT NULL CHECK(status IN ('running','completed','failed')),
+                started_at_utc TEXT NOT NULL,
+                UNIQUE(experiment_id, permit_fingerprint, run_key)
+            );
+            CREATE TABLE IF NOT EXISTS research_run_events (
+                event_id TEXT PRIMARY KEY,
+                run_id TEXT NOT NULL REFERENCES research_runs(run_id),
+                status TEXT NOT NULL CHECK(status IN ('started','completed','failed')),
+                occurred_at_utc TEXT NOT NULL,
+                payload_json TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS research_run_results (
+                run_id TEXT PRIMARY KEY REFERENCES research_runs(run_id),
+                result_json TEXT NOT NULL,
+                result_fingerprint TEXT NOT NULL
+            );
+            CREATE TRIGGER IF NOT EXISTS research_runs_no_delete BEFORE DELETE ON research_runs
+                BEGIN SELECT RAISE(ABORT, 'research runs are append-only'); END;
+            CREATE TRIGGER IF NOT EXISTS research_run_events_no_update BEFORE UPDATE ON research_run_events
+                BEGIN SELECT RAISE(ABORT, 'research run events are append-only'); END;
+            CREATE TRIGGER IF NOT EXISTS research_run_events_no_delete BEFORE DELETE ON research_run_events
+                BEGIN SELECT RAISE(ABORT, 'research run events are append-only'); END;
+            CREATE TRIGGER IF NOT EXISTS research_run_results_no_update BEFORE UPDATE ON research_run_results
+                BEGIN SELECT RAISE(ABORT, 'research run results are append-only'); END;
+            CREATE TRIGGER IF NOT EXISTS research_run_results_no_delete BEFORE DELETE ON research_run_results
+                BEGIN SELECT RAISE(ABORT, 'research run results are append-only'); END;
+        """)
+        self._db.execute("""
+            CREATE TRIGGER IF NOT EXISTS research_runs_no_identity_update
+            BEFORE UPDATE OF run_id, experiment_id, permit_fingerprint, run_key, started_at_utc
+            ON research_runs BEGIN SELECT RAISE(ABORT, 'research run identity is immutable'); END
+        """)
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
+
+    @staticmethod
+    def _event_id(run_id: str, status: str, occurred: str, payload: dict[str, Any]) -> str:
+        raw = json.dumps({"run_id": run_id, "status": status, "occurred_at_utc": occurred,
+                          "payload": payload}, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        return "run_event_" + hashlib.sha256(raw.encode()).hexdigest()[:24]
+
+    def reserve(self, permit: ResearchExecutionPermit, run_key: str, *, started_at_utc: datetime | None = None) -> str:
+        if not isinstance(permit, ResearchExecutionPermit):
+            raise ValueError("permit must be a ResearchExecutionPermit")
+        if not isinstance(run_key, str) or not run_key.strip():
+            raise ValueError("run_key must be non-empty")
+        started = _utc(started_at_utc)
+        identity = {"experiment_id": permit.experiment_id, "permit_fingerprint": permit.permit_fingerprint,
+                    "run_key": run_key.strip()}
+        run_id = "research_run_" + hashlib.sha256(
+            json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()[:24]
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                existing = self._db.execute(
+                    "SELECT run_id FROM research_runs WHERE experiment_id=? AND permit_fingerprint=? AND run_key=?",
+                    (permit.experiment_id, permit.permit_fingerprint, run_key.strip())
+                ).fetchone()
+                if existing:
+                    raise ValueError("run_key has already been claimed; duplicate execution is blocked")
+                self._db.execute(
+                    "INSERT INTO research_runs VALUES (?, ?, ?, ?, 'running', ?)",
+                    (run_id, permit.experiment_id, permit.permit_fingerprint, run_key.strip(), started)
+                )
+                payload = {"run_key": run_key.strip(), "scope": permit.scope}
+                self._db.execute(
+                    "INSERT INTO research_run_events VALUES (?, ?, 'started', ?, ?)",
+                    (self._event_id(run_id, "started", started, payload), run_id, started,
+                     json.dumps(payload, sort_keys=True, separators=(",", ":")))
+                )
+                self._db.execute("COMMIT")
+                return run_id
+            except Exception:
+                self._db.execute("ROLLBACK")
+                raise
+
+    def finish(self, run_id: str, status: str, payload: dict[str, Any], *, occurred_at_utc: datetime | None = None) -> str | None:
+        if status not in {"completed", "failed"}:
+            raise ValueError("terminal status must be completed or failed")
+        if not isinstance(payload, dict):
+            raise ValueError("run payload must be a dictionary")
+        encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        occurred = _utc(occurred_at_utc)
+        result_fingerprint = "sha256:" + hashlib.sha256(encoded.encode()).hexdigest() if status == "completed" else None
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._db.execute("SELECT status FROM research_runs WHERE run_id=?", (run_id,)).fetchone()
+                if row is None:
+                    raise KeyError(f"unknown run_id: {run_id}")
+                if row["status"] != "running":
+                    raise ValueError("research run already has a terminal event")
+                self._db.execute("UPDATE research_runs SET status=? WHERE run_id=?", (status, run_id))
+                if status == "completed":
+                    self._db.execute("INSERT INTO research_run_results VALUES (?, ?, ?)",
+                                     (run_id, encoded, result_fingerprint))
+                self._db.execute(
+                    "INSERT INTO research_run_events VALUES (?, ?, ?, ?, ?)",
+                    (self._event_id(run_id, status, occurred, payload), run_id, status, occurred, encoded)
+                )
+                self._db.execute("COMMIT")
+                return result_fingerprint
+            except Exception:
+                self._db.execute("ROLLBACK")
+                raise
+
+    def get(self, run_id: str) -> dict[str, Any]:
+        with self._lock:
+            run = self._db.execute("SELECT * FROM research_runs WHERE run_id=?", (run_id,)).fetchone()
+            if run is None:
+                raise KeyError(f"unknown run_id: {run_id}")
+            events = self._db.execute(
+                "SELECT event_id, status, occurred_at_utc, payload_json FROM research_run_events WHERE run_id=? ORDER BY rowid",
+                (run_id,)
+            ).fetchall()
+            result = self._db.execute(
+                "SELECT result_json, result_fingerprint FROM research_run_results WHERE run_id=?", (run_id,)
+            ).fetchone()
+        return {
+            **dict(run),
+            "events": [{ "event_id": e["event_id"], "status": e["status"],
+                         "occurred_at_utc": e["occurred_at_utc"], "payload": json.loads(e["payload_json"])}
+                       for e in events],
+            "result": json.loads(result["result_json"]) if result else None,
+            "result_fingerprint": result["result_fingerprint"] if result else None,
+        }
+
+
+def execute_approved_research_replay(
+    registry: ExperimentRegistry,
+    manifest: ApprovedEvidenceManifest,
+    permit: ResearchExecutionPermit,
+    ledger: ResearchExecutionLedger,
+    runner: Callable[[], dict[str, Any]],
+    *,
+    run_key: str,
+    started_at_utc: datetime | None = None,
+    finished_at_utc: datetime | None = None,
+) -> ResearchRunReceipt:
+    """Revalidate approval, claim one run key, execute once, and persist its outcome."""
+    if not callable(runner):
+        raise ValueError("runner must be callable")
+    current_permit = authorize_approved_research_execution(registry, manifest)
+    if current_permit != permit:
+        raise ValueError("execution permit is forged or no longer matches approved evidence")
+    run_id = ledger.reserve(permit, run_key, started_at_utc=started_at_utc)
+    try:
+        result = runner()
+        if not isinstance(result, dict):
+            raise ValueError("research runner must return a dictionary")
+        fingerprint = ledger.finish(run_id, "completed", result, occurred_at_utc=finished_at_utc)
+        return ResearchRunReceipt(run_id, permit.experiment_id, permit.permit_fingerprint,
+                                  "completed", fingerprint)
+    except Exception as exc:
+        # Persist a bounded error description; never include arbitrary exception state.
+        ledger.finish(run_id, "failed", {"error_type": type(exc).__name__},
+                      occurred_at_utc=finished_at_utc)
+        raise
