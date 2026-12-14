@@ -295,6 +295,8 @@ class ResearchExecutionLedger:
         with self._lock:
             self._db.execute("BEGIN")
             try:
+                # Pin the SQLite read snapshot before any other connection can write.
+                self._db.execute("SELECT COUNT(*) FROM research_runs").fetchone()
                 runs = self.list_runs()
                 reviews = self._db.execute(
                     """SELECT review_id, run_id, decision, actor, reason, reviewed_at_utc
