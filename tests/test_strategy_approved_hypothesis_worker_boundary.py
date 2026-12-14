@@ -107,6 +107,7 @@ def test_worker_fails_closed_on_forged_approval_snapshot(tmp_path):
     guarded = bind_approved_hypothesis_executor(
         registry,
         lambda payload: executed.append(payload["hypothesis_id"]) or {
+            "hypothesis_id": payload["hypothesis_id"],
             "research_only": True,
             "candidate_modified": False,
             "experiment_created": False,
@@ -225,6 +226,7 @@ def test_revocation_during_computation_discards_result_without_holding_registry_
             occurred_at_utc=NOW.replace(second=1),
         )
         return {
+            "hypothesis_id": payload["hypothesis_id"],
             "research_only": True,
             "candidate_modified": False,
             "experiment_created": False,
@@ -824,12 +826,14 @@ def test_result_acceptance_and_revocation_serialize_across_connections(tmp_path,
     )
 
     def accept():
-        return first_registry.accept_result(
+        accepting_registry = first_registry if first_writer == "acceptance" else second_writer_registry
+        return accepting_registry.accept_result(
             hypothesis_id, approval_event_id, accepted_result, accepted_at_utc=NOW
         )
 
     def revoke():
-        return second_writer_registry.revoke_approval(
+        revoking_registry = first_registry if first_writer == "revocation" else second_writer_registry
+        return revoking_registry.revoke_approval(
             hypothesis_id,
             actor="independent-reviewer",
             note="Concurrent revocation serialization test.",
