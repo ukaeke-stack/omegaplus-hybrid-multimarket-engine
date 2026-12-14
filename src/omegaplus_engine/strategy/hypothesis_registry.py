@@ -350,6 +350,12 @@ class ResearchHypothesisRegistry:
                 ).fetchone()
                 if latest is None or latest["event_type"] != "started":
                     raise ValueError("execution already has a terminal lifecycle event")
+                recovery = self._connection.execute(
+                    "SELECT decision FROM research_hypothesis_execution_recovery_reviews "
+                    "WHERE execution_id = ?", (execution_id,),
+                ).fetchone()
+                if recovery is not None and recovery["decision"] == "safe_to_retry":
+                    raise ValueError("execution was explicitly cleared for retry; late completion is rejected")
                 event_id = "hyp_exec_event_" + uuid.uuid4().hex
                 self._connection.execute(
                     "INSERT INTO research_hypothesis_execution_events VALUES (?, ?, ?, ?, ?)",
@@ -383,6 +389,12 @@ class ResearchHypothesisRegistry:
                 ).fetchone()
                 if execution is None:
                     raise KeyError(f"unknown execution_id: {execution_id}")
+                linked = self._connection.execute(
+                    "SELECT 1 FROM research_hypothesis_execution_queue_links WHERE execution_id = ?",
+                    (execution_id,),
+                ).fetchone()
+                if linked is None:
+                    raise ValueError("recovery review requires an execution linked to a durable queue job")
                 latest = self._connection.execute(
                     "SELECT event_type, occurred_at_utc FROM research_hypothesis_execution_events "
                     "WHERE execution_id = ? ORDER BY rowid DESC LIMIT 1", (execution_id,),
