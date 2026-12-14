@@ -347,3 +347,26 @@ def test_registered_promotion_assessment_rejects_policy_version_mismatch():
             registered_partitions(),
         )
     registry.close()
+
+
+
+def test_registered_promotion_assessment_requires_freeze_time_to_match_registry():
+    registry = ExperimentRegistry()
+    candidate, manifest, _ = registered_research(registry)
+    with pytest.raises(ValueError, match="freeze timestamps must match"):
+        assess_registered_promotion_eligibility_with_partitions(
+            registry,
+            manifest.experiment_id,
+            holdout(
+                candidate_id=candidate.candidate_id,
+                candidate_artifact_fingerprint=candidate.artifact_fingerprint,
+                candidate_frozen_at_utc=FROZEN + timedelta(hours=1),
+            ),
+            shadow(
+                candidate_id=candidate.candidate_id,
+                candidate_artifact_fingerprint=candidate.artifact_fingerprint,
+            ),
+            policy(),
+            registered_partitions(),
+        )
+    registry.close()
