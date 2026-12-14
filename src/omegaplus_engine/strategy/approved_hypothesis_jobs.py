@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Any, Callable, Mapping
 
 from omegaplus_engine.strategy.hypothesis_registry import ResearchHypothesisRegistry
-from omegaplus_engine.strategy.research_job_queue import ResearchJobQueue
+from omegaplus_engine.strategy.research_job_queue import PermanentResearchJobError, ResearchJobQueue
 
 JOB_TYPE = "approved_hypothesis_validation"
 SCHEMA_VERSION = 1
@@ -100,7 +100,9 @@ def bind_approved_hypothesis_executor(
 
         current = registry.get(hypothesis_id)
         if current["current_status"] != "approved_for_validation":
-            raise ValueError("hypothesis is not currently approved for validation")
+            raise PermanentResearchJobError(
+                "hypothesis is no longer approved; this queued job is permanently invalid"
+            )
         current_proposal = current["proposal"]
         if dict(proposal) != current_proposal:
             raise ValueError("queued proposal does not match the immutable registry record")
