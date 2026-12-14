@@ -15,6 +15,9 @@ const DATA_PROVIDER_CONFIG=Object.freeze({
 const {validateFixtureRecord,validateFixtureCatalogue,assessForecastReadiness}=window.OmegaFixtureContract;
 const {validateResearchRequest}=window.OmegaResearchRequestContract;
 const {serializeResearchRequest}=window.OmegaResearchSerializer;
+const {createResearchRequestLifecycle,createStorageRepository,createMemoryRepository}=window.OmegaResearchLifecycle;
+const requestRepository=(()=>{try{return createStorageRepository(window.sessionStorage,"omegaplus.request-lifecycle.v1");}catch(_){return createMemoryRepository();}})();
+const requestLifecycle=createResearchRequestLifecycle({validator:validateResearchRequest,serializer:serializeResearchRequest,repository:requestRepository,idFactory:()=>window.crypto?.randomUUID?window.crypto.randomUUID():"req-"+Date.now()+"-"+Math.random().toString(36).slice(2),clock:()=>new Date().toISOString()});
 const DataProviders=Object.freeze({
  fixture:{getStatus:()=>({...DATA_PROVIDER_CONFIG.fixture}),list:()=>fixtures.map(f=>({...f,time_zone:"Africa/Lagos",source_id:DATA_PROVIDER_CONFIG.fixture.id,source_name:DATA_PROVIDER_CONFIG.fixture.source,verified:false,live:false,as_of:null}))},
  forecast:{getStatus:()=>({...DATA_PROVIDER_CONFIG.forecast}),isAvailable:()=>false,request:async()=>({ok:false,status:"unavailable",reason:"forecast_provider_not_configured",message:"No forecast provider is configured. No request was sent."})}
