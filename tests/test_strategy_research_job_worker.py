@@ -143,6 +143,10 @@ def test_worker_automatically_renews_long_running_job_lease(tmp_path):
     renewals = [event for event in queue.list_events("job-0")
                 if event["event_type"] == "lease_renewed"]
     assert len(renewals) >= 1
+    completed = [event for event in queue.list_events("job-0")
+                  if event["event_type"] == "completed"]
+    assert len(completed) == 1
+    assert completed[0]["occurred_at_utc"] >= renewals[-1]["occurred_at_utc"]
 
 
 def test_worker_does_not_complete_after_heartbeat_failure(tmp_path, monkeypatch):
