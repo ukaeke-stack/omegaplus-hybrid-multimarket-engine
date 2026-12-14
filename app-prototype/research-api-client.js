@@ -36,7 +36,7 @@
    if(!response||!Number.isInteger(response.status))return {ok:false,status:"invalid_transport_response",error:{code:"invalid_transport_response",message:"The API transport returned an invalid response envelope."}};
    if(response.status<200||response.status>=300){
     const code=SAFE_ERROR_CODES.has(response.error?.code)?response.error.code:"request_failed";
-    return {ok:false,status:"http_error",httpStatus:response.status,error:{code,message:typeof response.error?.message==="string"&&response.error.message.length<=240?response.error.message:"The API rejected the request."}};
+    const messages={unauthorized:"Authentication is required.",forbidden:"The request is not permitted.",invalid_request:"The API rejected the request format.",unsupported_market:"The requested market is not supported.",rate_limited:"The API rate limit was reached.",conflict:"The request conflicts with current server state.",service_unavailable:"The API service is temporarily unavailable.",request_failed:"The API rejected the request."};\n    return {ok:false,status:"http_error",httpStatus:response.status,error:{code,message:messages[code]}};
    }
    if(!response.data||typeof response.data!=="object"||Array.isArray(response.data))return {ok:false,status:"invalid_api_response",error:{code:"invalid_api_response",message:"The API response did not match the expected object envelope."}};
    return {ok:true,status:"accepted",data:response.data};
