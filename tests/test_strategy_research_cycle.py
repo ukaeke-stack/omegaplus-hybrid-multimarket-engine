@@ -172,7 +172,8 @@ def test_durable_cycle_resumes_after_interruption_without_repeating_completed_ro
         cycle.run_bounded_research_cycle(**options)
 
     resumed = cycle.run_bounded_research_cycle(**options)
-    assert evaluated == [(seed.candidate_id,), (child.candidate_id,)]
+    # Round one is not repeated; the interrupted, uncheckpointed round two is retried.
+    assert evaluated == [(seed.candidate_id,), (child.candidate_id,), (child.candidate_id,)]
     assert resumed["rounds_completed"] == 2
     assert resumed["resumed_from_round"] == 1
     assert resumed["production_model_changed"] is False
