@@ -245,7 +245,7 @@ def registered_shadow_ledger(candidate, benchmark):
     for index, outcome in enumerate((True, False)):
         ledger.settle_fixture(
             MARKET, candidate.candidate_id, f"shadow-{index}",
-            outcome=outcome, settled_at_utc=FROZEN + timedelta(days=index * 31, hours=3),
+            outcome=outcome, source_provenance="official-results:test", settled_at_utc=FROZEN + timedelta(days=index * 31, hours=3), retrieved_at_utc=FROZEN + timedelta(days=index * 31, hours=3, minutes=5),
         )
     return ledger
 
