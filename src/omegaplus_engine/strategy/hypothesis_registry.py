@@ -367,7 +367,7 @@ class ResearchHypothesisRegistry:
             raise ValueError("accepted research result violates the research-only boundary")
         encoded = _canonical(result_data)
         fingerprint = _hash(result_data)
-        accepted = _utc(accepted_at_utc)
+        accepted_override = _utc(accepted_at_utc) if accepted_at_utc is not None else None
         result_id = "accepted_" + _hash({
             "hypothesis_id": hypothesis_id,
             "approval_event_id": approval_event_id,
@@ -391,6 +391,10 @@ class ResearchHypothesisRegistry:
                         "result": json.loads(existing["result_json"]),
                     }
 
+                # Capture the default acceptance time only after BEGIN IMMEDIATE
+                # has acquired SQLite's write reservation. Waiting for another
+                # writer must not let a pre-expiry timestamp slip past expiry.
+                accepted = accepted_override or _utc(None)
                 current = self._connection.execute(
                     "SELECT event_id, status, actor, occurred_at_utc FROM research_hypothesis_events "
                     "WHERE hypothesis_id = ? ORDER BY rowid DESC LIMIT 1",
