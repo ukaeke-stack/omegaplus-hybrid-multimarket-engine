@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from omegaplus_engine.strategy.hypothesis_registry import ResearchHypothesisRegistry
@@ -66,7 +66,7 @@ def test_replayed_cycle_does_not_overwrite_human_review(tmp_path, monkeypatch):
     registry.record_review(
         hypothesis_id, "approved_for_validation", actor="reviewer",
         note="Protocol independently checked.",
-        occurred_at_utc=datetime(2026, 12, 2, tzinfo=UTC),
+        occurred_at_utc=datetime.now(UTC) + timedelta(days=1),
     )
     replay = run_and_persist_research_cycle(
         ledger, registry, "over_2_5", ["candidate-a"], as_of_utc=AS_OF,
