@@ -4,7 +4,6 @@ import json
 import sqlite3
 import threading
 from types import MappingProxyType
-from types import MappingProxyType
 
 import pytest
 
@@ -148,6 +147,14 @@ def test_result_acceptance_is_durable_idempotent_and_ordered_before_revocation(t
     assert repeated["result_id"] == first["result_id"]
     assert repeated["result_fingerprint"] == first["result_fingerprint"]
     assert registry.get_accepted_result(hypothesis_id, approval_event_id)["result"] == accepted_result
+
+    # Accepted results must survive closing and reopening the registry.
+    registry.close()
+    registry = ResearchHypothesisRegistry(tmp_path / "hypotheses.sqlite")
+    restored = registry.get_accepted_result(hypothesis_id, approval_event_id)
+    assert restored is not None
+    assert restored["result_id"] == first["result_id"]
+    assert restored["result"] == accepted_result
 
     # The acceptance transaction is the canonical commit point. A later
     # revocation cannot retroactively invalidate a result already accepted.
