@@ -134,6 +134,12 @@ def test_shadow_evidence_uses_only_settled_rows_and_returns_partition_fixture_id
     assert 0 <= evidence.maximum_calibration_error <= 1
     assert result["candidate_scores"]["brier_score"] >= 0
     assert result["benchmark_scores"]["log_loss"] >= 0
+    assert result["candidate_brier_delta_ci_upper"] < 0
+    assert result["candidate_log_loss_delta_ci_upper"] < 0
+    assert result["familywise_confidence_level"] == pytest.approx(0.99)
+    repeated = ledger.build_evidence(item.market_id, item.candidate_id, benchmark_id=benchmark.candidate_id)
+    assert repeated["evidence_fingerprint"] == result["evidence_fingerprint"]
+    assert repeated["candidate_brier_delta_ci_upper"] == result["candidate_brier_delta_ci_upper"]
     assert result["forecast_dataset_fingerprint"] != RESEARCH_FP
     assert len(ledger.list_forecasts(item.market_id, item.candidate_id)) == 4
     with pytest.raises(sqlite3.IntegrityError, match="immutable"):
@@ -324,4 +330,50 @@ def test_health_window_fingerprint_is_scoped_to_selected_fixture_window():
     assert first.sample_size == 2
     assert second.sample_size == 4
     assert first.evidence_fingerprint != second.evidence_fingerprint
+    ledger.close()
+
+
+
+def test_paired_shadow_confidence_bounds_detect_candidate_degradation():
+    ledger = ShadowForecastLedger()
+    item, benchmark = candidate(), candidate(180)
+    for index, (candidate_probability, benchmark_probability, outcome) in enumerate((
+        (0.1, 0.9, True),
+        (0.9, 0.1, False),
+    )):
+        kickoff = NOW + timedelta(days=index + 1)
+        ledger.record_paired_forecast(
+            item, benchmark, match_id=f"bad-shadow-{index}",
+            competition="League A", home_team="Home", away_team="Away",
+            kickoff_utc=kickoff, forecast_at_utc=kickoff - timedelta(hours=2),
+            candidate_frozen_at_utc=NOW, research_dataset_fingerprint=RESEARCH_FP,
+            candidate_probability=candidate_probability,
+            benchmark_probability=benchmark_probability,
+        )
+        ledger.settle_fixture(
+            item.market_id, item.candidate_id, f"bad-shadow-{index}",
+            outcome=outcome, source_provenance="official-results:test",
+            settled_at_utc=kickoff + timedelta(hours=2),
+            retrieved_at_utc=kickoff + timedelta(hours=2, minutes=5),
+        )
+    result = ledger.build_evidence(item.market_id, item.candidate_id)
+    assert result["candidate_brier_delta_ci_upper"] > 0
+    assert result["candidate_log_loss_delta_ci_upper"] > 0
+    ledger.close()
+
+
+def test_shadow_block_bootstrap_rejects_weak_confidence_or_iteration_count():
+    ledger = ShadowForecastLedger()
+    item, benchmark = candidate(), candidate(180)
+    record(ledger, item, benchmark, 0, 0.95)
+    ledger.settle_fixture(
+        item.market_id, item.candidate_id, "fixture-0",
+        outcome=True, source_provenance="official-results:test",
+        settled_at_utc=NOW + timedelta(days=1, hours=3),
+        retrieved_at_utc=NOW + timedelta(days=1, hours=4),
+    )
+    with pytest.raises(ValueError, match="bootstrap_iterations"):
+        ledger.build_evidence(item.market_id, item.candidate_id, bootstrap_iterations=10)
+    with pytest.raises(ValueError, match="confidence_level"):
+        ledger.build_evidence(item.market_id, item.candidate_id, confidence_level=0.5)
     ledger.close()
