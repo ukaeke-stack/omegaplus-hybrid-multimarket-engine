@@ -356,7 +356,7 @@ def test_verified_independent_result_sources_settle_shadow_and_preserve_consensu
     assert result["policy_version"] == policy.policy_version
     assert result["consensus_fingerprint"].startswith("sha256:")
     evidence = ledger.build_evidence(item.market_id, item.candidate_id)
-    assert evidence["settled_fixture_ids"] == ["fixture-0"]
+    assert evidence["settled_fixture_ids"] == ("fixture-0",)
     ledger.close()
 
 
@@ -386,6 +386,6 @@ def test_verified_result_source_settlement_rejects_disagreement_without_writing(
             item.market_id, item.candidate_id, records, policy,
         )
     assert ledger.list_forecasts(item.market_id, item.candidate_id)
-    with pytest.raises(LookupError, match="at least one settled"):
+    with pytest.raises(ValueError, match="at least one settled"):
         ledger.build_evidence(item.market_id, item.candidate_id)
     ledger.close()
