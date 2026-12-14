@@ -67,6 +67,8 @@ def test_approved_evidence_manifest_binds_exact_artifact_and_human_approval():
     second = build_approved_evidence_manifest(registry, experiment_id)
     assert first == second
     assert first.approved_by == "human_reviewer"
+    approval_event = next(event for event in registry.get(experiment_id)["events"] if event["status"] == "approved")
+    assert approval_event["human_approval"] is True
     assert first.evaluation_artifact_id.startswith("evaluation_")
     assert first.candidate_artifact_fingerprint.startswith("sha256:")
     assert first.manifest_fingerprint.startswith("sha256:")
