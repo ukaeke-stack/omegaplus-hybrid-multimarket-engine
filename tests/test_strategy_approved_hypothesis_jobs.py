@@ -80,6 +80,7 @@ def test_guarded_executor_rechecks_registry_approval_and_exact_snapshot(tmp_path
     )
     seen = []
     expected_result = {
+        "hypothesis_id": hypothesis_id,
         "research_only": True,
         "candidate_modified": False,
         "experiment_created": False,
