@@ -1028,3 +1028,47 @@ def test_concurrent_workers_cannot_both_acquire_the_same_live_cycle_lease(tmp_pa
         result[1] for result in outcomes if result[0] == "rejected"
     )
 
+
+def test_interrupted_worker_lease_blocks_takeover_until_expiry_then_allows_recovery(tmp_path):
+    from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
+
+    journal = ResearchCycleJournal(tmp_path / "interrupted-worker-recovery.sqlite3")
+    cycle_id = "cycle-interrupted-worker"
+    started = datetime.now(UTC)
+    journal.create_or_get_cycle(cycle_id, {"policy_version": "test-v1"}, now_utc=started)
+    journal.acquire_lease(cycle_id, "worker-a", now_utc=started, lease_seconds=10)
+
+    # A worker crash leaves the durable lease in place; a second worker must
+    # not overlap the first worker's still-valid ownership window.
+    with pytest.raises(RuntimeError, match="held by another worker"):
+        journal.acquire_lease(
+            cycle_id, "worker-b",
+            now_utc=started + timedelta(seconds=9), lease_seconds=10,
+        )
+
+    recovered = journal.acquire_lease(
+        cycle_id, "worker-b",
+        now_utc=started + timedelta(seconds=10), lease_seconds=10,
+    )
+    assert recovered["lease_owner"] == "worker-b"
+    assert recovered["status"] == "running"
+
+    # The expired worker cannot renew, append, or finish after takeover.
+    with pytest.raises(RuntimeError, match="live research cycle lease"):
+        journal.renew_lease(
+            cycle_id, "worker-a",
+            now_utc=started + timedelta(seconds=10, milliseconds=1),
+            lease_seconds=10,
+        )
+    with pytest.raises(RuntimeError, match="valid worker lease"):
+        journal.append_round(
+            cycle_id, 1, {"result": "stale"},
+            owner_id="worker-a",
+            now_utc=started + timedelta(seconds=10, milliseconds=1),
+        )
+    with pytest.raises(RuntimeError, match="only the lease owner"):
+        journal.finish(
+            cycle_id, owner_id="worker-a", status="failed",
+            stop_reason="stale worker", now_utc=started + timedelta(seconds=10, milliseconds=1),
+        )
+
