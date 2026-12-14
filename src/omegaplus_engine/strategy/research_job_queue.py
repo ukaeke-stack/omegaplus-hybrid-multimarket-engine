@@ -1,4 +1,4 @@
-""""Durable, bounded job queue for explicitly scheduled research cycles.
+"""Durable, bounded job queue for explicitly scheduled research cycles.
 
 The queue stores work requests and leases only. It does not create a scheduler,
 fetch data, execute cycles, or authorize model promotion.
