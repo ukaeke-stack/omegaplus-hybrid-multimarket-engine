@@ -276,3 +276,25 @@ def test_checkpoint_restore_rejects_candidate_manifest_identity_and_unknown_pare
             expected_candidate_ids=[seed.candidate_id],
             max_rounds=2,
         )
+
+
+def test_checkpoint_restore_rejects_refinement_stop_after_final_round():
+    seed = candidate(90)
+    checkpoint = {
+        "round_result": {
+            "round": 2,
+            "candidate_ids": [seed.candidate_id],
+            "experiment_ids": ["experiment-final"],
+            "evidence_fingerprint": "sha256:" + "c" * 64,
+            "ranking": [],
+        },
+        "next_candidates": None,
+        "stop_reason": "no_evidence_qualified_refinements",
+    }
+    with pytest.raises(ValueError, match="after its final round"):
+        cycle._restore_checkpoint_candidates(
+            checkpoint,
+            expected_round=2,
+            expected_candidate_ids=[seed.candidate_id],
+            max_rounds=2,
+        )
