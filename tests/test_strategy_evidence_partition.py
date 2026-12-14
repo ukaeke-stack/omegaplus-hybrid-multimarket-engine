@@ -233,11 +233,11 @@ def registered_research(registry):
 def registered_shadow_ledger(candidate, benchmark):
     ledger = ShadowForecastLedger()
     for index, probability in enumerate((0.95, 0.05, 0.6)):
-        kickoff = FROZEN + timedelta(hours=2)
+        kickoff = FROZEN + timedelta(days=index * 31, hours=2)
         ledger.record_paired_forecast(
             candidate, benchmark, match_id=f"shadow-{index}",
             competition="League A", home_team=f"Home {index}", away_team=f"Away {index}",
-            kickoff_utc=kickoff, forecast_at_utc=FROZEN + timedelta(hours=1),
+            kickoff_utc=kickoff, forecast_at_utc=kickoff - timedelta(hours=1),
             candidate_frozen_at_utc=FROZEN, research_dataset_fingerprint=RESEARCH_FP,
             candidate_probability=probability,
             benchmark_probability=0.9 if index == 0 else 0.1 if index == 1 else 0.5,
@@ -245,7 +245,7 @@ def registered_shadow_ledger(candidate, benchmark):
     for index, outcome in enumerate((True, False)):
         ledger.settle_fixture(
             MARKET, candidate.candidate_id, f"shadow-{index}",
-            outcome=outcome, settled_at_utc=FROZEN + timedelta(hours=3),
+            outcome=outcome, settled_at_utc=FROZEN + timedelta(days=index * 31, hours=3),
         )
     return ledger
 
