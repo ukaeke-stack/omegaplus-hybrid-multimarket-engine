@@ -124,11 +124,25 @@ def test_shadow_runtime_rejects_cutoff_at_or_after_forecast_time():
 
 def test_shadow_runtime_rejects_market_mismatch():
     registry, _ = register_champion()
-    with pytest.raises(ValueError, match="no registered champion"):
+    with pytest.raises(LookupError, match="no registered champion"):
         run_champion_shadow_forecast(
             registry, "btts", records(),
             fit_cutoff_utc=NOW - timedelta(days=1),
             forecast_at_utc=NOW + timedelta(days=1),
+            expected_code_version="git:runtime-test",
+            home_team="A", away_team="B", competition="League",
+        )
+    registry.close()
+
+
+
+def test_shadow_runtime_rejects_forecasts_before_champion_activation():
+    registry, _ = register_champion()
+    with pytest.raises(ValueError, match="cannot precede champion activation"):
+        run_champion_shadow_forecast(
+            registry, "over_2_5", records(),
+            fit_cutoff_utc=NOW - timedelta(days=2),
+            forecast_at_utc=NOW - timedelta(hours=1),
             expected_code_version="git:runtime-test",
             home_team="A", away_team="B", competition="League",
         )
