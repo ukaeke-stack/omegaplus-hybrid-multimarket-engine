@@ -171,6 +171,8 @@ def test_durable_cycle_resumes_after_interruption_without_repeating_completed_ro
     with pytest.raises(RuntimeError, match="simulated worker interruption"):
         cycle.run_bounded_research_cycle(**options)
 
+    # The failed invocation releases its lease so a replacement worker can resume immediately.
+    options["worker_id"] = "worker-b"
     resumed = cycle.run_bounded_research_cycle(**options)
     # Round one is not repeated; the interrupted, uncheckpointed round two is retried.
     assert evaluated == [(seed.candidate_id,), (child.candidate_id,), (child.candidate_id,)]
