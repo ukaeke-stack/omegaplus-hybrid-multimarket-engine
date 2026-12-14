@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 from datetime import datetime
+import json
 from typing import Any, Callable, Mapping
 
 from omegaplus_engine.strategy.hypothesis_registry import (
     ApprovalAuthorizationError,
     ResearchHypothesisRegistry,
 )
-from omegaplus_engine.strategy.research_job_queue import PermanentResearchJobError, ResearchJobQueue
+from omegaplus_engine.strategy.research_job_queue import ResearchJobQueue
+from omegaplus_engine.strategy.research_job_worker import PermanentResearchJobError
 
 JOB_TYPE = "approved_hypothesis_validation"
 SCHEMA_VERSION = 1
@@ -158,3 +160,48 @@ def bind_approved_hypothesis_executor(
         return accepted["result"]
 
     return guarded
+
+
+def bind_approved_hypothesis_expired_lease_guard(
+    registry: ResearchHypothesisRegistry,
+) -> Callable[[Mapping[str, Any]], bool]:
+    """Allow expired-lease reclamation only when durable acceptance already exists.
+
+    An expired lease does not prove the previous worker stopped. For approved
+    hypothesis jobs, a persisted accepted result is the only automatic recovery
+    proof: the guarded executor can replay that exact result without recomputing.
+    Missing, malformed, or not-yet-accepted work remains blocked for manual review.
+    """
+    if not isinstance(registry, ResearchHypothesisRegistry):
+        raise ValueError("registry must be a ResearchHypothesisRegistry")
+
+    def may_reclaim(job: Mapping[str, Any]) -> bool:
+        if not isinstance(job, Mapping):
+            return False
+        encoded = job.get("payload_json")
+        if not isinstance(encoded, str) or not encoded:
+            return False
+        try:
+            payload = json.loads(encoded)
+        except (TypeError, ValueError):
+            return False
+        if not isinstance(payload, dict):
+            return False
+        if (payload.get("schema_version") != SCHEMA_VERSION
+                or payload.get("job_type") != JOB_TYPE):
+            return False
+        hypothesis_id = payload.get("hypothesis_id")
+        approval = payload.get("approval")
+        if (not isinstance(hypothesis_id, str) or not hypothesis_id.strip()
+                or not isinstance(approval, dict)):
+            return False
+        approval_event_id = approval.get("event_id")
+        if not isinstance(approval_event_id, str) or not approval_event_id.strip():
+            return False
+        try:
+            accepted = registry.get_accepted_result(hypothesis_id, approval_event_id)
+        except (KeyError, ValueError):
+            return False
+        return accepted is not None
+
+    return may_reclaim
