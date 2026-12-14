@@ -210,3 +210,42 @@ def test_durable_cycle_heartbeat_keeps_lease_alive_during_long_evaluation(monkey
     assert result["rounds_completed"] == 1
     assert journal.get_cycle(result["research_cycle_fingerprint"])["status"] == "completed"
     registry.close()
+
+
+def test_durable_cycle_rejects_evaluation_when_heartbeat_renewal_fails(monkeypatch, tmp_path):
+    import time
+    from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
+
+    registry = ExperimentRegistry()
+    journal = ResearchCycleJournal(tmp_path / "heartbeat-failure-cycle.sqlite3")
+
+    def fail_renewal(*args, **kwargs):
+        raise RuntimeError("simulated lease renewal failure")
+
+    def slow_evaluate(*args, **kwargs):
+        time.sleep(0.5)
+        return {
+            "experiment_ids": ["must-not-be-checkpointed"],
+            "evidence_fingerprint": "sha256:" + "f" * 64,
+            "ranking": [],
+            "promotion_eligible": False,
+            "deployment_authorized": False,
+        }
+
+    monkeypatch.setattr(journal, "renew_lease", fail_renewal)
+    monkeypatch.setattr(cycle, "run_registered_candidate_cohort", slow_evaluate)
+    options = kwargs(registry, max_rounds=1)
+    options.update(journal=journal, worker_id="worker-a", lease_seconds=1)
+
+    with pytest.raises(RuntimeError, match="heartbeat failed"):
+        cycle.run_bounded_research_cycle(**options)
+
+    state = journal.get_cycle(cycle._cycle_fingerprint(
+        options["seed_candidates"], options["matches"], options["folds"],
+        options["dataset_fingerprint"], options["feature_version"],
+        options["fit_cutoff_utc"], options["holdout_id"],
+        options["policy_version"], options["max_rounds"],
+    ))
+    assert state["status"] == "running"
+    assert state["rounds_completed"] == 0
+    registry.close()
