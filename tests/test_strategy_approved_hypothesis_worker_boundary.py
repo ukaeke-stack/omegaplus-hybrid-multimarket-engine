@@ -701,3 +701,9 @@ def test_approval_lease_guard_does_not_block_unrelated_job_types(tmp_path):
     assert recovered["job_id"] == "ordinary-research-job"
     assert recovered["attempts"] == 2
     registry.close()
+
+
+def test_claim_next_rejects_non_callable_expired_lease_guard(tmp_path):
+    queue = ResearchJobQueue(tmp_path / "jobs.sqlite")
+    with pytest.raises(ValueError, match="expired_lease_guard must be callable"):
+        queue.claim_next("worker", now_utc=NOW, expired_lease_guard=True)
