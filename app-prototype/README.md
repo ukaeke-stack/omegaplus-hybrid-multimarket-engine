@@ -170,3 +170,13 @@ The export is a local research artifact, not a betting slip, odds accumulator, A
 - Transport failures, authentication failures and API error envelopes are normalized; arbitrary exception text and unapproved server error codes are not reflected to the UI.
 - Added tests for HTTPS enforcement, required adapters, no-submit prototype behavior, bearer-header construction, missing/failed authentication, error sanitization, malformed responses and the unwired network boundary.
 - This is an integration seam and authentication contract, not an implemented login/session system. No endpoint, token issuer, backend, CORS policy, refresh-token flow, authorization policy or production credentials exist. API-1 approval remains mandatory before connection.
+
+
+## APP-17 API integration and authentication boundary
+- Added an isolated API-client factory with a fixed research-request route, HTTPS-only base URL validation, and an explicit injected transport. It has no default browser fetch/XHR implementation and is not loaded by the prototype shell.
+- Requires an injected short-lived access-token provider. The token is sent only in the Authorization header; the client does not persist tokens or accept credentials in the URL.
+- Submission requires an approved API configuration and an explicit per-call submission gate. The current APP-10 research export schema requires `submission_enabled: false`, so current prototype exports cannot pass this gate.
+- Serialization and response validation are injected; no unapproved production response schema is invented.
+- Transport failures, authentication failures and API error envelopes are normalized; arbitrary exception text and backend message bodies are not reflected to the UI.
+- Added tests for HTTPS enforcement, required adapters, no-submit prototype behavior, bearer-header construction, missing/failed authentication, error sanitization and malformed responses.
+- This is an isolated integration seam, not an implemented login/session system. No endpoint, token issuer, backend, CORS policy, refresh-token flow, authorization policy or production credentials exist. API-1 approval remains mandatory before connection.
