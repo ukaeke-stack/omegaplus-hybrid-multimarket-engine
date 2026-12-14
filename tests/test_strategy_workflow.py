@@ -183,3 +183,35 @@ def test_generated_workflow_requires_first_fold_cutoff_to_match_manifest_input()
         )
     assert registry.list_experiments() == []
     registry.close()
+
+
+
+def test_refinement_rechecks_ranking_claims_against_immutable_registry_artifacts():
+    from copy import deepcopy
+    from omegaplus_engine.strategy.workflow import generate_refined_candidates_from_registered_cohort
+
+    registry = ExperimentRegistry()
+    parents = (candidate(), candidate("dixon_coles_decay"))
+    result = run(registry)
+    refined = generate_refined_candidates_from_registered_cohort(
+        registry, parents, result, "test:refined",
+    )
+    assert isinstance(refined, tuple)
+    assert all(item.parent_strategy_id in {parent.candidate_id for parent in parents} for item in refined)
+
+    forged = deepcopy(result)
+    forged["ranking"][0]["evidence_fingerprint"] = "sha256:" + "0" * 64
+    with pytest.raises(ValueError, match="fingerprint does not match registry"):
+        generate_refined_candidates_from_registered_cohort(
+            registry, parents, forged, "test:forged",
+        )
+
+    forged_decision = deepcopy(result)
+    forged_decision["ranking"][0]["beats_benchmark_on_both_metrics_with_adjusted_intervals"] = not (
+        forged_decision["ranking"][0]["beats_benchmark_on_both_metrics_with_adjusted_intervals"]
+    )
+    with pytest.raises(ValueError, match="differs from immutable paired evidence"):
+        generate_refined_candidates_from_registered_cohort(
+            registry, parents, forged_decision, "test:forged-decision",
+        )
+    registry.close()
