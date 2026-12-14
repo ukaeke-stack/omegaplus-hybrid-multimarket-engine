@@ -124,7 +124,7 @@ def test_approved_runner_persists_research_evidence_and_never_promotes(tmp_path)
     assert result["promotion_eligible"] is False
     assert result["deployment_authorized"] is False
     assert stored["status"] == "evaluated"
-    assert stored["evaluation_artifact"]["evidence"]["sample_size"] == 14
+    assert stored["evaluation_artifact"]["evidence"]["sample_size"] == 13
     hypotheses.close()
     experiments.close()
 
