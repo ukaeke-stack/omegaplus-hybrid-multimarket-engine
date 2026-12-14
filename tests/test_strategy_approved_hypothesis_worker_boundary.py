@@ -590,16 +590,21 @@ def test_result_acceptance_and_revocation_serialize_across_connections(tmp_path,
     first_thread = threading.Thread(target=run, args=("first", first_operation))
     second_thread = threading.Thread(target=run, args=("second", second_operation))
     first_thread.start()
-    assert lock_acquired.wait(timeout=5), "first writer did not acquire SQLite write lock"
-    second_thread.start()
     try:
+        assert lock_acquired.wait(timeout=5), (
+            "first writer did not acquire SQLite write lock"
+        )
+        second_thread.start()
         assert competing_write_attempted.wait(timeout=5), (
             "competing writer did not attempt its transaction"
         )
     finally:
+        # Always release the gated transaction, including when a synchronization
+        # assertion fails, so a regression cannot strand background test threads.
         release_first_writer.set()
-    first_thread.join(timeout=10)
-    second_thread.join(timeout=10)
+        first_thread.join(timeout=10)
+        if second_thread.ident is not None:
+            second_thread.join(timeout=10)
 
     assert not first_thread.is_alive()
     assert not second_thread.is_alive()
