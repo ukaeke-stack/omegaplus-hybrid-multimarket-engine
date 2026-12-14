@@ -339,7 +339,7 @@ class ExperimentRegistry:
             evaluation = dict(evidence)
             for key in (
                 "candidate_ids", "ranking", "familywise_adjusted_confidence_level",
-                "comparison_count", "cohort_evidence_fingerprint", "evidence_fingerprint",
+                "comparison_count", "requested_confidence_level", "cohort_evidence_fingerprint", "evidence_fingerprint",
             ):
                 evaluation.pop(key, None)
             # The cohort runner overwrites the per-candidate fingerprint with an
