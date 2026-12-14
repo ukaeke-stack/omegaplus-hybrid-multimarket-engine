@@ -164,3 +164,79 @@ def test_human_revocation_is_append_only_terminal_and_blocks_reapproval(tmp_path
             note="Attempt to reapprove.", occurred_at_utc=revoked_at.replace(hour=2),
         )
     registry.close()
+
+
+def test_approval_expiry_policy_is_persisted_and_enforced(tmp_path):
+    registry = ResearchHypothesisRegistry(tmp_path / "hypotheses.sqlite")
+    hypothesis_id = registry.enqueue(make_proposal(), created_at_utc=NOW)
+    expiry = NOW.replace(hour=2)
+    approval_id = registry.record_review(
+        hypothesis_id, "approved_for_validation", actor="reviewer-expiry",
+        note="Approval limited to the validation window.",
+        occurred_at_utc=NOW, expires_at_utc=expiry,
+    )
+
+    policy = registry.get_approval_expiry_policy(approval_id)
+    assert policy["policy_type"] == "expires_at"
+    assert policy["expires_at_utc"] == expiry.isoformat().replace("+00:00", "Z")
+    assert policy["legacy"] is False
+    registry.assert_current_approval(
+        hypothesis_id, approval_id, now_utc=NOW.replace(hour=1, minute=59)
+    )
+    with pytest.raises(ValueError, match="expired"):
+        registry.assert_current_approval(
+            hypothesis_id, approval_id, now_utc=expiry
+        )
+    registry.close()
+
+    reopened = ResearchHypothesisRegistry(tmp_path / "hypotheses.sqlite")
+    restored = reopened.get_approval_expiry_policy(approval_id)
+    assert restored["policy_type"] == "expires_at"
+    assert restored["expires_at_utc"] == policy["expires_at_utc"]
+    reopened.close()
+
+
+def test_new_approval_without_expiry_persists_explicit_no_expiry(tmp_path):
+    registry = ResearchHypothesisRegistry(tmp_path / "hypotheses.sqlite")
+    hypothesis_id = registry.enqueue(make_proposal(), created_at_utc=NOW)
+    approval_id = registry.record_review(
+        hypothesis_id, "approved_for_validation", actor="reviewer-no-expiry",
+        note="Explicitly approved without an expiry date.", occurred_at_utc=NOW,
+    )
+    policy = registry.get_approval_expiry_policy(approval_id)
+    assert policy["policy_type"] == "no_expiry"
+    assert policy["expires_at_utc"] is None
+    assert policy["legacy"] is False
+    registry.assert_current_approval(
+        hypothesis_id, approval_id, now_utc=NOW.replace(year=2030)
+    )
+    registry.close()
+
+
+def test_legacy_approval_without_policy_is_reported_as_legacy_no_expiry(tmp_path):
+    registry = ResearchHypothesisRegistry(tmp_path / "hypotheses.sqlite")
+    hypothesis_id = registry.enqueue(make_proposal(), created_at_utc=NOW)
+    approval_id = registry.record_review(
+        hypothesis_id, "approved_for_validation", actor="reviewer-legacy",
+        note="Legacy-compatible approval.", occurred_at_utc=NOW,
+    )
+    registry._connection.execute(
+        "DELETE FROM research_approval_expiry_policies WHERE approval_event_id = ?",
+        (approval_id,),
+    )
+    policy = registry.get_approval_expiry_policy(approval_id)
+    assert policy["policy_type"] == "no_expiry"
+    assert policy["legacy"] is True
+    registry.close()
+
+
+def test_approval_expiry_must_be_after_approval_timestamp(tmp_path):
+    registry = ResearchHypothesisRegistry(tmp_path / "hypotheses.sqlite")
+    hypothesis_id = registry.enqueue(make_proposal(), created_at_utc=NOW)
+    with pytest.raises(ValueError, match="later than"):
+        registry.record_review(
+            hypothesis_id, "approved_for_validation", actor="reviewer-invalid-expiry",
+            note="Invalid expiry.", occurred_at_utc=NOW, expires_at_utc=NOW,
+        )
+    assert registry.get(hypothesis_id)["current_status"] == "awaiting_research_review"
+    registry.close()
