@@ -16,3 +16,24 @@ test("future source timestamp is invalid",()=>assert.ok(validateFixtureRecord(fi
 test("schema validity does not upgrade unverified provider data",()=>assert.equal(validateFixtureRecord(fixture({verified:false}),{now:NOW}).status,"valid_unverified"));
 test("verified provider flag is retained only when supplied",()=>assert.equal(validateFixtureRecord(fixture({verified:true}),{now:NOW}).status,"valid_verified"));
 test("duplicate IDs invalidate every record with that ID",()=>{const rs=validateFixtureCatalogue([fixture(),fixture({home:"Another"})],{now:NOW});assert.ok(rs.every(r=>r.status==="invalid"&&r.issues.includes("duplicate_fixture_id")));});
+
+test("forecast readiness blocks unverified, freshness-unknown fixture even with market and provider",()=>{
+ const {assessForecastReadiness}=require("../../app-prototype/fixture-contract.js");
+ const r=assessForecastReadiness([fixture({verified:false,as_of:null})],["fixture-1"],{"fixture-1":"over_2_5"},true,{now:NOW});
+ assert.equal(r.ready,false);assert.ok(r.blockers.includes("fixture_fixture-1_freshness_unknown"));
+});
+test("forecast readiness requires a market assignment",()=>{
+ const {assessForecastReadiness}=require("../../app-prototype/fixture-contract.js");
+ const r=assessForecastReadiness([fixture({verified:true})],["fixture-1"],{},true,{now:NOW});
+ assert.ok(r.blockers.includes("market_missing_fixture-1"));
+});
+test("forecast readiness blocks when provider is unavailable",()=>{
+ const {assessForecastReadiness}=require("../../app-prototype/fixture-contract.js");
+ const r=assessForecastReadiness([fixture({verified:true})],["fixture-1"],{"fixture-1":"over_2_5"},false,{now:NOW});
+ assert.ok(r.blockers.includes("forecast_provider_unavailable"));
+});
+test("forecast readiness permits only valid verified fresh fixtures with markets and provider",()=>{
+ const {assessForecastReadiness}=require("../../app-prototype/fixture-contract.js");
+ const r=assessForecastReadiness([fixture({verified:true})],["fixture-1"],{"fixture-1":"over_2_5"},true,{now:NOW});
+ assert.equal(r.ready,true);assert.deepEqual(r.blockers,[]);
+});
