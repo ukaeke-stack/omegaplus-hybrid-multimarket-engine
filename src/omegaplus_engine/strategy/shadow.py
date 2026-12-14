@@ -640,18 +640,40 @@ class ShadowForecastLedger:
             evidence_fingerprint=fingerprint,
         )
 
-    def count_settled_forecasts(self, market_id: str, candidate_id: str) -> int:
-        """Return the number of immutable settled observations for one candidate cohort."""
+    def count_settled_forecasts(
+        self,
+        market_id: str,
+        candidate_id: str,
+        *,
+        window_start_utc: datetime | None = None,
+        window_end_utc: datetime | None = None,
+    ) -> int:
+        """Count settled observations, optionally within a kickoff-bounded window."""
         if not isinstance(market_id, str) or not market_id.strip():
             raise ValueError("market_id must be non-empty")
         if not isinstance(candidate_id, str) or not candidate_id.strip():
             raise ValueError("candidate_id must be non-empty")
+        if (window_start_utc is None) != (window_end_utc is None):
+            raise ValueError("both health window bounds must be supplied together")
+        params = [market_id.strip(), candidate_id.strip()]
+        query = (
+            "SELECT COUNT(*) AS settled_count FROM shadow_settlements s "
+            "JOIN shadow_forecasts f ON f.market_id=s.market_id "
+            "AND f.candidate_id=s.candidate_id AND f.match_id=s.match_id "
+            "WHERE s.market_id=? AND s.candidate_id=?"
+        )
+        if window_start_utc is not None:
+            start = _utc(window_start_utc, "window_start_utc")
+            end = _utc(window_end_utc, "window_end_utc")
+            if end <= start:
+                raise ValueError("health window must have positive duration")
+            query += " AND f.kickoff_utc>=? AND f.kickoff_utc<?"
+            params.extend((
+                start.isoformat().replace("+00:00", "Z"),
+                end.isoformat().replace("+00:00", "Z"),
+            ))
         with self._lock:
-            row = self._connection.execute(
-                "SELECT COUNT(*) AS settled_count FROM shadow_settlements "
-                "WHERE market_id=? AND candidate_id=?",
-                (market_id.strip(), candidate_id.strip()),
-            ).fetchone()
+            row = self._connection.execute(query, tuple(params)).fetchone()
         return int(row["settled_count"])
 
     def list_forecasts(self, market_id: str, candidate_id: str) -> list[dict]:
