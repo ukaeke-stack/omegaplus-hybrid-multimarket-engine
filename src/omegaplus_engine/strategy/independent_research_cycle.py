@@ -326,6 +326,7 @@ def run_independent_research_cycles(
         "rounds_completed": len(results),
         "rounds": results,
         "stop_reason": stop_reason,
+        "resumed_from_round": completed_rounds,
         "promotion_eligible": False,
         "deployment_authorized": False,
         "production_model_changed": False,
