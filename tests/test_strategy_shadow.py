@@ -325,3 +325,75 @@ def test_health_window_fingerprint_is_scoped_to_selected_fixture_window():
     assert second.sample_size == 4
     assert first.evidence_fingerprint != second.evidence_fingerprint
     ledger.close()
+
+def test_verified_independent_result_consensus_is_retained_in_shadow_settlement():
+    from omegaplus_engine.data.ingest import MatchRecord
+    from omegaplus_engine.data.results_verification import (
+        ResultSourceTrustPolicy,
+        reconcile_result_sources,
+    )
+
+    ledger = ShadowForecastLedger()
+    item, benchmark = candidate(), candidate(180)
+    record(ledger, item, benchmark, 0)
+    kickoff = NOW + timedelta(days=1)
+    results = [
+        MatchRecord(
+            match_id="fixture-0", kickoff_utc=kickoff, competition="League A",
+            home_team="Home 0", away_team="Away 0", home_goals=2, away_goals=1,
+            source=source, retrieved_at_utc=kickoff + timedelta(hours=3, minutes=offset),
+        )
+        for source, offset in (("provider-a", 0), ("provider-b", 5))
+    ]
+    consensus = reconcile_result_sources(
+        results, ResultSourceTrustPolicy(frozenset({"provider-a", "provider-b"})),
+    )
+
+    settled = ledger.settle_from_verified_consensus(
+        item.market_id, item.candidate_id, consensus,
+    )
+    row = ledger._connection.execute(
+        "SELECT outcome, source_provenance FROM shadow_settlements WHERE market_id=? AND candidate_id=? AND match_id=?",
+        (item.market_id, item.candidate_id, "fixture-0"),
+    ).fetchone()
+    assert settled["status"] == "settlement_recorded"
+    assert row["outcome"] == 1
+    assert f"fingerprint={consensus.consensus_fingerprint}" in row["source_provenance"]
+    assert "sources=provider-a,provider-b" in row["source_provenance"]
+    assert "policy=result-source-trust-v1" in row["source_provenance"]
+    repeated = ledger.settle_from_verified_consensus(
+        item.market_id, item.candidate_id, consensus,
+    )
+    assert repeated["status"] == "existing_settlement_reused"
+    ledger.close()
+
+
+def test_shadow_consensus_settlement_rejects_unverified_or_tampered_metadata():
+    from dataclasses import replace
+    from omegaplus_engine.data.ingest import MatchRecord
+    from omegaplus_engine.data.results_verification import (
+        ResultSourceTrustPolicy,
+        reconcile_result_sources,
+    )
+
+    ledger = ShadowForecastLedger()
+    item, benchmark = candidate(), candidate(180)
+    record(ledger, item, benchmark, 0)
+    kickoff = NOW + timedelta(days=1)
+    results = [
+        MatchRecord(
+            match_id="fixture-0", kickoff_utc=kickoff, competition="League A",
+            home_team="Home 0", away_team="Away 0", home_goals=2, away_goals=1,
+            source=source, retrieved_at_utc=kickoff + timedelta(hours=3),
+        )
+        for source in ("provider-a", "provider-b")
+    ]
+    consensus = reconcile_result_sources(
+        results, ResultSourceTrustPolicy(frozenset({"provider-a", "provider-b"})),
+    )
+    with pytest.raises(ValueError, match="VerifiedResultConsensus"):
+        ledger.settle_from_verified_consensus(item.market_id, item.candidate_id, object())
+    tampered = replace(consensus, source_ids=("provider-a",))
+    with pytest.raises(ValueError, match="sorted unique"):
+        ledger.settle_from_verified_consensus(item.market_id, item.candidate_id, tampered)
+    ledger.close()
