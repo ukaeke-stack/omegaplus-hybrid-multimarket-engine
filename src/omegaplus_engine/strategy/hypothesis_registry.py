@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import sqlite3
 import threading
-from typing import Any
+from typing import Any, Mapping
 
 _ALLOWED_DECISIONS = {"approved_for_validation", "rejected"}
 
@@ -274,17 +274,18 @@ class ResearchHypothesisRegistry:
             raise ValueError("hypothesis_id must be non-empty")
         if not isinstance(approval_event_id, str) or not approval_event_id.strip():
             raise ValueError("approval_event_id must be non-empty")
-        if not isinstance(result, dict):
-            raise ValueError("accepted research result must be a dictionary")
-        if (result.get("research_only") is not True
-                or result.get("candidate_modified") is not False
-                or result.get("experiment_created") is not False
-                or result.get("promotion_eligible") is not False
-                or result.get("deployment_authorized") is not False
-                or result.get("production_model_changed") is not False):
+        if not isinstance(result, Mapping):
+            raise ValueError("accepted research result must be a mapping")
+        result_data = dict(result)
+        if (result_data.get("research_only") is not True
+                or result_data.get("candidate_modified") is not False
+                or result_data.get("experiment_created") is not False
+                or result_data.get("promotion_eligible") is not False
+                or result_data.get("deployment_authorized") is not False
+                or result_data.get("production_model_changed") is not False):
             raise ValueError("accepted research result violates the research-only boundary")
-        encoded = _canonical(result)
-        fingerprint = _hash(result)
+        encoded = _canonical(result_data)
+        fingerprint = _hash(result_data)
         accepted = _utc(accepted_at_utc)
         result_id = "accepted_" + _hash({
             "hypothesis_id": hypothesis_id,
@@ -310,7 +311,7 @@ class ResearchHypothesisRegistry:
                     }
 
                 current = self._connection.execute(
-                    "SELECT event_id, status FROM research_hypothesis_events "
+                    "SELECT event_id, status, occurred_at_utc FROM research_hypothesis_events "
                     "WHERE hypothesis_id = ? ORDER BY rowid DESC LIMIT 1",
                     (hypothesis_id,),
                 ).fetchone()
@@ -320,6 +321,8 @@ class ResearchHypothesisRegistry:
                     raise ApprovalAuthorizationError(
                         "approval is no longer current; result cannot be accepted"
                     )
+                if accepted < current["occurred_at_utc"]:
+                    raise ValueError("result acceptance timestamp cannot precede its approval")
                 self._connection.execute(
                     "INSERT INTO research_hypothesis_results "
                     "(result_id, hypothesis_id, approval_event_id, result_fingerprint, result_json, accepted_at_utc) "
