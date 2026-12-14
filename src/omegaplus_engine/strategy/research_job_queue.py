@@ -5,6 +5,7 @@ fetch data, execute cycles, or authorize model promotion.
 """
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import json
 import sqlite3
@@ -33,7 +34,7 @@ class ResearchJobQueue:
         if self.database == ":memory:":
             raise ValueError("job queue requires a file-backed SQLite database")
         Path(self.database).parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS research_jobs (
                     job_id TEXT PRIMARY KEY,
@@ -91,7 +92,7 @@ class ResearchJobQueue:
         if isinstance(max_attempts, bool) or not isinstance(max_attempts, int) or not 1 <= max_attempts <= 10:
             raise ValueError("max_attempts must be an integer from 1 to 10")
         encoded = _encode(dict(payload))
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
                 "SELECT * FROM research_jobs WHERE idempotency_key=?", (idempotency_key,)
@@ -123,7 +124,7 @@ class ResearchJobQueue:
             raise ValueError("lease_seconds must be an integer from 1 to 3600")
         now_s = now.isoformat()
         expiry = (now + timedelta(seconds=lease_seconds)).isoformat()
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             expired = db.execute(
                 """SELECT * FROM research_jobs WHERE status='running'
@@ -164,7 +165,7 @@ class ResearchJobQueue:
         now = _utc(now_utc, "now_utc")
         details = dict(result or {})
         encoded = _encode(details)
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM research_jobs WHERE job_id=?", (job_id,)).fetchone()
             if row is None:
@@ -186,7 +187,7 @@ class ResearchJobQueue:
             raise ValueError("error must be non-empty")
         if isinstance(retry_delay_seconds, bool) or not isinstance(retry_delay_seconds, int) or not 0 <= retry_delay_seconds <= 86400:
             raise ValueError("retry_delay_seconds must be an integer from 0 to 86400")
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM research_jobs WHERE job_id=?", (job_id,)).fetchone()
             if row is None:
@@ -214,7 +215,7 @@ class ResearchJobQueue:
             raise RuntimeError("job lease has expired")
 
     def get_job(self, job_id: str) -> dict:
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             row = db.execute("SELECT * FROM research_jobs WHERE job_id=?", (job_id,)).fetchone()
         if row is None:
             raise KeyError(job_id)
@@ -223,7 +224,7 @@ class ResearchJobQueue:
         return result
 
     def list_events(self, job_id: str) -> list[dict]:
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             rows = db.execute(
                 "SELECT * FROM research_job_events WHERE job_id=? ORDER BY event_id", (job_id,)
             ).fetchall()
