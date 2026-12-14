@@ -59,8 +59,17 @@ def evaluate_active_champion_health_window(
     activation = datetime.fromisoformat(
         active["promoted_at_utc"].replace("Z", "+00:00")
     ).astimezone(timezone.utc)
-    if end <= activation:
-        raise ValueError("health window must end after active champion activation")
+    prior_windows = monitor.list_windows(market_id.strip())
+    if prior_windows and prior_windows[-1]["candidate_id"] == active["candidate_id"]:
+        start = datetime.fromisoformat(
+            prior_windows[-1]["window_end_utc"].replace("Z", "+00:00")
+        ).astimezone(timezone.utc)
+    else:
+        start = activation
+    if start < activation:
+        raise ValueError("health window cannot begin before active champion activation")
+    if end <= start:
+        raise ValueError("health window end must follow the previous window boundary")
 
     settled_count = ledger.count_settled_forecasts(
         market_id.strip(), active["candidate_id"],
@@ -72,7 +81,7 @@ def evaluate_active_champion_health_window(
         market_id.strip(),
         active["candidate_id"],
         benchmark_id=previous["candidate_id"],
-        window_start_utc=activation,
+        window_start_utc=start,
         window_end_utc=end,
         window_id=window_id,
         minimum_samples=1,
