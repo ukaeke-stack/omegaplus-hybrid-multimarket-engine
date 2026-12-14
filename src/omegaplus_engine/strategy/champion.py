@@ -248,7 +248,7 @@ class ChampionRegistry:
         experiment_registry: ExperimentRegistry,
         experiment_id: str,
         holdout: IndependentValidationEvidence,
-        shadow: ProspectiveShadowEvidence,
+        shadow_ledger: ShadowForecastLedger,
         policy: PromotionPolicy,
         partitions: FixturePartitionManifest,
         authorization_id: str,
@@ -258,7 +258,7 @@ class ChampionRegistry:
         if not isinstance(candidate, StrategyCandidate):
             raise ValueError("candidate must be a StrategyCandidate")
         assessment = assess_registered_promotion_eligibility_with_partitions(
-            experiment_registry, experiment_id, holdout, shadow, policy, partitions,
+            experiment_registry, experiment_id, holdout, shadow_ledger, policy, partitions,
         )
         if assessment.get("eligible_for_human_promotion_review") is not True:
             raise PermissionError("candidate has not passed the research, holdout, and shadow evidence gate")

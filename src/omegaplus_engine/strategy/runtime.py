@@ -8,6 +8,7 @@ from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.champion import ChampionRegistry
 from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.runner import run_strategy_candidate
+from omegaplus_engine.strategy.shadow import ShadowForecastLedger
 
 
 def run_champion_shadow_forecast(
@@ -87,5 +88,118 @@ def run_champion_shadow_forecast(
         "forecast": result,
         "status": "shadow_forecast_not_production",
         "production_eligible": False,
+        "deployment_authorized": False,
+    }
+
+
+
+def run_candidate_shadow_forecast(
+    champion_registry: ChampionRegistry,
+    candidate: StrategyCandidate,
+    benchmark: StrategyCandidate,
+    history: Iterable[MatchRecord],
+    *,
+    ledger: ShadowForecastLedger,
+    match_id: str,
+    competition: str,
+    kickoff_utc: datetime,
+    fit_cutoff_utc: datetime,
+    forecast_at_utc: datetime,
+    candidate_frozen_at_utc: datetime,
+    research_dataset_fingerprint: str,
+    expected_candidate_code_version: str,
+    expected_benchmark_code_version: str,
+    home_team: str,
+    away_team: str,
+) -> dict:
+    """Forecast a frozen research candidate alongside the active champion.
+
+    Both strategies use the same leakage-safe history and fixture. The paired
+    forecast is appended before kickoff and is never production-approved.
+    """
+    if not isinstance(champion_registry, ChampionRegistry):
+        raise ValueError("champion_registry must be a ChampionRegistry")
+    if not isinstance(ledger, ShadowForecastLedger):
+        raise ValueError("ledger must be a ShadowForecastLedger")
+    if not isinstance(candidate, StrategyCandidate) or not isinstance(benchmark, StrategyCandidate):
+        raise ValueError("candidate and benchmark must be StrategyCandidate values")
+    if candidate.market_id != benchmark.market_id:
+        raise ValueError("candidate and benchmark must use the same market")
+    if candidate.market_id != "over_2_5":
+        raise NotImplementedError("paired shadow runtime currently supports only the over_2_5 market")
+    if candidate.candidate_id == benchmark.candidate_id:
+        raise ValueError("candidate must be distinct from the active champion benchmark")
+    if candidate.code_version != expected_candidate_code_version:
+        raise RuntimeError("candidate code version does not match the executing runtime")
+    if benchmark.code_version != expected_benchmark_code_version:
+        raise RuntimeError("benchmark code version does not match the executing runtime")
+    for name, value in (
+        ("kickoff_utc", kickoff_utc), ("fit_cutoff_utc", fit_cutoff_utc),
+        ("forecast_at_utc", forecast_at_utc), ("candidate_frozen_at_utc", candidate_frozen_at_utc),
+    ):
+        if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError(f"{name} must be timezone-aware")
+    kickoff = kickoff_utc.astimezone(timezone.utc)
+    cutoff = fit_cutoff_utc.astimezone(timezone.utc)
+    forecast_at = forecast_at_utc.astimezone(timezone.utc)
+    frozen = candidate_frozen_at_utc.astimezone(timezone.utc)
+    if cutoff >= forecast_at:
+        raise ValueError("fit_cutoff_utc must be earlier than forecast_at_utc")
+    if frozen > forecast_at:
+        raise ValueError("candidate_frozen_at_utc must be at or before forecast_at_utc")
+    if forecast_at >= kickoff:
+        raise ValueError("shadow forecast must be recorded before fixture kickoff")
+
+    active = champion_registry.get_champion(candidate.market_id)
+    if active is None:
+        raise LookupError("no active champion is registered for the candidate market")
+    if active.get("candidate_id") != benchmark.candidate_id:
+        raise ValueError("benchmark candidate does not match the active market champion")
+    if active.get("artifact_fingerprint") != benchmark.artifact_fingerprint:
+        raise ValueError("benchmark artifact does not match the active market champion")
+    activated = datetime.fromisoformat(active["promoted_at_utc"].replace("Z", "+00:00"))
+    if forecast_at < activated.astimezone(timezone.utc):
+        raise ValueError("forecast_at_utc cannot precede active champion activation")
+    if not isinstance(match_id, str) or not match_id.strip():
+        raise ValueError("match_id must be non-empty")
+    if not isinstance(competition, str) or not competition.strip():
+        raise ValueError("competition must be non-empty")
+
+    rows = tuple(history)
+    candidate_result = run_strategy_candidate(
+        candidate, rows, fit_cutoff_utc=cutoff,
+        home_team=home_team, away_team=away_team, competition=competition,
+    )
+    benchmark_result = run_strategy_candidate(
+        benchmark, rows, fit_cutoff_utc=cutoff,
+        home_team=home_team, away_team=away_team, competition=competition,
+    )
+    recorded = ledger.record_paired_forecast(
+        candidate, benchmark,
+        match_id=match_id,
+        competition=competition,
+        home_team=home_team,
+        away_team=away_team,
+        kickoff_utc=kickoff,
+        forecast_at_utc=forecast_at,
+        candidate_frozen_at_utc=frozen,
+        research_dataset_fingerprint=research_dataset_fingerprint,
+        candidate_probability=candidate_result["prediction"]["over_2_5_probability"],
+        benchmark_probability=benchmark_result["prediction"]["over_2_5_probability"],
+    )
+    return {
+        "market_id": candidate.market_id,
+        "match_id": match_id,
+        "candidate_id": candidate.candidate_id,
+        "benchmark_id": benchmark.candidate_id,
+        "candidate_artifact_fingerprint": candidate.artifact_fingerprint,
+        "benchmark_artifact_fingerprint": benchmark.artifact_fingerprint,
+        "forecast_at_utc": forecast_at.isoformat().replace("+00:00", "Z"),
+        "kickoff_utc": kickoff.isoformat().replace("+00:00", "Z"),
+        "candidate_forecast": candidate_result,
+        "benchmark_forecast": benchmark_result,
+        "ledger_record": recorded,
+        "status": "paired_shadow_forecast_not_production",
+        "promotion_eligible": False,
         "deployment_authorized": False,
     }

@@ -7,6 +7,7 @@ does not independently certify the provenance or authenticity of upstream data.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import hashlib
 import json
 from typing import Iterable, Mapping
@@ -18,6 +19,7 @@ from omegaplus_engine.strategy.promotion import (
     assess_promotion_eligibility,
 )
 from omegaplus_engine.strategy.registry import ExperimentRegistry
+from omegaplus_engine.strategy.shadow import ShadowForecastLedger
 
 
 def _ids(values: Iterable[str], name: str, *, allow_empty: bool = False) -> tuple[str, ...]:
@@ -151,7 +153,7 @@ def assess_registered_promotion_eligibility_with_partitions(
     registry: ExperimentRegistry,
     experiment_id: str,
     holdout: IndependentValidationEvidence,
-    shadow: ProspectiveShadowEvidence,
+    shadow_ledger: ShadowForecastLedger,
     policy: PromotionPolicy,
     partitions: FixturePartitionManifest,
 ) -> dict:
@@ -167,6 +169,8 @@ def assess_registered_promotion_eligibility_with_partitions(
         raise ValueError("experiment_id must be non-empty")
     if not isinstance(partitions, FixturePartitionManifest):
         raise ValueError("a verified FixturePartitionManifest is required")
+    if not isinstance(shadow_ledger, ShadowForecastLedger):
+        raise ValueError("a ShadowForecastLedger is required for registry-bound promotion review")
     stored = registry.get(experiment_id)
     if stored.get("status") != "evaluated":
         raise ValueError("promotion review requires a fully evaluated registered experiment")
@@ -197,6 +201,9 @@ def assess_registered_promotion_eligibility_with_partitions(
         raise ValueError("registered candidate identity does not match its experiment record")
     if evidence.get("candidate_id") != candidate_id or evidence.get("market_id") != market_id:
         raise ValueError("persisted research evidence does not match the frozen candidate identity")
+    registered_at = datetime.fromisoformat(stored["created_at_utc"].replace("Z", "+00:00")).astimezone(timezone.utc)
+    if holdout.candidate_frozen_at_utc.astimezone(timezone.utc) != registered_at:
+        raise ValueError("holdout candidate freeze timestamp must match registered experiment creation")
     if evidence.get("promotion_eligible") is not False:
         raise ValueError("registered research evidence must remain explicitly non-promotable")
     candidate_ids = evidence.get("candidate_ids")
@@ -210,16 +217,27 @@ def assess_registered_promotion_eligibility_with_partitions(
         raise ValueError("promotion policy version does not match the registered experiment manifest")
     if manifest.get("dataset_fingerprint") != holdout.research_dataset_fingerprint:
         raise ValueError("holdout research dataset fingerprint does not match the registered manifest")
-    if manifest.get("dataset_fingerprint") != shadow.research_dataset_fingerprint:
-        raise ValueError("shadow research dataset fingerprint does not match the registered manifest")
-
-    partitions.validate_sample_counts(holdout, shadow)
-    partitions.validate_research_fixture_ids(evidence)
-
     candidate_payload = json.dumps(candidate, sort_keys=True, separators=(",", ":"), allow_nan=False)
     candidate_artifact_fingerprint = "sha256:" + hashlib.sha256(
         candidate_payload.encode("utf-8")
     ).hexdigest()
+    shadow_bundle = shadow_ledger.build_evidence(
+        market_id, candidate_id, benchmark_id=holdout.benchmark_id,
+    )
+    shadow = shadow_bundle["evidence"]
+    if shadow.research_dataset_fingerprint != manifest.get("dataset_fingerprint"):
+        raise ValueError("shadow research dataset fingerprint does not match the registered manifest")
+    if shadow.candidate_artifact_fingerprint != candidate_artifact_fingerprint:
+        raise ValueError("shadow ledger candidate artifact does not match the frozen research candidate")
+    if shadow.candidate_frozen_at_utc.astimezone(timezone.utc) != registered_at:
+        raise ValueError("shadow candidate freeze timestamp must match registered experiment creation")
+    if set(partitions.shadow_forecast_ids) != set(shadow_bundle["forecast_fixture_ids"]):
+        raise ValueError("shadow forecast fixture IDs do not match the append-only shadow ledger")
+    if set(partitions.shadow_settled_ids) != set(shadow_bundle["settled_fixture_ids"]):
+        raise ValueError("settled shadow fixture IDs do not match the append-only shadow ledger")
+    partitions.validate_sample_counts(holdout, shadow)
+    partitions.validate_research_fixture_ids(evidence)
+
     research_evidence = {
         "market_id": market_id,
         "candidate_artifact_fingerprint": candidate_artifact_fingerprint,
@@ -236,6 +254,8 @@ def assess_registered_promotion_eligibility_with_partitions(
         "research_artifact_id": artifact["artifact_id"],
         "research_artifact_fingerprint": artifact["evidence_fingerprint"],
         "candidate_artifact_fingerprint": candidate_artifact_fingerprint,
+        "shadow_evidence_fingerprint": shadow.evidence_fingerprint,
+        "shadow_forecast_dataset_fingerprint": shadow.forecast_dataset_fingerprint,
         "policy_version": policy.policy_version,
     })
     result.pop("assessment_fingerprint", None)

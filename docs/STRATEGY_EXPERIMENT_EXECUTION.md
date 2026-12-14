@@ -23,3 +23,12 @@ Candidate artifact fingerprints bind the canonical candidate manifest, including
 `generate_and_evaluate_registered_cohort` uses the bounded strategy grammar to create a deterministic candidate set, then passes the complete set to the family-wise cohort evaluator. The evaluator freezes every manifest before scoring, evaluates candidates on identical chronological folds and benchmark IDs, and persists each candidate's rank, cohort fingerprint, match-level forecasts, and exact training/evaluation fixture IDs. The search-space fingerprint records the generator version, candidate IDs, market, code version and parameter constraints.
 
 Generated results are research-only. They cannot change the active champion. A separate registry-bound promotion assessment must validate protected holdout and prospective shadow evidence, and a separate explicit authorization is required before a champion pointer can change.
+
+
+## Prospective paired shadow ledger
+
+`run_candidate_shadow_forecast` executes a frozen research candidate and the currently registered champion against the same historical cutoff and upcoming fixture. It verifies the benchmark candidate and artifact against the active champion registry, then appends both probabilities before kickoff to `ShadowForecastLedger`.
+
+The ledger allows one immutable forecast per candidate/fixture and one immutable settlement after kickoff. Conflicting replays are rejected. Its evidence builder computes settled-sample calibration, Brier score and log loss, and returns the exact forecast and settled fixture IDs. Those IDs must be copied into the fixture partition manifest; registry-bound promotion review verifies exact equality against the ledger.
+
+The ledger does not fetch results or authenticate the source of settlements. A trusted results-ingestion process must supply the binary outcome, settlement time, retrieval time and a non-empty source-provenance declaration; these are included in the immutable settlement fingerprint. The current paired runtime adapter supports only the `over_2_5` market; other markets require their own outcome-specific adapters and scoring rules. The shadow evidence is prospective and non-production; it cannot by itself authorize a champion change.
