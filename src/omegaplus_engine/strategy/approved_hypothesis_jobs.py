@@ -151,4 +151,7 @@ def bind_approved_hypothesis_executor(
         registry.finish_execution(execution_id, "completed")
         return result
 
+    # Let the generic worker inherit the registry's fail-closed recovery guard.
+    # This prevents callers from accidentally omitting it at claim time.
+    guarded._expired_lease_guard = registry.allow_expired_job_retry
     return guarded
