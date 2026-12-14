@@ -554,8 +554,7 @@ class ShadowForecastLedger:
             bootstrap_brier.append(sum(item[0] for item in sample) / n)
             bootstrap_logloss.append(sum(item[1] for item in sample) / n)
 
-        alpha = (1.0 - float(confidence_level)) / 2.0
-        def percentile(values: list[float], probability: float) -> float:
+        # This field is a one-sided lower confidence bound: use the lower\n        # (1 - confidence_level) quantile, not the lower tail of a two-sided CI.\n        alpha = 1.0 - float(confidence_level)\n        def percentile(values: list[float], probability: float) -> float:
             ordered = sorted(values)
             position = (len(ordered) - 1) * probability
             lower = math.floor(position)
