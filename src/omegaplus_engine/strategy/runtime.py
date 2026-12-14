@@ -46,6 +46,9 @@ def run_champion_shadow_forecast(
     champion = registry.get_champion(market_id)
     if champion is None:
         raise LookupError(f"no registered champion exists for market: {market_id}")
+    promoted_at = datetime.fromisoformat(champion["promoted_at_utc"].replace("Z", "+00:00"))
+    if forecast_at < promoted_at.astimezone(timezone.utc):
+        raise ValueError("forecast_at_utc cannot precede champion activation")
     manifest = champion.get("candidate")
     if not isinstance(manifest, dict):
         raise ValueError("registered champion candidate manifest is missing")
