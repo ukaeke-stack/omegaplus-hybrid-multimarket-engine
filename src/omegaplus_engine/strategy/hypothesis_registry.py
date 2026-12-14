@@ -369,9 +369,12 @@ class ResearchHypothesisRegistry:
 
     def record_recovery_review(
         self, execution_id: str, decision: str, *, reviewer: str, note: str,
-        reviewed_at_utc: datetime | None = None,
+        queue, reviewed_at_utc: datetime | None = None,
     ) -> str:
-        """Append one human decision for an execution whose outcome is unresolved."""
+        """Append one human decision after the linked durable queue lease expires."""
+        from omegaplus_engine.strategy.research_job_queue import ResearchJobQueue
+        if not isinstance(queue, ResearchJobQueue):
+            raise ValueError("recovery review requires the linked ResearchJobQueue")
         if decision not in {"safe_to_retry", "outcome_unknown"}:
             raise ValueError("decision must be safe_to_retry or outcome_unknown")
         if not isinstance(reviewer, str) or not reviewer.strip() or reviewer.strip().casefold() == "system":
@@ -395,6 +398,12 @@ class ResearchHypothesisRegistry:
                 ).fetchone()
                 if linked is None:
                     raise ValueError("recovery review requires an execution linked to a durable queue job")
+                job = queue.get_job(linked["job_id"])
+                lease_expiry = job.get("lease_expires_utc")
+                if (job.get("status") != "running" or not isinstance(lease_expiry, str)
+                        or datetime.fromisoformat(lease_expiry.replace("Z", "+00:00"))
+                        > datetime.fromisoformat(occurred.replace("Z", "+00:00"))):
+                    raise ValueError("recovery review is allowed only after the linked running job lease expires")
                 latest = self._connection.execute(
                     "SELECT event_type, occurred_at_utc FROM research_hypothesis_execution_events "
                     "WHERE execution_id = ? ORDER BY rowid DESC LIMIT 1", (execution_id,),
