@@ -7,8 +7,9 @@ from omegaplus_engine.data.schema_v2 import CanonicalMatchV2
 from omegaplus_engine.data.team_mapping import TeamMapping
 
 
-def match(mid, day, home, away, hg, ag, *, precision="timestamp", licence="CC0"):
+def match(mid, day, home, away, hg, ag, *, precision="timestamp", licence="CC0", retrieved=None):
     kickoff = datetime(2025, 8, day, 15, tzinfo=timezone.utc) if precision == "timestamp" else None
+    retrieved_at = retrieved or (kickoff + timedelta(hours=2) if kickoff else datetime(2026, 1, 1, tzinfo=timezone.utc))
     return CanonicalMatchV2(
         match_id=mid,
         competition_id="league-1",
@@ -24,7 +25,7 @@ def match(mid, day, home, away, hg, ag, *, precision="timestamp", licence="CC0")
         home_goals=hg,
         away_goals=ag,
         source="provider-a",
-        retrieved_at_utc=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        retrieved_at_utc=retrieved_at,
         upstream_source="provider",
         upstream_source_url="https://example.org/match",
         upstream_licence=licence,
@@ -108,3 +109,33 @@ def test_invalid_licence_allowlist_entry_is_rejected():
             [match("m1", 1, "A", "B", 1, 0)],
             approved_training_licences=["  "],
         )
+
+
+
+def test_history_excludes_results_retrieved_after_target_kickoff():
+    target_kickoff = datetime(2025, 8, 10, 15, tzinfo=timezone.utc)
+    rows = [
+        match("available-old", 1, "Home FC", "Other", 2, 0),
+        match(
+            "late-result", 5, "Home FC", "Other", 9, 0,
+            retrieved=datetime(2025, 8, 11, 12, tzinfo=timezone.utc),
+        ),
+        match("target", 10, "Home FC", "Away FC", 1, 0),
+    ]
+    dataset = build_v2_feature_dataset(rows, approved_training_licences=["CC0"])
+    target = next(item for item in dataset.examples if item.match_id == "target")
+
+    assert target.kickoff_utc == target_kickoff
+    assert target.features["home_team"]["overall"]["matches"] == 1
+    assert target.features["home_team"]["overall"]["goals_for_per_match"] == 2
+
+
+def test_history_excludes_result_retrieved_exactly_at_target_kickoff():
+    rows = [
+        match("same-time-result", 1, "Home FC", "Other", 9, 0,
+              retrieved=datetime(2025, 8, 10, 15, tzinfo=timezone.utc)),
+        match("target", 10, "Home FC", "Away FC", 1, 0),
+    ]
+    dataset = build_v2_feature_dataset(rows, approved_training_licences=["CC0"])
+    target = next(item for item in dataset.examples if item.match_id == "target")
+    assert target.features["home_team"]["overall"]["matches"] == 0
