@@ -6,7 +6,7 @@ The champion registry is the state and audit foundation for bounded automatic st
 
 An operator must create and register an immutable `AutoPromotionAuthorization`. The authorization is disabled by default and must explicitly set `enabled=True`. It names the accountable actor, policy version, allowed markets, expiry, maximum promotions per rolling 30-day period, minimum time between promotions, and whether automatic rollback is permitted.
 
-The authorization record is immutable and disabled by default. A new policy requires a new authorization ID; an expired authorization cannot be reused. The authorization policy version must match the registered experiment policy version.
+The authorization record is immutable and disabled by default. A new policy requires a new authorization ID; an expired authorization cannot be reused. The authorization policy version must match the registered experiment policy version. Prospective shadow evidence must also show that paired candidate-versus-champion Brier and log-loss degradation block-bootstrap upper confidence bounds remain within policy; a favourable point estimate alone is insufficient.
 
 ## Promotion preconditions
 
