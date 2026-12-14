@@ -311,7 +311,13 @@ def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manif
     evidence = {
         "candidate_id": seed.candidate_id,
         "market_id": seed.market_id,
-        "metrics": {"candidate": {"brier_score": 0.21, "log_loss": 0.61}},
+        "metrics": {"candidate": {"sample_size": 12, "brier_score": 0.21, "log_loss": 0.61}},
+        "folds": [{
+            "metrics": {
+                "candidate": {"sample_size": 12, "brier_score": 0.21, "log_loss": 0.61},
+                "league_prevalence": {"sample_size": 12, "brier_score": 0.24, "log_loss": 0.68},
+            },
+        }],
         "paired_deltas": {"league_prevalence": {
             "brier_score_delta_confidence_interval": {"upper": -0.01},
             "log_loss_delta_confidence_interval": {"upper": -0.02},
@@ -517,7 +523,7 @@ def test_checkpoint_recovery_verifies_real_append_only_registry_records():
         "promotion_eligible": False,
         "status": "registered_cohort_research_only",
     }
-    evidence["evidence_fingerprint"] = cycle.compute_evidence_fingerprint({key: value for key, value in evidence.items() if key not in {"status", "promotion_eligible"}})
+    evidence["evidence_fingerprint"] = cycle.compute_evidence_fingerprint(evidence)
     artifact_id = registry.record_evaluation_artifact(
         experiment_id, evidence, recorded_at_utc=evaluated_at
     )
@@ -550,6 +556,20 @@ def test_checkpoint_recovery_verifies_real_append_only_registry_records():
         expected_candidate_ids=[seed.candidate_id],
         cycle_inputs=cycle_inputs,
     )
+
+    class AlteredFoldLedger:
+        def get(self, requested_id):
+            stored = registry.get(requested_id)
+            stored["fold_comparisons"][0]["candidate_brier_score"] = 0.99
+            return stored
+
+    with pytest.raises(ValueError, match="fold comparison differs"):
+        cycle._verify_checkpoint_registry_evidence(
+            AlteredFoldLedger(),
+            round_result,
+            expected_candidate_ids=[seed.candidate_id],
+            cycle_inputs=cycle_inputs,
+        )
 
     altered_inputs = {
         **cycle_inputs,
