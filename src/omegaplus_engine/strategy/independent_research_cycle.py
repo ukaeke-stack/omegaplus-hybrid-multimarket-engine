@@ -9,7 +9,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import json
-from typing import Iterable, Sequence
+import threading
+from typing import Callable, Iterable, Mapping, Sequence
 
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.contracts import StrategyCandidate
@@ -20,6 +21,52 @@ from omegaplus_engine.strategy.workflow import (
     generate_refined_candidates_from_registered_cohort,
     run_registered_candidate_cohort,
 )
+
+
+def _run_with_lease_heartbeat(
+    operation: Callable[[Callable[[], None]], object],
+    journal: ResearchCycleJournal | None,
+    cycle_id: str,
+    worker_id: str | None,
+    lease_seconds: int,
+) -> object:
+    """Keep a durable cycle lease alive during a potentially long research operation."""
+    if journal is None:
+        return operation(lambda: None)
+    if not isinstance(worker_id, str) or not worker_id.strip():
+        raise ValueError("worker_id is required for lease heartbeats")
+    interval = max(0.1, lease_seconds / 3)
+    stopped = threading.Event()
+    heartbeat_errors: list[Exception] = []
+
+    def heartbeat() -> None:
+        while not stopped.wait(interval):
+            try:
+                journal.renew_lease(
+                    cycle_id, worker_id, now_utc=datetime.now(timezone.utc),
+                    lease_seconds=lease_seconds,
+                )
+            except Exception as exc:
+                heartbeat_errors.append(exc)
+                stopped.set()
+                return
+
+    thread = threading.Thread(
+        target=heartbeat, name="omegaplus-research-cycle-lease", daemon=True
+    )
+    def ensure_lease() -> None:
+        if heartbeat_errors:
+            raise RuntimeError("research-cycle lease heartbeat failed") from heartbeat_errors[0]
+
+    thread.start()
+    try:
+        result = operation(ensure_lease)
+    finally:
+        stopped.set()
+        thread.join()
+    if heartbeat_errors:
+        raise RuntimeError("research-cycle lease heartbeat failed") from heartbeat_errors[0]
+    return result
 
 
 @dataclass(frozen=True)
@@ -124,6 +171,7 @@ def run_independent_research_cycles(
     journal: ResearchCycleJournal | None = None,
     worker_id: str | None = None,
     lease_seconds: int = 3600,
+    cycle_scope: Mapping[str, str] | None = None,
 ) -> dict:
     """Evaluate, refine from verified evidence, then test children on later data.
 
@@ -141,6 +189,15 @@ def run_independent_research_cycles(
     if not 1 <= max_candidates_per_round <= 150:
         raise ValueError("max_candidates_per_round must be between 1 and 150")
     _validate_rounds(tuple(round_datasets))
+    if cycle_scope is not None:
+        if not isinstance(cycle_scope, Mapping):
+            raise ValueError("cycle_scope must be a mapping")
+        required_scope = {"hypothesis_id", "approval_event_id"}
+        if set(cycle_scope) != required_scope or any(
+            not isinstance(value, str) or not value.strip()
+            for value in cycle_scope.values()
+        ):
+            raise ValueError("cycle_scope requires non-empty hypothesis_id and approval_event_id only")
     market_ids = {item.market_id for item in candidates}
     if len(market_ids) != 1:
         raise ValueError("seed candidates must share one market")
@@ -149,6 +206,7 @@ def run_independent_research_cycles(
 
     cycle_payload = {
         "controller": "independent-chronological-research-cycle-v1",
+        "cycle_scope": dict(cycle_scope) if cycle_scope is not None else None,
         "seed_candidates": [item.to_dict() for item in candidates],
         "rounds": [
             {
@@ -250,66 +308,75 @@ def run_independent_research_cycles(
 
     for index in range(completed_rounds, len(round_datasets)):
         dataset = round_datasets[index]
-        cohort = run_registered_candidate_cohort(
-            current, dataset.matches, dataset.folds, registry,
-            dataset_fingerprint=dataset.dataset_fingerprint,
-            feature_version=dataset.feature_version,
-            fit_cutoff_utc=dataset.fit_cutoff_utc,
-            holdout_id=dataset.holdout_id,
-            policy_version=dataset.policy_version,
-            evaluated_at_utc=dataset.evaluated_at_utc,
-            champion=champion,
-            minimum_total_samples=minimum_total_samples,
-            minimum_samples_per_fold=minimum_samples_per_fold,
-            bootstrap_iterations=bootstrap_iterations,
-            confidence_level=confidence_level,
-            bootstrap_seed=bootstrap_seed + index * 100_003,
-        )
-        if cohort.get("promotion_eligible") is not False or cohort.get("deployment_authorized") is not False:
-            raise ValueError("cohort violated the research-only authorization boundary")
-        round_result = {
-            "round": index + 1,
-            "candidate_ids": [item.candidate_id for item in current],
-            "experiment_ids": list(cohort.get("experiment_ids", ())),
-            "evidence_fingerprint": cohort.get("evidence_fingerprint"),
-            "dataset_fingerprint": dataset.dataset_fingerprint,
-            "holdout_id": dataset.holdout_id,
-            "evaluation_window_end_utc": max(
-                _utc(fold.evaluation_end_utc, "evaluation_end_utc") for fold in dataset.folds
-            ).isoformat(),
-            "ranking": cohort.get("ranking", []),
-            "cohort": cohort,
-        }
-        next_candidates = None
-        round_stop_reason = None
-        if index + 1 < len(round_datasets):
-            refined = generate_refined_candidates_from_registered_cohort(
-                registry, current, cohort,
-                code_version=f"independent-cycle:{cycle_fingerprint}:round-{index + 2}",
-                max_candidates=max_candidates_per_round,
+
+        def execute_complete_round(ensure_lease):
+            nonlocal current, stop_reason
+            cohort = run_registered_candidate_cohort(
+                current, dataset.matches, dataset.folds, registry,
+                dataset_fingerprint=dataset.dataset_fingerprint,
+                feature_version=dataset.feature_version,
+                fit_cutoff_utc=dataset.fit_cutoff_utc,
+                holdout_id=dataset.holdout_id,
+                policy_version=dataset.policy_version,
+                evaluated_at_utc=dataset.evaluated_at_utc,
+                champion=champion,
+                minimum_total_samples=minimum_total_samples,
+                minimum_samples_per_fold=minimum_samples_per_fold,
+                bootstrap_iterations=bootstrap_iterations,
+                confidence_level=confidence_level,
+                bootstrap_seed=bootstrap_seed + index * 100_003,
             )
-            if not refined:
-                stop_reason = "no_evidence_qualified_refinements"
-                round_stop_reason = stop_reason
-            else:
-                parent_ids = {item.candidate_id for item in current}
-                if any(item.parent_strategy_id not in parent_ids for item in refined):
-                    raise ValueError("every refined candidate must identify a parent from the preceding evaluated cohort")
-                if len({item.candidate_id for item in refined}) != len(refined):
-                    raise ValueError("refinement produced duplicate candidate identities")
-                current = tuple(refined)
-                next_candidates = current
-        results.append(round_result)
-        if journal is not None:
-            checkpoint = {
-                "round_result": {key: value for key, value in round_result.items() if key != "cohort"},
-                "next_candidates": [item.to_dict() for item in next_candidates] if next_candidates else None,
-                "stop_reason": round_stop_reason,
+            if cohort.get("promotion_eligible") is not False or cohort.get("deployment_authorized") is not False:
+                raise ValueError("cohort violated the research-only authorization boundary")
+            round_result = {
+                "round": index + 1,
+                "candidate_ids": [item.candidate_id for item in current],
+                "experiment_ids": list(cohort.get("experiment_ids", ())),
+                "evidence_fingerprint": cohort.get("evidence_fingerprint"),
+                "dataset_fingerprint": dataset.dataset_fingerprint,
+                "holdout_id": dataset.holdout_id,
+                "evaluation_window_end_utc": max(
+                    _utc(fold.evaluation_end_utc, "evaluation_end_utc") for fold in dataset.folds
+                ).isoformat(),
+                "ranking": cohort.get("ranking", []),
+                "cohort": cohort,
             }
-            journal.append_round(
-                cycle_fingerprint, index + 1, checkpoint,
-                owner_id=worker_id, now_utc=datetime.now(timezone.utc),
-            )
+            next_candidates = None
+            round_stop_reason = None
+            if index + 1 < len(round_datasets):
+                refined = generate_refined_candidates_from_registered_cohort(
+                    registry, current, cohort,
+                    code_version=f"independent-cycle:{cycle_fingerprint}:round-{index + 2}",
+                    max_candidates=max_candidates_per_round,
+                )
+                if not refined:
+                    stop_reason = "no_evidence_qualified_refinements"
+                    round_stop_reason = stop_reason
+                else:
+                    parent_ids = {item.candidate_id for item in current}
+                    if any(item.parent_strategy_id not in parent_ids for item in refined):
+                        raise ValueError("every refined candidate must identify a parent from the preceding evaluated cohort")
+                    if len({item.candidate_id for item in refined}) != len(refined):
+                        raise ValueError("refinement produced duplicate candidate identities")
+                    current = tuple(refined)
+                    next_candidates = current
+            if journal is not None:
+                ensure_lease()
+                checkpoint = {
+                    "round_result": {key: value for key, value in round_result.items() if key != "cohort"},
+                    "next_candidates": [item.to_dict() for item in next_candidates] if next_candidates else None,
+                    "stop_reason": round_stop_reason,
+                }
+                journal.append_round(
+                    cycle_fingerprint, index + 1, checkpoint,
+                    owner_id=worker_id, now_utc=datetime.now(timezone.utc),
+                )
+            return round_result, round_stop_reason
+
+        round_result, round_stop_reason = _run_with_lease_heartbeat(
+            execute_complete_round, journal, cycle_fingerprint, worker_id, lease_seconds,
+        )
+        results.append(round_result)
         if round_stop_reason:
             break
 

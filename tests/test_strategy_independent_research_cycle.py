@@ -253,3 +253,180 @@ def test_retry_after_registered_cohort_before_checkpoint_is_idempotent(tmp_path,
     assert result["production_model_changed"] is False
     registry.close()
 
+
+
+def test_durable_cycle_renews_lease_during_long_cohort_evaluation(tmp_path, monkeypatch):
+    import time
+    from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
+
+    registry = ExperimentRegistry()
+    journal = ResearchCycleJournal(tmp_path / "heartbeat.sqlite3")
+    first = dataset(1, "heartbeat-holdout")
+
+    def slow_cohort(*args, **kwargs):
+        time.sleep(1.4)
+        return {
+            "experiment_ids": ["exp-heartbeat"],
+            "evidence_fingerprint": "sha256:" + "2" * 64,
+            "ranking": [],
+            "promotion_eligible": False,
+            "deployment_authorized": False,
+        }
+
+    monkeypatch.setattr(cycle, "run_registered_candidate_cohort", slow_cohort)
+    result = cycle.run_independent_research_cycles(
+        registry, (candidate(90),), (first,), journal=journal,
+        worker_id="heartbeat-worker", lease_seconds=1,
+    )
+    assert result["rounds_completed"] == 1
+    with journal._connect() as db:
+        row = db.execute("SELECT status, lease_owner FROM research_cycles").fetchone()
+    assert row["status"] == "completed"
+    assert row["lease_owner"] is None
+    assert result["promotion_eligible"] is False
+    assert result["deployment_authorized"] is False
+    assert result["production_model_changed"] is False
+    registry.close()
+
+
+def test_cycle_scope_separates_hypothesis_approval_identities(monkeypatch):
+    registry = ExperimentRegistry()
+    first = dataset(1, "scope-holdout")
+
+    def cohort(*args, **kwargs):
+        return {
+            "experiment_ids": [], "evidence_fingerprint": "sha256:" + "3" * 64,
+            "ranking": [], "promotion_eligible": False,
+            "deployment_authorized": False,
+        }
+
+    monkeypatch.setattr(cycle, "run_registered_candidate_cohort", cohort)
+    first_result = cycle.run_independent_research_cycles(
+        registry, (candidate(90),), (first,),
+        cycle_scope={"hypothesis_id": "hypothesis-a", "approval_event_id": "approval-1"},
+    )
+    second_result = cycle.run_independent_research_cycles(
+        registry, (candidate(90),), (first,),
+        cycle_scope={"hypothesis_id": "hypothesis-a", "approval_event_id": "approval-2"},
+    )
+    assert first_result["research_cycle_fingerprint"] != second_result["research_cycle_fingerprint"]
+    assert first_result["promotion_eligible"] is False
+    assert second_result["deployment_authorized"] is False
+    with pytest.raises(ValueError, match="cycle_scope"):
+        cycle.run_independent_research_cycles(
+            registry, (candidate(90),), (first,),
+            cycle_scope={"hypothesis_id": "hypothesis-a"},
+        )
+    registry.close()
+
+
+
+def test_durable_cycle_renews_lease_during_slow_candidate_refinement(tmp_path, monkeypatch):
+    import time
+    from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
+
+    registry = ExperimentRegistry()
+    journal = ResearchCycleJournal(tmp_path / "slow-refinement.sqlite3")
+    parent = candidate(90)
+    child = candidate(120, parent.candidate_id)
+    first, second = dataset(1, "refine-holdout-1"), dataset(10, "refine-holdout-2")
+
+    def evaluate(*args, **kwargs):
+        return {
+            "experiment_ids": [], "evidence_fingerprint": "sha256:" + "4" * 64,
+            "ranking": [], "promotion_eligible": False, "deployment_authorized": False,
+        }
+
+    def slow_refine(*args, **kwargs):
+        time.sleep(1.4)
+        return (child,)
+
+    monkeypatch.setattr(cycle, "run_registered_candidate_cohort", evaluate)
+    monkeypatch.setattr(cycle, "generate_refined_candidates_from_registered_cohort", slow_refine)
+    result = cycle.run_independent_research_cycles(
+        registry, (parent,), (first, second), journal=journal,
+        worker_id="slow-refinement-worker", lease_seconds=1,
+    )
+
+    assert result["rounds_completed"] == 2
+    assert journal.get_cycle(result["research_cycle_fingerprint"])["status"] == "completed"
+    assert result["promotion_eligible"] is False
+    assert result["deployment_authorized"] is False
+    assert result["production_model_changed"] is False
+    registry.close()
+
+
+def test_durable_cycle_renews_lease_during_slow_checkpoint_write(tmp_path, monkeypatch):
+    import time
+    from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
+
+    registry = ExperimentRegistry()
+    journal = ResearchCycleJournal(tmp_path / "slow-checkpoint.sqlite3")
+    first = dataset(1, "checkpoint-holdout")
+    original_append = journal.append_round
+
+    def slow_append(*args, **kwargs):
+        time.sleep(1.4)
+        return original_append(*args, **kwargs)
+
+    monkeypatch.setattr(journal, "append_round", slow_append)
+    monkeypatch.setattr(
+        cycle, "run_registered_candidate_cohort",
+        lambda *args, **kwargs: {
+            "experiment_ids": [], "evidence_fingerprint": "sha256:" + "5" * 64,
+            "ranking": [], "promotion_eligible": False, "deployment_authorized": False,
+        },
+    )
+    result = cycle.run_independent_research_cycles(
+        registry, (candidate(90),), (first,), journal=journal,
+        worker_id="slow-checkpoint-worker", lease_seconds=1,
+    )
+
+    assert result["rounds_completed"] == 1
+    assert journal.get_cycle(result["research_cycle_fingerprint"])["status"] == "completed"
+    assert len(journal.list_rounds(result["research_cycle_fingerprint"])) == 1
+    assert result["promotion_eligible"] is False
+    assert result["deployment_authorized"] is False
+    assert result["production_model_changed"] is False
+    registry.close()
+
+
+
+def test_heartbeat_failure_prevents_round_checkpoint_and_completion(tmp_path, monkeypatch):
+    import time
+    from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
+
+    registry = ExperimentRegistry()
+    journal = ResearchCycleJournal(tmp_path / "heartbeat-failure.sqlite3")
+    first = dataset(1, "heartbeat-failure-holdout")
+
+    def fail_renewal(*args, **kwargs):
+        raise RuntimeError("simulated lease renewal failure")
+
+    def slow_cohort(*args, **kwargs):
+        time.sleep(1.4)
+        return {
+            "experiment_ids": [], "evidence_fingerprint": "sha256:" + "6" * 64,
+            "ranking": [], "promotion_eligible": False, "deployment_authorized": False,
+        }
+
+    monkeypatch.setattr(journal, "renew_lease", fail_renewal)
+    monkeypatch.setattr(cycle, "run_registered_candidate_cohort", slow_cohort)
+    with pytest.raises(RuntimeError, match="research-cycle lease heartbeat failed"):
+        cycle.run_independent_research_cycles(
+            registry, (candidate(90),), (first,), journal=journal,
+            worker_id="heartbeat-failure-worker", lease_seconds=1,
+        )
+
+    with journal._connect() as db:
+        row = db.execute(
+            "SELECT status, lease_owner FROM research_cycles"
+        ).fetchone()
+    assert row["status"] == "running"
+    assert row["lease_owner"] == "heartbeat-failure-worker"
+    with journal._connect() as db:
+        cycle_id = db.execute(
+            "SELECT cycle_id FROM research_cycles"
+        ).fetchone()["cycle_id"]
+    assert journal.list_rounds(cycle_id) == []
+    registry.close()
