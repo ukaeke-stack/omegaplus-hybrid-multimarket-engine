@@ -392,3 +392,75 @@ def test_worker_lease_reclaim_replays_durable_acceptance_without_reexecution(tmp
     assert queue.get_job(job["job_id"])["attempts"] == 2
     assert len(calls) == 1
     registry.close()
+
+
+def test_expired_approval_stays_blocked_after_worker_lease_reclamation(tmp_path):
+    from datetime import timedelta
+    from omegaplus_engine.strategy.research_approval_service import (
+        AuthenticatedResearchPrincipal,
+        ResearchApprovalService,
+    )
+
+    expiry = NOW + timedelta(minutes=5)
+    registry = ResearchHypothesisRegistry(tmp_path / "hypotheses.sqlite")
+    queue = ResearchJobQueue(tmp_path / "jobs.sqlite")
+    hypothesis_id = registry.enqueue(proposal(), created_at_utc=NOW)
+    principal = AuthenticatedResearchPrincipal(
+        "reviewer:lease-expiry",
+        frozenset({"research_approval:review"}),
+    )
+    service = ResearchApprovalService(
+        registry,
+        lambda credential: principal if credential == "valid-session" else None,
+    )
+    service.approve_or_reject(
+        "valid-session", hypothesis_id, "approved_for_validation",
+        note="Approval expires while the queued worker lease is abandoned.",
+        occurred_at_utc=NOW, expires_at_utc=expiry,
+    )
+    job = enqueue_approved_hypothesis_job(
+        queue, registry, hypothesis_id,
+        scheduled_at_utc=NOW, now_utc=NOW,
+    )
+
+    abandoned = queue.claim_next(
+        "worker-abandoned", now_utc=NOW, lease_seconds=1,
+    )
+    assert abandoned["job_id"] == job["job_id"]
+    assert abandoned["attempts"] == 1
+
+    executed = []
+    guarded = bind_approved_hypothesis_executor(
+        registry,
+        lambda payload: executed.append(payload["hypothesis_id"]) or {
+            "hypothesis_id": payload["hypothesis_id"],
+            "research_only": True,
+            "candidate_modified": False,
+            "experiment_created": False,
+            "promotion_eligible": False,
+            "deployment_authorized": False,
+            "production_model_changed": False,
+        },
+        clock=lambda: expiry,
+    )
+    reclaimed = run_research_job_batch(
+        queue, "worker-reclaimer", guarded,
+        now_utc=expiry, clock=lambda: expiry,
+        lease_seconds=30, max_jobs=1,
+    )
+
+    stored = queue.get_job(job["job_id"])
+    assert reclaimed["jobs_claimed"] == 1
+    assert reclaimed["jobs_completed"] == []
+    assert len(reclaimed["jobs_failed_or_requeued"]) == 1
+    assert stored["status"] == "failed"
+    assert stored["attempts"] == 2
+    assert executed == []
+    events = queue.list_events(job["job_id"])
+    assert any(event["event_type"] == "lease_expired" for event in events)
+    assert events[-1]["event_type"] == "failed"
+    assert events[-1]["details"]["permanent"] is True
+    assert registry.get_accepted_result(
+        hypothesis_id, job["payload"]["approval"]["event_id"]
+    ) is None
+    registry.close()
