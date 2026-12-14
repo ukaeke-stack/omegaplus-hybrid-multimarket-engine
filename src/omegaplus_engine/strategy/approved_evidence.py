@@ -72,6 +72,8 @@ def build_approved_evidence_manifest(
     approval = next((event for event in reversed(events) if event.get("status") == "approved"), None)
     if not isinstance(approval, Mapping):
         raise ValueError("approved experiment is missing its human approval event")
+    if approval.get("human_approval") is not True:
+        raise ValueError("approval event is missing its persisted human-approval marker")
     approver = approval.get("actor")
     if not isinstance(approver, str) or not approver.strip() or approver.strip().casefold() == "system":
         raise ValueError("approved evidence must have a named human approver")
