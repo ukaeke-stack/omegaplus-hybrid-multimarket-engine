@@ -1,4 +1,13 @@
+from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.generator import generate_candidates
+
+
+def candidate():
+    return StrategyCandidate(
+        "over_2_5", "poisson_decay",
+        {"half_life_days": 90, "prior_strength": 8},
+        "git:parent", "Test candidate.",
+    )
 
 
 def test_generator_is_deterministic_and_returns_distinct_candidates():
