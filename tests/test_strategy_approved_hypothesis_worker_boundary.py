@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import sqlite3
+import threading
 
 import pytest
 
@@ -232,6 +233,50 @@ def test_revocation_during_executor_prevents_successful_job_completion(tmp_path)
     assert queue.get_job(job["job_id"])["status"] == "failed"
     assert queue.list_events(job["job_id"])[-1]["event_type"] == "failed_permanently"
     assert registry.get(hypothesis_id)["current_status"] == "approval_revoked"
+    registry.close()
+
+
+
+def test_execution_authorization_serializes_concurrent_revocation(tmp_path):
+    registry, queue, job = approved_job(tmp_path)
+    second_connection = ResearchHypothesisRegistry(tmp_path / "hypotheses.sqlite")
+    hypothesis_id = job["payload"]["hypothesis_id"]
+    approval_id = job["payload"]["approval"]["event_id"]
+    revoker_started = threading.Event()
+    revoker_finished = threading.Event()
+    errors = []
+
+    def revoke_from_other_connection():
+        revoker_started.set()
+        try:
+            second_connection.revoke_approval(
+                hypothesis_id,
+                actor="independent-reviewer",
+                note="Revocation submitted during execution.",
+                occurred_at_utc=NOW.replace(second=1),
+            )
+        except Exception as exc:
+            errors.append(exc)
+        finally:
+            revoker_finished.set()
+
+    def bounded_executor():
+        thread = threading.Thread(target=revoke_from_other_connection)
+        thread.start()
+        assert revoker_started.wait(timeout=2)
+        # BEGIN IMMEDIATE must hold the writer reservation until the callback
+        # commits, so the competing revocation cannot linearize mid-execution.
+        assert not revoker_finished.wait(timeout=0.1)
+        return {"accepted": True}
+
+    result = registry.execute_if_current_approval(
+        hypothesis_id, approval_id, bounded_executor
+    )
+    assert result == {"accepted": True}
+    assert revoker_finished.wait(timeout=3)
+    assert errors == []
+    assert registry.get(hypothesis_id)["current_status"] == "approval_revoked"
+    second_connection.close()
     registry.close()
 
 
