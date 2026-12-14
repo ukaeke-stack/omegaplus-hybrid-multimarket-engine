@@ -119,8 +119,8 @@ function initPredictionCentre(){
  $("check-forecast-readiness").addEventListener("click",()=>{
   const f=fixtures.find(item=>item.id===fixture.value),market=$("forecast-market").value;
   status.className="request-status blocked";
-  const unavailable=DataProviders.forecast.getStatus();
-  status.innerHTML=`<b>Blocked — ${unavailable.message||"forecast provider unavailable"}</b><span>Selected fixture: ${f?f.home+" vs "+f.away:"Not selected"}</span><span>Market key: ${market}</span><span>Provider status: ${unavailable.status}. No request was sent; no forecast values exist.</span>`;
+  const unavailable=DataProviders.forecast.getStatus(),gate=forecastGate(f?[f.id]:[],f?{[f.id]:market}:{},DataProviders.forecast.isAvailable()),assessment=f?fixtureAssessment(f.id):null;
+  status.innerHTML=`<b>Blocked — ${gate.blockers.length} readiness blocker(s)</b><span>Selected fixture: ${f?f.home+" vs "+f.away:"Not selected"}</span><span>Fixture contract: ${assessment?assessment.status:"not found"}${assessment&&assessment.issues.length?" · "+assessment.issues.join(", "):""}</span><span>Market key: ${market}</span><span>Blockers: ${gate.blockers.join(" · ")}</span><span>Forecast provider: ${unavailable.status}. No request was sent; no forecast values exist.</span>`;
  });
  $("reset-forecast").addEventListener("click",()=>{
   fixture.selectedIndex=0;$("forecast-market").selectedIndex=0;
