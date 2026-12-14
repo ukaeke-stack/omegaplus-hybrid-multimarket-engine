@@ -46,3 +46,12 @@ The resulting manifest is an audit and handoff contract, not a production author
 `authorize_approved_research_execution(registry, manifest)` re-resolves the experiment from the append-only registry at the controlled-execution boundary. It rebuilds the approved-evidence manifest and requires exact dataclass equality with the caller-supplied value; a forged, stale, retired or otherwise changed approval fails closed. The only accepted permit scope is `controlled_research_replay`. The returned immutable permit binds the experiment, candidate, market and evidence-manifest fingerprint.
 
 This is a narrow authorization contract, not an execution scheduler or runner. It does not execute a model, promote a champion, deploy a model, alter market release status, or authorize wagering. A permit is deterministic and replayable; consumers must still enforce their own run-level idempotency and operational controls before invoking any research runner.
+
+
+## Append-only controlled research replay executor
+
+`execute_approved_research_replay` revalidates the supplied permit against the current registry and approved-evidence manifest immediately before execution. It then atomically claims a caller-supplied run key in `ResearchExecutionLedger`, invokes the research runner once, and appends a terminal completion or failure event. The result payload is content-fingerprinted and stored immutably. A previously claimed key is rejected regardless of whether its earlier run completed or failed; recovery requires a new, explicitly chosen run key rather than silently replaying an uncertain operation.
+
+The ledger persists run identity, permit fingerprint, start time, append-only lifecycle events and (on success) the result. Failure records retain only the exception type, not arbitrary exception text. A process crash after reservation leaves a visible `running` record; this implementation intentionally does not auto-retry it because the runner may have performed partial work. Operational recovery must inspect the run and make an explicit decision.
+
+This executor is for controlled research replay only. The runner callback must not perform wagering, production release, champion promotion or deployment. The permit is revalidated against the registry, but this SQLite ledger is not a distributed lock across independent database copies or hosts; use one shared transactional ledger for concurrent workers.
