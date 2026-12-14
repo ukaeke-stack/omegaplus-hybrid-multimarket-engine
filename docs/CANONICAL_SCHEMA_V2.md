@@ -29,15 +29,29 @@ feature cutoffs. Such records remain valid canonical historical data, but they
 are not eligible for kickoff-sensitive rolling features or timestamp-based
 chronological splits.
 
-## Remaining integration work
+## Feature dataset builder
 
-This bridge does not itself build a training dataset, resolve team aliases,
-establish provider licence eligibility, or run model backtests. A future feature
-dataset builder must explicitly filter or report date-only exclusions, apply
-reviewed team mappings, construct each target's features using strictly earlier
-completed matches, and split on verified kickoff timestamps. The caller must
-also keep the training-licence allowlist explicit; canonical inclusion does not
-imply permission to train.
+`build_v2_feature_dataset()` constructs pre-match Over 2.5 examples from
+timestamp-precision v2 records. It reports date-only exclusions and keeps
+same-kickoff fixtures out of one another's histories. Team aliases are applied
+only through the explicit, scope-aware `TeamMapping` registry; unresolved names
+remain distinct rather than being fuzzy-merged. Historical results are included
+only when their recorded retrieval/availability timestamp is strictly before
+the target fixture's kickoff; a past kickoff alone is insufficient evidence
+that its result was knowable at prediction time.
+
+Training use is fail-closed. Callers must pass an explicit
+`approved_training_licences` allowlist. The empty default yields no examples.
+Rows outside that normalized allowlist are excluded both as targets and from
+historical feature windows. The result reports timestamped rows,
+training-eligible rows, date-only exclusions, and licence exclusions. This
+allowlist is an operator policy input, not a legal determination; source terms
+must still be reviewed.
+
+The builder does not yet constitute a complete walk-forward backtest. A
+separate evaluator must define chronological train/validation/test windows,
+freeze prediction-time cutoffs, and report independent-cohort performance and
+uncertainty before any model or market can be considered for promotion.
 
 The v1 pipeline remains operational and unchanged. V2 records are not
 automatically mixed into v1 imports or training.

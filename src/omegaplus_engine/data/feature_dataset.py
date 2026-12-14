@@ -34,20 +34,26 @@ class FeatureDataset:
     input_rows: int
     timestamped_rows: int
     date_only_excluded: int
+    training_eligible_rows: int
+    licence_excluded: int
 
 
 def build_v2_feature_dataset(
     records: Sequence[CanonicalMatchV2],
     *,
     team_mapping: TeamMapping | None = None,
+    approved_training_licences: Sequence[str] = (),
     window: int = 5,
 ) -> FeatureDataset:
     """Build one pre-match example per timestamped fixture.
 
-    The feature history is restricted to matches with kickoff strictly before
-    the target kickoff. Equal-kickoff matches are excluded from each other's
+    The feature history is restricted to licence-approved matches with kickoff
+    strictly before the target kickoff. Equal-kickoff matches are excluded from each other's
     histories because their within-time order is unknown. Alias resolution is
-    scoped by provider and competition; unresolved names remain unchanged.
+    scoped by provider and competition; unresolved names remain unchanged. Only
+    rows whose normalized upstream licence appears in the explicit allowlist
+    may enter either feature histories or target examples. The empty default
+    therefore produces no training examples.
     """
     if not records:
         raise ValueError("records must not be empty")
@@ -56,12 +62,25 @@ def build_v2_feature_dataset(
     if isinstance(window, bool) or not isinstance(window, int) or window < 1:
         raise ValueError("window must be a positive integer")
 
-    timestamped = [row for row in records if row.date_precision == "timestamp" and row.kickoff_utc is not None]
-    legacy_rows = [to_feature_match_record(row) for row in timestamped]
+    approved = set()
+    for licence in approved_training_licences:
+        if not isinstance(licence, str) or not licence.strip():
+            raise ValueError("approved_training_licences must contain non-empty strings")
+        approved.add(" ".join(licence.strip().casefold().replace("_", " ").split()))
+
+    timestamped = [
+        row for row in records
+        if row.date_precision == "timestamp" and row.kickoff_utc is not None
+    ]
+    training_rows = [
+        row for row in timestamped
+        if " ".join(row.upstream_licence.strip().casefold().replace("_", " ").split()) in approved
+    ]
+    legacy_rows = [to_feature_match_record(row) for row in training_rows]
     mapping = team_mapping or TeamMapping()
 
     normalized = []
-    for source, row in zip(timestamped, legacy_rows):
+    for source, row in zip(training_rows, legacy_rows):
         normalized.append((
             source,
             row,
@@ -73,7 +92,13 @@ def build_v2_feature_dataset(
     for source, target, home_name, away_name in normalized:
         history = []
         for historical_source, historical, _, _ in normalized:
+            # A past kickoff is not enough: its settled result must also have
+            # been available before this target's kickoff.
             if historical.kickoff_utc >= target.kickoff_utc:
+                continue
+            if historical.retrieved_at_utc.tzinfo is None or historical.retrieved_at_utc.utcoffset() is None:
+                raise ValueError("historical retrieved_at_utc must be timezone-aware")
+            if historical.retrieved_at_utc.astimezone(target.kickoff_utc.tzinfo) >= target.kickoff_utc:
                 continue
             history.append(type(historical)(
                 match_id=historical.match_id,
@@ -117,4 +142,6 @@ def build_v2_feature_dataset(
         input_rows=len(records),
         timestamped_rows=len(timestamped),
         date_only_excluded=len(records) - len(timestamped),
+        training_eligible_rows=len(training_rows),
+        licence_excluded=len(timestamped) - len(training_rows),
     )
