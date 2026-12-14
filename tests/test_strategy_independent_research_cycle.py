@@ -318,3 +318,74 @@ def test_cycle_scope_separates_hypothesis_approval_identities(monkeypatch):
             cycle_scope={"hypothesis_id": "hypothesis-a"},
         )
     registry.close()
+
+
+
+def test_durable_cycle_renews_lease_during_slow_candidate_refinement(tmp_path, monkeypatch):
+    import time
+    from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
+
+    registry = ExperimentRegistry()
+    journal = ResearchCycleJournal(tmp_path / "slow-refinement.sqlite3")
+    parent = candidate(90)
+    child = candidate(120, parent.candidate_id)
+    first, second = dataset(1, "refine-holdout-1"), dataset(10, "refine-holdout-2")
+
+    def evaluate(*args, **kwargs):
+        return {
+            "experiment_ids": [], "evidence_fingerprint": "sha256:" + "4" * 64,
+            "ranking": [], "promotion_eligible": False, "deployment_authorized": False,
+        }
+
+    def slow_refine(*args, **kwargs):
+        time.sleep(1.4)
+        return (child,)
+
+    monkeypatch.setattr(cycle, "run_registered_candidate_cohort", evaluate)
+    monkeypatch.setattr(cycle, "generate_refined_candidates_from_registered_cohort", slow_refine)
+    result = cycle.run_independent_research_cycles(
+        registry, (parent,), (first, second), journal=journal,
+        worker_id="slow-refinement-worker", lease_seconds=1,
+    )
+
+    assert result["rounds_completed"] == 2
+    assert journal.get_cycle(result["research_cycle_fingerprint"])["status"] == "completed"
+    assert result["promotion_eligible"] is False
+    assert result["deployment_authorized"] is False
+    assert result["production_model_changed"] is False
+    registry.close()
+
+
+def test_durable_cycle_renews_lease_during_slow_checkpoint_write(tmp_path, monkeypatch):
+    import time
+    from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
+
+    registry = ExperimentRegistry()
+    journal = ResearchCycleJournal(tmp_path / "slow-checkpoint.sqlite3")
+    first = dataset(1, "checkpoint-holdout")
+    original_append = journal.append_round
+
+    def slow_append(*args, **kwargs):
+        time.sleep(1.4)
+        return original_append(*args, **kwargs)
+
+    monkeypatch.setattr(journal, "append_round", slow_append)
+    monkeypatch.setattr(
+        cycle, "run_registered_candidate_cohort",
+        lambda *args, **kwargs: {
+            "experiment_ids": [], "evidence_fingerprint": "sha256:" + "5" * 64,
+            "ranking": [], "promotion_eligible": False, "deployment_authorized": False,
+        },
+    )
+    result = cycle.run_independent_research_cycles(
+        registry, (candidate(90),), (first,), journal=journal,
+        worker_id="slow-checkpoint-worker", lease_seconds=1,
+    )
+
+    assert result["rounds_completed"] == 1
+    assert journal.get_cycle(result["research_cycle_fingerprint"])["status"] == "completed"
+    assert len(journal.list_rounds(result["research_cycle_fingerprint"])) == 1
+    assert result["promotion_eligible"] is False
+    assert result["deployment_authorized"] is False
+    assert result["production_model_changed"] is False
+    registry.close()
