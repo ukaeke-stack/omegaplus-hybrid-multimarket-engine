@@ -68,3 +68,12 @@ The export is a local research artifact, not a betting slip, odds accumulator, A
 - The forecast adapter is deliberately unconfigured and returns a structured unavailable result with reason code `forecast_provider_not_configured`. It makes no HTTP request.
 - UI surfaces fixture provenance and forecast-provider availability. No production credentials, endpoints, live feed or model service are introduced.
 - Future provider implementations must conform to these adapter methods and must preserve source timestamps, provenance and verification flags; an unavailable or stale source must remain unavailable rather than being silently replaced with sample data.
+
+
+## APP-7 Fixture Data Contract and Validation
+- Fixture adapter records now carry an explicit IANA timezone, source identity, boolean verification/live flags and nullable source timestamp.
+- A pure validator checks required text fields, distinct teams, real ISO calendar dates, 24-hour kickoff values, IANA timezone validity, fixture status enum, provenance flags and timestamp syntax.
+- Catalogue validation detects duplicate fixture IDs. Freshness is evaluated only when a source timestamp exists; missing timestamps produce `freshness_unknown`, not a false fresh result. Stale and future timestamps are not accepted as fresh.
+- Validation statuses are `invalid`, `stale`, `freshness_unknown`, `valid_unverified` and `valid_verified`. Schema validity never changes a provider's verification flag.
+- Current sample records deliberately have no source timestamp and remain unverified/non-live. Their freshness is unknown. No real fixture verification or provider freshness is implied.
+- The Fixture Discovery panel reports contract counts. This increment does not add a live provider or connect forecast requests.
