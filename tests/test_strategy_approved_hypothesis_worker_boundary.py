@@ -10,7 +10,7 @@ from omegaplus_engine.strategy.approved_hypothesis_jobs import (
     bind_approved_hypothesis_executor,
     enqueue_approved_hypothesis_job,
 )
-from omegaplus_engine.strategy.hypothesis_registry import ResearchHypothesisRegistry
+from omegaplus_engine.strategy.hypothesis_registry import ResearchHypothesisRegistry, _utc
 from omegaplus_engine.strategy.research_job_queue import ResearchJobQueue
 from omegaplus_engine.strategy.research_job_worker import run_research_job_batch
 
@@ -348,3 +348,13 @@ def test_lifecycle_timestamp_ordering_uses_utc_instants_at_fractional_precision(
     assert lifecycle["current_status"] == "approval_revoked"
     assert lifecycle["events"][-1]["occurred_at_utc"].endswith(".000001Z")
     revoke_registry.close()
+
+
+
+def test_utc_timestamp_serialization_is_fixed_to_microsecond_precision():
+    whole_second = _utc(NOW)
+    one_microsecond = _utc(NOW.replace(microsecond=1))
+
+    assert whole_second == "2026-12-14T00:00:00.000000Z"
+    assert one_microsecond == "2026-12-14T00:00:00.000001Z"
+    assert whole_second < one_microsecond
