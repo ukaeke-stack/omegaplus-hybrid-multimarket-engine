@@ -161,6 +161,12 @@ def _verify_checkpoint_registry_evidence(
         ranked_by_candidate[candidate_id] = row
     if set(ranked_by_candidate) != set(expected_candidate_ids):
         raise ValueError("checkpoint ranking does not cover the expected candidate cohort")
+    ranks = [row.get("rank") for row in ranked_by_candidate.values()]
+    if (
+        any(isinstance(rank, bool) or not isinstance(rank, int) for rank in ranks)
+        or sorted(ranks) != list(range(1, len(expected_candidate_ids) + 1))
+    ):
+        raise ValueError("checkpoint ranking positions must be unique and contiguous")
 
     frozen_signature = None
     for candidate_id, experiment_id in zip(expected_candidate_ids, experiment_ids):
