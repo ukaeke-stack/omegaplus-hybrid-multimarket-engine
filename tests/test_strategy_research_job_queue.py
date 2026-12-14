@@ -131,3 +131,27 @@ def test_lease_renewal_rejects_invalid_duration(tmp_path, lease_seconds):
         queue.renew_lease(
             "job-1", "worker-a", now_utc=NOW, lease_seconds=lease_seconds
         )
+
+
+def test_early_renewal_never_shortens_existing_lease_or_adds_false_event(tmp_path):
+    queue = make_queue(tmp_path)
+    queue.enqueue("job-1", "key-1", {}, scheduled_at_utc=NOW, now_utc=NOW)
+    queue.claim_next("worker-a", now_utc=NOW, lease_seconds=10)
+
+    original_expiry = (NOW + timedelta(seconds=10)).isoformat()
+    unchanged = queue.renew_lease(
+        "job-1", "worker-a", now_utc=NOW + timedelta(seconds=1), lease_seconds=2
+    )
+    assert unchanged["lease_expires_utc"] == original_expiry
+    assert [event["event_type"] for event in queue.list_events("job-1")] == [
+        "enqueued", "claimed"
+    ]
+
+    extended_at = NOW + timedelta(seconds=2)
+    extended = queue.renew_lease(
+        "job-1", "worker-a", now_utc=extended_at, lease_seconds=20
+    )
+    assert extended["lease_expires_utc"] == (
+        extended_at + timedelta(seconds=20)
+    ).isoformat()
+    assert queue.list_events("job-1")[-1]["event_type"] == "lease_renewed"

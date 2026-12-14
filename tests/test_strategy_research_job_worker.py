@@ -70,13 +70,14 @@ def test_worker_reports_failure_when_expired_lease_prevents_retry_recording(tmp_
 
     result = run_research_job_batch(queue, "worker-a", broken, now_utc=NOW, max_jobs=1)
 
-    failure = result["jobs_failed_or_requeued"][0]
+    failure = result["jobs_lease_lost"][0]
     assert failure["status"] == "running"
     assert failure["failure_recorded"] is False
     assert failure["error"] == "research executor timed out"
     assert failure["failure_recording_error"] == "job lease has expired"
     assert queue.get_job("job-0")["status"] == "running"
     assert result["jobs_claimed"] == 1
+    assert result["jobs_failed_or_requeued"] == []
 
 
 def test_worker_uses_fresh_time_after_executor_before_completion(tmp_path):
