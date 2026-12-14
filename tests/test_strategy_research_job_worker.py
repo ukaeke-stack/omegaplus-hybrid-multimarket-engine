@@ -123,3 +123,55 @@ def test_worker_reports_storage_failure_separately_from_executor_failure(tmp_pat
     assert failure["error"] == "research executor failed"
     assert failure["failure_recording_error"] == "sqlite disk unavailable"
     assert failure["status"] == "running"
+
+
+def test_worker_automatically_renews_long_running_job_lease(tmp_path):
+    import time
+    from datetime import datetime, timezone
+
+    queue = queue_with_jobs(tmp_path, count=1)
+    start = datetime.now(timezone.utc)
+    def slow_executor(payload):
+        time.sleep(1.2)
+        return SAFE_RESULT
+
+    result = run_research_job_batch(
+        queue, "worker-a", slow_executor, now_utc=start,
+        lease_seconds=2, heartbeat_interval_seconds=1,
+    )
+    assert result["jobs_completed"] == [{"job_id": "job-0", "status": "completed"}]
+    renewals = [event for event in queue.list_events("job-0")
+                if event["event_type"] == "lease_renewed"]
+    assert len(renewals) >= 1
+
+
+def test_worker_does_not_complete_after_heartbeat_failure(tmp_path, monkeypatch):
+    import time
+    from datetime import datetime, timezone
+
+    queue = queue_with_jobs(tmp_path, count=1)
+    def heartbeat_failure(*args, **kwargs):
+        raise RuntimeError("lease owner changed")
+    monkeypatch.setattr(queue, "renew_lease", heartbeat_failure)
+
+    def slow_executor(payload):
+        time.sleep(1.2)
+        return SAFE_RESULT
+
+    result = run_research_job_batch(
+        queue, "worker-a", slow_executor, now_utc=datetime.now(timezone.utc),
+        lease_seconds=2, heartbeat_interval_seconds=1,
+    )
+    assert result["jobs_completed"] == []
+    assert result["jobs_failed_or_requeued"][0]["failure_recorded"] is False
+    assert "heartbeat failed" in result["jobs_failed_or_requeued"][0]["error"]
+
+
+@pytest.mark.parametrize("interval", [0, 2, True])
+def test_worker_rejects_invalid_heartbeat_interval(tmp_path, interval):
+    queue = queue_with_jobs(tmp_path, count=0)
+    with pytest.raises(ValueError, match="heartbeat_interval_seconds"):
+        run_research_job_batch(
+            queue, "worker-a", lambda payload: SAFE_RESULT, now_utc=NOW,
+            lease_seconds=2, heartbeat_interval_seconds=interval,
+        )
