@@ -277,6 +277,9 @@ class ResearchHypothesisRegistry:
         if not isinstance(result, Mapping):
             raise ValueError("accepted research result must be a mapping")
         result_data = dict(result)
+        result_hypothesis_id = result_data.get("hypothesis_id")
+        if result_hypothesis_id is not None and result_hypothesis_id != hypothesis_id:
+            raise ValueError("accepted result does not match the approved hypothesis identity")
         if (result_data.get("research_only") is not True
                 or result_data.get("candidate_modified") is not False
                 or result_data.get("experiment_created") is not False
@@ -311,13 +314,15 @@ class ResearchHypothesisRegistry:
                     }
 
                 current = self._connection.execute(
-                    "SELECT event_id, status, occurred_at_utc FROM research_hypothesis_events "
+                    "SELECT event_id, status, actor, occurred_at_utc FROM research_hypothesis_events "
                     "WHERE hypothesis_id = ? ORDER BY rowid DESC LIMIT 1",
                     (hypothesis_id,),
                 ).fetchone()
                 if (current is None
                         or current["status"] != "approved_for_validation"
-                        or current["event_id"] != approval_event_id):
+                        or current["event_id"] != approval_event_id
+                        or not current["actor"].strip()
+                        or current["actor"].strip().casefold() == "system"):
                     raise ApprovalAuthorizationError(
                         "approval is no longer current; result cannot be accepted"
                     )
