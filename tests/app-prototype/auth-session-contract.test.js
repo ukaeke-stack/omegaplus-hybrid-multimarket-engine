@@ -18,7 +18,7 @@ test("establishes a validated in-memory session without exposing its token",()=>
 test("rejects malformed, unsafe or already expired session data",()=>{
  const manager=createSessionManager({now:()=>1000});
  const base={accessToken:"valid.token",subject:"user",roles:[],expiresAt:5000};
- for(const patch of [{accessToken:"bad token"},{accessToken:"x\\r\\nInjected: yes"},{subject:""},{expiresAt:1000},{roles:"admin"},{roles:["admin\\n"]}])
+ for(const patch of [{accessToken:"bad token"},{accessToken:"x\r\nInjected: yes"},{subject:""},{expiresAt:1000},{roles:"admin"},{roles:["admin\n"]}])
   assert.deepEqual(manager.establish({...base,...patch}),{ok:false,code:"invalid_session"});
  assert.equal(manager.snapshot().state,STATES.ANONYMOUS);
 });
