@@ -31,7 +31,7 @@ __all__ = [
     "ProspectiveShadowEvidence", "assess_promotion_eligibility",
     "evaluate_candidate_cohort", "evaluate_rolling_origin",
     "fit_decayed_goal_rate_model", "generate_candidates",
-    "run_strategy_candidate",
+    "run_strategy_candidate", "run_candidate_shadow_forecast", "ShadowForecastLedger",
 ]
 
 from omegaplus_engine.strategy.runner import (
