@@ -93,6 +93,22 @@ class ResearchHypothesisRegistry:
             CREATE TRIGGER IF NOT EXISTS research_hypothesis_execution_queue_links_no_delete
                 BEFORE DELETE ON research_hypothesis_execution_queue_links
                 BEGIN SELECT RAISE(ABORT, 'execution queue links are immutable'); END;
+            CREATE TABLE IF NOT EXISTS research_hypothesis_execution_recovery_reviews (
+                review_id TEXT PRIMARY KEY,
+                execution_id TEXT NOT NULL UNIQUE REFERENCES research_hypothesis_executions(execution_id),
+                decision TEXT NOT NULL CHECK(decision IN ('safe_to_retry','outcome_unknown')),
+                reviewer TEXT NOT NULL,
+                note TEXT NOT NULL,
+                reviewed_at_utc TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_execution_recovery_reviews_job
+                ON research_hypothesis_execution_recovery_reviews(execution_id);
+            CREATE TRIGGER IF NOT EXISTS execution_recovery_reviews_no_update
+                BEFORE UPDATE ON research_hypothesis_execution_recovery_reviews
+                BEGIN SELECT RAISE(ABORT, 'execution recovery reviews are append-only'); END;
+            CREATE TRIGGER IF NOT EXISTS execution_recovery_reviews_no_delete
+                BEFORE DELETE ON research_hypothesis_execution_recovery_reviews
+                BEGIN SELECT RAISE(ABORT, 'execution recovery reviews are append-only'); END;
             CREATE TABLE IF NOT EXISTS research_hypothesis_execution_events (
                 event_id TEXT PRIMARY KEY,
                 execution_id TEXT NOT NULL REFERENCES research_hypothesis_executions(execution_id),
@@ -344,6 +360,91 @@ class ResearchHypothesisRegistry:
             except Exception:
                 self._connection.execute("ROLLBACK")
                 raise
+
+    def record_recovery_review(
+        self, execution_id: str, decision: str, *, reviewer: str, note: str,
+        reviewed_at_utc: datetime | None = None,
+    ) -> str:
+        """Append one human decision for an execution whose outcome is unresolved."""
+        if decision not in {"safe_to_retry", "outcome_unknown"}:
+            raise ValueError("decision must be safe_to_retry or outcome_unknown")
+        if not isinstance(reviewer, str) or not reviewer.strip() or reviewer.strip().casefold() == "system":
+            raise ValueError("recovery review requires a named human reviewer")
+        if not isinstance(note, str) or not note.strip():
+            raise ValueError("recovery review note must be non-empty")
+        occurred = _utc(reviewed_at_utc)
+        import uuid
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                execution = self._connection.execute(
+                    "SELECT 1 FROM research_hypothesis_executions WHERE execution_id = ?",
+                    (execution_id,),
+                ).fetchone()
+                if execution is None:
+                    raise KeyError(f"unknown execution_id: {execution_id}")
+                latest = self._connection.execute(
+                    "SELECT event_type, occurred_at_utc FROM research_hypothesis_execution_events "
+                    "WHERE execution_id = ? ORDER BY rowid DESC LIMIT 1", (execution_id,),
+                ).fetchone()
+                if latest is None or latest["event_type"] != "started":
+                    raise ValueError("only unresolved executions can receive recovery review")
+                if occurred < latest["occurred_at_utc"]:
+                    raise ValueError("recovery review timestamp predates execution start")
+                review_id = "hyp_recovery_" + uuid.uuid4().hex
+                self._connection.execute(
+                    "INSERT INTO research_hypothesis_execution_recovery_reviews "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (review_id, execution_id, decision, reviewer.strip(), note.strip(), occurred),
+                )
+                self._connection.execute("COMMIT")
+                return review_id
+            except Exception:
+                self._connection.execute("ROLLBACK")
+                raise
+
+    def list_recovery_reviews(self, execution_id: str) -> list[dict]:
+        """Read immutable human recovery decisions for one execution."""
+        with self._lock:
+            exists = self._connection.execute(
+                "SELECT 1 FROM research_hypothesis_executions WHERE execution_id = ?",
+                (execution_id,),
+            ).fetchone()
+            if exists is None:
+                raise KeyError(f"unknown execution_id: {execution_id}")
+            rows = self._connection.execute(
+                "SELECT review_id, execution_id, decision, reviewer, note, reviewed_at_utc "
+                "FROM research_hypothesis_execution_recovery_reviews "
+                "WHERE execution_id = ? ORDER BY rowid", (execution_id,),
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def allow_expired_job_retry(self, expired_job: dict) -> bool:
+        """Fail closed when any linked approved execution remains unresolved."""
+        if not isinstance(expired_job, dict) or not isinstance(expired_job.get("job_id"), str):
+            return False
+        job_id = expired_job["job_id"]
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT x.execution_id FROM research_hypothesis_executions x "
+                "JOIN research_hypothesis_execution_queue_links l ON l.execution_id = x.execution_id "
+                "WHERE l.job_id = ? ORDER BY x.started_at_utc, x.execution_id",
+                (job_id,),
+            ).fetchall()
+            for row in rows:
+                latest = self._connection.execute(
+                    "SELECT event_type FROM research_hypothesis_execution_events "
+                    "WHERE execution_id = ? ORDER BY rowid DESC LIMIT 1",
+                    (row["execution_id"],),
+                ).fetchone()
+                if latest is not None and latest["event_type"] == "started":
+                    review = self._connection.execute(
+                        "SELECT decision FROM research_hypothesis_execution_recovery_reviews "
+                        "WHERE execution_id = ?", (row["execution_id"],),
+                    ).fetchone()
+                    if review is None or review["decision"] != "safe_to_retry":
+                        return False
+            return True
 
     def list_execution_events(self, execution_id: str) -> list[dict]:
         """Read the append-only lifecycle timeline for one execution."""
