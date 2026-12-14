@@ -22,7 +22,7 @@
   const usable=[...groups].map(([name,map])=>({name,map:new Map([...map].filter(([k,v])=>v!==null&&!duplicateKeys.includes(k)))}));
   let common=[...usable[0].map.keys()].filter(k=>usable.every(g=>g.map.has(k))).sort();
   const cohort=common.map(k=>{const [fixture_id,market_key]=JSON.parse(k);return{fixture_id,market_key};});
-  const models=usable.map(g=>{const rows=common.map(k=>g.map.get(k));return{name:modelLabel(rows[0]||g.map.values().next().value),...(rows.length?summarize(rows):{sample_size:0,accuracy:null,mean_brier_score:null,mean_log_loss:null})};});
+  const models=usable.map(g=>{const rows=common.map(k=>g.map.get(k));return{name:JSON.parse(g.name)[0]+" · "+JSON.parse(g.name)[1],...(rows.length?summarize(rows):{sample_size:0,accuracy:null,mean_brier_score:null,mean_log_loss:null})};});
   return{status:common.length>=minimum?"comparable":"insufficient_shared_sample",minimum_sample_size:minimum,shared_sample_size:common.length,cohort,models,excluded_duplicate_keys:duplicateKeys,ranking:null};
  }
  return Object.freeze({compare});
