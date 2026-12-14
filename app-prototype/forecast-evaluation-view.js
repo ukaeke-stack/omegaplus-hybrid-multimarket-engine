@@ -4,7 +4,7 @@
  const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
  const pct=v=>Number.isFinite(v)?(v*100).toFixed(1)+"%":"—";
  const metric=v=>Number.isFinite(v)?v.toFixed(4):"—";
- const comparisonApi=typeof module==="object"&&module.exports?require("./forecast-model-comparison.js"):root.OmegaForecastModelComparison;
+ const comparisonApi=typeof module==="object"&&module.exports?require("./forecast-model-comparison.js"):globalThis.OmegaForecastModelComparison;
  function render(repository,filters){
   const f=filters||{},query=String(f.query||"").trim().toLowerCase(),market=String(f.market||""),model=String(f.model||"");
   if(!repository||typeof repository.list!=="function")return{status:"unavailable",count:0,html:'<div class="evaluation-state"><b>Evaluation history unavailable</b><p>The local evaluation repository could not be opened. No metrics are displayed.</p></div>'};
