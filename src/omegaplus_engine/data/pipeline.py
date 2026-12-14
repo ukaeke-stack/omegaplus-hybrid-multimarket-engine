@@ -12,6 +12,7 @@ from omegaplus_engine.data.manifest import (
     build_import_manifest,
     canonical_records_sha256,
     verify_import_manifest,
+    verify_reconciliation_manifest,
     write_import_manifest,
 )
 from omegaplus_engine.data.quality import audit_dataset
@@ -207,6 +208,8 @@ def _write_import_artifacts(
     if manifest is None:
         manifest = build_import_manifest(input_path, records, source_id=source_id)
     verify_import_manifest(manifest, input_path, records, expected_source_id=source_id)
+    if "reconciliation" in manifest:
+        verify_reconciliation_manifest(manifest, records)
     manifest_path = write_import_manifest(manifest, destination / "manifest.json")
     json_path = write_json_report(report, destination / "quality-report.json")
     markdown_path = write_markdown_report(report, destination / "quality-report.md")
