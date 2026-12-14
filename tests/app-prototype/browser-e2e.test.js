@@ -39,7 +39,7 @@ test("application browser workflow: navigation, selection, export, history, reco
   await page.locator(".history-card").waitFor();
   assert.equal(await page.locator("#request-history-count").textContent(),"1");
   await page.locator("[data-request-inspect]").click();
-  await page.locator("#request-history-detail").getByText("Over 2.5 goals").waitFor();
+  await page.locator("#request-history-detail").getByText("over_2_5").waitFor();
   const recovery=page.waitForEvent("download");
   await page.locator("#request-history-detail [data-request-download]").click();
   assert.match((await recovery).suggestedFilename(),/^omegaplus-research-set-.*\.json$/);
