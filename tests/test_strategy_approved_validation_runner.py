@@ -143,6 +143,8 @@ def _manifest_from_receipt(receipt, item):
         fold_fit_cutoffs_utc=tuple(parse(v) for v in raw["fold_fit_cutoffs_utc"]),
         benchmark_ids=tuple(raw["benchmark_ids"]), metric_names=tuple(raw["metric_names"]),
         holdout_id=raw["holdout_id"], policy_version=raw["policy_version"],
+        research_hypothesis_id=raw.get("research_hypothesis_id"),
+        approval_event_id=raw.get("approval_event_id"),
     )
 
 
@@ -215,3 +217,38 @@ def test_dataset_fingerprint_rejects_duplicate_match_ids():
     duplicate.append(duplicate[0])
     with pytest.raises(ValueError, match="duplicate match_id"):
         fingerprint_match_records(duplicate)
+
+
+def test_manifest_cannot_be_reused_under_another_hypothesis_approval(tmp_path):
+    item, hypothesis_id, hypotheses, experiments, receipt, _ = setup(tmp_path)
+    manifest = _manifest_from_receipt(receipt, item)
+
+    other_proposal = proposal(item)
+    other_proposal["benchmark_id"] = "independent-baseline-v2"
+    other_proposal["evidence_fingerprint"] = "sha256:" + "e" * 64
+    identity = {
+        "market_id": other_proposal["market_id"],
+        "candidate_id": other_proposal["candidate_id"],
+        "benchmark_id": other_proposal["benchmark_id"],
+        "evidence_fingerprint": other_proposal["evidence_fingerprint"],
+    }
+    fingerprint = hashlib.sha256(
+        json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    other_proposal["hypothesis_fingerprint"] = fingerprint
+    other_proposal["hypothesis_id"] = "hypothesis_" + fingerprint[:24]
+    other_id = hypotheses.enqueue(other_proposal, created_at_utc=BASE)
+    hypotheses.record_review(
+        other_id, "approved_for_validation", actor="second-human-reviewer",
+        note="Separately reviewed hypothesis.", occurred_at_utc=BASE + timedelta(days=2),
+    )
+
+    with pytest.raises(ValueError, match="not bound to this hypothesis approval event"):
+        run_approved_hypothesis_validation(
+            hypotheses, experiments, other_id, manifest, records(), folds(),
+            benchmark_id_map={"league_prevalence": "league_prevalence"},
+            evaluated_at_utc=BASE + timedelta(days=24),
+        )
+    assert experiments.get(manifest.experiment_id)["status"] == "proposed"
+    hypotheses.close()
+    experiments.close()
