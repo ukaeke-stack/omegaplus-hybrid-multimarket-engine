@@ -1,0 +1,82 @@
+const test=require("node:test");
+const assert=require("node:assert/strict");
+const http=require("node:http");
+const fs=require("node:fs");
+const path=require("node:path");
+const {chromium}=require("playwright");
+const root=path.resolve(__dirname,"../../app-prototype");
+const mime={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".css":"text/css; charset=utf-8",".json":"application/json; charset=utf-8"};
+test("application browser workflow: navigation, selection, export, history, recovery and mobile",async()=>{
+ const server=http.createServer((req,res)=>{
+  const pathname=decodeURIComponent(new URL(req.url,"http://localhost").pathname);
+  const file=path.resolve(root,"."+pathname);
+  if(!file.startsWith(root+path.sep)){res.writeHead(403);return res.end("Forbidden");}
+  fs.readFile(file,(error,body)=>{if(error){res.writeHead(404);return res.end("Not found");}res.writeHead(200,{"content-type":mime[path.extname(file)]||"application/octet-stream"});res.end(body);});
+ });
+ await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+ let browser;
+ try{
+  browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||undefined});
+  const context=await browser.newContext({acceptDownloads:true,viewport:{width:1280,height:900}});
+  const page=await context.newPage(),pageErrors=[];
+  page.on("pageerror",error=>pageErrors.push(error.message));
+  await page.goto("http://127.0.0.1:"+server.address().port+"/index.html");
+  await page.getByRole("heading",{name:"Football intelligence"}).waitFor();
+  await page.locator('[data-view="fixtures"]').click();
+  await page.locator("#fixture-search").fill("Northbridge");
+  await page.locator("#all-fixtures [data-detail='fx-101']").click();
+  await page.locator("#fixture-detail").getByRole("button",{name:/Add to research set/}).click();
+  await page.locator('[data-view="builder"]').click();
+  await page.locator('[data-market-fixture="fx-101"]').selectOption("over_2_5");
+  assert.equal(await page.locator("#builder-total").textContent(),"1");
+  assert.equal(await page.locator("#market-assignment-count").textContent(),"1");
+  const downloadPromise=page.waitForEvent("download");
+  await page.locator("#export-research-set").click();
+  const download=await downloadPromise;
+  assert.match(download.suggestedFilename(),/^omegaplus-research-set-.*\.json$/);
+  assert.match(await page.locator("#export-status").textContent(),/not submitted/i);
+  await page.locator('[data-view="history"]').click();
+  await page.locator(".history-card").waitFor();
+  assert.equal(await page.locator("#request-history-count").textContent(),"1");
+  await page.locator("[data-request-inspect]").click();
+  await page.locator("#request-history-detail").getByText("over_2_5").waitFor();
+  const recovery=page.waitForEvent("download");
+  await page.locator("#request-history-detail [data-request-download]").click();
+  assert.match((await recovery).suggestedFilename(),/^omegaplus-research-set-.*\.json$/);
+  await page.locator("#request-history-list [data-request-cancel]").click();
+  await page.locator("#request-history-feedback").getByText("Request cancelled locally.").waitFor();
+  await page.reload();
+  await page.locator('[data-view="history"]').click();
+  await page.locator(".history-card").waitFor();
+  assert.equal(await page.locator("#request-history-count").textContent(),"1");
+  await page.locator("[data-request-inspect]").click();
+  await page.locator("#request-history-detail").getByText("cancelled",{exact:true}).waitFor();
+  await page.locator("#command-input").count().then(async n=>{assert.equal(n,1);});
+  await page.locator('[data-view="command"]').click();
+  await page.locator("#command-input").fill("open request history");
+  await page.locator("#run-command").click();
+  await page.locator("#page-name").getByText("Request History").waitFor();
+  await page.setViewportSize({width:390,height:844});
+  await page.locator("#menu-toggle").click();
+  assert.equal(await page.locator("#menu-toggle").getAttribute("aria-expanded"),"true");
+  await page.locator("#main-navigation [data-view='fixtures']").click();
+  assert.equal(await page.locator("#menu-toggle").getAttribute("aria-expanded"),"false");
+  assert.deepEqual(pageErrors,[]);
+  assert.equal(await page.evaluate(()=>window.escapeHTML('<img src=x onerror=alert(1)>')), '&lt;img src=x onerror=alert(1)&gt;');
+  const corrupted=await context.newPage(),corruptErrors=[];
+  corrupted.on("pageerror",error=>corruptErrors.push(error.message));
+  await corrupted.addInitScript(()=>{
+   sessionStorage.setItem("omegaplus.research-set.v1",JSON.stringify({unexpected:true}));
+   sessionStorage.setItem("omegaplus.market-assignments.v1",JSON.stringify(["unexpected"]));
+   sessionStorage.setItem("omegaplus.fixture-order.v1",JSON.stringify({unexpected:true}));
+  });
+  await corrupted.goto("http://127.0.0.1:"+server.address().port+"/index.html");
+  await corrupted.locator('[data-view="builder"]').click();
+  assert.equal(await corrupted.locator("#builder-total").textContent(),"0");
+  assert.deepEqual(corruptErrors,[]);
+  await context.close();
+ }finally{
+  if(browser)await browser.close();
+  await new Promise(resolve=>server.close(resolve));
+ }
+});

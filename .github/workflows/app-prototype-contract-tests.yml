@@ -1,0 +1,33 @@
+name: App prototype fixture contract and browser tests
+on:
+  pull_request:
+    paths:
+      - "app-prototype/**"
+      - "tests/app-prototype/**"
+      - ".github/workflows/app-prototype-contract-tests.yml"
+  push:
+    branches:
+      - "feature/app-shell-prototype"
+    paths:
+      - "app-prototype/**"
+      - "tests/app-prototype/**"
+      - ".github/workflows/app-prototype-contract-tests.yml"
+jobs:
+  fixture-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Playwright
+        run: npm install --no-save playwright@1.56.1
+      - name: Install Chrome
+        id: setup-chrome
+        uses: browser-actions/setup-chrome@v1
+        with:
+          chrome-version: stable
+      - name: Run prototype contract and browser tests
+        env:
+          CHROME_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
+        run: node --test tests/app-prototype/*.test.js

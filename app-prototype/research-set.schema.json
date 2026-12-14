@@ -1,0 +1,184 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://omegaplus.invalid/schemas/research-set.v1.schema.json",
+  "title": "OMEGAPLUS research-set export v1 (provisional application contract)",
+  "description": "Local research artifact contract for APP-10. This is not an approved production API request schema. API-1 engineering approval and provider integration remain prerequisites.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "record_type",
+    "created_at",
+    "source",
+    "submission_enabled",
+    "fixtures",
+    "validation",
+    "forecast_readiness"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "omegaplus.research-set.v1"
+    },
+    "record_type": {
+      "const": "research_only_not_betting_slip"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "source": {
+      "const": "static_app_prototype_sample_data"
+    },
+    "submission_enabled": {
+      "const": false
+    },
+    "fixtures": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "fixture_id",
+          "home_team",
+          "away_team",
+          "competition",
+          "country",
+          "kickoff_date",
+          "kickoff_time",
+          "time_zone",
+          "fixture_status",
+          "market_key",
+          "data_verified",
+          "contract_status",
+          "contract_issues"
+        ],
+        "properties": {
+          "fixture_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "home_team": {
+            "type": "string",
+            "minLength": 1
+          },
+          "away_team": {
+            "type": "string",
+            "minLength": 1
+          },
+          "competition": {
+            "type": "string",
+            "minLength": 1
+          },
+          "country": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kickoff_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "kickoff_time": {
+            "type": "string",
+            "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"
+          },
+          "time_zone": {
+            "type": "string",
+            "minLength": 1
+          },
+          "fixture_status": {
+            "enum": [
+              "scheduled",
+              "live",
+              "completed",
+              "postponed",
+              "cancelled",
+              "abandoned"
+            ]
+          },
+          "market_key": {
+            "enum": [
+              "match_result",
+              "over_2_5",
+              "both_teams_to_score",
+              "double_chance"
+            ]
+          },
+          "data_verified": {
+            "type": "boolean"
+          },
+          "contract_status": {
+            "enum": [
+              "invalid",
+              "stale",
+              "freshness_unknown",
+              "valid_unverified",
+              "valid_verified"
+            ]
+          },
+          "contract_issues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "validation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unique_fixture_count",
+        "market_assignments_complete",
+        "fixture_contract_blockers",
+        "forecast_ready",
+        "fixtures_verified",
+        "forecast_api_connected"
+      ],
+      "properties": {
+        "unique_fixture_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "market_assignments_complete": {
+          "type": "boolean"
+        },
+        "fixture_contract_blockers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "forecast_ready": {
+          "type": "boolean"
+        },
+        "fixtures_verified": {
+          "type": "boolean"
+        },
+        "forecast_api_connected": {
+          "type": "boolean"
+        }
+      }
+    },
+    "forecast_readiness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ready",
+        "blockers"
+      ],
+      "properties": {
+        "ready": {
+          "const": false
+        },
+        "blockers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}
