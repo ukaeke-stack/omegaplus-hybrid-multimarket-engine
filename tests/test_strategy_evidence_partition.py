@@ -269,6 +269,7 @@ def test_registered_promotion_assessment_binds_artifact_candidate_and_exact_fixt
         holdout(
             candidate_id=candidate.candidate_id,
             candidate_artifact_fingerprint=candidate.artifact_fingerprint,
+            benchmark_id=benchmark.candidate_id,
         ),
         registered_shadow_ledger(candidate, benchmark),
         policy(minimum_shadow_settled_samples=2),
