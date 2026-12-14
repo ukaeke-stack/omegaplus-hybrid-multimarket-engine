@@ -32,7 +32,7 @@ def _run_with_cycle_heartbeat(
     lease_seconds: int,
     operation: Callable[[], _T],
 ) -> _T:
-    """Keep the durable lease alive during a potentially long evaluation."""
+    """Keep the durable lease alive during a potentially long research operation."""
     stop = threading.Event()
     failures: list[BaseException] = []
     interval = max(0.1, lease_seconds / 3)
@@ -57,7 +57,7 @@ def _run_with_cycle_heartbeat(
         stop.set()
         thread.join()
     if failures:
-        raise RuntimeError("research cycle lease heartbeat failed; evaluation result rejected") from failures[0]
+        raise RuntimeError("research cycle lease heartbeat failed; operation result rejected") from failures[0]
     return result
 
 
@@ -255,12 +255,18 @@ def run_bounded_research_cycle(
         next_candidates = None
         round_stop_reason = None
         if round_index + 1 < max_rounds:
-            refined = generate_refined_candidates_from_registered_cohort(
+            refine_cohort = lambda: generate_refined_candidates_from_registered_cohort(
                 registry,
                 current,
                 cohort,
                 code_version=f"research-cycle:{cycle_fingerprint}:round-{round_index + 2}",
                 max_candidates=max_candidates_per_round,
+            )
+            refined = (
+                _run_with_cycle_heartbeat(
+                    journal, cycle_fingerprint, worker_id, lease_seconds, refine_cohort
+                )
+                if journal is not None else refine_cohort()
             )
             if not refined:
                 stop_reason = "no_evidence_qualified_refinements"
