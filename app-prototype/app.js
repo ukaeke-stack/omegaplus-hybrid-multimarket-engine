@@ -33,7 +33,9 @@ function renderProviderStatus(){
  if(fixture)fixture.innerHTML=`<b>Fixture source: ${providerLabel(f)}</b><span>${f.source} · verification: ${f.verified?"verified":"not verified"} · live feed: ${f.live?"connected":"unavailable"} · timestamp: not supplied</span>`;
  if(forecast)forecast.innerHTML=`<b>Forecast source: ${providerLabel(p)}</b><span>${p.message||"No endpoint, authentication, model service or live response source is connected."}</span>`;
 }
-const selected=new Set(),$=id=>document.getElementById(id);\nfunction fixtureAssessment(id){return validateFixtureCatalogue(DataProviders.fixture.list()).find(r=>r.fixture.id===id)||null;}\nfunction forecastGate(ids,assignments,providerAvailable){return assessForecastReadiness(DataProviders.fixture.list(),ids,assignments,providerAvailable);}
+const selected=new Set(),$=id=>document.getElementById(id);
+function fixtureAssessment(id){return validateFixtureCatalogue(DataProviders.fixture.list()).find(r=>r.fixture.id===id)||null;}
+function forecastGate(ids,assignments,providerAvailable){return assessForecastReadiness(DataProviders.fixture.list(),ids,assignments,providerAvailable);}
 const names={overview:"Overview",fixtures:"Fixtures",predictions:"Prediction Centre",builder:"Multi-Match Builder",command:"Command Centre"},storeKey="omegaplus.research-set.v1";
 function loadSelection(){try{const saved=JSON.parse(sessionStorage.getItem(storeKey)||"[]");saved.filter(id=>fixtures.some(f=>f.id===id)).forEach(id=>selected.add(id));}catch(_){try{sessionStorage.removeItem(storeKey);}catch(__){}}}
 function saveSelection(){try{sessionStorage.setItem(storeKey,JSON.stringify([...selected]));}catch(_){}}
