@@ -144,3 +144,12 @@ The export is a local research artifact, not a betting slip, odds accumulator, A
 - Mobile navigation now declares its controlled sidebar and initial expanded state for assistive technology.
 - These checks are Node-based integration-contract tests, not a full real-device/browser automation run. Visual QA across Android browsers and screen sizes remains outstanding.
 - Run all prototype checks with `node --test tests/app-prototype/*.test.js`.
+
+
+## APP-15 Browser-level end-to-end verification
+- Added a Chromium-driven browser workflow using Playwright and Node's built-in test runner; no application runtime dependency or production endpoint was added.
+- The browser test serves the static prototype locally and exercises navigation, fixture search/detail/selection, market assignment, prepared JSON download, request history inspection, export recovery, cancellation, refresh persistence, command navigation and mobile menu state.
+- Browser page errors are treated as test failures.
+- Fixed a builder rendering defect discovered during end-to-end test preparation: fixture assessment is now defined for each selected fixture before contract status and issue details are rendered.
+- CI installs Playwright and Chromium, then runs all app-prototype tests, including the real browser workflow.
+- This is automated Chromium coverage at desktop and mobile viewport sizes. It is not a physical Android-device test, and it does not verify live provider/API integration.
