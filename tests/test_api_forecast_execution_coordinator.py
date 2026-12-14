@@ -64,11 +64,11 @@ def registry():
     value.close()
 
 
-def create_request(registry):
+def create_request(registry, market_ids=None):
     return registry.create(
         idempotency_key="key-1",
         match_id="match-1",
-        market_ids=["over_2_5"],
+        market_ids=market_ids or ["over_2_5"],
         purpose="research",
         as_of_utc=NOW,
         fixture_eligible=True,
@@ -148,3 +148,53 @@ def test_non_queued_request_cannot_be_executed_again(registry):
     runner.execute(request.request_id)
     with pytest.raises(ValueError, match="only queued"):
         runner.execute(request.request_id)
+
+
+
+def test_available_market_executes_when_another_requested_market_is_planned(registry):
+    request = create_request(registry, ["over_2_5", "over_0_5"])
+    model = StubSpecialist()
+    result = coordinator(registry, model, [fixture(), fixture()]).execute(request.request_id)
+
+    assert model.calls == 1
+    assert result["outcome"] == "partial"
+    assert result["request"]["status"] == "completed"
+    assert [item["market_id"] for item in result["forecasts"]] == ["over_2_5"]
+    assert result["abstentions"][0]["market_id"] == "over_0_5"
+    assert result["abstentions"][0]["abstention"]["code"] == "MARKET_PLANNED"
+    assert [event["status"] for event in registry.events(request.request_id)] == [
+        "queued", "running", "completed"
+    ]
+
+
+def test_all_market_abstentions_produce_terminal_abstained_request(registry):
+    request = create_request(registry, ["over_0_5", "over_1_5"])
+    model = StubSpecialist()
+    result = coordinator(registry, model, [fixture(), fixture()]).execute(request.request_id)
+
+    assert model.calls == 0
+    assert result["outcome"] == "abstained"
+    assert result["request"]["status"] == "abstained"
+    assert result["forecasts"] == []
+    assert [item["abstention"]["code"] for item in result["abstentions"]] == [
+        "MARKET_PLANNED", "MARKET_PLANNED"
+    ]
+    assert [event["status"] for event in registry.events(request.request_id)] == [
+        "queued", "running", "abstained"
+    ]
+
+
+def test_request_remains_running_until_all_market_outcomes_are_collected(registry):
+    request = create_request(registry, ["over_2_5", "over_0_5"])
+
+    class InspectingSpecialist(StubSpecialist):
+        def predict(self, prediction_request):
+            assert registry.get(request.request_id).status == "running"
+            return super().predict(prediction_request)
+
+    model = InspectingSpecialist()
+    result = coordinator(registry, model, [fixture(), fixture()]).execute(request.request_id)
+
+    assert result["outcome"] == "partial"
+    assert registry.get(request.request_id).status == "completed"
+    assert len(registry.events(request.request_id)) == 3
