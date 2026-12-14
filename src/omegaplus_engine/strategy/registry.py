@@ -298,6 +298,109 @@ class ExperimentRegistry:
             except Exception:
                 self._connection.execute("ROLLBACK")
                 raise
+    def get_verified_cohort_ranking(self, experiment_ids: list[str] | tuple[str, ...]) -> list[dict[str, Any]]:
+        """Return cohort ranking only after independently verifying every persisted artifact.
+
+        The method reconstructs the original cohort evidence fingerprint from the
+        immutable per-candidate artifacts. Caller-supplied ranking flags are never
+        accepted as evidence by this boundary.
+        """
+        if isinstance(experiment_ids, (str, bytes)):
+            raise ValueError("experiment_ids must be an ordered sequence of experiment IDs")
+        identifiers = tuple(experiment_ids)
+        if not identifiers or any(not isinstance(item, str) or not item.strip() for item in identifiers):
+            raise ValueError("experiment_ids must contain non-empty IDs")
+        if len(set(identifiers)) != len(identifiers):
+            raise ValueError("experiment_ids must be unique")
+
+        records = [self.get(item) for item in identifiers]
+        if any(item["status"] != "evaluated" for item in records):
+            raise ValueError("every cohort experiment must have evaluated lifecycle status")
+        candidate_ids = [item["candidate_id"] for item in records]
+        if len(set(candidate_ids)) != len(candidate_ids):
+            raise ValueError("cohort experiment candidates must be unique")
+        market_ids = {item["market_id"] for item in records}
+        if len(market_ids) != 1:
+            raise ValueError("cohort experiments must share one market")
+
+        artifacts = []
+        for record in records:
+            artifact = record["evaluation_artifact"]
+            if artifact is None:
+                raise ValueError("cohort experiment is missing its persisted evaluation artifact")
+            evidence = artifact["evidence"]
+            claimed = evidence.get("evidence_fingerprint")
+            if not isinstance(claimed, str) or not claimed.startswith("sha256:"):
+                raise ValueError("evaluation artifact has no valid evidence fingerprint")
+            payload = dict(evidence)
+            payload.pop("evidence_fingerprint", None)
+            actual = "sha256:" + hashlib.sha256(
+                json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+            ).hexdigest()
+            if claimed != actual or artifact["evidence_fingerprint"] != claimed:
+                raise ValueError("evaluation artifact fingerprint verification failed")
+            if evidence.get("candidate_id") != record["candidate_id"]:
+                raise ValueError("evaluation artifact candidate identity does not match its manifest")
+            if evidence.get("market_id") != record["market_id"]:
+                raise ValueError("evaluation artifact market does not match its manifest")
+            artifacts.append(evidence)
+
+        first = artifacts[0]
+        expected_ids = first.get("candidate_ids")
+        ranking = first.get("ranking")
+        cohort_fingerprint = first.get("cohort_evidence_fingerprint")
+        adjusted = first.get("familywise_adjusted_confidence_level")
+        comparison_count = first.get("comparison_count")
+        benchmark_id = first.get("champion_candidate_id")
+        if expected_ids != candidate_ids:
+            raise ValueError("registered experiment order does not match the frozen cohort candidate order")
+        if not isinstance(ranking, list) or not ranking:
+            raise ValueError("persisted cohort ranking is missing")
+        if (not isinstance(cohort_fingerprint, str) or not cohort_fingerprint.startswith("sha256:")
+                or isinstance(comparison_count, bool) or not isinstance(comparison_count, int)
+                or comparison_count < 1 or isinstance(adjusted, bool)
+                or not isinstance(adjusted, (int, float)) or not 0.5 < adjusted < 1):
+            raise ValueError("persisted cohort statistical metadata is invalid")
+
+        for evidence in artifacts:
+            if (evidence.get("candidate_ids") != expected_ids
+                    or evidence.get("ranking") != ranking
+                    or evidence.get("cohort_evidence_fingerprint") != cohort_fingerprint
+                    or evidence.get("familywise_adjusted_confidence_level") != adjusted
+                    or evidence.get("comparison_count") != comparison_count
+                    or evidence.get("champion_candidate_id") != benchmark_id):
+                raise ValueError("candidate artifacts do not describe one identical evaluation cohort")
+        ranking_ids = [row.get("candidate_id") for row in ranking if isinstance(row, dict)]
+        ranks = [row.get("rank") for row in ranking if isinstance(row, dict)]
+        if (len(ranking_ids) != len(candidate_ids) or set(ranking_ids) != set(candidate_ids)
+                or len(set(ranks)) != len(ranks) or any(isinstance(rank, bool) or not isinstance(rank, int) or rank < 1 for rank in ranks)):
+            raise ValueError("persisted ranking identities or ranks are invalid")
+        for row in ranking:
+            robust = row.get("beats_benchmark_on_both_metrics_with_adjusted_intervals")
+            if not isinstance(robust, bool) or row.get("research_status") != "candidate_research_rank_only":
+                raise ValueError("persisted ranking decision is not a valid research-only interval result")
+            if row.get("comparison_count") != comparison_count or row.get("familywise_adjusted_confidence_level") != adjusted:
+                raise ValueError("ranking row statistical metadata is inconsistent")
+
+        reconstructed = {
+            "market_id": next(iter(market_ids)),
+            "candidate_ids": expected_ids,
+            "benchmark_candidate_id": benchmark_id,
+            "requested_confidence_level": 1.0 - (1.0 - float(adjusted)) * comparison_count,
+            "familywise_adjusted_confidence_level": adjusted,
+            "comparison_count": comparison_count,
+            "ranking": ranking,
+            "candidate_evaluations": artifacts,
+            "promotion_eligible": False,
+            "status": "research_cohort_not_promotion_evidence",
+        }
+        fingerprint = "sha256:" + hashlib.sha256(
+            json.dumps(reconstructed, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        ).hexdigest()
+        if fingerprint != cohort_fingerprint:
+            raise ValueError("cohort evidence fingerprint verification failed")
+        return [dict(row) for row in ranking]
+
     @staticmethod
     def _event_id(experiment_id: str, status: str, actor: str, note: str, occurred: str) -> str:
         payload = {"experiment_id": experiment_id, "status": status, "actor": actor,
