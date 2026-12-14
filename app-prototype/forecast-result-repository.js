@@ -11,7 +11,7 @@
  const isRecord=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
  const clone=v=>JSON.parse(JSON.stringify(v));
  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
- const validDate=v=>typeof v==="string"&&Number.isFinite(Date.parse(v))&&/^\\d{4}-\\d{2}-\\d{2}T/.test(v);
+ const validDate=v=>typeof v==="string"&&Number.isFinite(Date.parse(v))&&/^\d{4}-\d{2}-\d{2}T/.test(v);
  function validateStoredRecord(record,validateResult){
   if(!isRecord(record))return {valid:false,errors:["record_must_be_object"]};
   const keys=["schema_version","result_id","request_id","job_id","stored_at","result"];
