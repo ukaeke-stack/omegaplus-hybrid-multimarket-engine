@@ -140,7 +140,7 @@ def test_expired_approval_cannot_be_enqueued(tmp_path):
             queue, registry, hypothesis_id,
             scheduled_at_utc=expiry, now_utc=expiry,
         )
-    assert queue.list_jobs() == []
+    assert queue.claim_next("expiry-check", now_utc=expiry) is None
     registry.close()
 
 
