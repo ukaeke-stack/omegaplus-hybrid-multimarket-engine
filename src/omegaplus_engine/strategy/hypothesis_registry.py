@@ -13,7 +13,7 @@ _ALLOWED_DECISIONS = {"approved_for_validation", "rejected"}
 
 
 class ApprovalAuthorizationError(ValueError):
-    """Execution was not authorized by the current approval event."""
+    """A research action or result lacks current human approval."""
 
 
 def _utc(value: datetime | None) -> str:
@@ -39,10 +39,6 @@ def _canonical(value: Any) -> str:
 
 def _hash(value: Any) -> str:
     return hashlib.sha256(_canonical(value).encode("utf-8")).hexdigest()
-
-
-class ApprovalAuthorizationError(ValueError):
-    """A result cannot be accepted because its approval is no longer current."""
 
 
 class ResearchHypothesisRegistry:
