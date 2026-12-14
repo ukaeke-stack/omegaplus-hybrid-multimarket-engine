@@ -163,10 +163,8 @@ def test_independent_cycle_resumes_after_interrupted_later_round(tmp_path, monke
     with pytest.raises(RuntimeError, match="simulated interruption"):
         cycle.run_independent_research_cycles(registry, (parent,), (first, second), **kwargs)
 
-    saved = journal.list_rounds(
-        journal.get_cycle(journal.list_rounds.__self__ if False else "missing")["cycle_id"]
-    ) if False else None
-    cycles = journal._connect().execute("SELECT cycle_id FROM research_cycles").fetchall()
+    with journal._connect() as db:
+        cycles = db.execute("SELECT cycle_id FROM research_cycles").fetchall()
     assert len(cycles) == 1
     cycle_id = cycles[0]["cycle_id"]
     checkpointed = journal.list_rounds(cycle_id)
