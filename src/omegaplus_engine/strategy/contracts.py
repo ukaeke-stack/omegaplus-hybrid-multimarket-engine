@@ -94,6 +94,8 @@ class ExperimentManifest:
     holdout_id: str
     policy_version: str
     fold_fit_cutoffs_utc: tuple[datetime, ...] = ()
+    research_hypothesis_id: str | None = None
+    approval_event_id: str | None = None
     experiment_id: str = field(init=False)
     _manifest_json: str = field(init=False, repr=False, compare=False)
 
@@ -141,17 +143,29 @@ class ExperimentManifest:
         metrics = tuple(_non_empty(x, "metric_name") for x in self.metric_names)
         if len(set(benchmarks)) != len(benchmarks) or len(set(metrics)) != len(metrics):
             raise ValueError("benchmark_ids and metric_names must be unique")
+        hypothesis_id = self.research_hypothesis_id
+        approval_id = self.approval_event_id
+        if (hypothesis_id is None) != (approval_id is None):
+            raise ValueError("research_hypothesis_id and approval_event_id must be supplied together")
+        if hypothesis_id is not None:
+            hypothesis_id = _non_empty(hypothesis_id, "research_hypothesis_id")
+            approval_id = _non_empty(approval_id, "approval_event_id")
         payload = {"candidate": self.candidate.to_dict(), "dataset_fingerprint": dataset,
                    "feature_version": feature, "fit_cutoff_utc": cutoff,
                    "evaluation_windows": windows, "fold_fit_cutoffs_utc": normalized_fold_cutoff_text,
                    "benchmark_ids": list(benchmarks),
                    "metric_names": list(metrics), "holdout_id": holdout, "policy_version": policy}
+        if hypothesis_id is not None:
+            payload["research_hypothesis_id"] = hypothesis_id
+            payload["approval_event_id"] = approval_id
         encoded = _canonical_json(payload, "manifest")
         for name, value in (("dataset_fingerprint", dataset), ("feature_version", feature),
                             ("holdout_id", holdout), ("policy_version", policy),
                             ("benchmark_ids", benchmarks), ("metric_names", metrics)):
             object.__setattr__(self, name, value)
         object.__setattr__(self, "fold_fit_cutoffs_utc", tuple(normalized_fold_cutoff_values))
+        object.__setattr__(self, "research_hypothesis_id", hypothesis_id)
+        object.__setattr__(self, "approval_event_id", approval_id)
         object.__setattr__(self, "_manifest_json", encoded)
         object.__setattr__(self, "experiment_id", f"experiment_{_digest(payload)[:24]}")
 
