@@ -101,6 +101,10 @@ def _restore_checkpoint_candidates(
     expected_candidates = set(expected_candidate_ids)
     seen_candidates = set()
     seen_experiments = set()
+    ranking_order = []
+    cohort_market = None
+    cohort_comparison_count = None
+    cohort_confidence = None
     for expected_rank, row in enumerate(ranking, start=1):
         if (not isinstance(row, dict) or isinstance(row.get("rank"), bool)
                 or row.get("rank") != expected_rank):
@@ -119,13 +123,22 @@ def _restore_checkpoint_candidates(
             or any(char not in "0123456789abcdef" for char in row_fingerprint[7:])
         ):
             raise ValueError("research cycle checkpoint ranking evidence fingerprint is invalid")
-        if not isinstance(row.get("market_id"), str) or not row["market_id"].strip():
+        market_id = row.get("market_id")
+        if not isinstance(market_id, str) or not market_id.strip():
             raise ValueError("research cycle checkpoint ranking market identity is invalid")
+        if cohort_market is None:
+            cohort_market = market_id
+        elif market_id != cohort_market:
+            raise ValueError("research cycle checkpoint ranking mixes market identities")
+        metric_values = []
         for metric in ("brier_score", "log_loss"):
             value = row.get(metric)
             if (isinstance(value, bool) or not isinstance(value, (int, float))
-                    or not math.isfinite(value) or value < 0):
-                raise ValueError("research cycle checkpoint ranking metrics must be finite numbers")
+                    or not math.isfinite(value) or value < 0
+                    or (metric == "brier_score" and value > 1)):
+                raise ValueError("research cycle checkpoint ranking metrics must be finite and in range")
+            metric_values.append(float(value))
+        ranking_order.append((*metric_values, candidate_id))
         comparison_count = row.get("comparison_count")
         adjusted_confidence = row.get("familywise_adjusted_confidence_level")
         if isinstance(comparison_count, bool) or not isinstance(comparison_count, int) or comparison_count < 1:
@@ -133,9 +146,15 @@ def _restore_checkpoint_candidates(
         if (
             isinstance(adjusted_confidence, bool)
             or not isinstance(adjusted_confidence, (int, float))
+            or not math.isfinite(adjusted_confidence)
             or not 0.5 < adjusted_confidence < 1
         ):
             raise ValueError("research cycle checkpoint ranking confidence level is invalid")
+        if cohort_comparison_count is None:
+            cohort_comparison_count = comparison_count
+            cohort_confidence = float(adjusted_confidence)
+        elif comparison_count != cohort_comparison_count or float(adjusted_confidence) != cohort_confidence:
+            raise ValueError("research cycle checkpoint ranking uses inconsistent cohort statistics")
         if not isinstance(row.get("comparison_benchmark"), str) or not row["comparison_benchmark"]:
             raise ValueError("research cycle checkpoint ranking benchmark is invalid")
         if not isinstance(row.get("beats_benchmark_on_both_metrics_with_adjusted_intervals"), bool):
@@ -150,6 +169,8 @@ def _restore_checkpoint_candidates(
         raise ValueError("research cycle checkpoint ranking does not cover its experiments")
     if seen_candidates != expected_candidates:
         raise ValueError("research cycle checkpoint ranking does not cover its candidates")
+    if ranking_order != sorted(ranking_order):
+        raise ValueError("research cycle checkpoint ranking order differs from its metric ordering")
 
     stop_reason = checkpoint.get("stop_reason")
     next_specs = checkpoint.get("next_candidates")
