@@ -108,6 +108,111 @@ def verify_import_manifest(
         raise ValueError("canonical record SHA-256 does not match manifest")
 
 
+def verify_reconciliation_manifest(
+    manifest: dict,
+    records: list[MatchRecord],
+) -> None:
+    """Validate the internal integrity and record linkage of reconciliation metadata.
+
+    This verifies consistency, not reviewer identity or the truth of an approval.
+    Those guarantees belong to the authenticated review service and immutable
+    decision registry.
+    """
+    reconciliation = manifest.get("reconciliation")
+    if not isinstance(reconciliation, dict):
+        raise ValueError("reconciliation metadata is missing or malformed")
+    if reconciliation.get("status") != "explicitly_approved_research_snapshot":
+        raise ValueError("unsupported reconciliation snapshot status")
+
+    approval = reconciliation.get("approval")
+    if not isinstance(approval, dict):
+        raise ValueError("reconciliation approval metadata is missing")
+    for field in ("approval_id", "approver_subject", "rationale"):
+        value = approval.get(field)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"reconciliation approval {field} is invalid")
+    try:
+        approved_at = datetime.fromisoformat(
+            str(approval.get("approved_at_utc", "")).replace("Z", "+00:00")
+        )
+    except ValueError as exc:
+        raise ValueError("reconciliation approval timestamp is invalid") from exc
+    if approved_at.tzinfo is None or approved_at.utcoffset() is None:
+        raise ValueError("reconciliation approval timestamp must include a timezone")
+    if approved_at.utcoffset().total_seconds() != 0:
+        raise ValueError("reconciliation approval timestamp must be UTC")
+
+    def _nonnegative_int(field: str) -> int:
+        value = reconciliation.get(field)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(f"reconciliation {field} must be a non-negative integer")
+        return value
+
+    input_count = _nonnegative_int("input_row_count")
+    output_count = _nonnegative_int("output_row_count")
+    collapsed = _nonnegative_int("agreeing_duplicate_groups_collapsed")
+    resolved = _nonnegative_int("conflicting_fixture_groups_resolved")
+    if output_count != len(records):
+        raise ValueError("reconciliation output_row_count does not match records")
+    if input_count < output_count:
+        raise ValueError("reconciliation input_row_count cannot be less than output")
+    if collapsed + resolved > input_count - output_count:
+        raise ValueError("reconciliation group counts exceed removed input rows")
+
+    input_digest = reconciliation.get("input_canonical_records_sha256")
+    if not isinstance(input_digest, str) or len(input_digest) != 64:
+        raise ValueError("reconciliation input fingerprint is invalid")
+    try:
+        int(input_digest, 16)
+    except ValueError as exc:
+        raise ValueError("reconciliation input fingerprint is invalid") from exc
+
+    decision_ids = reconciliation.get("applied_decision_ids")
+    decisions = reconciliation.get("applied_decisions")
+    if not isinstance(decision_ids, list) or not all(
+        isinstance(item, str) and item.strip() for item in decision_ids
+    ):
+        raise ValueError("reconciliation applied_decision_ids is invalid")
+    if len(decision_ids) != len(set(decision_ids)):
+        raise ValueError("reconciliation decision IDs must be unique")
+    if len(decision_ids) != resolved:
+        raise ValueError("reconciliation decision count does not match resolved groups")
+    if not isinstance(decisions, list) or len(decisions) != len(decision_ids):
+        raise ValueError("reconciliation applied decision details are incomplete")
+    details_by_id = {}
+    output_match_ids = {record.match_id for record in records}
+    for decision in decisions:
+        if not isinstance(decision, dict):
+            raise ValueError("reconciliation decision detail is malformed")
+        decision_id = decision.get("decision_id")
+        if not isinstance(decision_id, str) or decision_id in details_by_id:
+            raise ValueError("reconciliation decision detail ID is invalid or duplicated")
+        for field in (
+            "competition", "home_team", "away_team", "selected_match_id",
+            "reviewer_subject", "rationale", "kickoff_utc", "decided_at_utc",
+        ):
+            value = decision.get(field)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"reconciliation decision {field} is invalid")
+        if decision["selected_match_id"] not in output_match_ids:
+            raise ValueError("reconciliation selected match is absent from output records")
+        try:
+            decided_at = datetime.fromisoformat(
+                decision["decided_at_utc"].replace("Z", "+00:00")
+            )
+        except ValueError as exc:
+            raise ValueError("reconciliation decision timestamp is invalid") from exc
+        if decided_at.tzinfo is None or decided_at.utcoffset() is None:
+            raise ValueError("reconciliation decision timestamp must include a timezone")
+        if decided_at.utcoffset().total_seconds() != 0:
+            raise ValueError("reconciliation decision timestamp must be UTC")
+        if decided_at > approved_at:
+            raise ValueError("reconciliation approval predates an applied decision")
+        details_by_id[decision_id] = decision
+    if set(details_by_id) != set(decision_ids):
+        raise ValueError("reconciliation decision IDs do not match decision details")
+
+
 def write_import_manifest(manifest: dict, path: str | Path) -> Path:
     """Write a stable, human-readable JSON manifest."""
     destination = Path(path)
