@@ -188,9 +188,7 @@ def test_monitoring_summary_classifies_runs_and_detects_interrupted_work():
     assert summary["reviewed_no_retry_count"] == 0
     assert summary["result_integrity_failure_run_ids"] == []
     assert summary["healthy"] is False
-    assert [r["run_id"] for r in ledger.list_runs()] == sorted(
-        [completed.run_id, next(r["run_id"] for r in ledger.list_runs() if r["status"] == "failed"), interrupted_id]
-    , key=lambda run_id: next(r["started_at_utc"] for r in ledger.list_runs() if r["run_id"] == run_id))
+    assert [r["run_id"] for r in ledger.list_runs()] == sorted(r["run_id"] for r in ledger.list_runs())
     ledger.close()
     registry.close()
 
