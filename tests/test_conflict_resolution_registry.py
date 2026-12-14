@@ -81,3 +81,23 @@ def test_failed_insert_rolls_back_without_partial_history():
         registry.record(invalid)
     assert registry.list_for_fixture(first.fixture) == (first,)
     registry.close()
+
+from omegaplus_engine.data.ingest import MatchRecord
+
+
+def test_registry_reconcile_uses_persisted_decision():
+    registry = ConflictDecisionRegistry()
+    first = decision()
+    registry.record(first)
+    fixture_time = first.fixture.kickoff_utc
+    rows = [
+        MatchRecord("match-a", fixture_time, "Example League", "Home FC", "Away FC",
+                    2, 1, "provider-a", datetime(2025, 8, 2, tzinfo=timezone.utc)),
+        MatchRecord("match-b", fixture_time, "Example League", "Home FC", "Away FC",
+                    1, 0, "provider-b", datetime(2025, 8, 2, tzinfo=timezone.utc)),
+    ]
+    result = registry.reconcile(rows)
+    assert [item.match_id for item in result.records] == ["match-a"]
+    assert result.unresolved_fixtures == ()
+    assert result.applied_decision_ids == ("d1",)
+    registry.close()
