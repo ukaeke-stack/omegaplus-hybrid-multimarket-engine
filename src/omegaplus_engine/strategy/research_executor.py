@@ -63,6 +63,18 @@ class ResearchExecutionLedger:
                 result_json TEXT NOT NULL,
                 result_fingerprint TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS research_run_reviews (
+                review_id TEXT PRIMARY KEY,
+                run_id TEXT NOT NULL UNIQUE REFERENCES research_runs(run_id),
+                decision TEXT NOT NULL CHECK(decision = 'do_not_retry'),
+                actor TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                reviewed_at_utc TEXT NOT NULL
+            );
+            CREATE TRIGGER IF NOT EXISTS research_run_reviews_no_update BEFORE UPDATE ON research_run_reviews
+                BEGIN SELECT RAISE(ABORT, 'research run reviews are append-only'); END;
+            CREATE TRIGGER IF NOT EXISTS research_run_reviews_no_delete BEFORE DELETE ON research_run_reviews
+                BEGIN SELECT RAISE(ABORT, 'research run reviews are append-only'); END;
             CREATE TRIGGER IF NOT EXISTS research_runs_no_delete BEFORE DELETE ON research_runs
                 BEGIN SELECT RAISE(ABORT, 'research runs are append-only'); END;
             CREATE TRIGGER IF NOT EXISTS research_run_events_no_update BEFORE UPDATE ON research_run_events
@@ -156,6 +168,58 @@ class ResearchExecutionLedger:
                 self._db.execute("ROLLBACK")
                 raise
 
+    def list_interrupted(self) -> list[dict[str, Any]]:
+        """Return unresolved running records; listing never triggers execution."""
+        with self._lock:
+            rows = self._db.execute("""
+                SELECT r.run_id FROM research_runs r
+                LEFT JOIN research_run_reviews v ON v.run_id = r.run_id
+                WHERE r.status = 'running' AND v.run_id IS NULL
+                ORDER BY r.started_at_utc, r.run_id
+            """).fetchall()
+        return [self.get(row["run_id"]) for row in rows]
+
+    def verify_result(self, run_id: str) -> dict[str, Any]:
+        """Recompute a completed result's digest and report integrity without mutation."""
+        record = self.get(run_id)
+        if record["status"] != "completed" or record["result"] is None:
+            return {"run_id": run_id, "valid": False, "reason": "completed result is missing"}
+        encoded = json.dumps(record["result"], sort_keys=True, separators=(",", ":"), allow_nan=False)
+        actual = "sha256:" + hashlib.sha256(encoded.encode()).hexdigest()
+        return {"run_id": run_id, "valid": actual == record["result_fingerprint"],
+                "expected_fingerprint": record["result_fingerprint"], "actual_fingerprint": actual}
+
+    def record_review(self, run_id: str, *, actor: str, reason: str,
+                      reviewed_at_utc: datetime | None = None) -> str:
+        """Record an explicit no-retry decision; never asserts the runner did no work."""
+        if not isinstance(actor, str) or not actor.strip():
+            raise ValueError("review actor is required")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("review reason is required")
+        reviewed = _utc(reviewed_at_utc)
+        payload = {"run_id": run_id, "decision": "do_not_retry", "actor": actor.strip(),
+                   "reason": reason.strip(), "reviewed_at_utc": reviewed}
+        review_id = "run_review_" + hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()[:24]
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._db.execute("SELECT status FROM research_runs WHERE run_id=?", (run_id,)).fetchone()
+                if row is None:
+                    raise KeyError(f"unknown run_id: {run_id}")
+                if row["status"] != "running":
+                    raise ValueError("only interrupted running records can be reviewed")
+                self._db.execute(
+                    "INSERT INTO research_run_reviews VALUES (?, ?, 'do_not_retry', ?, ?, ?)",
+                    (review_id, run_id, actor.strip(), reason.strip(), reviewed),
+                )
+                self._db.execute("COMMIT")
+                return review_id
+            except Exception:
+                self._db.execute("ROLLBACK")
+                raise
+
     def get(self, run_id: str) -> dict[str, Any]:
         with self._lock:
             run = self._db.execute("SELECT * FROM research_runs WHERE run_id=?", (run_id,)).fetchone()
@@ -208,3 +272,23 @@ def execute_approved_research_replay(
         ledger.finish(run_id, "failed", {"error_type": type(exc).__name__},
                       occurred_at_utc=finished_at_utc)
         raise
+
+def review_interrupted_research_run(
+    registry: ExperimentRegistry,
+    manifest: ApprovedEvidenceManifest,
+    permit: ResearchExecutionPermit,
+    ledger: ResearchExecutionLedger,
+    run_id: str,
+    *,
+    actor: str,
+    reason: str,
+    reviewed_at_utc: datetime | None = None,
+) -> str:
+    """Revalidate approval and append an explicit no-retry review for an interrupted run."""
+    current_permit = authorize_approved_research_execution(registry, manifest)
+    if current_permit != permit:
+        raise ValueError("execution permit is forged or no longer matches approved evidence")
+    record = ledger.get(run_id)
+    if record["experiment_id"] != permit.experiment_id or record["permit_fingerprint"] != permit.permit_fingerprint:
+        raise ValueError("interrupted run does not belong to the supplied approved permit")
+    return ledger.record_review(run_id, actor=actor, reason=reason, reviewed_at_utc=reviewed_at_utc)
