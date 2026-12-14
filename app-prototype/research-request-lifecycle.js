@@ -82,7 +82,7 @@
    if(!record)return {ok:false,error:{code:"request_not_found"}};
    return {ok:false,error:{code:"submission_disabled",status:record.status,submitted:false}};
   }
-  return Object.freeze({create,validate,prepare,cancel,submit,get:id=>{const r=repository.get(id);return r?clone(r):null;}});
+  return Object.freeze({create,validate,prepare,cancel,submit,get:id=>{const r=repository.get(id);return r?clone(r):null;},list:()=>repository.list().map(clone)});
  }
  function createMemoryRepository(){
   const records=new Map();
