@@ -16,3 +16,7 @@
 
 /* APP-6 provider provenance and availability */
 .provider-status{display:flex;flex-direction:column;gap:5px;margin:14px 0;padding:12px 14px;border:1px solid var(--line);border-left:3px solid var(--amber);border-radius:7px;background:var(--panel)}.provider-status b{font-size:11px;color:var(--text)}.provider-status span{font-size:10px;line-height:1.5;color:var(--muted)}.provider-offline{border-left-color:#a45a52}
+
+/* APP-7 fixture contract validation */
+#fixture-validation-status{border-left-color:var(--blue)}
+#fixture-validation-status span{overflow-wrap:anywhere}
