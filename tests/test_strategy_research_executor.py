@@ -285,3 +285,36 @@ def test_audit_snapshot_verifier_rejects_invalid_envelopes():
     assert ResearchExecutionLedger.verify_audit_snapshot({
         "snapshot": {"schema_version": 99}, "fingerprint": "sha256:abc"
     }) == {"valid": False, "reason": "unsupported snapshot schema"}
+
+
+def test_audit_snapshot_reads_runs_and_reviews_in_one_transaction():
+    registry, manifest, permit = _approved()
+    ledger = ResearchExecutionLedger()
+    run_id = ledger.reserve(permit, "atomic-snapshot", started_at_utc=STAMP)
+    ledger.record_review(
+        run_id, actor="operator", reason="No replay after ambiguous interruption.",
+        reviewed_at_utc=STAMP,
+    )
+
+    statements = []
+    original_execute = ledger._db.execute
+
+    def recording_execute(sql, *args):
+        statements.append(sql.strip().upper())
+        return original_execute(sql, *args)
+
+    ledger._db.execute = recording_execute
+    try:
+        exported = ledger.export_audit_snapshot()
+    finally:
+        ledger._db.execute = original_execute
+
+    begin_index = statements.index("BEGIN")
+    commit_index = statements.index("COMMIT")
+    assert begin_index < statements.index("SELECT REVIEW_ID") < commit_index
+    assert any("SELECT RUN_ID FROM RESEARCH_RUNS" in item for item in statements[begin_index:commit_index])
+    assert exported["snapshot"]["runs"][0]["run_id"] == run_id
+    assert exported["snapshot"]["reviews"][0]["run_id"] == run_id
+    assert ResearchExecutionLedger.verify_audit_snapshot(exported)["valid"] is True
+    ledger.close()
+    registry.close()
