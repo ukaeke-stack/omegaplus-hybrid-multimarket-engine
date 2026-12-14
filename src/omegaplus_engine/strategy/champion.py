@@ -513,26 +513,45 @@ class ChampionRegistry:
             "status": "champion_registered_not_deployed",
         }
 
-    def get_previous_champion_candidate(self, market_id: str) -> str | None:
-        """Return the prior champion candidate for the currently active version."""
+    def get_previous_champion(self, market_id: str) -> dict | None:
+        """Return the full immutable version immediately preceding the active transition."""
+        if not isinstance(market_id, str) or not market_id.strip():
+            raise ValueError("market_id must be non-empty")
         with self._lock:
             current = self._connection.execute(
-                "SELECT version_id FROM champions WHERE market_id = ?", (market_id,)
+                "SELECT version_id FROM champions WHERE market_id = ?", (market_id.strip(),)
             ).fetchone()
             if current is None:
                 return None
             event = self._connection.execute(
                 "SELECT previous_version_id FROM champion_events "
-                "WHERE market_id = ? AND event_type = 'promotion' AND new_version_id = ? "
-                "ORDER BY occurred_at_utc DESC LIMIT 1",
-                (market_id, current["version_id"]),
+                "WHERE market_id = ? AND new_version_id = ? "
+                "ORDER BY occurred_at_utc DESC, event_id DESC LIMIT 1",
+                (market_id.strip(), current["version_id"]),
             ).fetchone()
             if event is None or event["previous_version_id"] is None:
                 return None
             previous = self._connection.execute(
-                "SELECT candidate_id FROM champion_versions WHERE version_id = ?",
+                "SELECT version_id, market_id, candidate_id, strategy_family, candidate_json, "
+                "artifact_fingerprint, created_at_utc FROM champion_versions WHERE version_id = ?",
                 (event["previous_version_id"],),
             ).fetchone()
+        if previous is None:
+            return None
+        return {
+            "version_id": previous["version_id"],
+            "market_id": previous["market_id"],
+            "candidate_id": previous["candidate_id"],
+            "strategy_family": previous["strategy_family"],
+            "candidate": json.loads(previous["candidate_json"]),
+            "artifact_fingerprint": previous["artifact_fingerprint"],
+            "created_at_utc": previous["created_at_utc"],
+            "status": "previous_champion_registered_not_deployed",
+        }
+
+    def get_previous_champion_candidate(self, market_id: str) -> str | None:
+        """Return the candidate ID for the version immediately preceding the active transition."""
+        previous = self.get_previous_champion(market_id)
         return previous["candidate_id"] if previous is not None else None
 
     def list_events(self, market_id: str) -> list[dict]:
