@@ -3,7 +3,6 @@
  "use strict";
  const keyOf=r=>JSON.stringify([r.fixture_id,r.market_key]);
  const modelOf=r=>JSON.stringify([r.forecast.model.name,r.forecast.model.version]);
- const modelLabel=r=>r.forecast.model.name+" · "+r.forecast.model.version;
  const validRecord=r=>r&&r.forecast&&r.forecast.model&&r.metrics&&typeof r.fixture_id==="string"&&r.fixture_id.trim().length>0&&typeof r.market_key==="string"&&r.market_key.trim().length>0&&typeof r.forecast.model.name==="string"&&r.forecast.model.name.trim().length>0&&r.forecast.model.name.length<=120&&typeof r.forecast.model.version==="string"&&r.forecast.model.version.trim().length>0&&r.forecast.model.version.length<=80&&typeof r.metrics.most_likely_correct==="boolean"&&Number.isFinite(r.metrics.brier_score)&&r.metrics.brier_score>=0&&r.metrics.brier_score<=2&&Number.isFinite(r.metrics.log_loss)&&r.metrics.log_loss>=0;
  const summarize=rows=>({sample_size:rows.length,accuracy:rows.filter(r=>r.metrics.most_likely_correct).length/rows.length,mean_brier_score:rows.reduce((s,r)=>s+r.metrics.brier_score,0)/rows.length,mean_log_loss:rows.reduce((s,r)=>s+r.metrics.log_loss,0)/rows.length});
  function compare(records,options){
