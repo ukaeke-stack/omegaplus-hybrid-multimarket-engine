@@ -21,12 +21,12 @@
  }
  function nonEmpty(value){return typeof value==="string"&&value.trim().length>0;}
  function isIsoDate(value){
-  if(typeof value!=="string"||!/^\\d{4}-\\d{2}-\\d{2}$/.test(value))return false;
+  if(typeof value!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
   const date=new Date(value+"T00:00:00.000Z");
   return !Number.isNaN(date.getTime())&&date.toISOString().slice(0,10)===value;
  }
  function isDateTime(value){
-  return typeof value==="string"&&/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?(?:Z|[+-]\\d{2}:\\d{2})$/.test(value)&&!Number.isNaN(Date.parse(value));
+  return typeof value==="string"&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(value)&&!Number.isNaN(Date.parse(value));
  }
  function stringArray(value){return Array.isArray(value)&&value.every(nonEmpty);}
  function validateResearchRequest(request){
@@ -47,7 +47,7 @@
    if(typeof fixture.fixture_id==="string"){if(ids.has(fixture.fixture_id))errors.push(path+":duplicate_fixture_id");ids.add(fixture.fixture_id);}
    if(nonEmpty(fixture.home_team)&&nonEmpty(fixture.away_team)&&fixture.home_team.trim().toLowerCase()===fixture.away_team.trim().toLowerCase())errors.push(path+":teams_must_differ");
    if(!isIsoDate(fixture.kickoff_date))errors.push(path+":invalid_kickoff_date");
-   if(typeof fixture.kickoff_time==="string"&&!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(fixture.kickoff_time))errors.push(path+":invalid_kickoff_time");
+   if(typeof fixture.kickoff_time==="string"&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(fixture.kickoff_time))errors.push(path+":invalid_kickoff_time");
    if(typeof fixture.time_zone==="string"){try{new Intl.DateTimeFormat("en",{timeZone:fixture.time_zone});}catch(_){errors.push(path+":invalid_time_zone");}}
    if(!["scheduled","live","completed","postponed","cancelled","abandoned"].includes(fixture.fixture_status))errors.push(path+":unsupported_fixture_status");
    if(!MARKET_KEYS.includes(fixture.market_key))errors.push(path+":unsupported_market_key");
