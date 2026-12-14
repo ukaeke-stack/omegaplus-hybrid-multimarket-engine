@@ -992,3 +992,39 @@ def test_expired_worker_result_is_rejected_after_lease_takeover(tmp_path):
         owner_id="worker-b", now_utc=now + timedelta(seconds=2, milliseconds=700),
     )
     assert journal.get_round(cycle_id, 1)["checkpoint"] == {"result": "worker-b-output"}
+
+
+def test_concurrent_workers_cannot_both_acquire_the_same_live_cycle_lease(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
+
+    journal = ResearchCycleJournal(tmp_path / "concurrent-lease.sqlite3")
+    now = datetime.now(UTC)
+    cycle_id = "cycle-concurrent-acquire"
+    journal.create_or_get_cycle(cycle_id, {"policy_version": "test-v1"}, now_utc=now)
+    start = Barrier(2)
+
+    def acquire(owner_id):
+        start.wait(timeout=5)
+        try:
+            journal.acquire_lease(
+                cycle_id, owner_id, now_utc=now, lease_seconds=30,
+            )
+            return ("acquired", owner_id)
+        except RuntimeError as exc:
+            return ("rejected", str(exc))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(acquire, ("worker-a", "worker-b")))
+
+    assert sum(result[0] == "acquired" for result in outcomes) == 1
+    assert sum(result[0] == "rejected" for result in outcomes) == 1
+    assert next(result[1] for result in outcomes if result[0] == "acquired") == (
+        journal.get_cycle(cycle_id)["lease_owner"]
+    )
+    assert "held by another worker" in next(
+        result[1] for result in outcomes if result[0] == "rejected"
+    )
+
