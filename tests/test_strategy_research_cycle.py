@@ -210,3 +210,69 @@ def test_durable_cycle_heartbeat_keeps_lease_alive_during_long_evaluation(monkey
     assert result["rounds_completed"] == 1
     assert journal.get_cycle(result["research_cycle_fingerprint"])["status"] == "completed"
     registry.close()
+
+
+def test_checkpoint_restore_validates_candidate_lineage_and_evidence_identity():
+    seed = candidate(90)
+    child = candidate(120, seed.candidate_id)
+    checkpoint = {
+        "round_result": {
+            "round": 1,
+            "candidate_ids": [seed.candidate_id],
+            "experiment_ids": ["experiment-1"],
+            "evidence_fingerprint": "sha256:" + "a" * 64,
+            "ranking": [],
+        },
+        "next_candidates": [child.to_dict()],
+        "stop_reason": None,
+    }
+
+    restored, stop_reason = cycle._restore_checkpoint_candidates(
+        checkpoint,
+        expected_round=1,
+        expected_candidate_ids=[seed.candidate_id],
+        max_rounds=2,
+    )
+    assert tuple(item.candidate_id for item in restored) == (child.candidate_id,)
+    assert stop_reason is None
+
+    checkpoint["round_result"]["candidate_ids"] = ["strategy_wrong"]
+    with pytest.raises(ValueError, match="candidate lineage"):
+        cycle._restore_checkpoint_candidates(
+            checkpoint,
+            expected_round=1,
+            expected_candidate_ids=[seed.candidate_id],
+            max_rounds=2,
+        )
+
+
+def test_checkpoint_restore_rejects_candidate_manifest_identity_and_unknown_parent():
+    seed = candidate(90)
+    child = candidate(120, "strategy_unknown")
+    checkpoint = {
+        "round_result": {
+            "round": 1,
+            "candidate_ids": [seed.candidate_id],
+            "experiment_ids": ["experiment-1"],
+            "evidence_fingerprint": "sha256:" + "b" * 64,
+            "ranking": [],
+        },
+        "next_candidates": [child.to_dict()],
+        "stop_reason": None,
+    }
+    with pytest.raises(ValueError, match="unknown parent"):
+        cycle._restore_checkpoint_candidates(
+            checkpoint,
+            expected_round=1,
+            expected_candidate_ids=[seed.candidate_id],
+            max_rounds=2,
+        )
+
+    checkpoint["next_candidates"][0]["candidate_id"] = "strategy_forged"
+    with pytest.raises(ValueError, match="identity does not match"):
+        cycle._restore_checkpoint_candidates(
+            checkpoint,
+            expected_round=1,
+            expected_candidate_ids=[seed.candidate_id],
+            max_rounds=2,
+        )
