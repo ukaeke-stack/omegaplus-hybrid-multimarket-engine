@@ -239,10 +239,16 @@ def _verify_checkpoint_registry_evidence(
             raise ValueError("checkpoint registry artifact identity failed verification")
 
         row = ranked_by_candidate[candidate_id]
+        candidate_metrics = evidence.get("metrics", {}).get("candidate", {})
+        if not isinstance(candidate_metrics, dict):
+            raise ValueError("checkpoint evidence lacks candidate ranking metrics")
         if (
             row.get("experiment_id") != experiment_id
             or row.get("evaluation_artifact_id") != calculated_artifact_id
             or row.get("evidence_fingerprint") != fingerprint
+            or row.get("market_id") != evidence.get("market_id")
+            or row.get("brier_score") != candidate_metrics.get("brier_score")
+            or row.get("log_loss") != candidate_metrics.get("log_loss")
         ):
             raise ValueError("checkpoint ranking does not match its immutable registry evidence")
 
