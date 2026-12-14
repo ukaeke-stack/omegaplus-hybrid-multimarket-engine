@@ -210,3 +210,54 @@ def test_durable_cycle_heartbeat_keeps_lease_alive_during_long_evaluation(monkey
     assert result["rounds_completed"] == 1
     assert journal.get_cycle(result["research_cycle_fingerprint"])["status"] == "completed"
     registry.close()
+
+
+def test_durable_cycle_heartbeat_covers_refinement_and_checkpoint_writes(monkeypatch, tmp_path):
+    import time
+    from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
+
+    registry = ExperimentRegistry()
+    journal = ResearchCycleJournal(tmp_path / "full-round-heartbeat.sqlite3")
+    seed = candidate(90)
+    child = candidate(120, seed.candidate_id)
+    renewal_times = []
+    original_renew = journal.renew_lease
+    original_append = journal.append_round
+
+    def tracked_renew(*args, **kwargs):
+        renewal_times.append(kwargs["now_utc"])
+        return original_renew(*args, **kwargs)
+
+    def slow_append(*args, **kwargs):
+        time.sleep(1.2)
+        return original_append(*args, **kwargs)
+
+    def evaluate(*args, **kwargs):
+        return {
+            "experiment_ids": ["full-round-experiment"],
+            "evidence_fingerprint": "sha256:" + "9" * 64,
+            "ranking": [],
+            "promotion_eligible": False,
+            "deployment_authorized": False,
+        }
+
+    def slow_refine(*args, **kwargs):
+        time.sleep(1.2)
+        return (child,)
+
+    monkeypatch.setattr(journal, "renew_lease", tracked_renew)
+    monkeypatch.setattr(journal, "append_round", slow_append)
+    monkeypatch.setattr(cycle, "run_registered_candidate_cohort", evaluate)
+    monkeypatch.setattr(cycle, "generate_refined_candidates_from_registered_cohort", slow_refine)
+
+    options = kwargs(registry, max_rounds=2)
+    options.update(journal=journal, worker_id="full-round-worker", lease_seconds=1)
+    result = cycle.run_bounded_research_cycle(**options)
+
+    assert result["rounds_completed"] == 2
+    assert len(renewal_times) >= 6
+    assert journal.get_cycle(result["research_cycle_fingerprint"])["status"] == "completed"
+    assert result["promotion_eligible"] is False
+    assert result["deployment_authorized"] is False
+    assert result["production_model_changed"] is False
+    registry.close()
