@@ -236,6 +236,16 @@ def test_checkpoint_restore_validates_candidate_lineage_and_evidence_identity():
     assert tuple(item.candidate_id for item in restored) == (child.candidate_id,)
     assert stop_reason is None
 
+    checkpoint["round_result"]["round"] = True
+    with pytest.raises(ValueError, match="round identity"):
+        cycle._restore_checkpoint_candidates(
+            checkpoint,
+            expected_round=1,
+            expected_candidate_ids=[seed.candidate_id],
+            max_rounds=2,
+        )
+    checkpoint["round_result"]["round"] = 1
+
     checkpoint["round_result"]["candidate_ids"] = ["strategy_wrong"]
     with pytest.raises(ValueError, match="candidate lineage"):
         cycle._restore_checkpoint_candidates(
