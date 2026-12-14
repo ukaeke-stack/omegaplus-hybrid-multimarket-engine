@@ -432,19 +432,34 @@ class ResearchHypothesisRegistry:
             return None
         return {**dict(row), "result": json.loads(row["result_json"])}
 
-    def assert_current_approval(self, hypothesis_id: str, approval_event_id: str) -> None:
-        """Short final approval check; no lock is held during research computation."""
+    def assert_current_approval(
+        self,
+        hypothesis_id: str,
+        approval_event_id: str,
+        *,
+        now_utc: datetime | None = None,
+    ) -> None:
+        """Check that the exact approval remains current and has not expired."""
         if not isinstance(approval_event_id, str) or not approval_event_id.strip():
             raise ValueError("approval_event_id must be non-empty")
+        checked_at = _utc(now_utc)
         with self._lock:
             row = self._connection.execute(
                 "SELECT event_id, status FROM research_hypothesis_events "
                 "WHERE hypothesis_id = ? ORDER BY rowid DESC LIMIT 1",
                 (hypothesis_id,),
             ).fetchone()
-        if (row is None or row["status"] != "approved_for_validation"
-                or row["event_id"] != approval_event_id):
-            raise ApprovalAuthorizationError("approval is no longer current; discard computed result")
+            if (row is None or row["status"] != "approved_for_validation"
+                    or row["event_id"] != approval_event_id):
+                raise ApprovalAuthorizationError(
+                    "approval is no longer current; discard computed result"
+                )
+            policy = self.get_approval_expiry_policy(approval_event_id)
+            expiry = policy["expires_at_utc"]
+            if expiry is not None and _parse_utc(checked_at) >= _parse_utc(expiry):
+                raise ApprovalAuthorizationError(
+                    "approval has expired; discard computed result"
+                )
 
     def get(self, hypothesis_id: str) -> dict:
         with self._lock:
