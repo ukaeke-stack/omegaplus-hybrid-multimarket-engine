@@ -3,6 +3,7 @@ import hashlib
 import json
 import sqlite3
 import threading
+from types import MappingProxyType
 
 import pytest
 
@@ -10,7 +11,7 @@ from omegaplus_engine.strategy.approved_hypothesis_jobs import (
     bind_approved_hypothesis_executor,
     enqueue_approved_hypothesis_job,
 )
-from omegaplus_engine.strategy.hypothesis_registry import ResearchHypothesisRegistry
+from omegaplus_engine.strategy.hypothesis_registry import ResearchHypothesisRegistry, _utc
 from omegaplus_engine.strategy.research_job_queue import ResearchJobQueue
 from omegaplus_engine.strategy.research_job_worker import run_research_job_batch
 
@@ -84,6 +85,160 @@ def test_worker_executes_only_through_current_human_approval_guard(tmp_path):
     assert executed == [job["payload"]["hypothesis_id"]]
     assert queue.get_job(job["job_id"])["status"] == "completed"
     registry.close()
+
+
+
+def test_approved_executor_accepts_read_only_mapping_results(tmp_path):
+    registry, queue, job = approved_job(tmp_path)
+    result_payload = MappingProxyType({
+        "research_only": True,
+        "candidate_modified": False,
+        "experiment_created": False,
+        "promotion_eligible": False,
+        "deployment_authorized": False,
+        "production_model_changed": False,
+        "evaluation_fingerprint": "sha256:" + "c" * 64,
+    })
+    guarded = bind_approved_hypothesis_executor(registry, lambda payload: result_payload)
+
+    output = run_research_job_batch(
+        queue, "approved-hypothesis-worker", guarded, now_utc=NOW, max_jobs=1
+    )
+
+    assert len(output["jobs_completed"]) == 1
+    accepted = registry.get_accepted_result(
+        job["payload"]["hypothesis_id"], job["payload"]["approval"]["event_id"]
+    )
+    assert accepted is not None
+    assert accepted["result"]["evaluation_fingerprint"] == "sha256:" + "c" * 64
+    registry.close()
+
+
+
+def test_result_acceptance_is_durable_idempotent_and_ordered_before_revocation(tmp_path):
+    registry, queue, job = approved_job(tmp_path)
+    hypothesis_id = job["payload"]["hypothesis_id"]
+    approval_event_id = job["payload"]["approval"]["event_id"]
+    accepted_result = {
+        "hypothesis_id": hypothesis_id,
+        "research_only": True,
+        "candidate_modified": False,
+        "experiment_created": False,
+        "promotion_eligible": False,
+        "deployment_authorized": False,
+        "production_model_changed": False,
+        "evaluation_fingerprint": "sha256:" + "a" * 64,
+    }
+
+    with pytest.raises(ValueError, match="cannot precede its approval"):
+        registry.accept_result(
+            hypothesis_id, approval_event_id, accepted_result,
+            accepted_at_utc=NOW.replace(day=13),
+        )
+    with pytest.raises(ValueError, match="hypothesis identity"):
+        registry.accept_result(
+            hypothesis_id, approval_event_id,
+            {**accepted_result, "hypothesis_id": "another-hypothesis"},
+            accepted_at_utc=NOW,
+        )
+
+    first = registry.accept_result(
+        hypothesis_id, approval_event_id, MappingProxyType(accepted_result),
+        accepted_at_utc=NOW
+    )
+    repeated = registry.accept_result(
+        hypothesis_id, approval_event_id, accepted_result,
+        accepted_at_utc=NOW.replace(second=10),
+    )
+    assert repeated["result_id"] == first["result_id"]
+    assert repeated["result_fingerprint"] == first["result_fingerprint"]
+    assert registry.get_accepted_result(hypothesis_id, approval_event_id)["result"] == accepted_result
+
+    # Accepted results must survive closing and reopening the registry.
+    registry.close()
+    registry = ResearchHypothesisRegistry(tmp_path / "hypotheses.sqlite")
+    restored = registry.get_accepted_result(hypothesis_id, approval_event_id)
+    assert restored is not None
+    assert restored["result_id"] == first["result_id"]
+    assert restored["result"] == accepted_result
+
+    # The acceptance transaction is the canonical commit point. A later
+    # revocation cannot retroactively invalidate a result already accepted.
+    registry.revoke_approval(
+        hypothesis_id,
+        actor="independent-reviewer",
+        note="Approval withdrawn after result acceptance.",
+        occurred_at_utc=NOW.replace(second=1),
+    )
+    replay = registry.accept_result(
+        hypothesis_id, approval_event_id, accepted_result, accepted_at_utc=NOW
+    )
+    assert replay["result_id"] == first["result_id"]
+    assert registry.get(hypothesis_id)["current_status"] == "approval_revoked"
+
+    altered = {**accepted_result, "evaluation_fingerprint": "sha256:" + "b" * 64}
+    with pytest.raises(ValueError, match="different accepted result"):
+        registry.accept_result(hypothesis_id, approval_event_id, altered, accepted_at_utc=NOW)
+
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        registry._connection.execute(
+            "UPDATE research_hypothesis_results SET result_json = '{}' WHERE result_id = ?",
+            (first["result_id"],),
+        )
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        registry._connection.execute(
+            "DELETE FROM research_hypothesis_results WHERE result_id = ?",
+            (first["result_id"],),
+        )
+    registry.close()
+
+
+
+def test_worker_recovers_durable_acceptance_after_crash_and_later_revocation(tmp_path):
+    registry, queue, job = approved_job(tmp_path)
+    hypothesis_id = job["payload"]["hypothesis_id"]
+    approval_event_id = job["payload"]["approval"]["event_id"]
+    executions = []
+
+    def compute(payload):
+        executions.append(payload["hypothesis_id"])
+        return {
+            "research_only": True,
+            "candidate_modified": False,
+            "experiment_created": False,
+            "promotion_eligible": False,
+            "deployment_authorized": False,
+            "production_model_changed": False,
+            "evaluation_fingerprint": "sha256:" + "d" * 64,
+        }
+
+    guarded = bind_approved_hypothesis_executor(registry, compute)
+
+    # Simulate a worker dying after durable acceptance but before queue completion.
+    accepted_result = guarded(job["payload"])
+    assert registry.get_accepted_result(hypothesis_id, approval_event_id)["result"] == accepted_result
+    assert queue.get_job(job["job_id"])["status"] == "queued"
+
+    registry.revoke_approval(
+        hypothesis_id,
+        actor="independent-reviewer",
+        note="Approval withdrawn after acceptance; reconcile prior commit.",
+        occurred_at_utc=NOW.replace(second=1),
+    )
+
+    recovered = run_research_job_batch(
+        queue, "replacement-worker", guarded,
+        now_utc=NOW.replace(second=2), max_jobs=1,
+    )
+
+    assert len(recovered["jobs_completed"]) == 1
+    assert recovered["jobs_failed_or_requeued"] == []
+    assert executions == [hypothesis_id]
+    assert queue.get_job(job["job_id"])["status"] == "completed"
+    assert registry.get_accepted_result(hypothesis_id, approval_event_id)["result"] == accepted_result
+    assert registry.get(hypothesis_id)["current_status"] == "approval_revoked"
+    registry.close()
+
 
 
 def test_worker_fails_closed_on_forged_approval_snapshot(tmp_path):
@@ -319,3 +474,32 @@ def test_existing_registry_database_migrates_without_losing_approval_history(tmp
             "WHERE event_id = 'legacy-approved'"
         )
     registry.close()
+
+
+def test_registry_orders_second_precision_and_fractional_utc_timestamps(tmp_path):
+    registry, _queue, job = approved_job(tmp_path)
+    hypothesis_id = job["payload"]["hypothesis_id"]
+
+    # The approval is stored without a fractional component; a later event
+    # within the same second must still compare as later than that approval.
+    revoked_at = NOW.replace(microsecond=1)
+    registry.revoke_approval(
+        hypothesis_id,
+        actor="independent-reviewer",
+        note="Timestamp ordering regression test.",
+        occurred_at_utc=revoked_at,
+    )
+
+    assert registry.get(hypothesis_id)["current_status"] == "approval_revoked"
+    registry.close()
+
+
+def test_registry_timestamp_serialization_always_uses_fixed_microsecond_precision():
+    whole_second = _utc(datetime(2026, 12, 14, 12, 30, 0, tzinfo=timezone.utc))
+    fractional_second = _utc(
+        datetime(2026, 12, 14, 12, 30, 0, 1, tzinfo=timezone.utc)
+    )
+
+    assert whole_second == "2026-12-14T12:30:00.000000Z"
+    assert fractional_second == "2026-12-14T12:30:00.000001Z"
+    assert whole_second < fractional_second
