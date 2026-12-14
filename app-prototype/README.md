@@ -51,3 +51,11 @@ No prediction, probability, confidence score, request ID, queue job or result is
 - Market assignments and order are stored in browser sessionStorage only.
 
 The export is a local research artifact, not a betting slip, odds accumulator, API submission, or verified forecast request. All available fixture records remain fictional sample data.
+
+
+## APP-5 Command Centre increment
+- Command parser supports navigation, fixture search, adding/removing a uniquely matched fixture, opening a named market in Prediction Centre, assigning a market to a selected fixture, clearing the research set and running local structural validation.
+- Ambiguous fixture matches are reported instead of silently choosing one.
+- Commands operate only on the six fictional sample fixture records and browser-session research state.
+- Market selection changes only the local Prediction Centre form; no prediction call, API request, booking, bet or external operation is performed.
+- Unsupported commands return a supported-command hint. Feedback uses a live status region for accessibility.
