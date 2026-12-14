@@ -6,6 +6,7 @@ from typing import Any, Callable, Mapping
 
 from omegaplus_engine.strategy.hypothesis_registry import ResearchHypothesisRegistry
 from omegaplus_engine.strategy.research_job_queue import ResearchJobQueue
+from omegaplus_engine.strategy.research_job_worker import PermanentResearchJobError
 
 JOB_TYPE = "approved_hypothesis_validation"
 SCHEMA_VERSION = 1
@@ -99,6 +100,8 @@ def bind_approved_hypothesis_executor(
             raise ValueError("approved research job lacks its approval or proposal snapshot")
 
         current = registry.get(hypothesis_id)
+        if current["current_status"] == "approval_revoked":
+            raise PermanentResearchJobError("hypothesis approval has been revoked")
         if current["current_status"] != "approved_for_validation":
             raise ValueError("hypothesis is not currently approved for validation")
         current_proposal = current["proposal"]
