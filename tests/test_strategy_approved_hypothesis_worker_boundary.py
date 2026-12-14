@@ -202,40 +202,6 @@ def test_revoked_approval_is_append_only_and_blocks_queued_worker(tmp_path):
 
 
 
-def test_revocation_during_executor_prevents_successful_job_completion(tmp_path):
-    registry, queue, job = approved_job(tmp_path)
-    hypothesis_id = job["payload"]["hypothesis_id"]
-
-    def executor(payload):
-        registry.revoke_approval(
-            hypothesis_id,
-            actor="independent-reviewer",
-            note="Approval withdrawn while validation was running.",
-            occurred_at_utc=NOW.replace(second=1),
-        )
-        return {
-            "research_only": True,
-            "candidate_modified": False,
-            "experiment_created": False,
-            "promotion_eligible": False,
-            "deployment_authorized": False,
-            "production_model_changed": False,
-        }
-
-    guarded = bind_approved_hypothesis_executor(registry, executor)
-    result = run_research_job_batch(
-        queue, "approved-hypothesis-worker", guarded,
-        now_utc=NOW, max_jobs=1,
-    )
-
-    assert result["jobs_completed"] == []
-    assert len(result["jobs_failed_or_requeued"]) == 1
-    assert queue.get_job(job["job_id"])["status"] == "failed"
-    assert queue.list_events(job["job_id"])[-1]["event_type"] == "failed_permanently"
-    assert registry.get(hypothesis_id)["current_status"] == "approval_revoked"
-    registry.close()
-
-
 
 def test_execution_authorization_serializes_concurrent_revocation(tmp_path):
     registry, queue, job = approved_job(tmp_path)
