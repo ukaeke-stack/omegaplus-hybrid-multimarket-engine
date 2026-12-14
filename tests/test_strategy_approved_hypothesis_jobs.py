@@ -436,3 +436,63 @@ def test_result_accepted_first_remains_canonical_after_later_revocation(tmp_path
     assert revoker.get(hypothesis_id)["current_status"] == "approval_revoked"
     revoker.close()
     registry.close()
+
+
+
+def test_legacy_event_table_migration_preserves_foreign_keys_for_new_ledgers(tmp_path):
+    database = tmp_path / "pre-revocation-schema.sqlite"
+    proposal = make_proposal()
+    connection = sqlite3.connect(database)
+    connection.executescript("""
+        CREATE TABLE research_hypotheses (
+            hypothesis_id TEXT PRIMARY KEY,
+            hypothesis_fingerprint TEXT NOT NULL UNIQUE,
+            proposal_json TEXT NOT NULL,
+            created_at_utc TEXT NOT NULL
+        );
+        CREATE TABLE research_hypothesis_events (
+            event_id TEXT PRIMARY KEY,
+            hypothesis_id TEXT NOT NULL REFERENCES research_hypotheses(hypothesis_id),
+            status TEXT NOT NULL CHECK(status IN (
+                'awaiting_research_review','approved_for_validation','rejected'
+            )),
+            actor TEXT NOT NULL,
+            note TEXT NOT NULL,
+            occurred_at_utc TEXT NOT NULL
+        );
+    """)
+    connection.execute(
+        "INSERT INTO research_hypotheses VALUES (?, ?, ?, ?)",
+        (proposal["hypothesis_id"], proposal["hypothesis_fingerprint"],
+         json.dumps(proposal, sort_keys=True), NOW.isoformat().replace("+00:00", "Z")),
+    )
+    connection.executemany(
+        "INSERT INTO research_hypothesis_events VALUES (?, ?, ?, ?, ?, ?)",
+        [
+            ("old-created", proposal["hypothesis_id"], "awaiting_research_review",
+             "system", "proposal persisted", NOW.isoformat().replace("+00:00", "Z")),
+            ("old-approved", proposal["hypothesis_id"], "approved_for_validation",
+             "reviewer-old", "Approved on legacy schema.", NOW.isoformat().replace("+00:00", "Z")),
+        ],
+    )
+    connection.commit()
+    connection.close()
+
+    registry = ResearchHypothesisRegistry(database)
+    assert registry.get(proposal["hypothesis_id"])["current_status"] == "approved_for_validation"
+    assert registry.get_approval_expiry_policy("old-approved")["legacy"] is True
+
+    foreign_key_errors = registry._connection.execute("PRAGMA foreign_key_check").fetchall()
+    assert foreign_key_errors == []
+    for table in ("research_approval_expiry_policies", "research_hypothesis_results"):
+        references = registry._connection.execute(
+            f"PRAGMA foreign_key_list({table})"
+        ).fetchall()
+        assert any(row["table"] == "research_hypothesis_events" for row in references)
+
+    # Reopening must be idempotent and retain valid references after migration.
+    registry.close()
+    reopened = ResearchHypothesisRegistry(database)
+    assert reopened._connection.execute("PRAGMA foreign_key_check").fetchall() == []
+    assert reopened.get(proposal["hypothesis_id"])["current_status"] == "approved_for_validation"
+    reopened.close()
