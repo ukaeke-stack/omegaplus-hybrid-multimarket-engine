@@ -740,3 +740,37 @@ def test_approved_worker_entrypoint_wires_fail_closed_expired_lease_guard(tmp_pa
     assert queue.get_job(job["job_id"])["status"] == "running"
     assert queue.get_job(job["job_id"])["lease_owner"] == "original-worker"
     registry.close()
+
+
+def test_result_acceptance_rejects_expired_approval_at_atomic_commit_point(tmp_path):
+    registry = ResearchHypothesisRegistry(tmp_path / "hypotheses.sqlite")
+    hypothesis_id = registry.enqueue(proposal(), created_at_utc=NOW)
+    expiry = NOW.replace(minute=5)
+    approval_event_id = registry.record_review(
+        hypothesis_id,
+        "approved_for_validation",
+        actor="independent-reviewer",
+        note="Approval is explicitly time-bounded.",
+        occurred_at_utc=NOW,
+        expires_at_utc=expiry,
+    )
+    accepted_result = {
+        "hypothesis_id": hypothesis_id,
+        "research_only": True,
+        "candidate_modified": False,
+        "experiment_created": False,
+        "promotion_eligible": False,
+        "deployment_authorized": False,
+        "production_model_changed": False,
+        "evaluation_fingerprint": "sha256:" + "a" * 64,
+    }
+
+    with pytest.raises(ApprovalAuthorizationError, match="expired"):
+        registry.accept_result(
+            hypothesis_id, approval_event_id, accepted_result,
+            accepted_at_utc=expiry,
+        )
+
+    assert registry.get_accepted_result(hypothesis_id, approval_event_id) is None
+    assert registry.get(hypothesis_id)["current_status"] == "approved_for_validation"
+    registry.close()
