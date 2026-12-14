@@ -14,7 +14,7 @@ from typing import Callable, Iterable, Sequence, TypeVar
 
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.contracts import StrategyCandidate
-from omegaplus_engine.strategy.evaluation import EvaluationFold
+from omegaplus_engine.strategy.evaluation import EvaluationFold, compute_evidence_fingerprint
 from omegaplus_engine.strategy.registry import ExperimentRegistry
 from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
 from omegaplus_engine.strategy.workflow import (
@@ -205,6 +205,262 @@ def _restore_checkpoint_candidates(
     return tuple(restored), None
 
 
+
+def _verify_checkpoint_registry_evidence(
+    registry: ExperimentRegistry,
+    round_result: dict,
+    *,
+    expected_candidate_ids: Sequence[str],
+    cycle_inputs: dict,
+) -> None:
+    """Bind a durable cycle checkpoint to immutable evaluated registry artifacts."""
+    experiment_ids = round_result.get("experiment_ids")
+    if (
+        not isinstance(experiment_ids, list)
+        or len(experiment_ids) != len(expected_candidate_ids)
+        or any(not isinstance(item, str) or not item.strip() for item in experiment_ids)
+    ):
+        raise ValueError("checkpoint experiment identities must be non-empty strings matching its candidate cohort")
+    if len(set(experiment_ids)) != len(experiment_ids):
+        raise ValueError("checkpoint experiment identities must be unique")
+
+    ranking = round_result.get("ranking")
+    if not isinstance(ranking, list) or len(ranking) != len(expected_candidate_ids):
+        raise ValueError("checkpoint ranking must cover the complete candidate cohort")
+    ranked_by_candidate = {}
+    for row in ranking:
+        if not isinstance(row, dict):
+            raise ValueError("checkpoint ranking rows must be mappings")
+        candidate_id = row.get("candidate_id")
+        if not isinstance(candidate_id, str) or candidate_id in ranked_by_candidate:
+            raise ValueError("checkpoint ranking candidate identities must be unique")
+        ranked_by_candidate[candidate_id] = row
+    if set(ranked_by_candidate) != set(expected_candidate_ids):
+        raise ValueError("checkpoint ranking does not cover the expected candidate cohort")
+    ranks = [row.get("rank") for row in ranked_by_candidate.values()]
+    if (
+        any(isinstance(rank, bool) or not isinstance(rank, int) for rank in ranks)
+        or sorted(ranks) != list(range(1, len(expected_candidate_ids) + 1))
+    ):
+        raise ValueError("checkpoint ranking positions must be unique and contiguous")
+
+    frozen_signature = None
+    for candidate_id, experiment_id in zip(expected_candidate_ids, experiment_ids):
+        try:
+            stored = registry.get(experiment_id)
+        except (KeyError, TypeError) as exc:
+            raise ValueError("checkpoint references an experiment absent from the registry") from exc
+        if stored.get("status") != "evaluated" or stored.get("candidate_id") != candidate_id:
+            raise ValueError("checkpoint experiment status or candidate identity differs from registry")
+        manifest = stored.get("manifest")
+        artifact = stored.get("evaluation_artifact")
+        if not isinstance(manifest, dict) or not isinstance(artifact, dict):
+            raise ValueError("checkpoint experiment lacks its immutable manifest or evidence artifact")
+        expected_folds = cycle_inputs.get("folds")
+        if not isinstance(expected_folds, list) or not expected_folds:
+            raise ValueError("checkpoint frozen cycle inputs lack evaluation folds")
+        expected_manifest = {
+            "dataset_fingerprint": cycle_inputs["dataset_fingerprint"],
+            "feature_version": cycle_inputs["feature_version"],
+            "fit_cutoff_utc": cycle_inputs["fit_cutoff_utc"].replace("+00:00", "Z"),
+            "evaluation_windows": [
+                {
+                    "start_utc": fold["start_utc"].replace("+00:00", "Z"),
+                    "end_utc": fold["end_utc"].replace("+00:00", "Z"),
+                }
+                for fold in expected_folds
+            ],
+            "fold_fit_cutoffs_utc": [
+                fold["fit_cutoff_utc"].replace("+00:00", "Z")
+                for fold in expected_folds
+            ],
+            "benchmark_ids": ["league_prevalence"] + (
+                [cycle_inputs["champion_candidate_id"]]
+                if cycle_inputs.get("champion_candidate_id") else []
+            ),
+            "metric_names": ["brier_score", "log_loss"],
+            "holdout_id": cycle_inputs["holdout_id"],
+            "policy_version": cycle_inputs["policy_version"],
+        }
+        for key, expected in expected_manifest.items():
+            if manifest.get(key) != expected:
+                raise ValueError("checkpoint experiment manifest differs from frozen cycle inputs")
+        signature = {
+            key: manifest.get(key)
+            for key in (
+                "dataset_fingerprint", "feature_version", "fit_cutoff_utc",
+                "evaluation_windows", "fold_fit_cutoffs_utc", "benchmark_ids",
+                "metric_names", "holdout_id", "policy_version",
+            )
+        }
+        if frozen_signature is None:
+            frozen_signature = signature
+        elif signature != frozen_signature:
+            raise ValueError("checkpoint experiments do not share one frozen cohort manifest")
+
+        evidence = artifact.get("evidence")
+        fingerprint = artifact.get("evidence_fingerprint")
+        if (
+            not isinstance(evidence, dict)
+            or evidence.get("candidate_id") != candidate_id
+            or evidence.get("market_id") != stored.get("market_id")
+        ):
+            raise ValueError("checkpoint evidence candidate or market identity differs from registry")
+        if evidence.get("evidence_fingerprint") != fingerprint:
+            raise ValueError("checkpoint evidence fingerprint metadata differs from registry")
+        payload = {
+            key: value for key, value in evidence.items()
+            if key not in {"evidence_fingerprint", "status", "promotion_eligible"}
+        }
+        calculated = compute_evidence_fingerprint(payload)
+        if calculated != fingerprint:
+            raise ValueError("checkpoint registry evidence failed SHA-256 verification")
+        calculated_artifact_id = "evaluation_" + hashlib.sha256(
+            json.dumps(
+                {"experiment_id": experiment_id, "evidence": evidence},
+                sort_keys=True, separators=(",", ":"), allow_nan=False,
+            ).encode("utf-8")
+        ).hexdigest()[:24]
+        if artifact.get("artifact_id") != calculated_artifact_id:
+            raise ValueError("checkpoint registry artifact identity failed verification")
+
+        # The append-only fold ledger must independently agree with the full
+        # persisted evaluation artifact; validating only the artifact hash does
+        # not prove that the registry's comparison rows cover the same folds.
+        comparisons = stored.get("fold_comparisons")
+        windows = manifest.get("evaluation_windows")
+        benchmarks = manifest.get("benchmark_ids")
+        folds_evidence = evidence.get("folds")
+        if (
+            not isinstance(comparisons, list)
+            or not isinstance(windows, list)
+            or not isinstance(benchmarks, list)
+            or not isinstance(folds_evidence, list)
+            or len(folds_evidence) != len(windows)
+            or len(comparisons) != len(windows) * len(benchmarks)
+        ):
+            raise ValueError("checkpoint registry fold comparisons do not cover the frozen evaluation design")
+        comparison_index = {}
+        for comparison in comparisons:
+            if not isinstance(comparison, dict):
+                raise ValueError("checkpoint registry fold comparisons must be mappings")
+            fold_index = comparison.get("fold_index")
+            benchmark_id = comparison.get("benchmark_id")
+            if (
+                isinstance(fold_index, bool)
+                or not isinstance(fold_index, int)
+                or not isinstance(benchmark_id, str)
+                or (fold_index, benchmark_id) in comparison_index
+            ):
+                raise ValueError("checkpoint registry fold comparison identities must be unique and valid")
+            comparison_index[(fold_index, benchmark_id)] = comparison
+        expected_keys = {
+            (fold_index, benchmark_id)
+            for fold_index in range(len(windows))
+            for benchmark_id in benchmarks
+        }
+        if set(comparison_index) != expected_keys:
+            raise ValueError("checkpoint registry fold comparisons do not match manifest folds and benchmarks")
+        for fold_index, fold_evidence in enumerate(folds_evidence):
+            if not isinstance(fold_evidence, dict):
+                raise ValueError("checkpoint evaluation artifact fold entries must be mappings")
+            frozen_fold = cycle_inputs["folds"][fold_index]
+            expected_fold_metadata = {
+                "fit_cutoff_utc": frozen_fold["fit_cutoff_utc"].replace("+00:00", "Z"),
+                "evaluation_start_utc": frozen_fold["start_utc"].replace("+00:00", "Z"),
+                "evaluation_end_utc": frozen_fold["end_utc"].replace("+00:00", "Z"),
+            }
+            if any(fold_evidence.get(key) != value for key, value in expected_fold_metadata.items()):
+                raise ValueError("checkpoint evaluation fold metadata differs from frozen cycle inputs")
+            metrics = fold_evidence.get("metrics")
+            if not isinstance(metrics, dict) or not isinstance(metrics.get("candidate"), dict):
+                raise ValueError("checkpoint evaluation artifact lacks candidate fold metrics")
+            candidate_metrics = metrics["candidate"]
+            evaluation_sample_size = fold_evidence.get("evaluation_sample_size")
+            if (
+                isinstance(evaluation_sample_size, bool)
+                or not isinstance(evaluation_sample_size, int)
+                or candidate_metrics.get("sample_size") != evaluation_sample_size
+            ):
+                raise ValueError("checkpoint evaluation fold sample size differs from its candidate metrics")
+            for benchmark_id in benchmarks:
+                evaluator_key = (
+                    "league_prevalence" if benchmark_id == "league_prevalence"
+                    else "champion" if benchmark_id == cycle_inputs.get("champion_candidate_id")
+                    else None
+                )
+                benchmark_metrics = metrics.get(evaluator_key) if evaluator_key else None
+                comparison = comparison_index[(fold_index, benchmark_id)]
+                if not isinstance(benchmark_metrics, dict):
+                    raise ValueError("checkpoint evaluation artifact lacks a registered benchmark fold")
+                expected_values = {
+                    "sample_size": candidate_metrics.get("sample_size"),
+                    "candidate_log_loss": candidate_metrics.get("log_loss"),
+                    "candidate_brier_score": candidate_metrics.get("brier_score"),
+                    "benchmark_log_loss": benchmark_metrics.get("log_loss"),
+                    "benchmark_brier_score": benchmark_metrics.get("brier_score"),
+                }
+                for field, expected_value in expected_values.items():
+                    actual_value = comparison.get(field)
+                    if field == "sample_size":
+                        valid_actual = (
+                            isinstance(actual_value, int) and not isinstance(actual_value, bool)
+                        )
+                    else:
+                        valid_actual = (
+                            isinstance(actual_value, (int, float))
+                            and not isinstance(actual_value, bool)
+                        )
+                    if (
+                        isinstance(expected_value, bool)
+                        or not isinstance(expected_value, (int, float))
+                        or not valid_actual
+                        or actual_value != expected_value
+                    ):
+                        raise ValueError("checkpoint registry fold comparison differs from immutable evaluation evidence")
+                expected_timestamp = cycle_inputs["evaluated_at_utc"].replace("+00:00", "Z")
+                if comparison.get("evaluated_at_utc") != expected_timestamp:
+                    raise ValueError("checkpoint registry fold comparison timestamp differs from frozen cycle inputs")
+
+        row = ranked_by_candidate[candidate_id]
+        candidate_metrics = evidence.get("metrics", {}).get("candidate", {})
+        paired = evidence.get("paired_deltas")
+        benchmark_key = row.get("comparison_benchmark")
+        if not isinstance(candidate_metrics, dict) or not isinstance(paired, dict):
+            raise ValueError("checkpoint evidence lacks candidate metrics or paired comparisons")
+        if not isinstance(benchmark_key, str) or benchmark_key not in paired:
+            raise ValueError("checkpoint ranking references an absent paired benchmark")
+        manifest_benchmarks = manifest.get("benchmark_ids", [])
+        expected_benchmark_id = (
+            cycle_inputs.get("champion_candidate_id")
+            if benchmark_key == "champion"
+            else "league_prevalence" if benchmark_key == "league_prevalence" else None
+        )
+        if expected_benchmark_id is None or expected_benchmark_id not in manifest_benchmarks:
+            raise ValueError("checkpoint ranking benchmark is not part of the frozen manifest")
+        try:
+            brier_upper = paired[benchmark_key]["brier_score_delta_confidence_interval"]["upper"]
+            log_upper = paired[benchmark_key]["log_loss_delta_confidence_interval"]["upper"]
+        except (KeyError, TypeError) as exc:
+            raise ValueError("checkpoint evidence lacks ranking confidence bounds") from exc
+        for value in (brier_upper, log_upper):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError("checkpoint ranking confidence bounds must be numeric")
+        expected_robust = brier_upper < 0 and log_upper < 0
+        rank = row.get("rank")
+        if (
+            isinstance(rank, bool) or not isinstance(rank, int)
+            or rank < 1 or rank > len(expected_candidate_ids)
+            or row.get("experiment_id") != experiment_id
+            or row.get("evaluation_artifact_id") != calculated_artifact_id
+            or row.get("evidence_fingerprint") != fingerprint
+            or row.get("market_id") != evidence.get("market_id")
+            or row.get("brier_score") != candidate_metrics.get("brier_score")
+            or row.get("log_loss") != candidate_metrics.get("log_loss")
+            or row.get("beats_benchmark_on_both_metrics_with_adjusted_intervals") is not expected_robust
+        ):
+            raise ValueError("checkpoint ranking does not match its immutable registry evidence")
+
 def _verify_checkpoint_refinement(
     registry: ExperimentRegistry,
     parent_candidates: Sequence[StrategyCandidate],
@@ -364,6 +620,12 @@ def run_bounded_research_cycle(
                 expected_round=expected_round,
                 expected_candidate_ids=[item.candidate_id for item in current],
                 max_rounds=max_rounds,
+            )
+            _verify_checkpoint_registry_evidence(
+                registry,
+                checkpoint["round_result"],
+                expected_candidate_ids=[item.candidate_id for item in current],
+                cycle_inputs=cycle_inputs,
             )
             if restored is not None:
                 _verify_checkpoint_refinement(
