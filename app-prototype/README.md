@@ -221,3 +221,12 @@ The export is a local research artifact, not a betting slip, odds accumulator, A
 - The repository module is loaded as a pure browser capability but is not connected to a live submission or result transport.
 - The storage adapter is a local prototype seam, not a production database; production needs API-1 approval, authenticated backend persistence and transactional uniqueness constraints.
 - Tests: `node --test tests/app-prototype/*.test.js`.
+
+## APP-22 Forecast history interface and result recovery
+- Added a read-only Forecast Result History panel, separate from prepared research-request history.
+- Supports search across fixture, market, model and record identities, market filtering, and selected-result detail inspection.
+- Reuses APP-20 validated rendering for probability/confidence distinctions, uncertainty and source provenance.
+- Displays explicit empty, no-match and repository-recovery states; invalid stored data is not silently reset.
+- Reads through APP-21 only. It never inserts results, submits requests, polls jobs or generates forecasts.
+- Browser session storage is prototype-only; no account sync or production persistence is implied. Live forecast submission remains disabled.
+- Tests: `node --test tests/app-prototype/*.test.js`.
