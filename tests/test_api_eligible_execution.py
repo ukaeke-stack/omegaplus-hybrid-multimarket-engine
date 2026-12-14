@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
 
+import pytest
+
 import omegaplus_engine.api.execution as execution
 from omegaplus_engine.api.fixtures import FixtureSnapshot
 
@@ -109,3 +111,62 @@ def test_market_without_current_shadow_runtime_support_abstains_before_gate_or_m
     assert result["abstention"]["code"] == "SHADOW_RUNTIME_MARKET_UNSUPPORTED"
     assert result["model_execution_started"] is False
     assert calls == []
+
+
+def test_rejected_request_is_audited_and_never_invokes_runtime(monkeypatch):
+    from omegaplus_engine.api.audit import ForecastRequestAuditLedger
+
+    ledger = ForecastRequestAuditLedger()
+    calls = []
+    monkeypatch.setattr(
+        execution,
+        "run_champion_shadow_forecast",
+        lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
+    result = execution.execute_eligible_shadow_forecast(
+        **_args(research_opt_in=False),
+        audit_ledger=ledger,
+        request_id="req-rejected",
+    )
+    assert result["status"] == "abstained"
+    assert result["model_execution_started"] is False
+    assert ledger.get("req-rejected")["eligible"] is False
+    assert ledger.list_for_match("match-123")[0]["reason_code"] == "RESEARCH_OPT_IN_REQUIRED"
+    assert calls == []
+
+
+def test_eligible_decision_is_durably_audited_before_model_runtime(monkeypatch):
+    from omegaplus_engine.api.audit import ForecastRequestAuditLedger
+
+    ledger = ForecastRequestAuditLedger()
+    observed = {}
+
+    def fake_runtime(*args, **kwargs):
+        observed["audit"] = ledger.get("req-eligible")
+        return {
+            "status": "shadow_forecast_not_production",
+            "production_eligible": False,
+            "deployment_authorized": False,
+        }
+
+    monkeypatch.setattr(execution, "run_champion_shadow_forecast", fake_runtime)
+    result = execution.execute_eligible_shadow_forecast(
+        **_args(),
+        audit_ledger=ledger,
+        request_id="req-eligible",
+    )
+    assert observed["audit"]["eligible"] is True
+    assert observed["audit"]["reason_code"] == "ELIGIBLE_RESEARCH_REQUEST"
+    assert result["audit_record"]["status"] == "audit_recorded"
+    assert result["model_execution_started"] is True
+
+
+def test_audit_configuration_requires_ledger_and_request_id_together():
+    from omegaplus_engine.api.audit import ForecastRequestAuditLedger
+
+    ledger = ForecastRequestAuditLedger()
+    with pytest.raises(ValueError, match="supplied together"):
+        execution.execute_eligible_shadow_forecast(
+            **_args(),
+            audit_ledger=ledger,
+        )
