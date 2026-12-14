@@ -218,13 +218,17 @@ def _verify_checkpoint_registry_evidence(
 
         evidence = artifact.get("evidence")
         fingerprint = artifact.get("evidence_fingerprint")
-        if not isinstance(evidence, dict) or evidence.get("candidate_id") != candidate_id:
-            raise ValueError("checkpoint evidence candidate identity differs from registry")
+        if (
+            not isinstance(evidence, dict)
+            or evidence.get("candidate_id") != candidate_id
+            or evidence.get("market_id") != stored.get("market_id")
+        ):
+            raise ValueError("checkpoint evidence candidate or market identity differs from registry")
         if evidence.get("evidence_fingerprint") != fingerprint:
             raise ValueError("checkpoint evidence fingerprint metadata differs from registry")
         payload = {
             key: value for key, value in evidence.items()
-            if key != "evidence_fingerprint"
+            if key not in {"evidence_fingerprint", "status", "promotion_eligible"}
         }
         calculated = compute_evidence_fingerprint(payload)
         if calculated != fingerprint:
