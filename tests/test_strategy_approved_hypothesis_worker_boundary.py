@@ -166,3 +166,36 @@ def test_worker_rejects_executor_result_for_a_different_hypothesis(tmp_path):
     assert len(result["jobs_failed_or_requeued"]) == 1
     assert queue.get_job(job["job_id"])["status"] == "queued"
     registry.close()
+
+
+def test_worker_permanently_fails_job_after_approval_revocation(tmp_path):
+    registry, queue, job = approved_job(tmp_path)
+    registry.revoke_approval(
+        job["payload"]["hypothesis_id"], actor="reviewer-2",
+        note="Authorization withdrawn before execution.",
+        occurred_at_utc=NOW.replace(hour=1),
+    )
+    executed = []
+    guarded = bind_approved_hypothesis_executor(
+        registry,
+        lambda payload: executed.append(payload["hypothesis_id"]) or {
+            "hypothesis_id": payload["hypothesis_id"],
+            "research_only": True, "candidate_modified": False,
+            "experiment_created": False, "promotion_eligible": False,
+            "deployment_authorized": False, "production_model_changed": False,
+        },
+    )
+    result = run_research_job_batch(
+        queue, "approved-hypothesis-worker", guarded, now_utc=NOW.replace(hour=2), max_jobs=1
+    )
+    stored = queue.get_job(job["job_id"])
+    assert result["jobs_claimed"] == 1
+    assert result["jobs_completed"] == []
+    assert len(result["jobs_failed_or_requeued"]) == 1
+    assert stored["status"] == "failed"
+    assert stored["attempts"] == 1
+    assert executed == []
+    events = queue.list_events(job["job_id"])
+    assert events[-1]["event_type"] == "failed"
+    assert events[-1]["details"]["permanent"] is True
+    registry.close()
