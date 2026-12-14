@@ -217,8 +217,7 @@ def test_worker_recovers_durable_acceptance_after_crash_and_later_revocation(tmp
     approval_event_id = job["payload"]["approval"]["event_id"]
     executions = []
 
-    def compute(payload):
-        executions.append(payload["hypothesis_id"])
+    def compute(payload):        executions.append(payload["hypothesis_id"])
         return {
             "hypothesis_id": payload["hypothesis_id"],
             "research_only": True,
@@ -291,7 +290,8 @@ def test_worker_fails_closed_on_forged_approval_snapshot(tmp_path):
     assert len(result["jobs_completed"]) == 1
     assert len(result["jobs_failed_or_requeued"]) == 1
     assert executed == [original["hypothesis_id"]]
-    assert queue.get_job("forged-validation-job")["status"] == "queued"
+    assert queue.get_job("forged-validation-job")["status"] == "failed"
+    assert queue.list_events("forged-validation-job")[-1]["event_type"] == "failed_permanently"
     registry.close()
 
 def test_worker_rejects_executor_result_claiming_candidate_mutation(tmp_path):
@@ -437,8 +437,7 @@ def test_existing_registry_database_migrates_without_losing_approval_history(tmp
                 'awaiting_research_review','approved_for_validation','rejected'
             )),
             actor TEXT NOT NULL,
-            note TEXT NOT NULL,
-            occurred_at_utc TEXT NOT NULL
+            note TEXT NOT NULL,            occurred_at_utc TEXT NOT NULL
         );
     """)
     connection.execute(
