@@ -779,7 +779,7 @@ def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manif
         round_result["ranking"][0]["evaluation_artifact_id"] = refreshed_id
         round_result["ranking"][0]["evidence_fingerprint"] = evidence["evidence_fingerprint"]
 
-    stored["evaluation_artifact"]["evidence"]["folds"][0]["evaluation_end_utc"] = "2025-01-04T00:00:00Z"
+    stored["evaluation_artifact"]["evidence"]["folds"][0]["evaluation_end_utc"] = "2025-01-05T00:00:00Z"
     refresh_artifact_identity()
     with pytest.raises(ValueError, match="fold metadata differs"):
         cycle._verify_checkpoint_registry_evidence(
