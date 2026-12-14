@@ -17,7 +17,7 @@ from uuid import uuid4
 _STATES = {"queued", "running", "completed", "abstained", "failed", "cancelled"}
 _TERMINAL = {"completed", "abstained", "failed", "cancelled"}
 _TRANSITIONS = {
-    "queued": {"running", "failed", "cancelled"},
+    "queued": {"running", "abstained", "failed", "cancelled"},
     "running": {"completed", "abstained", "failed", "cancelled"},
     "completed": set(),
     "abstained": set(),
