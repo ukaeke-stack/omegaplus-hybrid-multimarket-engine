@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import pytest
 from omegaplus_engine.strategy.research_job_queue import ResearchJobQueue
 from omegaplus_engine.strategy.research_job_worker import run_research_job_batch
@@ -77,3 +77,49 @@ def test_worker_reports_failure_when_expired_lease_prevents_retry_recording(tmp_
     assert failure["failure_recording_error"] == "job lease has expired"
     assert queue.get_job("job-0")["status"] == "running"
     assert result["jobs_claimed"] == 1
+
+
+def test_worker_uses_fresh_time_after_executor_before_completion(tmp_path):
+    queue = queue_with_jobs(tmp_path, count=1)
+    times = iter([NOW, NOW + timedelta(seconds=30)])
+    result = run_research_job_batch(
+        queue, "worker-a", lambda payload: SAFE_RESULT,
+        now_utc=NOW, lease_seconds=60, clock=lambda: next(times),
+    )
+    assert result["jobs_completed"] == [{"job_id": "job-0", "status": "completed"}]
+
+
+def test_worker_leaves_expired_lease_for_recovery_instead_of_stale_completion(tmp_path):
+    queue = queue_with_jobs(tmp_path, count=1)
+    times = iter([NOW, NOW + timedelta(seconds=61), NOW + timedelta(seconds=61)])
+    result = run_research_job_batch(
+        queue, "worker-a", lambda payload: SAFE_RESULT,
+        now_utc=NOW, lease_seconds=60, clock=lambda: next(times),
+    )
+    assert result["jobs_completed"] == []
+    assert result["jobs_failed_or_requeued"] == []
+    assert result["jobs_lease_lost"][0]["job_id"] == "job-0"
+    assert result["jobs_lease_lost"][0]["failure_recorded"] is False
+    assert queue.get_job("job-0")["status"] == "running"
+    recovered = queue.claim_next("worker-b", now_utc=NOW + timedelta(seconds=62))
+    assert recovered["job_id"] == "job-0"
+    assert recovered["attempts"] == 2
+
+
+def test_worker_reports_storage_failure_separately_from_executor_failure(tmp_path, monkeypatch):
+    queue = queue_with_jobs(tmp_path, count=1)
+
+    def storage_failure(*args, **kwargs):
+        raise OSError("sqlite disk unavailable")
+
+    monkeypatch.setattr(queue, "fail", storage_failure)
+
+    def broken(payload):
+        raise RuntimeError("research executor failed")
+
+    result = run_research_job_batch(queue, "worker-a", broken, now_utc=NOW)
+    failure = result["jobs_failed_or_requeued"][0]
+    assert failure["failure_recorded"] is False
+    assert failure["error"] == "research executor failed"
+    assert failure["failure_recording_error"] == "sqlite disk unavailable"
+    assert failure["status"] == "running"
