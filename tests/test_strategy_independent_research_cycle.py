@@ -253,3 +253,37 @@ def test_retry_after_registered_cohort_before_checkpoint_is_idempotent(tmp_path,
     assert result["production_model_changed"] is False
     registry.close()
 
+
+
+def test_durable_cycle_renews_lease_during_long_cohort_evaluation(tmp_path, monkeypatch):
+    import time
+    from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
+
+    registry = ExperimentRegistry()
+    journal = ResearchCycleJournal(tmp_path / "heartbeat.sqlite3")
+    first = dataset(1, "heartbeat-holdout")
+
+    def slow_cohort(*args, **kwargs):
+        time.sleep(1.4)
+        return {
+            "experiment_ids": ["exp-heartbeat"],
+            "evidence_fingerprint": "sha256:" + "2" * 64,
+            "ranking": [],
+            "promotion_eligible": False,
+            "deployment_authorized": False,
+        }
+
+    monkeypatch.setattr(cycle, "run_registered_candidate_cohort", slow_cohort)
+    result = cycle.run_independent_research_cycles(
+        registry, (candidate(90),), (first,), journal=journal,
+        worker_id="heartbeat-worker", lease_seconds=1,
+    )
+    assert result["rounds_completed"] == 1
+    with journal._connect() as db:
+        row = db.execute("SELECT status, lease_owner FROM research_cycles").fetchone()
+    assert row["status"] == "completed"
+    assert row["lease_owner"] is None
+    assert result["promotion_eligible"] is False
+    assert result["deployment_authorized"] is False
+    assert result["production_model_changed"] is False
+    registry.close()
