@@ -94,3 +94,12 @@ The export is a local research artifact, not a betting slip, odds accumulator, A
 - Research JSON includes per-fixture contract status/issues and aggregate readiness blockers. It always remains `submission_enabled: false`; export is not a forecast request.
 - Added tests for unverified/freshness-unknown fixtures, missing markets, unavailable provider and the all-gates-satisfied case.
 - Provider verification is trusted only as a provider-supplied flag at this prototype boundary; authenticity and provider trust still require approved production integration.
+
+
+## APP-10 Research-set request schema and validation boundary
+- Added a provisional, machine-readable JSON Schema for the exported research-set artifact and a shared pure-JavaScript validator.
+- Export is rejected unless the full request shape, required fields, timestamp/date/time formats, unique fixture IDs, fixture status, IANA timezone, summary consistency and research-only flags validate.
+- Market keys are allow-listed to the four values currently exposed by this prototype: `match_result`, `over_2_5`, `both_teams_to_score`, and `double_chance`. Unknown market keys and additional object properties are rejected.
+- The schema is explicitly provisional: API-1 engineering approval is still pending. It does not authorize a production endpoint, forecast request or provider integration.
+- Run all app-prototype contract tests with `node --test tests/app-prototype/*.test.js`.
+- Live fixture-provider and forecast-service integrations remain separate blockers.
