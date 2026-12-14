@@ -4,7 +4,10 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Callable, Mapping
 
-from omegaplus_engine.strategy.hypothesis_registry import ResearchHypothesisRegistry
+from omegaplus_engine.strategy.hypothesis_registry import (
+    ApprovalAuthorizationError,
+    ResearchHypothesisRegistry,
+)
 from omegaplus_engine.strategy.research_job_queue import PermanentResearchJobError, ResearchJobQueue
 
 JOB_TYPE = "approved_hypothesis_validation"
@@ -129,7 +132,7 @@ def bind_approved_hypothesis_executor(
             return registry.execute_if_current_approval(
                 hypothesis_id, approval["event_id"], lambda: executor(payload)
             )
-        except ValueError as exc:
+        except ApprovalAuthorizationError as exc:
             raise PermanentResearchJobError(
                 "hypothesis approval is no longer current; job cannot execute"
             ) from exc
