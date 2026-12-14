@@ -148,10 +148,20 @@ def bind_approved_hypothesis_executor(
         # result computed under a revoked approval is discarded by the worker.
         result = executor(payload)
         if not isinstance(result, Mapping):
-            raise ValueError("approved research executor must return a mapping")
+            raise PermanentResearchJobError("approved research executor must return a mapping")
+        result_data = dict(result)
+        result_hypothesis_id = result_data.get("hypothesis_id")
+        if result_hypothesis_id is None:
+            # The wrapper already bound this execution to the registry identity;
+            # persist that identity even when a pure evaluator omits the redundant field.
+            result_data["hypothesis_id"] = hypothesis_id
+        elif result_hypothesis_id != hypothesis_id:
+            raise PermanentResearchJobError(
+                "approved research result identifies a different hypothesis"
+            )
         try:
             accepted = registry.accept_result(
-                hypothesis_id, approval["event_id"], dict(result)
+                hypothesis_id, approval["event_id"], result_data
             )
         except ApprovalAuthorizationError as exc:
             raise PermanentResearchJobError(
