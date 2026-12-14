@@ -210,3 +210,50 @@ def test_durable_cycle_heartbeat_keeps_lease_alive_during_long_evaluation(monkey
     assert result["rounds_completed"] == 1
     assert journal.get_cycle(result["research_cycle_fingerprint"])["status"] == "completed"
     registry.close()
+
+
+
+def test_durable_cycle_rejects_evaluation_when_heartbeat_renewal_fails(monkeypatch, tmp_path):
+    import threading
+    import time
+    from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
+
+    registry = ExperimentRegistry()
+    journal = ResearchCycleJournal(tmp_path / "failed-heartbeat-cycle.sqlite3")
+    renewal_failed = threading.Event()
+    cycle_ids = []
+    original_create = journal.create_or_get_cycle
+
+    def capture_cycle(cycle_id, manifest, **options):
+        cycle_ids.append(cycle_id)
+        return original_create(cycle_id, manifest, **options)
+
+    def fail_renewal(*args, **options):
+        renewal_failed.set()
+        raise RuntimeError("simulated lease renewal failure")
+
+    def slow_evaluate(*args, **options):
+        time.sleep(0.7)
+        return {
+            "experiment_ids": ["must-not-be-accepted"],
+            "evidence_fingerprint": "sha256:" + "f" * 64,
+            "ranking": [],
+            "promotion_eligible": False,
+            "deployment_authorized": False,
+        }
+
+    monkeypatch.setattr(journal, "create_or_get_cycle", capture_cycle)
+    monkeypatch.setattr(journal, "renew_lease", fail_renewal)
+    monkeypatch.setattr(cycle, "run_registered_candidate_cohort", slow_evaluate)
+    options = kwargs(registry, max_rounds=1)
+    options.update(journal=journal, worker_id="worker-a", lease_seconds=1)
+
+    with pytest.raises(RuntimeError, match="heartbeat failed; evaluation result rejected"):
+        cycle.run_bounded_research_cycle(**options)
+
+    assert renewal_failed.is_set()
+    assert len(cycle_ids) == 1
+    stored = journal.get_cycle(cycle_ids[0])
+    assert stored["status"] == "running"
+    assert journal.list_rounds(cycle_ids[0]) == []
+    registry.close()
