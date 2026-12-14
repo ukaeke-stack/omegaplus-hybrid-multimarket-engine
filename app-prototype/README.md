@@ -125,3 +125,13 @@ The export is a local research artifact, not a betting slip, odds accumulator, A
 - Automated tests cover transitions, duplicate handling, identity stability, invalid requests, cancellation, repository recovery and event history.
 - Run all app prototype tests with `node --test tests/app-prototype/*.test.js`.
 - API-1 approval, live fixture provider and forecast service remain separate blockers.
+
+
+## APP-13 Research request history and recovery interface
+- Added a Request History screen with session-scoped request records, lifecycle status, request/correlation IDs and timestamps.
+- Users can inspect request fixture assignments, validation errors and lifecycle events.
+- Prepared exports can be downloaded again from history without creating another request or changing request identity.
+- Eligible local records can be cancelled. Invalid state transitions remain blocked by the lifecycle manager.
+- Added refresh support and explicit messaging that history is browser-session-only, not account/server sync.
+- The history view never exposes a submit action. All exports remain prepared, not submitted.
+- Run all app prototype tests with `node --test tests/app-prototype/*.test.js`.
