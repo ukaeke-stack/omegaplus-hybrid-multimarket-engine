@@ -111,4 +111,3 @@ def test_guarded_executor_rejects_wrong_job_type_and_unsafe_flags(tmp_path):
             "production_model_changed": False,
         })
     registry.close()
-}
