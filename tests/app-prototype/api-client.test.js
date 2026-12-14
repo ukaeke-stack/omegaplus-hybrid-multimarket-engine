@@ -51,7 +51,7 @@ test("sends bearer token only in Authorization header to fixed route",async()=>{
  assert.equal(JSON.stringify(calls[0]).includes("short-lived-token"),true);
 });
 test("missing and failed token providers do not call transport",async()=>{
- for(const getAccessToken of [async()=>null,async()=>{throw new Error("secret details");}]){
+ for(const getAccessToken of [async()=>null,async()=>"token\\r\\nX-Injected: yes",async()=>{throw new Error("secret details");}]){
   let called=false;
   const {client}=configured({getAccessToken,transport:async()=>{called=true;}});
   assert.equal((await client.submit(approvedRequest,{submissionApproved:true})).code,"authentication_unavailable");
