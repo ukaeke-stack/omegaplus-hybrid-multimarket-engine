@@ -62,6 +62,18 @@ test("application browser workflow: navigation, selection, export, history, reco
   await page.locator("#main-navigation [data-view='fixtures']").click();
   assert.equal(await page.locator("#menu-toggle").getAttribute("aria-expanded"),"false");
   assert.deepEqual(pageErrors,[]);
+  assert.equal(await page.evaluate(()=>window.escapeHTML('<img src=x onerror=alert(1)>')), '&lt;img src=x onerror=alert(1)&gt;');
+  const corrupted=await context.newPage(),corruptErrors=[];
+  corrupted.on("pageerror",error=>corruptErrors.push(error.message));
+  await corrupted.addInitScript(()=>{
+   sessionStorage.setItem("omegaplus.research-set.v1",JSON.stringify({unexpected:true}));
+   sessionStorage.setItem("omegaplus.market-assignments.v1",JSON.stringify(["unexpected"]));
+   sessionStorage.setItem("omegaplus.fixture-order.v1",JSON.stringify({unexpected:true}));
+  });
+  await corrupted.goto("http://127.0.0.1:"+server.address().port+"/index.html");
+  await corrupted.locator('[data-view="builder"]').click();
+  assert.equal(await corrupted.locator("#builder-total").textContent(),"0");
+  assert.deepEqual(corruptErrors,[]);
   await context.close();
  }finally{
   if(browser)await browser.close();
