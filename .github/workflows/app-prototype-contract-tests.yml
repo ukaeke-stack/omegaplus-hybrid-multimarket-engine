@@ -1,4 +1,4 @@
-name: App prototype fixture contract tests
+name: App prototype fixture contract and browser tests
 on:
   pull_request:
     paths:
@@ -20,11 +20,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Run fixture contract tests
-        run: node --test tests/app-prototype/*.test.js
       - name: Install Playwright
         run: npm install --no-save playwright@1.56.1
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
-      - name: Run browser end-to-end tests
-        run: node --test tests/app-prototype/browser-e2e.test.js
+      - name: Run prototype contract and browser tests
+        run: node --test tests/app-prototype/*.test.js
