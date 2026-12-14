@@ -91,8 +91,57 @@ def _restore_checkpoint_candidates(
         or any(char not in "0123456789abcdef" for char in fingerprint[7:])
     ):
         raise ValueError("research cycle checkpoint evidence fingerprint is invalid")
-    if not isinstance(result.get("ranking"), list):
-        raise ValueError("research cycle checkpoint ranking must be a list")
+    ranking = result.get("ranking")
+    if not isinstance(ranking, list) or len(ranking) != len(experiment_ids):
+        raise ValueError("research cycle checkpoint ranking must cover every experiment")
+    if len(set(experiment_ids)) != len(experiment_ids):
+        raise ValueError("research cycle checkpoint experiment identities must be unique")
+    seen_candidates = set()
+    seen_experiments = set()
+    for expected_rank, row in enumerate(ranking, start=1):
+        if not isinstance(row, dict) or row.get("rank") != expected_rank:
+            raise ValueError("research cycle checkpoint ranking order is invalid")
+        candidate_id = row.get("candidate_id")
+        experiment_id = row.get("experiment_id")
+        row_fingerprint = row.get("evidence_fingerprint")
+        if not isinstance(candidate_id, str) or not candidate_id.strip() or candidate_id in seen_candidates:
+            raise ValueError("research cycle checkpoint ranking candidate identities are invalid")
+        if not isinstance(experiment_id, str) or experiment_id not in experiment_ids or experiment_id in seen_experiments:
+            raise ValueError("research cycle checkpoint ranking experiment identity is invalid")
+        if (
+            not isinstance(row_fingerprint, str) or not row_fingerprint.startswith("sha256:")
+            or len(row_fingerprint) != 71
+            or any(char not in "0123456789abcdef" for char in row_fingerprint[7:])
+        ):
+            raise ValueError("research cycle checkpoint ranking evidence fingerprint is invalid")
+        if not isinstance(row.get("market_id"), str) or not row["market_id"].strip():
+            raise ValueError("research cycle checkpoint ranking market identity is invalid")
+        for metric in ("brier_score", "log_loss"):
+            value = row.get(metric)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not __import__("math").isfinite(value):
+                raise ValueError("research cycle checkpoint ranking metrics must be finite numbers")
+        comparison_count = row.get("comparison_count")
+        adjusted_confidence = row.get("familywise_adjusted_confidence_level")
+        if isinstance(comparison_count, bool) or not isinstance(comparison_count, int) or comparison_count < 1:
+            raise ValueError("research cycle checkpoint ranking comparison count is invalid")
+        if (
+            isinstance(adjusted_confidence, bool)
+            or not isinstance(adjusted_confidence, (int, float))
+            or not 0.5 < adjusted_confidence < 1
+        ):
+            raise ValueError("research cycle checkpoint ranking confidence level is invalid")
+        if not isinstance(row.get("comparison_benchmark"), str) or not row["comparison_benchmark"]:
+            raise ValueError("research cycle checkpoint ranking benchmark is invalid")
+        if not isinstance(row.get("beats_benchmark_on_both_metrics_with_adjusted_intervals"), bool):
+            raise ValueError("research cycle checkpoint ranking decision is invalid")
+        if row.get("research_status") != "candidate_research_rank_only":
+            raise ValueError("research cycle checkpoint ranking status is invalid")
+        if not isinstance(row.get("evaluation_artifact_id"), str) or not row["evaluation_artifact_id"]:
+            raise ValueError("research cycle checkpoint ranking artifact identity is invalid")
+        seen_candidates.add(candidate_id)
+        seen_experiments.add(experiment_id)
+    if seen_experiments != set(experiment_ids):
+        raise ValueError("research cycle checkpoint ranking does not cover its experiments")
 
     stop_reason = checkpoint.get("stop_reason")
     next_specs = checkpoint.get("next_candidates")
