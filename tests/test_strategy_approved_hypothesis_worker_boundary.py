@@ -297,3 +297,38 @@ def test_interrupted_execution_remains_unresolved_not_completed(tmp_path):
         "lifecycle_status": "unresolved",
     }]
     registry.close()
+
+
+
+def test_execution_lifecycle_database_rejects_invalid_event_sequences(tmp_path):
+    import sqlite3
+    import pytest
+
+    registry, queue, job = approved_job(tmp_path)
+    hypothesis_id = job["payload"]["hypothesis_id"]
+    approval_id = job["payload"]["approval"]["event_id"]
+    execution_id = registry.authorize_execution(hypothesis_id, approval_id)
+
+    # A second start cannot be appended, even by bypassing the registry API.
+    with pytest.raises(sqlite3.IntegrityError, match="invalid execution lifecycle transition"):
+        registry._connection.execute(
+            "INSERT INTO research_hypothesis_execution_events "
+            "(event_id, execution_id, event_type, occurred_at_utc, note) "
+            "VALUES (?, ?, 'started', ?, '')",
+            ("duplicate-start", execution_id, NOW.isoformat()),
+        )
+
+    registry.finish_execution(execution_id, "completed")
+
+    # Terminal states are final; direct SQL cannot append another terminal event.
+    with pytest.raises(sqlite3.IntegrityError, match="invalid execution lifecycle transition"):
+        registry._connection.execute(
+            "INSERT INTO research_hypothesis_execution_events "
+            "(event_id, execution_id, event_type, occurred_at_utc, note) "
+            "VALUES (?, ?, 'failed', ?, '')",
+            ("second-terminal", execution_id, NOW.isoformat()),
+        )
+
+    events = registry.list_execution_events(execution_id)
+    assert [event["event_type"] for event in events] == ["started", "completed"]
+    registry.close()
