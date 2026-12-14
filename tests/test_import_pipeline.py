@@ -178,6 +178,33 @@ def test_reconciled_import_writes_decision_and_approval_provenance(tmp_path):
     assert reconciliation["conflicting_fixture_groups_resolved"] == 1
     assert reconciliation["applied_decision_ids"] == ["decision-1"]
     assert len(reconciliation["input_canonical_records_sha256"]) == 64
+    decision_provenance = reconciliation["applied_decisions"][0]
+    assert decision_provenance["selected_match_id"] == "m2"
+    assert decision_provenance["reviewer_subject"] == "issuer|reviewer-1"
+    assert decision_provenance["decision_id"] == "decision-1"
+    decisions.close()
+
+
+def test_reconciled_import_rejects_approval_predating_resolution(tmp_path):
+    source = tmp_path / "conflicts.csv"
+    source.write_text(HEADER + CONFLICT_ROWS, encoding="utf-8")
+    registry_path = tmp_path / "sources.json"
+    _registry(registry_path)
+    from omegaplus_engine.data.ingest import load_matches_csv
+    rows = load_matches_csv(source)
+    decisions = _decision_registry(rows)
+    early_approval = DatasetReconciliationApproval(
+        "approval-early", "issuer|reviewer-2",
+        datetime(2025, 8, 2, tzinfo=timezone.utc),
+        "This timestamp predates the recorded decision.",
+    )
+
+    with pytest.raises(ValueError, match="must occur after"):
+        import_reconciled_registered_source(
+            CanonicalCsvAdapter("demo", source), registry_path,
+            tmp_path / "early-approval", decisions, early_approval,
+        )
+    assert not (tmp_path / "early-approval").exists()
     decisions.close()
 
 
