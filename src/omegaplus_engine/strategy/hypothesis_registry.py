@@ -66,6 +66,20 @@ class ResearchHypothesisRegistry:
             CREATE TRIGGER IF NOT EXISTS research_hypothesis_events_no_delete
                 BEFORE DELETE ON research_hypothesis_events
                 BEGIN SELECT RAISE(ABORT, 'hypothesis events are append-only'); END;
+            CREATE TABLE IF NOT EXISTS research_hypothesis_executions (
+                execution_id TEXT PRIMARY KEY,
+                hypothesis_id TEXT NOT NULL REFERENCES research_hypotheses(hypothesis_id),
+                approval_event_id TEXT NOT NULL REFERENCES research_hypothesis_events(event_id),
+                started_at_utc TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_hypothesis_executions_order
+                ON research_hypothesis_executions(hypothesis_id, started_at_utc, execution_id);
+            CREATE TRIGGER IF NOT EXISTS research_hypothesis_executions_no_update
+                BEFORE UPDATE ON research_hypothesis_executions
+                BEGIN SELECT RAISE(ABORT, 'hypothesis execution events are append-only'); END;
+            CREATE TRIGGER IF NOT EXISTS research_hypothesis_executions_no_delete
+                BEFORE DELETE ON research_hypothesis_executions
+                BEGIN SELECT RAISE(ABORT, 'hypothesis execution events are append-only'); END;
         """)
         self._migrate_revocation_status()
 
@@ -217,6 +231,49 @@ class ResearchHypothesisRegistry:
                 event_id = self._append_event(hypothesis_id, "approval_revoked", actor.strip(), note.strip(), occurred)
                 self._connection.execute("COMMIT")
                 return event_id
+            except Exception:
+                self._connection.execute("ROLLBACK")
+                raise
+
+    def authorize_execution(self, hypothesis_id: str, approval_event_id: str) -> str:
+        """Atomically record execution start only while the exact approval is current.
+
+        The write transaction serializes this authorization point against approval
+        revocation, so a revocation committed first always blocks execution.
+        """
+        if not isinstance(approval_event_id, str) or not approval_event_id.strip():
+            raise ValueError("approval_event_id must be non-empty")
+        import uuid
+        started = _utc(None)
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                latest = self._connection.execute(
+                    "SELECT event_id, status FROM research_hypothesis_events "
+                    "WHERE hypothesis_id = ? ORDER BY rowid DESC LIMIT 1",
+                    (hypothesis_id,),
+                ).fetchone()
+                if latest is None:
+                    exists = self._connection.execute(
+                        "SELECT 1 FROM research_hypotheses WHERE hypothesis_id = ?",
+                        (hypothesis_id,),
+                    ).fetchone()
+                    if exists is None:
+                        raise KeyError(f"unknown hypothesis_id: {hypothesis_id}")
+                    raise ValueError("hypothesis has no lifecycle event")
+                if latest["status"] == "approval_revoked":
+                    raise ValueError("hypothesis approval has been revoked")
+                if latest["status"] != "approved_for_validation":
+                    raise ValueError("hypothesis is not currently approved for validation")
+                if latest["event_id"] != approval_event_id:
+                    raise ValueError("execution approval does not match the current approval event")
+                execution_id = "hyp_exec_" + uuid.uuid4().hex
+                self._connection.execute(
+                    "INSERT INTO research_hypothesis_executions VALUES (?, ?, ?, ?)",
+                    (execution_id, hypothesis_id, approval_event_id, started),
+                )
+                self._connection.execute("COMMIT")
+                return execution_id
             except Exception:
                 self._connection.execute("ROLLBACK")
                 raise
