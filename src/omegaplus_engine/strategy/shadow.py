@@ -475,7 +475,6 @@ class ShadowForecastLedger:
         end_bound = _utc(window_end_utc, "window_end_utc")
         if end_bound <= start_bound:
             raise ValueError("health window must have positive duration")
-        bundle = self.build_evidence(market_id, candidate_id, benchmark_id=benchmark_id)
         with self._lock:
             rows = self._connection.execute(
                 """SELECT f.match_id, f.kickoff_utc, f.candidate_probability,
