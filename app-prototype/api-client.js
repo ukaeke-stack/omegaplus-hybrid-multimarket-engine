@@ -53,7 +53,7 @@
    let token;
    try{token=await getAccessToken();}
    catch(_){return failure("authentication_unavailable");}
-   if(typeof token!=="string"||!token.trim())return failure("authentication_unavailable");
+   if(typeof token!=="string"||!token.trim()||!/^[A-Za-z0-9._~+\/-]+=*$/.test(token))return failure("authentication_unavailable");
    let response;
    try{
     response=await transport({
