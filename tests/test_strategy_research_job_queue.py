@@ -342,3 +342,22 @@ def test_legacy_checkpoint_hash_migration_restores_immutability_guards(tmp_path)
                 "UPDATE research_job_checkpoints SET checkpoint_key=? WHERE checkpoint_id=?",
                 ("mutated", saved["checkpoint_id"]),
             )
+
+
+def test_research_job_audit_events_reject_direct_update_and_delete(tmp_path):
+    queue = make_queue(tmp_path)
+    queue.enqueue("job-1", "key-1", {}, scheduled_at_utc=NOW, now_utc=NOW)
+    event = queue.list_events("job-1")[0]
+
+    import sqlite3
+    with sqlite3.connect(queue.database) as db:
+        with pytest.raises(sqlite3.IntegrityError, match="audit events are immutable"):
+            db.execute(
+                "UPDATE research_job_events SET event_type=? WHERE event_id=?",
+                ("rewritten", event["event_id"]),
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="audit events are immutable"):
+            db.execute(
+                "DELETE FROM research_job_events WHERE event_id=?",
+                (event["event_id"],),
+            )
