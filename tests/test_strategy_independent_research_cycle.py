@@ -1,0 +1,133 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.strategy.contracts import StrategyCandidate
+from omegaplus_engine.strategy.evaluation import EvaluationFold
+from omegaplus_engine.strategy.registry import ExperimentRegistry
+from omegaplus_engine.strategy import independent_research_cycle as cycle
+
+UTC = timezone.utc
+BASE = datetime(2025, 1, 1, tzinfo=UTC)
+
+
+def candidate(half_life: int, parent: str | None = None) -> StrategyCandidate:
+    return StrategyCandidate(
+        "over_2_5", "poisson_decay",
+        {"half_life_days": half_life, "prior_strength": 8},
+        "test:independent-cycle", f"Candidate {half_life}",
+        parent_strategy_id=parent,
+    )
+
+
+def match(match_id: str, day: int) -> MatchRecord:
+    kickoff = BASE + timedelta(days=day)
+    return MatchRecord(
+        match_id=match_id, kickoff_utc=kickoff, competition="League A",
+        home_team="Home", away_team="Away", home_goals=2, away_goals=1,
+        source="provider-a", retrieved_at_utc=kickoff + timedelta(hours=3),
+    )
+
+
+def dataset(day: int, holdout: str):
+    kickoff = BASE + timedelta(days=day)
+    matches = (match(f"fixture-{day}", day),)
+    fold = EvaluationFold(
+        f"fold-{day}",
+        kickoff + timedelta(days=1),
+        kickoff + timedelta(days=2),
+        kickoff + timedelta(days=3),
+    )
+    fingerprint = cycle._canonical_dataset_fingerprint(matches)
+    return cycle.ResearchRoundDataset(
+        matches=matches, folds=(fold,), dataset_fingerprint=fingerprint,
+        feature_version="features:v1",
+        fit_cutoff_utc=fold.fit_cutoff_utc,
+        holdout_id=holdout, policy_version="policy:v1",
+        evaluated_at_utc=fold.evaluation_end_utc + timedelta(hours=1),
+    )
+
+
+def test_round_validation_rejects_fixture_reuse_and_nonchronological_windows():
+    first = dataset(1, "holdout-1")
+    later = dataset(10, "holdout-2")
+    reused = cycle.ResearchRoundDataset(
+        matches=first.matches, folds=later.folds,
+        dataset_fingerprint=first.dataset_fingerprint,
+        feature_version="features:v1", fit_cutoff_utc=later.fit_cutoff_utc,
+        holdout_id="holdout-2", policy_version="policy:v1",
+        evaluated_at_utc=later.evaluated_at_utc,
+    )
+    with pytest.raises(ValueError, match="fixture IDs"):
+        cycle._validate_rounds((first, reused))
+    with pytest.raises(ValueError, match="strictly later"):
+        cycle._validate_rounds((later, first))
+
+
+def test_round_validation_rejects_forged_dataset_fingerprint():
+    first = dataset(1, "holdout-1")
+    forged = cycle.ResearchRoundDataset(
+        matches=first.matches, folds=first.folds,
+        dataset_fingerprint="sha256:" + "0" * 64,
+        feature_version=first.feature_version, fit_cutoff_utc=first.fit_cutoff_utc,
+        holdout_id=first.holdout_id, policy_version=first.policy_version,
+        evaluated_at_utc=first.evaluated_at_utc,
+    )
+    with pytest.raises(ValueError, match="does not match fixture content"):
+        cycle._validate_rounds((forged,))
+
+
+def test_independent_cycle_evaluates_child_on_a_distinct_later_partition(monkeypatch):
+    registry = ExperimentRegistry()
+    parent = candidate(90)
+    child = candidate(120, parent.candidate_id)
+    first, second = dataset(1, "holdout-1"), dataset(10, "holdout-2")
+    calls = []
+
+    def evaluate(current, matches, folds, active_registry, **options):
+        calls.append({
+            "candidate_ids": tuple(item.candidate_id for item in current),
+            "fixture_ids": tuple(item.match_id for item in matches),
+            "fingerprint": options["dataset_fingerprint"],
+            "holdout": options["holdout_id"],
+        })
+        return {
+            "experiment_ids": [f"exp-{len(calls)}"],
+            "evidence_fingerprint": f"sha256:{len(calls):064d}",
+            "ranking": [],
+            "promotion_eligible": False,
+            "deployment_authorized": False,
+        }
+
+    def refine(active_registry, parents, cohort, code_version, *, max_candidates):
+        assert parents == (parent,)
+        assert cohort["promotion_eligible"] is False
+        return (child,)
+
+    monkeypatch.setattr(cycle, "run_registered_candidate_cohort", evaluate)
+    monkeypatch.setattr(cycle, "generate_refined_candidates_from_registered_cohort", refine)
+    result = cycle.run_independent_research_cycles(registry, (parent,), (first, second))
+
+    assert calls[0]["candidate_ids"] == (parent.candidate_id,)
+    assert calls[1]["candidate_ids"] == (child.candidate_id,)
+    assert calls[0]["fixture_ids"] != calls[1]["fixture_ids"]
+    assert calls[0]["fingerprint"] != calls[1]["fingerprint"]
+    assert calls[0]["holdout"] != calls[1]["holdout"]
+    assert result["rounds_completed"] == 2
+    assert result["promotion_eligible"] is False
+    assert result["deployment_authorized"] is False
+    assert result["production_model_changed"] is False
+    registry.close()
+
+
+def test_independent_cycle_refuses_promotion_claim(monkeypatch):
+    registry = ExperimentRegistry()
+    first = dataset(1, "holdout-1")
+    monkeypatch.setattr(
+        cycle, "run_registered_candidate_cohort",
+        lambda *args, **kwargs: {"promotion_eligible": True, "deployment_authorized": False},
+    )
+    with pytest.raises(ValueError, match="research-only authorization boundary"):
+        cycle.run_independent_research_cycles(registry, (candidate(90),), (first,))
+    registry.close()
