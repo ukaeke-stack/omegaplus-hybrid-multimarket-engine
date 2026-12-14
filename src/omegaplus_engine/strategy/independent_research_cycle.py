@@ -24,12 +24,12 @@ from omegaplus_engine.strategy.workflow import (
 
 
 def _run_with_lease_heartbeat(
-    operation: Callable[[], dict],
+    operation: Callable[[], object],
     journal: ResearchCycleJournal | None,
     cycle_id: str,
     worker_id: str | None,
     lease_seconds: int,
-) -> dict:
+) -> object:
     """Keep a durable cycle lease alive during a potentially long research operation."""
     if journal is None:
         return operation()
