@@ -5,7 +5,8 @@ inputs remain explicit. Every completed result must prove it stayed research-onl
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
+from threading import Event, Thread
 from typing import Callable, Mapping, Any
 
 from omegaplus_engine.strategy.research_job_queue import ResearchJobQueue
@@ -18,6 +19,7 @@ def run_research_job_batch(
     queue: ResearchJobQueue, worker_id: str, executor: ResearchExecutor, *,
     now_utc: datetime, max_jobs: int = 1, lease_seconds: int = 3600,
     retry_delay_seconds: int = 60, clock: UtcClock | None = None,
+    heartbeat_interval_seconds: int | None = None,
 ) -> dict:
     """Claim and execute at most max_jobs due jobs in this invocation.
 
@@ -34,6 +36,11 @@ def run_research_job_batch(
         raise ValueError("clock must be callable")
     if isinstance(max_jobs, bool) or not isinstance(max_jobs, int) or not 1 <= max_jobs <= 10:
         raise ValueError("max_jobs must be an integer from 1 to 10")
+    if heartbeat_interval_seconds is not None:
+        if (isinstance(heartbeat_interval_seconds, bool)
+                or not isinstance(heartbeat_interval_seconds, int)
+                or not 1 <= heartbeat_interval_seconds < lease_seconds):
+            raise ValueError("heartbeat_interval_seconds must be an integer shorter than lease_seconds")
 
     current_time = clock or (lambda: now_utc)
     completed, failed, lease_lost = [], [], []
@@ -43,7 +50,39 @@ def run_research_job_batch(
         if job is None:
             break
         try:
-            result = executor(job["payload"])
+            heartbeat_stop = Event()
+            heartbeat_errors: list[Exception] = []
+            heartbeat_thread = None
+            if heartbeat_interval_seconds is not None:
+                def renew_until_stopped():
+                    while not heartbeat_stop.wait(heartbeat_interval_seconds):
+                        try:
+                            queue.renew_lease(
+                                job["job_id"], worker_id,
+                                now_utc=(clock() if clock is not None else datetime.now(timezone.utc)),
+                                lease_seconds=lease_seconds,
+                            )
+                        except Exception as heartbeat_exc:
+                            heartbeat_errors.append(heartbeat_exc)
+                            heartbeat_stop.set()
+                            return
+
+                heartbeat_thread = Thread(
+                    target=renew_until_stopped,
+                    name=f"research-lease-{job['job_id']}",
+                    daemon=True,
+                )
+                heartbeat_thread.start()
+            try:
+                result = executor(job["payload"])
+            finally:
+                heartbeat_stop.set()
+                if heartbeat_thread is not None:
+                    heartbeat_thread.join()
+            if heartbeat_errors:
+                raise RuntimeError(
+                    f"research job lease heartbeat failed: {heartbeat_errors[0]}"
+                ) from heartbeat_errors[0]
             if not isinstance(result, Mapping):
                 raise ValueError("research executor must return a mapping")
             if (result.get("promotion_eligible") is not False
