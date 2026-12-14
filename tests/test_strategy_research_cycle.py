@@ -464,6 +464,15 @@ def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manif
             cycle_inputs=cycle_inputs,
         )
 
+    round_result["ranking"][0]["brier_score"] = 0.21
+    round_result["ranking"][0]["beats_benchmark_on_both_metrics_with_adjusted_intervals"] = False
+    with pytest.raises(ValueError, match="ranking does not match"):
+        cycle._verify_checkpoint_registry_evidence(
+            RegistryStub(), round_result,
+            expected_candidate_ids=[seed.candidate_id],
+            cycle_inputs=cycle_inputs,
+        )
+
 
 
 def test_checkpoint_recovery_verifies_real_append_only_registry_records():
