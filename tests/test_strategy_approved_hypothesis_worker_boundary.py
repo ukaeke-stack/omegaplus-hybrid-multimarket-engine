@@ -291,7 +291,8 @@ def test_worker_fails_closed_on_forged_approval_snapshot(tmp_path):
     assert len(result["jobs_completed"]) == 1
     assert len(result["jobs_failed_or_requeued"]) == 1
     assert executed == [original["hypothesis_id"]]
-    assert queue.get_job("forged-validation-job")["status"] == "queued"
+    assert queue.get_job("forged-validation-job")["status"] == "failed"
+    assert queue.list_events("forged-validation-job")[-1]["event_type"] == "failed_permanently"
     registry.close()
 
 def test_worker_rejects_executor_result_claiming_candidate_mutation(tmp_path):
@@ -566,10 +567,11 @@ def test_result_acceptance_and_revocation_serialize_across_connections(tmp_path,
         def __getattr__(self, name):
             return getattr(self._connection, name)
 
+    acceptance_registry, revocation_registry = registry, second_registry
     first_registry, second_writer_registry = (
-        (registry, second_registry)
+        (acceptance_registry, revocation_registry)
         if first_writer == "acceptance"
-        else (second_registry, registry)
+        else (revocation_registry, acceptance_registry)
     )
     first_registry._connection = GatedConnection(
         first_registry._connection, first_writer_connection=True
@@ -579,12 +581,12 @@ def test_result_acceptance_and_revocation_serialize_across_connections(tmp_path,
     )
 
     def accept():
-        return first_registry.accept_result(
+        return acceptance_registry.accept_result(
             hypothesis_id, approval_event_id, accepted_result, accepted_at_utc=NOW
         )
 
     def revoke():
-        return second_writer_registry.revoke_approval(
+        return revocation_registry.revoke_approval(
             hypothesis_id,
             actor="independent-reviewer",
             note="Concurrent revocation serialization test.",

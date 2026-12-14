@@ -85,30 +85,30 @@ def bind_approved_hypothesis_executor(
 
     def guarded(payload: Mapping[str, Any]) -> Mapping[str, Any]:
         if not isinstance(payload, Mapping):
-            raise ValueError("approved research job payload must be a mapping")
+            raise PermanentResearchJobError("approved research job payload must be a mapping")
         if payload.get("schema_version") != SCHEMA_VERSION or payload.get("job_type") != JOB_TYPE:
-            raise ValueError("unsupported approved research job contract")
+            raise PermanentResearchJobError("unsupported approved research job contract")
         if (payload.get("research_only") is not True
                 or payload.get("candidate_modified") is not False
                 or payload.get("experiment_created") is not False
                 or payload.get("promotion_eligible") is not False
                 or payload.get("deployment_authorized") is not False
                 or payload.get("production_model_changed") is not False):
-            raise ValueError("approved research job contains an unsafe authorization flag")
+            raise PermanentResearchJobError("approved research job contains an unsafe authorization flag")
 
         hypothesis_id = payload.get("hypothesis_id")
         approval = payload.get("approval")
         proposal = payload.get("proposal")
         if (not isinstance(hypothesis_id, str) or not hypothesis_id.strip()
                 or not isinstance(approval, Mapping) or not isinstance(proposal, Mapping)):
-            raise ValueError("approved research job lacks its approval or proposal snapshot")
+            raise PermanentResearchJobError("approved research job lacks its approval or proposal snapshot")
 
         current = registry.get(hypothesis_id)
         current_proposal = current["proposal"]
         if dict(proposal) != current_proposal:
-            raise ValueError("queued proposal does not match the immutable registry record")
+            raise PermanentResearchJobError("queued proposal does not match the immutable registry record")
         if payload.get("hypothesis_fingerprint") != current_proposal["hypothesis_fingerprint"]:
-            raise ValueError("queued hypothesis fingerprint does not match the registry record")
+            raise PermanentResearchJobError("queued hypothesis fingerprint does not match the registry record")
 
         events = current["events"]
         approval_event = next(
@@ -125,7 +125,7 @@ def bind_approved_hypothesis_executor(
                 or approval_event["status"] != "approved_for_validation"
                 or approval_event["actor"].strip().casefold() == "system"
                 or dict(approval) != expected_approval):
-            raise ValueError("queued approval does not match the current human approval event snapshot")
+            raise PermanentResearchJobError("queued approval does not match the current human approval event snapshot")
 
         # A worker may crash after the registry's durable acceptance commit but
         # before the separate queue-completion transaction. Recover that exact
@@ -148,10 +148,20 @@ def bind_approved_hypothesis_executor(
         # result computed under a revoked approval is discarded by the worker.
         result = executor(payload)
         if not isinstance(result, Mapping):
-            raise ValueError("approved research executor must return a mapping")
+            raise PermanentResearchJobError("approved research executor must return a mapping")
+        result_data = dict(result)
+        result_hypothesis_id = result_data.get("hypothesis_id")
+        if result_hypothesis_id is None:
+            # The wrapper already bound this execution to the registry identity;
+            # persist that identity even when a pure evaluator omits the redundant field.
+            result_data["hypothesis_id"] = hypothesis_id
+        elif result_hypothesis_id != hypothesis_id:
+            raise PermanentResearchJobError(
+                "approved research result identifies a different hypothesis"
+            )
         try:
             accepted = registry.accept_result(
-                hypothesis_id, approval["event_id"], dict(result)
+                hypothesis_id, approval["event_id"], result_data
             )
         except ApprovalAuthorizationError as exc:
             raise PermanentResearchJobError(
