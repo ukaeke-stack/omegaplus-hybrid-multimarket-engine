@@ -343,7 +343,7 @@ def test_checkpoint_restore_rejects_forged_ranking_identity_and_nonfinite_metric
 
     checkpoint["round_result"]["ranking"][0]["experiment_id"] = "experiment-1"
     checkpoint["round_result"]["ranking"][0]["brier_score"] = float("nan")
-    with pytest.raises(ValueError, match="finite numbers"):
+    with pytest.raises(ValueError, match="finite and in range"):
         cycle._restore_checkpoint_candidates(
             checkpoint, expected_round=1,
             expected_candidate_ids=[seed.candidate_id], max_rounds=2,
