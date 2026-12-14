@@ -285,3 +285,55 @@ def test_audit_snapshot_verifier_rejects_invalid_envelopes():
     assert ResearchExecutionLedger.verify_audit_snapshot({
         "snapshot": {"schema_version": 99}, "fingerprint": "sha256:abc"
     }) == {"valid": False, "reason": "unsupported snapshot schema"}
+
+
+
+def test_audit_snapshot_holds_one_lock_across_runs_and_reviews():
+    import threading
+
+    registry, manifest, permit = _approved()
+    ledger = ResearchExecutionLedger()
+    run_id = ledger.reserve(permit, "atomic-export", started_at_utc=STAMP)
+
+    snapshot_reading = threading.Event()
+    allow_snapshot_to_finish = threading.Event()
+    writer_finished = threading.Event()
+    original_list_runs = ledger.list_runs
+
+    def blocked_list_runs():
+        snapshot_reading.set()
+        assert allow_snapshot_to_finish.wait(timeout=5)
+        return original_list_runs()
+
+    ledger.list_runs = blocked_list_runs
+
+    export_thread = threading.Thread(target=ledger.export_audit_snapshot)
+    export_thread.start()
+    assert snapshot_reading.wait(timeout=5)
+
+    def add_review():
+        ledger.record_review(
+            run_id, actor="reviewer-atomic", reason="No retry after manual inspection.",
+            reviewed_at_utc=STAMP,
+        )
+        writer_finished.set()
+
+    writer_thread = threading.Thread(target=add_review)
+    writer_thread.start()
+    assert not writer_finished.wait(timeout=0.1)
+
+    allow_snapshot_to_finish.set()
+    export_thread.join(timeout=5)
+    writer_thread.join(timeout=5)
+    assert not export_thread.is_alive()
+    assert not writer_thread.is_alive()
+    assert writer_finished.is_set()
+
+    # The first export completed before the review writer acquired the ledger
+    # lock; a later export includes the review and remains independently valid.
+    ledger.list_runs = original_list_runs
+    later = ledger.export_audit_snapshot()
+    assert later["snapshot"]["reviews"][0]["run_id"] == run_id
+    assert ResearchExecutionLedger.verify_audit_snapshot(later)["valid"] is True
+    ledger.close()
+    registry.close()
