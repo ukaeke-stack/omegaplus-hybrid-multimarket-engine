@@ -73,6 +73,35 @@ def test_late_model_fit_cutoff_is_not_scored():
     assert result["windows"][0]["status"] == "insufficient_evaluation_sample"
 
 
+def test_rejects_outcome_available_before_kickoff():
+    row = outcome(
+        "impossible-outcome",
+        START + timedelta(days=1),
+        True,
+        available=START,
+    )
+    with pytest.raises(ValueError, match="available before its kickoff"):
+        evaluate_over25_walk_forward(
+            [row], [], [EvaluationWindow(START, END)],
+            minimum_history=1, minimum_evaluation=1,
+        )
+
+
+def test_rejects_model_fit_cutoff_after_forecast_generation():
+    row = outcome("fit-after-forecast", START + timedelta(days=1), True)
+    bad = forecast(
+        row,
+        0.7,
+        fit_cutoff=row.kickoff_utc - timedelta(minutes=30),
+        generated=row.kickoff_utc - timedelta(hours=1),
+    )
+    with pytest.raises(ValueError, match="before its declared model-fit cutoff"):
+        evaluate_over25_walk_forward(
+            [row], [bad], [EvaluationWindow(START, END)],
+            minimum_history=1, minimum_evaluation=1,
+        )
+
+
 def test_rejects_overlapping_windows():
     row = outcome("m1", START + timedelta(days=1), True)
     with pytest.raises(ValueError, match="must not overlap"):

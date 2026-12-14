@@ -48,10 +48,18 @@ training-eligible rows, date-only exclusions, and licence exclusions. This
 allowlist is an operator policy input, not a legal determination; source terms
 must still be reviewed.
 
-The builder does not yet constitute a complete walk-forward backtest. A
-separate evaluator must define chronological train/validation/test windows,
-freeze prediction-time cutoffs, and report independent-cohort performance and
-uncertainty before any model or market can be considered for promotion.
+The `build_v2_walk_forward_inputs()` adapter pairs the builder's eligible
+feature examples with evaluation outcomes derived from the same source rows.
+It carries each row's recorded result-availability timestamp into the
+walk-forward evaluator, so the feature and label cohorts share the same
+explicit licence allowlist and timestamp-precision eligibility rules. Rows
+with impossible result-availability timestamps are rejected.
+
+This adapter does not train a model, generate forecasts, or establish a
+complete backtest. Callers must still provide frozen forecasts with
+prediction-time generation and model-fit timestamps, define chronological
+evaluation windows, and report independent-cohort performance and uncertainty
+before any model or market can be considered for promotion.
 
 The v1 pipeline remains operational and unchanged. V2 records are not
 automatically mixed into v1 imports or training.
