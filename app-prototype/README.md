@@ -250,3 +250,12 @@ The export is a local research artifact, not a betting slip, odds accumulator, A
 - Aggregate output reports eligible sample size and exclusions. Calibration bins remain withheld pending an approved minimum-sample and binning policy.
 - This is a pure evaluation contract for supplied snapshots and evidence. It does not fetch results, independently authenticate sources, settle bets, or claim live OMEGAPLUS performance.
 - Run all prototype tests with `node --test tests/app-prototype/*.test.js`.
+
+
+## APP-23 Historical performance reporting safeguards
+- Added descriptive reporting grouped by model name/version and market key, re-reconciling supplied snapshot/settlement pairs through APP-22 before inclusion.
+- Duplicate settlement IDs, invalid evidence and non-settled outcomes are excluded and counted.
+- Default minimum reporting sample is 30 per model-version/market group; below-threshold groups expose no aggregate metrics.
+- Reports include Brier score, log loss and selected-outcome accuracy only for reportable groups, plus sample size and forecast-time coverage.
+- Calibration bins remain disabled. Forecast-time versus kickoff ordering is not present in the current contract, so reports explicitly prohibit pre-match performance claims.
+- No live results retrieval, source authentication, fixture-time verification or production accuracy claims are added.
