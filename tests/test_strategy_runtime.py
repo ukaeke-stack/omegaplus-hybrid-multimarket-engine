@@ -70,8 +70,8 @@ def test_registered_champion_runs_as_version_checked_shadow_forecast():
     registry, item = register_champion()
     result = run_champion_shadow_forecast(
         registry, "over_2_5", records(),
-        fit_cutoff_utc=BASE + timedelta(days=15),
-        forecast_at_utc=BASE + timedelta(days=30),
+        fit_cutoff_utc=NOW - timedelta(days=1),
+        forecast_at_utc=NOW + timedelta(days=1),
         expected_code_version="git:runtime-test",
         home_team="A", away_team="B", competition="League",
     )
@@ -90,8 +90,8 @@ def test_shadow_runtime_rejects_missing_champion_and_wrong_code_version():
     with pytest.raises(LookupError, match="no registered champion"):
         run_champion_shadow_forecast(
             registry, "over_2_5", records(),
-            fit_cutoff_utc=BASE + timedelta(days=15),
-            forecast_at_utc=BASE + timedelta(days=30),
+            fit_cutoff_utc=NOW - timedelta(days=1),
+            forecast_at_utc=NOW + timedelta(days=1),
             expected_code_version="git:runtime-test",
             home_team="A", away_team="B", competition="League",
         )
@@ -101,8 +101,8 @@ def test_shadow_runtime_rejects_missing_champion_and_wrong_code_version():
     with pytest.raises(RuntimeError, match="code version"):
         run_champion_shadow_forecast(
             registry, "over_2_5", records(),
-            fit_cutoff_utc=BASE + timedelta(days=15),
-            forecast_at_utc=BASE + timedelta(days=30),
+            fit_cutoff_utc=NOW - timedelta(days=1),
+            forecast_at_utc=NOW + timedelta(days=1),
             expected_code_version="git:wrong-version",
             home_team="A", away_team="B", competition="League",
         )
@@ -114,8 +114,8 @@ def test_shadow_runtime_rejects_cutoff_at_or_after_forecast_time():
     with pytest.raises(ValueError, match="earlier than forecast_at_utc"):
         run_champion_shadow_forecast(
             registry, "over_2_5", records(),
-            fit_cutoff_utc=BASE + timedelta(days=30),
-            forecast_at_utc=BASE + timedelta(days=30),
+            fit_cutoff_utc=NOW + timedelta(days=1),
+            forecast_at_utc=NOW + timedelta(days=1),
             expected_code_version="git:runtime-test",
             home_team="A", away_team="B", competition="League",
         )
@@ -127,8 +127,8 @@ def test_shadow_runtime_rejects_market_mismatch():
     with pytest.raises(ValueError, match="no registered champion"):
         run_champion_shadow_forecast(
             registry, "btts", records(),
-            fit_cutoff_utc=BASE + timedelta(days=15),
-            forecast_at_utc=BASE + timedelta(days=30),
+            fit_cutoff_utc=NOW - timedelta(days=1),
+            forecast_at_utc=NOW + timedelta(days=1),
             expected_code_version="git:runtime-test",
             home_team="A", away_team="B", competition="League",
         )
