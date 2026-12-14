@@ -14,12 +14,12 @@ This prototype is a standalone HTML/CSS/JavaScript demonstration. It has no back
 |---|---|---|---|---|
 | UXQ-001 | Initial load | Open the prototype | Home is visible; other pages are hidden | Code-inspected |
 | UXQ-002 | Desktop navigation | Select each sidebar item | Corresponding page becomes visible and active item updates | Code-inspected |
-| UXQ-003 | Mobile navigation | Use each bottom navigation item at narrow width | Correct page opens and active item updates | Code-inspected |
+| UXQ-003 | Mobile navigation | Use each bottom navigation item at narrow width | Home, Fixtures, Predictions, Command and More open; More exposes Builder, Reports, Performance and Settings | Code-inspected |
 | UXQ-004 | Home to fixtures | Select View fixtures | Fixtures page opens | Code-inspected |
 | UXQ-005 | Home to prediction | Open each fixture card | Prediction detail shows selected fixture metadata | Code-inspected |
 | UXQ-006 | Fixture search | Search for a team name | Matching fixtures remain; non-matches are removed | Code-inspected |
 | UXQ-007 | Competition filter | Select a competition | Only fixtures in that competition remain | Code-inspected |
-| UXQ-008 | Status filter | Select Scheduled | Fixture list should filter by status | **Defect: control is not wired** |
+| UXQ-008 | Status filter | Select Scheduled | Only fixtures matching the selected status remain; All statuses clears the status constraint | Code-inspected; browser retest pending |
 | UXQ-009 | Builder selection | Select and deselect fixtures | Selected count and selected list stay synchronized | Code-inspected |
 | UXQ-010 | Command preview | Submit blank text for preview | Confirmation remains disabled | Code-inspected |
 | UXQ-011 | Command preview | Enter text and preview | Escaped request text appears; confirmation becomes available | Code-inspected |
@@ -29,10 +29,13 @@ This prototype is a standalone HTML/CSS/JavaScript demonstration. It has no back
 
 ## 3. Static review findings
 
-### Defects to resolve
+### Corrections implemented in the prototype
 
-1. **Status filter is inert.** The status select exists in the fixture UI but is not read by the filtering function and has no change listener.
-2. **Mobile secondary navigation is incomplete.** The bottom navigation exposes Home, Fixtures, Predictions, Command, and Settings. Multi-Match Builder, Research Reports, and Performance are not directly reachable on mobile; the Settings item is labelled More but opens Settings rather than a secondary destination hub.
+1. **Status filter wired.** The fixture renderer now applies the selected status and rerenders on status changes.
+2. **Mobile secondary navigation added.** The bottom-nav More destination opens a hub with direct links to Multi-Match Builder, Research Reports, Performance Centre and Settings.
+3. **Scroll behavior compatibility.** Page navigation uses the broadly supported `auto` scroll behavior rather than `instant`.
+
+These are code-level corrections only. They have not yet been validated in a running browser or on a physical Android device.
 
 ### Validation still required
 
@@ -50,7 +53,7 @@ This prototype is a standalone HTML/CSS/JavaScript demonstration. It has no back
 
 UX-3 is not accepted until:
 - All core workflow cases pass in a browser.
-- Both defects above are fixed and retested.
+- The status filter and mobile secondary navigation fixes are retested in-browser.
 - Mobile users can reach every intended destination.
 - Keyboard and screen-reader checks are completed.
 - Demo-data labelling remains unambiguous.
