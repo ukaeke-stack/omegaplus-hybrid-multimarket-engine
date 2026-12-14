@@ -4,12 +4,19 @@ These tests validate consumer requests and provider response fixtures against Op
 They do not call a server: no provider endpoint exists yet.
 """
 import math
+import sys
 from pathlib import Path
 
 import pytest
 import yaml
 from jsonschema import Draft7Validator, FormatChecker, RefResolver
 from openapi_spec_validator import validate_spec
+
+# The contract workflow installs schema validators only; expose the src-layout
+# package without requiring an editable install in that lightweight job.
+SRC_PATH = Path(__file__).parents[1] / "src"
+sys.path.insert(0, str(SRC_PATH))
+
 from omegaplus_engine.markets.catalog import get_market, list_markets
 
 SPEC_PATH = Path(__file__).parents[1] / "openapi" / "omegaplus-v1.yaml"
