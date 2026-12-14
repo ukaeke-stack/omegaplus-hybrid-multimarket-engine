@@ -95,6 +95,23 @@ class ResearchHypothesisRegistry:
             CREATE TRIGGER IF NOT EXISTS research_hypothesis_execution_events_no_delete
                 BEFORE DELETE ON research_hypothesis_execution_events
                 BEGIN SELECT RAISE(ABORT, 'execution lifecycle events are append-only'); END;
+            CREATE TRIGGER IF NOT EXISTS research_hypothesis_execution_events_valid_transition
+                BEFORE INSERT ON research_hypothesis_execution_events
+                WHEN (
+                    NEW.event_type = 'started'
+                    AND EXISTS (
+                        SELECT 1 FROM research_hypothesis_execution_events
+                        WHERE execution_id = NEW.execution_id
+                    )
+                ) OR (
+                    NEW.event_type IN ('completed', 'failed')
+                    AND COALESCE((
+                        SELECT event_type FROM research_hypothesis_execution_events
+                        WHERE execution_id = NEW.execution_id
+                        ORDER BY rowid DESC LIMIT 1
+                    ), '') != 'started'
+                )
+                BEGIN SELECT RAISE(ABORT, 'invalid execution lifecycle transition'); END;
         """)
         self._migrate_revocation_status()
 
