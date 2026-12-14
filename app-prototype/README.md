@@ -161,3 +161,12 @@ The export is a local research artifact, not a betting slip, odds accumulator, A
 - Builder restoration validates object/array shapes, retains only selected known fixtures, and allow-lists market keys before rendering or reuse.
 - Added regression checks for escaped dynamic content, malformed session-state guards, market allow-listing and the unchanged offline forecast boundary.
 - This is defensive client-side hardening, not a security audit, penetration test, authentication layer or server-side authorization control.
+
+
+## APP-17 API integration and authentication boundary
+- Added an isolated API-client factory with a fixed research-request route, HTTPS-only base URL validation, and an explicit injected transport. It has no default browser fetch/XHR implementation and is not loaded by the prototype shell.
+- Requires an injected short-lived access-token provider. The token is sent only in the Authorization header; the client does not persist tokens or accept credentials in the URL.
+- The current local research export remains blocked from submission unless a future, separately approved request explicitly sets the API submission gate. The existing prototype export uses `submission_enabled: false`.
+- Transport failures, authentication failures and API error envelopes are normalized; arbitrary exception text and unapproved server error codes are not reflected to the UI.
+- Added tests for HTTPS enforcement, required adapters, no-submit prototype behavior, bearer-header construction, missing/failed authentication, error sanitization, malformed responses and the unwired network boundary.
+- This is an integration seam and authentication contract, not an implemented login/session system. No endpoint, token issuer, backend, CORS policy, refresh-token flow, authorization policy or production credentials exist. API-1 approval remains mandatory before connection.
