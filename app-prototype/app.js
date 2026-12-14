@@ -139,6 +139,20 @@ function initPredictionCentre(){
 }
 initPredictionCentre();
 
+// APP-20: render only validated job/result envelopes; this bridge performs no submission or I/O.
+function renderForecastJobResponse(response){
+ const target=$("forecast-result-content");
+ if(!target)return {rendered:false,reason:"result_mount_missing"};
+ const renderer=window.OmegaForecastResultView;
+ const jobs=window.ResearchJobResponse;
+ const results=window.ForecastResultContract;
+ if(!renderer||!jobs||!results)return {rendered:false,reason:"renderer_contract_unavailable"};
+ target.innerHTML=renderer.renderJobState(response,{validateJob:jobs.validateResponse,validateResult:results.validateForecastResult});
+ return {rendered:true,status:response&&response.status||"empty"};
+}
+window.OmegaPlusForecastPresentation=Object.freeze({render:renderForecastJobResponse});
+renderForecastJobResponse(null);
+
 
 // APP-4 Multi-Match Builder research workspace.
 const marketOptions=[
