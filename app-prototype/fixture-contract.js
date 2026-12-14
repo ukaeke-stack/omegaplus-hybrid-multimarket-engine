@@ -32,5 +32,17 @@
   records.forEach(f=>{if(seen.has(f.id))duplicates.add(f.id);seen.add(f.id);});
   return records.map(f=>{const result=validateFixtureRecord(f,options);return duplicates.has(f.id)?{fixture:f,status:"invalid",issues:[...result.issues,"duplicate_fixture_id"]}:{fixture:f,...result};});
  }
- return Object.freeze({validateFixtureRecord,validateFixtureCatalogue});
+ function assessForecastReadiness(records,selectedIds,marketAssignments,providerAvailable,options={}){
+  const validated=validateFixtureCatalogue(records,options);
+  const byId=new Map(validated.map(r=>[r.fixture.id,r]));
+  const fixtures=selectedIds.map(id=>byId.get(id)).filter(Boolean);
+  const blockers=[];
+  if(!selectedIds.length)blockers.push("empty_fixture_selection");
+  if(fixtures.length!==selectedIds.length)blockers.push("unknown_fixture_id");
+  fixtures.forEach(r=>{if(r.status!=="valid_verified")blockers.push("fixture_"+r.fixture.id+"_"+r.status);});
+  selectedIds.forEach(id=>{if(!marketAssignments[id])blockers.push("market_missing_"+id);});
+  if(!providerAvailable)blockers.push("forecast_provider_unavailable");
+  return {ready:blockers.length===0,blockers,fixtures};
+ }
+ return Object.freeze({validateFixtureRecord,validateFixtureCatalogue,assessForecastReadiness});
 });
