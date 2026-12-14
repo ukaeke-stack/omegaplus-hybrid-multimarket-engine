@@ -101,3 +101,65 @@ def test_executor_records_failure_and_blocks_automatic_retry():
         )
     ledger.close()
     registry.close()
+
+
+def test_interrupted_run_is_listed_and_explicit_review_blocks_relisting():
+    from omegaplus_engine.strategy.research_executor import review_interrupted_research_run
+
+    registry, manifest, permit = _approved()
+    ledger = ResearchExecutionLedger()
+    run_id = ledger.reserve(permit, "crashed-run", started_at_utc=STAMP)
+    assert [item["run_id"] for item in ledger.list_interrupted()] == [run_id]
+
+    review_id = review_interrupted_research_run(
+        registry, manifest, permit, ledger, run_id,
+        actor="reviewer-1", reason="Inspected worker state; do not replay uncertain callback.",
+        reviewed_at_utc=STAMP,
+    )
+    assert review_id.startswith("run_review_")
+    assert ledger.list_interrupted() == []
+    with pytest.raises(Exception):
+        review_interrupted_research_run(
+            registry, manifest, permit, ledger, run_id,
+            actor="reviewer-1", reason="duplicate review", reviewed_at_utc=STAMP,
+        )
+    ledger.close()
+    registry.close()
+
+
+def test_interrupted_review_rejects_forged_permit():
+    from omegaplus_engine.strategy.research_executor import review_interrupted_research_run
+
+    registry, manifest, permit = _approved()
+    ledger = ResearchExecutionLedger()
+    run_id = ledger.reserve(permit, "crashed-forged", started_at_utc=STAMP)
+    forged = replace(permit, candidate_id="candidate:forged")
+    with pytest.raises(ValueError, match="forged or no longer matches"):
+        review_interrupted_research_run(
+            registry, manifest, forged, ledger, run_id,
+            actor="reviewer-1", reason="must not be accepted", reviewed_at_utc=STAMP,
+        )
+    assert ledger.list_interrupted()
+    ledger.close()
+    registry.close()
+
+
+def test_completed_result_fingerprint_is_recomputed_and_tampering_detected():
+    registry, manifest, permit = _approved()
+    ledger = ResearchExecutionLedger()
+    receipt = execute_approved_research_replay(
+        registry, manifest, permit, ledger, lambda: {"score": 0.71},
+        run_key="integrity-check", started_at_utc=STAMP, finished_at_utc=STAMP,
+    )
+    assert ledger.verify_result(receipt.run_id)["valid"] is True
+    # Simulate out-of-band database tampering by an actor able to alter schema.
+    ledger._db.execute("DROP TRIGGER research_run_results_no_update")
+    ledger._db.execute(
+        "UPDATE research_run_results SET result_json=? WHERE run_id=?",
+        ('{"score":0.99}', receipt.run_id),
+    )
+    report = ledger.verify_result(receipt.run_id)
+    assert report["valid"] is False
+    assert report["expected_fingerprint"] != report["actual_fingerprint"]
+    ledger.close()
+    registry.close()
