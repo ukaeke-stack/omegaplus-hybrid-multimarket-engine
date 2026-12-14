@@ -146,6 +146,7 @@ def generate_refined_candidates(
 
     eligible: dict[str, tuple[int, StrategyCandidate]] = {}
     seen_ranks: set[int] = set()
+    seen_candidate_ids: set[str] = set()
     parent_by_id = {item.candidate_id: item for item in parents}
     for row in evidence_ranking:
         if not isinstance(row, Mapping):
@@ -155,6 +156,9 @@ def generate_refined_candidates(
         robust = row.get("beats_benchmark_on_both_metrics_with_adjusted_intervals")
         if not isinstance(candidate_id, str) or not candidate_id.strip():
             raise ValueError("ranking rows require a candidate_id")
+        if candidate_id in seen_candidate_ids:
+            raise ValueError("ranking candidate IDs must be unique")
+        seen_candidate_ids.add(candidate_id)
         if isinstance(rank, bool) or not isinstance(rank, int) or rank < 1:
             raise ValueError("ranking rows require a positive integer rank")
         if rank in seen_ranks:
