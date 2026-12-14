@@ -81,12 +81,19 @@ ResearchExecutor = Callable[[Mapping[str, Any]], Mapping[str, Any]]
 def bind_approved_hypothesis_executor(
     registry: ResearchHypothesisRegistry,
     executor: ResearchExecutor,
+    *,
+    clock: Callable[[], datetime] | None = None,
 ) -> ResearchExecutor:
-    """Wrap a domain executor with a fresh registry approval check per job."""
+    """Wrap a domain executor with a fresh registry approval check per job.
+
+    Inject clock for deterministic expiry checks; production defaults to UTC now.
+    """
     if not isinstance(registry, ResearchHypothesisRegistry):
         raise ValueError("registry must be a ResearchHypothesisRegistry")
     if not callable(executor):
         raise ValueError("executor must be callable")
+    if clock is not None and not callable(clock):
+        raise ValueError("clock must be callable")
 
     def guarded(payload: Mapping[str, Any]) -> Mapping[str, Any]:
         if not isinstance(payload, Mapping):
@@ -140,7 +147,7 @@ def bind_approved_hypothesis_executor(
         try:
             registry.assert_current_approval(
                 hypothesis_id, approval_event["event_id"],
-                now_utc=datetime.now(timezone.utc),
+                now_utc=(clock or (lambda: datetime.now(timezone.utc)))(),
             )
         except ApprovalAuthorizationError as exc:
             raise PermanentResearchJobError(str(exc)) from exc
