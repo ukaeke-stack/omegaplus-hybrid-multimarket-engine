@@ -137,20 +137,22 @@ def bind_approved_hypothesis_executor(
                 or dict(approval) != expected_approval):
             raise ValueError("queued approval does not match the current human approval event")
 
+        # Recover a committed result before recomputing after a worker crash.
+        accepted = registry.get_accepted_result(hypothesis_id, approval["event_id"])
+        if accepted is not None:
+            return accepted["result"]
+
         result = executor(payload)
         if not isinstance(result, Mapping):
-            raise ValueError("approved hypothesis executor must return a mapping")
-        if result.get("hypothesis_id") != hypothesis_id:
-            raise ValueError("executor result does not match the approved hypothesis identity")
+            raise ValueError("approved research executor must return a mapping")
         try:
-            registry.assert_current_approval(
-                hypothesis_id, approval["event_id"],
-                now_utc=datetime.now(timezone.utc),
+            accepted = registry.accept_result(
+                hypothesis_id, approval["event_id"], dict(result)
             )
         except ApprovalAuthorizationError as exc:
             raise PermanentResearchJobError(
-                "approval expired or became invalid during research; result discarded"
+                "approval expired, was revoked, or became invalid before atomic result acceptance; result discarded"
             ) from exc
-        return result
+        return accepted["result"]
 
     return guarded
