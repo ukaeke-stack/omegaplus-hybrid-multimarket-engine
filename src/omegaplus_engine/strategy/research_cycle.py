@@ -139,8 +139,12 @@ def _verify_checkpoint_registry_evidence(
 ) -> None:
     """Bind a durable cycle checkpoint to immutable evaluated registry artifacts."""
     experiment_ids = round_result.get("experiment_ids")
-    if not isinstance(experiment_ids, list) or len(experiment_ids) != len(expected_candidate_ids):
-        raise ValueError("checkpoint experiment count does not match its candidate cohort")
+    if (
+        not isinstance(experiment_ids, list)
+        or len(experiment_ids) != len(expected_candidate_ids)
+        or any(not isinstance(item, str) or not item.strip() for item in experiment_ids)
+    ):
+        raise ValueError("checkpoint experiment identities must be non-empty strings matching its candidate cohort")
     if len(set(experiment_ids)) != len(experiment_ids):
         raise ValueError("checkpoint experiment identities must be unique")
 
