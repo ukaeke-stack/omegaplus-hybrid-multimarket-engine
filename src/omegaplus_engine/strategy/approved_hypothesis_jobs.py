@@ -8,7 +8,8 @@ from omegaplus_engine.strategy.hypothesis_registry import (
     ApprovalAuthorizationError,
     ResearchHypothesisRegistry,
 )
-from omegaplus_engine.strategy.research_job_queue import PermanentResearchJobError, ResearchJobQueue
+from omegaplus_engine.strategy.research_job_queue import ResearchJobQueue
+from omegaplus_engine.strategy.research_job_worker import PermanentResearchJobError
 
 JOB_TYPE = "approved_hypothesis_validation"
 SCHEMA_VERSION = 1
