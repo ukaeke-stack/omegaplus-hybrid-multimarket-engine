@@ -163,7 +163,7 @@ function orderedSelection(){
 function renderSelected(){
  const list=orderedSelection();
  $("selected-fixtures").innerHTML=list.length?list.map((f,index)=>{
-  const assigned=marketAssignments[f.id]||"";
+  const assigned=marketAssignments[f.id]||"",assessment=fixtureAssessment(f.id);
   const options=marketOptions.map(([key,label])=>`<option value="${key}" ${assigned===key?"selected":""}>${label}</option>`).join("");
   return `<article class="builder-fixture-card"><div class="builder-fixture-top"><div><b>${f.home} vs ${f.away}</b><small>${f.competition} · ${f.country} · ${f.date} · ${f.kickoff} WAT</small></div><span class="sample-chip">SAMPLE · ${assessment.status.replaceAll("_"," ")}</span></div><small class="fixture-contract-issues">${assessment.issues.length?assessment.issues.join(" · "):"Contract checks passed; provider verification still required."}</small><div class="builder-fixture-controls"><label>Market<select class="wide-select fixture-market" data-market-fixture="${f.id}"><option value="">Choose a market</option>${options}</select></label><div class="order-controls"><button class="icon-control" data-move-up="${f.id}" ${index===0?"disabled":""} aria-label="Move fixture up">↑</button><button class="icon-control" data-move-down="${f.id}" ${index===list.length-1?"disabled":""} aria-label="Move fixture down">↓</button><button class="text-button remove-fixture" data-remove-fixture="${f.id}">Remove</button></div></div></article>`;
  }).join(""):'<div class="empty-state">No fixtures selected. Add fixtures from Fixture Discovery.</div>';
