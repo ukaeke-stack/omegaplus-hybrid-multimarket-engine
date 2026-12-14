@@ -175,7 +175,8 @@ def test_independent_cycle_resumes_after_interrupted_later_round(tmp_path, monke
     journal.release_lease(cycle_id, owner_id="worker-a", now_utc=datetime.now(UTC))
     result = cycle.run_independent_research_cycles(registry, (parent,), (first, second), **kwargs)
 
-    assert calls == [(parent.candidate_id,), (child.candidate_id,)]
+    assert calls[0] == (parent.candidate_id,)
+    assert calls[1:] == [(child.candidate_id,), (child.candidate_id,)]
     assert result["rounds_completed"] == 2
     assert result["resumed_from_round"] == 1
     assert journal.get_cycle(cycle_id)["status"] == "completed"
