@@ -560,3 +560,382 @@ def test_checkpoint_resume_rejects_candidates_not_reproduced_by_registry_evidenc
             round_index=1,
             max_candidates=25,
         )
+
+
+def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manifest():
+    import hashlib
+    import json
+
+    seed = candidate(90)
+    evidence = {
+        "candidate_id": seed.candidate_id,
+        "market_id": seed.market_id,
+        "metrics": {"candidate": {"sample_size": 12, "brier_score": 0.21, "log_loss": 0.61}},
+        "folds": [{
+            "fit_cutoff_utc": (BASE + timedelta(days=1)).isoformat().replace("+00:00", "Z"),
+            "evaluation_start_utc": (BASE + timedelta(days=2)).isoformat().replace("+00:00", "Z"),
+            "evaluation_end_utc": (BASE + timedelta(days=3)).isoformat().replace("+00:00", "Z"),
+            "evaluation_sample_size": 12,
+            "metrics": {
+                "candidate": {"sample_size": 12, "brier_score": 0.21, "log_loss": 0.61},
+                "league_prevalence": {"sample_size": 12, "brier_score": 0.24, "log_loss": 0.68},
+            },
+        }],
+        "paired_deltas": {"league_prevalence": {
+            "brier_score_delta_confidence_interval": {"upper": -0.01},
+            "log_loss_delta_confidence_interval": {"upper": -0.02},
+        }},
+        "promotion_eligible": False,
+        "status": "registered_cohort_research_only",
+    }
+    fingerprint = cycle.compute_evidence_fingerprint(evidence)
+    evidence["evidence_fingerprint"] = fingerprint
+    experiment_id = "experiment-recovery-1"
+    artifact_id = "evaluation_" + hashlib.sha256(
+        json.dumps(
+            {"experiment_id": experiment_id, "evidence": evidence},
+            sort_keys=True, separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")
+    ).hexdigest()[:24]
+    cycle_inputs = {
+        "dataset_fingerprint": "sha256:" + "a" * 64,
+        "feature_version": "features:v1",
+        "fit_cutoff_utc": (BASE + timedelta(days=1)).isoformat(),
+        "folds": [{
+            "fit_cutoff_utc": (BASE + timedelta(days=1)).isoformat(),
+            "start_utc": (BASE + timedelta(days=2)).isoformat(),
+            "end_utc": (BASE + timedelta(days=3)).isoformat(),
+        }],
+        "champion_candidate_id": None,
+        "holdout_id": "sealed-v1",
+        "policy_version": "research-v1",
+        "evaluated_at_utc": (BASE + timedelta(days=5)).isoformat(),
+    }
+    manifest = {
+        key: value for key, value in cycle_inputs.items()
+        if key not in {"folds", "champion_candidate_id"}
+    }
+    manifest.update({
+        "fit_cutoff_utc": cycle_inputs["fit_cutoff_utc"].replace("+00:00", "Z"),
+        "evaluation_windows": [{
+            "start_utc": cycle_inputs["folds"][0]["start_utc"].replace("+00:00", "Z"),
+            "end_utc": cycle_inputs["folds"][0]["end_utc"].replace("+00:00", "Z"),
+        }],
+        "fold_fit_cutoffs_utc": [
+            cycle_inputs["folds"][0]["fit_cutoff_utc"].replace("+00:00", "Z")
+        ],
+        "benchmark_ids": ["league_prevalence"],
+        "metric_names": ["brier_score", "log_loss"],
+    })
+    stored = {
+        "status": "evaluated",
+        "candidate_id": seed.candidate_id,
+        "manifest": manifest,
+        "fold_comparisons": [{
+            "fold_index": 0,
+            "benchmark_id": "league_prevalence",
+            "sample_size": 12,
+            "candidate_log_loss": 0.61,
+            "candidate_brier_score": 0.21,
+            "benchmark_log_loss": 0.68,
+            "benchmark_brier_score": 0.24,
+            "evaluated_at_utc": (BASE + timedelta(days=5)).isoformat().replace("+00:00", "Z"),
+        }],
+        "evaluation_artifact": {
+            "artifact_id": artifact_id,
+            "evidence_fingerprint": fingerprint,
+            "evidence": evidence,
+        },
+    }
+
+    class RegistryStub:
+        def get(self, requested_id):
+            assert requested_id == experiment_id
+            return stored
+
+    round_result = {
+        "experiment_ids": [experiment_id],
+        "ranking": [{
+            "rank": 1,
+            "candidate_id": seed.candidate_id,
+            "market_id": seed.market_id,
+            "brier_score": 0.21,
+            "comparison_benchmark": "league_prevalence",
+            "beats_benchmark_on_both_metrics_with_adjusted_intervals": True,
+            "log_loss": 0.61,
+            "experiment_id": experiment_id,
+            "evaluation_artifact_id": artifact_id,
+            "evidence_fingerprint": fingerprint,
+        }],
+    }
+    cycle._verify_checkpoint_registry_evidence(
+        RegistryStub(), round_result,
+        expected_candidate_ids=[seed.candidate_id],
+        cycle_inputs=cycle_inputs,
+    )
+
+    round_result["ranking"][0]["comparison_benchmark"] = "champion"
+    with pytest.raises(ValueError, match="not part of the frozen manifest"):
+        cycle._verify_checkpoint_registry_evidence(
+            RegistryStub(), round_result,
+            expected_candidate_ids=[seed.candidate_id],
+            cycle_inputs=cycle_inputs,
+        )
+    round_result["ranking"][0]["comparison_benchmark"] = "league_prevalence"
+
+    round_result["ranking"][0]["evidence_fingerprint"] = "sha256:" + "f" * 64
+    with pytest.raises(ValueError, match="ranking does not match"):
+        cycle._verify_checkpoint_registry_evidence(
+            RegistryStub(), round_result,
+            expected_candidate_ids=[seed.candidate_id],
+            cycle_inputs=cycle_inputs,
+        )
+
+    round_result["ranking"][0]["evidence_fingerprint"] = fingerprint
+    stored["manifest"]["evaluation_windows"][0]["end_utc"] = "2025-01-05T00:00:00Z"
+    with pytest.raises(ValueError, match="frozen cycle inputs"):
+        cycle._verify_checkpoint_registry_evidence(
+            RegistryStub(), round_result,
+            expected_candidate_ids=[seed.candidate_id],
+            cycle_inputs=cycle_inputs,
+        )
+
+    # Recovery must reject tampering in the persisted registry record itself.
+    round_result["ranking"][0]["evidence_fingerprint"] = fingerprint
+
+    stored["evaluation_artifact"]["evidence"]["metrics"]["candidate"]["brier_score"] = 0.99
+    with pytest.raises(ValueError, match="failed SHA-256"):
+        cycle._verify_checkpoint_registry_evidence(
+            RegistryStub(), round_result,
+            expected_candidate_ids=[seed.candidate_id],
+            cycle_inputs=cycle_inputs,
+        )
+    stored["evaluation_artifact"]["evidence"]["metrics"]["candidate"]["brier_score"] = 0.21
+
+    stored["evaluation_artifact"]["artifact_id"] = "evaluation_" + "0" * 24
+    with pytest.raises(ValueError, match="artifact identity failed"):
+        cycle._verify_checkpoint_registry_evidence(
+            RegistryStub(), round_result,
+            expected_candidate_ids=[seed.candidate_id],
+            cycle_inputs=cycle_inputs,
+        )
+    stored["evaluation_artifact"]["artifact_id"] = artifact_id
+
+    stored["manifest"]["feature_version"] = "features:tampered"
+    with pytest.raises(ValueError, match="manifest differs"):
+        cycle._verify_checkpoint_registry_evidence(
+            RegistryStub(), round_result,
+            expected_candidate_ids=[seed.candidate_id],
+            cycle_inputs=cycle_inputs,
+        )
+    stored["manifest"]["feature_version"] = "features:v1"
+
+    stored["candidate_id"] = "candidate:tampered"
+    with pytest.raises(ValueError, match="candidate identity differs"):
+        cycle._verify_checkpoint_registry_evidence(
+            RegistryStub(), round_result,
+            expected_candidate_ids=[seed.candidate_id],
+            cycle_inputs=cycle_inputs,
+        )
+
+    stored["candidate_id"] = seed.candidate_id
+    round_result["ranking"][0]["brier_score"] = 0.99
+    with pytest.raises(ValueError, match="ranking does not match"):
+        cycle._verify_checkpoint_registry_evidence(
+            RegistryStub(), round_result,
+            expected_candidate_ids=[seed.candidate_id],
+            cycle_inputs=cycle_inputs,
+        )
+
+    round_result["ranking"][0]["brier_score"] = 0.21
+    round_result["ranking"][0]["beats_benchmark_on_both_metrics_with_adjusted_intervals"] = False
+    with pytest.raises(ValueError, match="ranking does not match"):
+        cycle._verify_checkpoint_registry_evidence(
+            RegistryStub(), round_result,
+            expected_candidate_ids=[seed.candidate_id],
+            cycle_inputs=cycle_inputs,
+        )
+
+    round_result["ranking"][0]["beats_benchmark_on_both_metrics_with_adjusted_intervals"] = True
+
+    def refresh_artifact_identity():
+        evidence = stored["evaluation_artifact"]["evidence"]
+        evidence["evidence_fingerprint"] = cycle.compute_evidence_fingerprint(
+            {key: value for key, value in evidence.items() if key != "evidence_fingerprint"}
+        )
+        refreshed_id = "evaluation_" + hashlib.sha256(
+            json.dumps(
+                {"experiment_id": experiment_id, "evidence": evidence},
+                sort_keys=True, separators=(",", ":"), allow_nan=False,
+            ).encode("utf-8")
+        ).hexdigest()[:24]
+        stored["evaluation_artifact"]["artifact_id"] = refreshed_id
+        stored["evaluation_artifact"]["evidence_fingerprint"] = evidence["evidence_fingerprint"]
+        round_result["ranking"][0]["evaluation_artifact_id"] = refreshed_id
+        round_result["ranking"][0]["evidence_fingerprint"] = evidence["evidence_fingerprint"]
+
+    stored["evaluation_artifact"]["evidence"]["folds"][0]["evaluation_end_utc"] = "2025-01-04T00:00:00Z"
+    refresh_artifact_identity()
+    with pytest.raises(ValueError, match="fold metadata differs"):
+        cycle._verify_checkpoint_registry_evidence(
+            RegistryStub(), round_result,
+            expected_candidate_ids=[seed.candidate_id],
+            cycle_inputs=cycle_inputs,
+        )
+    stored["evaluation_artifact"]["evidence"]["folds"][0]["evaluation_end_utc"] = "2025-01-03T00:00:00Z"
+    refresh_artifact_identity()
+
+    stored["evaluation_artifact"]["evidence"]["folds"][0]["evaluation_sample_size"] = 11
+    refresh_artifact_identity()
+    with pytest.raises(ValueError, match="sample size differs"):
+        cycle._verify_checkpoint_registry_evidence(
+            RegistryStub(), round_result,
+            expected_candidate_ids=[seed.candidate_id],
+            cycle_inputs=cycle_inputs,
+        )
+
+
+def test_checkpoint_recovery_verifies_real_append_only_registry_records():
+    registry = ExperimentRegistry()
+    seed = candidate(90)
+    fit_cutoff = BASE + timedelta(days=1)
+    window_start = BASE + timedelta(days=2)
+    window_end = BASE + timedelta(days=3)
+    evaluated_at = BASE + timedelta(days=5)
+    cycle_inputs = {
+        "dataset_fingerprint": "sha256:" + "a" * 64,
+        "feature_version": "features:v1",
+        "fit_cutoff_utc": fit_cutoff.isoformat(),
+        "folds": [{
+            "fit_cutoff_utc": fit_cutoff.isoformat(),
+            "start_utc": window_start.isoformat(),
+            "end_utc": window_end.isoformat(),
+        }],
+        "champion_candidate_id": None,
+        "holdout_id": "sealed-v1",
+        "policy_version": "research-v1",
+        "evaluated_at_utc": (BASE + timedelta(days=5)).isoformat(),
+    }
+    manifest = ExperimentManifest(
+        candidate=seed,
+        dataset_fingerprint=cycle_inputs["dataset_fingerprint"],
+        feature_version=cycle_inputs["feature_version"],
+        fit_cutoff_utc=fit_cutoff,
+        evaluation_windows=((window_start, window_end),),
+        fold_fit_cutoffs_utc=(fit_cutoff,),
+        benchmark_ids=("league_prevalence",),
+        metric_names=("brier_score", "log_loss"),
+        holdout_id="sealed-v1",
+        policy_version="research-v1",
+    )
+    experiment_id = registry.register(manifest)
+    registry.record_fold_comparison(
+        experiment_id,
+        FoldComparison(
+            fold_index=0,
+            benchmark_id="league_prevalence",
+            sample_size=12,
+            candidate_log_loss=0.61,
+            candidate_brier_score=0.21,
+            benchmark_log_loss=0.68,
+            benchmark_brier_score=0.24,
+            evaluated_at_utc=evaluated_at,
+        ),
+    )
+    evidence = {
+        "candidate_id": seed.candidate_id,
+        "market_id": seed.market_id,
+        "metrics": {"candidate": {"sample_size": 12, "brier_score": 0.21, "log_loss": 0.61}},
+        "folds": [{
+            "fit_cutoff_utc": fit_cutoff.isoformat().replace("+00:00", "Z"),
+            "evaluation_start_utc": window_start.isoformat().replace("+00:00", "Z"),
+            "evaluation_end_utc": window_end.isoformat().replace("+00:00", "Z"),
+            "evaluation_sample_size": 12,
+            "metrics": {
+                "candidate": {"sample_size": 12, "brier_score": 0.21, "log_loss": 0.61},
+                "league_prevalence": {"sample_size": 12, "brier_score": 0.24, "log_loss": 0.68},
+            },
+        }],
+        "paired_deltas": {"league_prevalence": {
+            "brier_score_delta_confidence_interval": {"upper": -0.01},
+            "log_loss_delta_confidence_interval": {"upper": -0.02},
+        }},
+        "promotion_eligible": False,
+        "status": "registered_cohort_research_only",
+    }
+    evidence["evidence_fingerprint"] = cycle.compute_evidence_fingerprint(evidence)
+    artifact_id = registry.record_evaluation_artifact(
+        experiment_id, evidence, recorded_at_utc=evaluated_at
+    )
+    registry.record_event(
+        experiment_id,
+        "evaluated",
+        actor="research-runner",
+        note="complete research evaluation persisted",
+        occurred_at_utc=evaluated_at,
+    )
+    round_result = {
+        "experiment_ids": [experiment_id],
+        "ranking": [{
+            "rank": 1,
+            "candidate_id": seed.candidate_id,
+            "market_id": seed.market_id,
+            "brier_score": 0.21,
+            "comparison_benchmark": "league_prevalence",
+            "beats_benchmark_on_both_metrics_with_adjusted_intervals": True,
+            "log_loss": 0.61,
+            "experiment_id": experiment_id,
+            "evaluation_artifact_id": artifact_id,
+            "evidence_fingerprint": evidence["evidence_fingerprint"],
+        }],
+    }
+
+    cycle._verify_checkpoint_registry_evidence(
+        registry,
+        round_result,
+        expected_candidate_ids=[seed.candidate_id],
+        cycle_inputs=cycle_inputs,
+    )
+
+    class AlteredFoldLedger:
+        def get(self, requested_id):
+            stored = registry.get(requested_id)
+            stored["fold_comparisons"][0]["candidate_brier_score"] = 0.99
+            return stored
+
+    with pytest.raises(ValueError, match="fold comparison differs"):
+        cycle._verify_checkpoint_registry_evidence(
+            AlteredFoldLedger(),
+            round_result,
+            expected_candidate_ids=[seed.candidate_id],
+            cycle_inputs=cycle_inputs,
+        )
+
+    altered_inputs = {
+        **cycle_inputs,
+        "folds": [{
+            **cycle_inputs["folds"][0],
+            "end_utc": (window_end + timedelta(days=1)).isoformat(),
+        }],
+    }
+    with pytest.raises(ValueError, match="frozen cycle inputs"):
+        cycle._verify_checkpoint_registry_evidence(
+            registry,
+            round_result,
+            expected_candidate_ids=[seed.candidate_id],
+            cycle_inputs=altered_inputs,
+        )
+    registry.close()
+
+
+def test_checkpoint_registry_verification_rejects_malformed_experiment_ids():
+    seed = candidate(90)
+    registry = ExperimentRegistry()
+    with pytest.raises(ValueError, match="experiment identities"):
+        cycle._verify_checkpoint_registry_evidence(
+            registry,
+            {"experiment_ids": [{}], "ranking": []},
+            expected_candidate_ids=[seed.candidate_id],
+            cycle_inputs={},
+        )
+    registry.close()
