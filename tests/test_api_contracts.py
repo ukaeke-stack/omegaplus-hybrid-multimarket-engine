@@ -10,6 +10,7 @@ import pytest
 import yaml
 from jsonschema import Draft7Validator, FormatChecker, RefResolver
 from openapi_spec_validator import validate_spec
+from omegaplus_engine.markets.catalog import get_market, list_markets
 
 SPEC_PATH = Path(__file__).parents[1] / "openapi" / "omegaplus-v1.yaml"
 SPEC = yaml.safe_load(SPEC_PATH.read_text(encoding="utf-8"))
@@ -60,15 +61,69 @@ def test_openapi_document_is_valid() -> None:
     validate_spec(SPEC)
 
 
+def assert_market_request_known(payload: dict) -> None:
+    """Reject opaque but unknown market identifiers at the catalogue boundary."""
+    try:
+        get_market(payload["market_id"])
+    except KeyError as exc:
+        raise AssertionError(str(exc)) from exc
+
+
+def assert_forecast_market_alignment(payload: dict) -> None:
+    """Bind a forecast response's distribution to its canonical market definition."""
+    market = get_market(payload["market_id"])
+    expected_lifecycle = "research_only" if market.status == "research" else "planned"
+    assert payload["lifecycle"] == expected_lifecycle
+    distribution = payload["probability"]
+    assert distribution["kind"] == market.probability_kind
+    actual_outcomes = {item["outcome"] for item in distribution["outcomes"]}
+    assert actual_outcomes == set(market.outcomes), (
+        f"{market.market_id} requires exactly {market.outcomes}, got {sorted(actual_outcomes)}"
+    )
+    assert_probability_semantics(distribution)
+
+
 # Consumer contract: request body shape and prohibited client-owned prediction fields.
 def test_consumer_forecast_request_is_valid() -> None:
-    assert_valid("ForecastRequest", {
+    payload = {
         "fixture_id": "fixture_opaque",
         "market_id": "over_2_5",
         "requested_at": "2026-12-14T10:10:00Z",
         "forecast_cutoff_utc": "2026-12-14T10:05:00+00:00",
         "purpose": "research",
-    })
+    }
+    assert_valid("ForecastRequest", payload)
+    assert_market_request_known(payload)
+
+
+def test_consumer_forecast_request_rejects_unknown_catalogue_market() -> None:
+    payload = {
+        "fixture_id": "fixture_opaque",
+        "market_id": "over_2_75",
+        "requested_at": "2026-12-14T10:10:00Z",
+        "forecast_cutoff_utc": "2026-12-14T10:05:00Z",
+        "purpose": "research",
+    }
+    assert_valid("ForecastRequest", payload)
+    with pytest.raises(AssertionError, match="Unknown market_id"):
+        assert_market_request_known(payload)
+
+
+def test_every_catalogue_market_has_a_complete_contract_distribution() -> None:
+    for market in list_markets():
+        probability = 1.0 / len(market.outcomes)
+        distribution = {
+            "kind": market.probability_kind,
+            "outcomes": [{"outcome": outcome, "value": probability} for outcome in market.outcomes],
+        }
+        if market.probability_kind == "event_set":
+            distribution["event_set_definition"] = f"Test definition for {market.market_id}"
+        payload = {
+            "market_id": market.market_id,
+            "lifecycle": "research_only" if market.status == "research" else "planned",
+            "probability": distribution,
+        }
+        assert_forecast_market_alignment(payload)
 
 
 @pytest.mark.parametrize("field", ["probability", "confidence", "odds", "model_version", "settlement", "outcome"])
@@ -117,7 +172,7 @@ def test_provider_forecast_result_contract() -> None:
         "settlement_definition_version": "settlement-v1",
     }
     assert_valid("ForecastResult", payload)
-    assert_probability_semantics(payload["probability"])
+    assert_forecast_market_alignment(payload)
 
 
 def test_provider_abstention_contract() -> None:
