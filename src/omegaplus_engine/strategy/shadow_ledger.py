@@ -124,8 +124,6 @@ class ShadowForecastSettlementLedger:
                 retrieved_at_utc TEXT NOT NULL,
                 record_fingerprint TEXT NOT NULL,
                 PRIMARY KEY(fixture_id, market_id),
-                FOREIGN KEY(fixture_id, market_id)
-                    REFERENCES shadow_forecasts(fixture_id, market_id)
             );
             CREATE TRIGGER IF NOT EXISTS shadow_forecasts_no_update
                 BEFORE UPDATE ON shadow_forecasts
@@ -176,6 +174,16 @@ class ShadowForecastSettlementLedger:
             payload["away_team"], payload["source_provenance"], fingerprint,
         )
         with self._lock:
+            fixture_rows = self._db.execute(
+                "SELECT forecast_at_utc, fit_cutoff_utc, kickoff_utc, competition, home_team, away_team "
+                "FROM shadow_forecasts WHERE fixture_id=? AND market_id=?",
+                values[:2],
+            ).fetchall()
+            for row in fixture_rows:
+                if tuple(row) != (payload["forecast_at_utc"], payload["fit_cutoff_utc"],
+                                  payload["kickoff_utc"], payload["competition"],
+                                  payload["home_team"], payload["away_team"]):
+                    raise ValueError("all paired forecasts for a fixture/market must share the same snapshot and fixture identity")
             existing = self._db.execute(
                 "SELECT record_fingerprint FROM shadow_forecasts WHERE fixture_id=? AND market_id=? AND candidate_id=? AND benchmark_candidate_id=?",
                 values[:4],
