@@ -61,6 +61,72 @@ def _run_with_cycle_heartbeat(
     return result
 
 
+
+def _restore_checkpoint_candidates(
+    checkpoint: dict,
+    *,
+    expected_round: int,
+    expected_candidate_ids: Sequence[str],
+    max_rounds: int,
+) -> tuple[tuple[StrategyCandidate, ...] | None, str | None]:
+    """Validate checkpoint meaning, not only its journal checksum, before resume."""
+    if not isinstance(checkpoint, dict):
+        raise ValueError("research cycle checkpoint must be a mapping")
+    result = checkpoint.get("round_result")
+    if not isinstance(result, dict) or result.get("round") != expected_round:
+        raise ValueError("research cycle checkpoint round identity is inconsistent")
+    candidate_ids = result.get("candidate_ids")
+    if candidate_ids != list(expected_candidate_ids):
+        raise ValueError("research cycle checkpoint candidate lineage is inconsistent")
+    experiment_ids = result.get("experiment_ids")
+    if (
+        not isinstance(experiment_ids, list) or not experiment_ids
+        or any(not isinstance(item, str) or not item.strip() for item in experiment_ids)
+    ):
+        raise ValueError("research cycle checkpoint experiment identities are invalid")
+    fingerprint = result.get("evidence_fingerprint")
+    if (
+        not isinstance(fingerprint, str) or not fingerprint.startswith("sha256:")
+        or len(fingerprint) != 71
+        or any(char not in "0123456789abcdef" for char in fingerprint[7:])
+    ):
+        raise ValueError("research cycle checkpoint evidence fingerprint is invalid")
+    if not isinstance(result.get("ranking"), list):
+        raise ValueError("research cycle checkpoint ranking must be a list")
+
+    stop_reason = checkpoint.get("stop_reason")
+    next_specs = checkpoint.get("next_candidates")
+    if stop_reason is not None and stop_reason != "no_evidence_qualified_refinements":
+        raise ValueError("research cycle checkpoint stop reason is not recognized")
+    if stop_reason is not None or expected_round == max_rounds:
+        if next_specs is not None:
+            raise ValueError("terminal research cycle checkpoint cannot contain next candidates")
+        return None, stop_reason
+    if not isinstance(next_specs, list) or not next_specs:
+        raise ValueError("non-terminal research cycle checkpoint must contain next candidates")
+
+    restored = []
+    parent_ids = set(expected_candidate_ids)
+    for spec in next_specs:
+        if not isinstance(spec, dict):
+            raise ValueError("research cycle checkpoint candidate must be a mapping")
+        try:
+            candidate = StrategyCandidate(
+                spec["market_id"], spec["strategy_family"], spec["parameters"],
+                spec["code_version"], spec["hypothesis"], spec.get("parent_strategy_id"),
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("research cycle checkpoint candidate is invalid") from exc
+        if spec.get("candidate_id") != candidate.candidate_id:
+            raise ValueError("research cycle checkpoint candidate identity does not match its manifest")
+        if candidate.parent_strategy_id not in parent_ids:
+            raise ValueError("research cycle checkpoint candidate has an unknown parent")
+        restored.append(candidate)
+    if len({item.candidate_id for item in restored}) != len(restored):
+        raise ValueError("research cycle checkpoint contains duplicate next candidates")
+    return tuple(restored), None
+
+
 def run_bounded_research_cycle(
     registry: ExperimentRegistry,
     seed_candidates: Sequence[StrategyCandidate],
@@ -173,9 +239,32 @@ def run_bounded_research_cycle(
             cycle_fingerprint, cycle_inputs, now_utc=datetime.now(timezone.utc)
         )
         saved = journal.list_rounds(cycle_fingerprint)
+        if len(saved) > max_rounds:
+            raise ValueError("journal contains more completed rounds than this cycle permits")
+        for expected_round, record in enumerate(saved, start=1):
+            if record.get("round_index") != expected_round:
+                raise ValueError("journal research cycle rounds are not sequential")
+            checkpoint = record["checkpoint"]
+            restored, checkpoint_stop = _restore_checkpoint_candidates(
+                checkpoint,
+                expected_round=expected_round,
+                expected_candidate_ids=[item.candidate_id for item in current],
+                max_rounds=max_rounds,
+            )
+            rounds.append(checkpoint["round_result"])
+            completed_rounds += 1
+            if checkpoint_stop:
+                stop_reason = checkpoint_stop
+            if restored is not None:
+                current = restored
         if stored_cycle["status"] in ("completed", "stopped"):
-            rounds.extend(record["checkpoint"]["round_result"] for record in saved)
+            if completed_rounds == 0:
+                raise ValueError("terminal research cycle has no verified round checkpoints")
             terminal_reason = stored_cycle.get("stop_reason") or "maximum_rounds_reached"
+            if terminal_reason != stop_reason and not (
+                terminal_reason == "maximum_rounds_reached" and completed_rounds == max_rounds
+            ):
+                raise ValueError("terminal research cycle stop reason differs from its checkpoints")
             return {
                 "research_cycle_fingerprint": cycle_fingerprint,
                 "controller_version": cycle_inputs["controller_version"],
@@ -188,23 +277,6 @@ def run_bounded_research_cycle(
             cycle_fingerprint, worker_id, now_utc=datetime.now(timezone.utc),
             lease_seconds=lease_seconds,
         )
-        if len(saved) > max_rounds:
-            raise ValueError("journal contains more completed rounds than this cycle permits")
-        for record in saved:
-            checkpoint = record["checkpoint"]
-            rounds.append(checkpoint["round_result"])
-            completed_rounds += 1
-            if checkpoint.get("stop_reason"):
-                stop_reason = checkpoint["stop_reason"]
-            next_specs = checkpoint.get("next_candidates")
-            if next_specs is not None:
-                current = tuple(
-                    StrategyCandidate(
-                        item["market_id"], item["strategy_family"], item["parameters"],
-                        item["code_version"], item["hypothesis"], item.get("parent_strategy_id"),
-                    )
-                    for item in next_specs
-                )
         if saved and saved[-1]["checkpoint"].get("stop_reason"):
             journal.finish(
                 cycle_fingerprint, owner_id=worker_id, status="stopped",
