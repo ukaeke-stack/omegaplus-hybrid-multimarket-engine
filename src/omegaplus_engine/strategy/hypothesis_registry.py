@@ -27,6 +27,10 @@ def _hash(value: Any) -> str:
     return hashlib.sha256(_canonical(value).encode("utf-8")).hexdigest()
 
 
+class ApprovalAuthorizationError(ValueError):
+    """A research action is not authorized by the current approval policy."""
+
+
 class ResearchHypothesisRegistry:
     """Persist proposal records and human decisions without editing history."""
     def __init__(self, database: str | Path = ":memory:") -> None:
@@ -54,6 +58,16 @@ class ResearchHypothesisRegistry:
             );
             CREATE INDEX IF NOT EXISTS idx_research_hypothesis_events_order
                 ON research_hypothesis_events(hypothesis_id, occurred_at_utc, event_id);
+            CREATE TABLE IF NOT EXISTS research_approval_expiry_policies (
+                approval_event_id TEXT PRIMARY KEY REFERENCES research_hypothesis_events(event_id),
+                policy_type TEXT NOT NULL CHECK(policy_type IN ('no_expiry','expires_at')),
+                expires_at_utc TEXT,
+                recorded_at_utc TEXT NOT NULL,
+                CHECK(
+                    (policy_type = 'no_expiry' AND expires_at_utc IS NULL)
+                    OR (policy_type = 'expires_at' AND expires_at_utc IS NOT NULL)
+                )
+            );
             CREATE TRIGGER IF NOT EXISTS research_hypotheses_no_update
                 BEFORE UPDATE ON research_hypotheses
                 BEGIN SELECT RAISE(ABORT, 'hypothesis proposals are immutable'); END;
@@ -157,7 +171,8 @@ class ResearchHypothesisRegistry:
         return hypothesis_id
 
     def record_review(self, hypothesis_id: str, decision: str, *, actor: str, note: str,
-                      occurred_at_utc: datetime | None = None) -> str:
+                      occurred_at_utc: datetime | None = None,
+                      expires_at_utc: datetime | None = None) -> str:
         if decision not in _ALLOWED_DECISIONS:
             raise ValueError("decision must be approved_for_validation or rejected")
         if not isinstance(actor, str) or not actor.strip() or actor.strip().casefold() == "system":
@@ -165,6 +180,12 @@ class ResearchHypothesisRegistry:
         if not isinstance(note, str) or not note.strip():
             raise ValueError("review note must be non-empty")
         occurred = _utc(occurred_at_utc)
+        expiry = _utc(expires_at_utc) if expires_at_utc is not None else None
+        if decision == "approved_for_validation" and expiry is not None:
+            if datetime.fromisoformat(expiry.replace("Z", "+00:00")) <= datetime.fromisoformat(occurred.replace("Z", "+00:00")):
+                raise ValueError("approval expiry must be later than its approval timestamp")
+        elif decision != "approved_for_validation" and expiry is not None:
+            raise ValueError("expiry policy applies only to approval decisions")
         with self._lock:
             self._connection.execute("BEGIN IMMEDIATE")
             try:
@@ -184,11 +205,62 @@ class ResearchHypothesisRegistry:
                 if occurred < row["occurred_at_utc"]:
                     raise ValueError("event timestamps must be non-decreasing")
                 event_id = self._append_event(hypothesis_id, decision, actor.strip(), note.strip(), occurred)
+                if decision == "approved_for_validation":
+                    self._connection.execute(
+                        "INSERT INTO research_approval_expiry_policies "
+                        "(approval_event_id, policy_type, expires_at_utc, recorded_at_utc) "
+                        "VALUES (?, ?, ?, ?)",
+                        (event_id, "expires_at" if expiry is not None else "no_expiry", expiry, occurred),
+                    )
                 self._connection.execute("COMMIT")
                 return event_id
             except Exception:
                 self._connection.execute("ROLLBACK")
                 raise
+
+    def get_approval_expiry_policy(self, approval_event_id: str) -> dict:
+        """Return the persisted expiry rule; legacy approvals remain explicitly unbounded."""
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT p.* FROM research_approval_expiry_policies p "
+                "JOIN research_hypothesis_events e ON e.event_id = p.approval_event_id "
+                "WHERE p.approval_event_id = ? AND e.status = 'approved_for_validation'",
+                (approval_event_id,),
+            ).fetchone()
+            if row is not None:
+                return {**dict(row), "legacy": False}
+            event = self._connection.execute(
+                "SELECT status, occurred_at_utc FROM research_hypothesis_events WHERE event_id = ?",
+                (approval_event_id,),
+            ).fetchone()
+            if event is None or event["status"] != "approved_for_validation":
+                raise ApprovalAuthorizationError("approval event does not exist")
+            return {
+                "approval_event_id": approval_event_id,
+                "policy_type": "no_expiry",
+                "expires_at_utc": None,
+                "recorded_at_utc": event["occurred_at_utc"],
+                "legacy": True,
+            }
+
+    def assert_current_approval(self, hypothesis_id: str, approval_event_id: str,
+                                *, now_utc: datetime) -> dict:
+        """Reject revoked, superseded, or expired approvals using persisted policy."""
+        now = _utc(now_utc)
+        with self._lock:
+            current = self._connection.execute(
+                "SELECT event_id, status FROM research_hypothesis_events "
+                "WHERE hypothesis_id = ? ORDER BY rowid DESC LIMIT 1",
+                (hypothesis_id,),
+            ).fetchone()
+            if (current is None or current["status"] != "approved_for_validation"
+                    or current["event_id"] != approval_event_id):
+                raise ApprovalAuthorizationError("approval is no longer current")
+            policy = self.get_approval_expiry_policy(approval_event_id)
+            expiry = policy["expires_at_utc"]
+            if expiry is not None and datetime.fromisoformat(now.replace("Z", "+00:00")) >= datetime.fromisoformat(expiry.replace("Z", "+00:00")):
+                raise ApprovalAuthorizationError("approval has expired")
+            return policy
 
     def revoke_approval(self, hypothesis_id: str, *, actor: str, note: str,
                         occurred_at_utc: datetime | None = None) -> str:
