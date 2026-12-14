@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Iterable
 
+from omegaplus_engine.api.audit import ForecastRequestAuditLedger
 from omegaplus_engine.api.eligibility import evaluate_forecast_request
 from omegaplus_engine.api.fixtures import FixtureSnapshot
 from omegaplus_engine.strategy.champion import ChampionRegistry
@@ -27,9 +28,27 @@ def execute_eligible_shadow_forecast(
     fit_cutoff_utc: datetime,
     expected_code_version: str,
     market_id: str,
+    audit_ledger: ForecastRequestAuditLedger | None = None,
+    request_id: str | None = None,
 ) -> dict:
-    """Gate a request, then run the registered champion only if eligible."""
+    """Gate a request, persist its decision when configured, then run shadow inference."""
+    if (audit_ledger is None) != (request_id is None):
+        raise ValueError("audit_ledger and request_id must be supplied together")
+
+    def record_audit(eligible: bool, reason_code: str, evaluated_at: datetime) -> dict | None:
+        if audit_ledger is None:
+            return None
+        return audit_ledger.record_decision(
+            request_id=request_id,
+            match_id=fixture.match_id,
+            market_id=market_id,
+            eligible=eligible,
+            reason_code=reason_code,
+            evaluated_at_utc=evaluated_at,
+        )
+
     if market_id != "over_2_5":
+        audit_record = record_audit(False, "SHADOW_RUNTIME_MARKET_UNSUPPORTED", requested_at_utc)
         return {
             "status": "abstained",
             "match_id": fixture.match_id,
@@ -41,6 +60,7 @@ def execute_eligible_shadow_forecast(
             "model_execution_started": False,
             "production_eligible": False,
             "deployment_authorized": False,
+            "audit_record": audit_record,
         }
 
     decision = evaluate_forecast_request(
@@ -51,6 +71,7 @@ def execute_eligible_shadow_forecast(
         requested_at_utc=requested_at_utc,
         forecast_cutoff_utc=fit_cutoff_utc,
     )
+    audit_record = record_audit(decision.eligible, decision.reason_code, decision.evaluated_at_utc)
     if not decision.eligible:
         return {
             "status": "abstained",
@@ -63,6 +84,7 @@ def execute_eligible_shadow_forecast(
             "model_execution_started": False,
             "production_eligible": False,
             "deployment_authorized": False,
+            "audit_record": audit_record,
         }
 
     result = run_champion_shadow_forecast(
@@ -87,4 +109,5 @@ def execute_eligible_shadow_forecast(
         "model_execution_started": True,
         "production_eligible": False,
         "deployment_authorized": False,
+        "audit_record": audit_record,
     }
