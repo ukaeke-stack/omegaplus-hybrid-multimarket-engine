@@ -44,7 +44,7 @@ function forecastGate(ids,assignments,providerAvailable){return assessForecastRe
 const names={overview:"Overview",fixtures:"Fixtures",predictions:"Prediction Centre",builder:"Multi-Match Builder",history:"Request History",command:"Command Centre"},storeKey="omegaplus.research-set.v1";
 function loadSelection(){try{const saved=JSON.parse(sessionStorage.getItem(storeKey)||"[]");if(!Array.isArray(saved))throw new Error("invalid_selection_state");saved.filter(id=>typeof id==="string"&&fixtures.some(f=>f.id===id)).forEach(id=>selected.add(id));}catch(_){try{sessionStorage.removeItem(storeKey);}catch(__){}}}
 function saveSelection(){try{sessionStorage.setItem(storeKey,JSON.stringify([...selected]));}catch(_){}}
-function go(view){if(!names[view])return;document.querySelectorAll(".view").forEach(x=>x.classList.toggle("active",x.id==="view-"+view));document.querySelectorAll(".nav-item").forEach(x=>x.classList.toggle("active",x.dataset.view===view));$("page-name").textContent=names[view];$("menu-toggle").setAttribute("aria-expanded","false");document.querySelector(".sidebar").classList.remove("open");if(view==="builder")renderSelected();if(view==="history"){renderRequestHistory();renderForecastResultHistory();}window.scrollTo({top:0,behavior:"smooth"});}
+function go(view){if(!names[view])return;document.querySelectorAll(".view").forEach(x=>x.classList.toggle("active",x.id==="view-"+view));document.querySelectorAll(".nav-item").forEach(x=>x.classList.toggle("active",x.dataset.view===view));$("page-name").textContent=names[view];$("menu-toggle").setAttribute("aria-expanded","false");document.querySelector(".sidebar").classList.remove("open");if(view==="builder")renderSelected();if(view==="history"){renderRequestHistory();renderForecastResultHistory();renderForecastEvaluationDashboard();}window.scrollTo({top:0,behavior:"smooth"});}
 function row(f){const on=selected.has(f.id);return `<article class="fixture-row"><button class="fixture-open" data-detail="${escapeHTML(f.id)}" aria-label="View details for ${escapeHTML(f.home)} versus ${escapeHTML(f.away)}"><div class="fixture-main"><b>${escapeHTML(f.home)} <span style="color:#8294aa">vs</span> ${escapeHTML(f.away)}</b><small>${escapeHTML(f.competition)} · ${escapeHTML(f.country)} · ${escapeHTML(f.date)}</small></div></button><div class="fixture-meta">${escapeHTML(f.kickoff)} WAT<small>Kick-off</small></div><div class="fixture-status">${escapeHTML(f.status)}</div><button class="select-fixture ${on?"selected":""}" data-select="${escapeHTML(f.id)}">${on?"✓ Added":"+ Add to set"}</button></article>`;}
 function filteredFixtures(){const q=$("fixture-search").value.trim().toLowerCase(),comp=$("competition-filter").value,country=$("country-filter").value,status=$("status-filter").value,date=$("date-filter").value;return DataProviders.fixture.list().filter(f=>(!q||[f.home,f.away,f.competition,f.country].join(" ").toLowerCase().includes(q))&&(!comp||f.competition===comp)&&(!country||f.country===country)&&(!status||f.status===status)&&(!date||f.date===date));}
 function renderFixtures(){const list=filteredFixtures();$("all-fixtures").innerHTML=list.length?list.map(row).join(""):'<div class="empty-state">No sample fixtures match these filters.</div>';$("result-count").textContent=list.length+" sample fixtures";const detail=$("fixture-detail");if(!detail.hidden&&!list.some(f=>f.id===detail.dataset.fixtureId))detail.hidden=true;}
@@ -234,6 +234,27 @@ function renderForecastResultHistory(){
  if(market)market.addEventListener("change",()=>{forecastHistoryMarket=market.value;forecastHistorySelected="";renderForecastResultHistory();});
 }
 document.addEventListener("click",e=>{const item=e.target.closest("[data-forecast-history-id]");if(item){forecastHistorySelected=item.dataset.forecastHistoryId;renderForecastResultHistory();}});
+
+/* APP-24: read-only evaluation dashboard; it never inserts or computes new evaluations. */
+let forecastEvaluationRepository=null,forecastEvaluationQuery="",forecastEvaluationMarket="",forecastEvaluationModel="";
+function getForecastEvaluationRepository(){
+ if(forecastEvaluationRepository)return forecastEvaluationRepository;
+ const api=window.OmegaForecastEvaluationRepository;if(!api||!window.sessionStorage)return null;
+ try{
+  const key="omegaplus.forecast-evaluations.v1",adapter={readAll(){const raw=window.sessionStorage.getItem(key);return raw===null?[]:JSON.parse(raw);},writeAll(rows){window.sessionStorage.setItem(key,JSON.stringify(rows));}};
+  forecastEvaluationRepository=api.createEvaluationRepository({adapter,validateEvaluation:api.validateEvaluation});return forecastEvaluationRepository;
+ }catch(_){return null;}
+}
+function renderForecastEvaluationDashboard(){
+ const host=$("forecast-evaluation-dashboard");if(!host)return;
+ const renderer=window.OmegaForecastEvaluationView;if(!renderer){host.textContent="Evaluation dashboard unavailable.";return;}
+ const output=renderer.render(getForecastEvaluationRepository(),{query:forecastEvaluationQuery,market:forecastEvaluationMarket,model:forecastEvaluationModel});
+ host.innerHTML=output.html;
+ const search=$("evaluation-search"),market=$("evaluation-market"),model=$("evaluation-model");
+ if(search)search.addEventListener("input",()=>{forecastEvaluationQuery=search.value;renderForecastEvaluationDashboard();const next=$("evaluation-search");if(next){next.focus();next.setSelectionRange(next.value.length,next.value.length);}});
+ if(market)market.addEventListener("change",()=>{forecastEvaluationMarket=market.value;renderForecastEvaluationDashboard();});
+ if(model)model.addEventListener("change",()=>{forecastEvaluationModel=model.value;renderForecastEvaluationDashboard();});
+}
 function renderRequestHistory(){
  const list=requestLifecycle.list().sort((a,b)=>b.created_at.localeCompare(a.created_at)),host=$("request-history-list"),count=$("request-history-count");
  if(!host)return;
