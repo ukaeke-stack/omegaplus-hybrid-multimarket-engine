@@ -125,6 +125,8 @@ def run_candidate_shadow_forecast(
         raise ValueError("candidate and benchmark must be StrategyCandidate values")
     if candidate.market_id != benchmark.market_id:
         raise ValueError("candidate and benchmark must use the same market")
+    if candidate.market_id != "over_2_5":
+        raise NotImplementedError("paired shadow runtime currently supports only the over_2_5 market")
     if candidate.candidate_id == benchmark.candidate_id:
         raise ValueError("candidate must be distinct from the active champion benchmark")
     if candidate.code_version != expected_candidate_code_version:
