@@ -75,7 +75,7 @@ def test_review_service_rejects_missing_invalid_and_unverified_credentials(tmp_p
 
     with pytest.raises(ReviewerAuthenticationError, match="non-empty"):
         service.record_review("", hypothesis_id, "approved_for_validation", note="Review")
-    with pytest.raises(ReviewerAuthenticationError, match="not authenticated"):
+    with pytest.raises(ReviewerAuthenticationError, match="no verified reviewer principal"):
         service.record_review("bad-token", hypothesis_id, "approved_for_validation", note="Review")
     registry.close()
 
