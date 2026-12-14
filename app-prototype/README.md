@@ -84,3 +84,13 @@ The export is a local research artifact, not a betting slip, odds accumulator, A
 - Run from the repository root: `node --test tests/app-prototype/fixture-contract.test.js`.
 - Tests cover valid and unverified records, required fields, identical teams, invalid calendar dates, kickoff formatting, IANA timezone validation, unsupported statuses, missing/stale/future source timestamps, explicit verification state and duplicate IDs.
 - These tests validate the frontend fixture contract only; they do not verify real-world fixture truth or provider authenticity.
+
+
+## APP-9 Forecast-readiness gating
+- Research-set selection remains available for inspection and offline research, including sample records.
+- Each selected fixture displays its contract status and issue codes. The builder validator reports structural issues and forecast-readiness blockers.
+- A fixture is forecast-eligible only when the shared contract validator returns `valid_verified` (including a present, fresh source timestamp), and a market assignment exists.
+- Prediction Centre applies the same fixture gate and separately reports the unconfigured forecast provider. A valid fixture alone cannot make a request executable.
+- Research JSON includes per-fixture contract status/issues and aggregate readiness blockers. It always remains `submission_enabled: false`; export is not a forecast request.
+- Added tests for unverified/freshness-unknown fixtures, missing markets, unavailable provider and the all-gates-satisfied case.
+- Provider verification is trusted only as a provider-supplied flag at this prototype boundary; authenticity and provider trust still require approved production integration.
