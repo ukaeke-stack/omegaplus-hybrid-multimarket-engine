@@ -242,6 +242,76 @@ def _verify_checkpoint_registry_evidence(
         if artifact.get("artifact_id") != calculated_artifact_id:
             raise ValueError("checkpoint registry artifact identity failed verification")
 
+        # The append-only fold ledger must independently agree with the full
+        # persisted evaluation artifact; validating only the artifact hash does
+        # not prove that the registry's comparison rows cover the same folds.
+        comparisons = stored.get("fold_comparisons")
+        windows = manifest.get("evaluation_windows")
+        benchmarks = manifest.get("benchmark_ids")
+        folds_evidence = evidence.get("folds")
+        if (
+            not isinstance(comparisons, list)
+            or not isinstance(windows, list)
+            or not isinstance(benchmarks, list)
+            or not isinstance(folds_evidence, list)
+            or len(folds_evidence) != len(windows)
+            or len(comparisons) != len(windows) * len(benchmarks)
+        ):
+            raise ValueError("checkpoint registry fold comparisons do not cover the frozen evaluation design")
+        comparison_index = {}
+        for comparison in comparisons:
+            if not isinstance(comparison, dict):
+                raise ValueError("checkpoint registry fold comparisons must be mappings")
+            fold_index = comparison.get("fold_index")
+            benchmark_id = comparison.get("benchmark_id")
+            if (
+                isinstance(fold_index, bool)
+                or not isinstance(fold_index, int)
+                or not isinstance(benchmark_id, str)
+                or (fold_index, benchmark_id) in comparison_index
+            ):
+                raise ValueError("checkpoint registry fold comparison identities must be unique and valid")
+            comparison_index[(fold_index, benchmark_id)] = comparison
+        expected_keys = {
+            (fold_index, benchmark_id)
+            for fold_index in range(len(windows))
+            for benchmark_id in benchmarks
+        }
+        if set(comparison_index) != expected_keys:
+            raise ValueError("checkpoint registry fold comparisons do not match manifest folds and benchmarks")
+        for fold_index, fold_evidence in enumerate(folds_evidence):
+            metrics = fold_evidence.get("metrics") if isinstance(fold_evidence, dict) else None
+            if not isinstance(metrics, dict) or not isinstance(metrics.get("candidate"), dict):
+                raise ValueError("checkpoint evaluation artifact lacks candidate fold metrics")
+            candidate_metrics = metrics["candidate"]
+            for benchmark_id in benchmarks:
+                evaluator_key = (
+                    "league_prevalence" if benchmark_id == "league_prevalence"
+                    else "champion" if benchmark_id == cycle_inputs.get("champion_candidate_id")
+                    else None
+                )
+                benchmark_metrics = metrics.get(evaluator_key) if evaluator_key else None
+                comparison = comparison_index[(fold_index, benchmark_id)]
+                if not isinstance(benchmark_metrics, dict):
+                    raise ValueError("checkpoint evaluation artifact lacks a registered benchmark fold")
+                expected_values = {
+                    "sample_size": candidate_metrics.get("sample_size"),
+                    "candidate_log_loss": candidate_metrics.get("log_loss"),
+                    "candidate_brier_score": candidate_metrics.get("brier_score"),
+                    "benchmark_log_loss": benchmark_metrics.get("log_loss"),
+                    "benchmark_brier_score": benchmark_metrics.get("brier_score"),
+                }
+                for field, expected_value in expected_values.items():
+                    actual_value = comparison.get(field)
+                    if (
+                        isinstance(expected_value, bool)
+                        or not isinstance(expected_value, (int, float))
+                        or isinstance(actual_value, bool)
+                        or not isinstance(actual_value, (int, float))
+                        or actual_value != expected_value
+                    ):
+                        raise ValueError("checkpoint registry fold comparison differs from immutable evaluation evidence")
+
         row = ranked_by_candidate[candidate_id]
         candidate_metrics = evidence.get("metrics", {}).get("candidate", {})
         if not isinstance(candidate_metrics, dict):
