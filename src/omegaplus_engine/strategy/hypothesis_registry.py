@@ -339,6 +339,12 @@ class ResearchHypothesisRegistry:
                     )
                 if _parse_utc(accepted) < _parse_utc(current["occurred_at_utc"]):
                     raise ValueError("result acceptance timestamp cannot precede its approval")
+                policy = self.get_approval_expiry_policy(approval_event_id)
+                expiry = policy["expires_at_utc"]
+                if expiry is not None and _parse_utc(accepted) >= _parse_utc(expiry):
+                    raise ApprovalAuthorizationError(
+                        "approval has expired; result cannot be accepted"
+                    )
                 self._connection.execute(
                     "INSERT INTO research_hypothesis_results "
                     "(result_id, hypothesis_id, approval_event_id, result_fingerprint, result_json, accepted_at_utc) "
