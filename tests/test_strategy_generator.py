@@ -57,3 +57,94 @@ def test_generator_enforces_a_hard_candidate_ceiling():
 
     with pytest.raises(ValueError, match="max_candidates"):
         generate_candidates("over_2_5", "git:abc123", max_candidates=151)
+
+
+def test_refinement_explores_only_robust_parent_neighbours_and_is_deterministic():
+    from omegaplus_engine.strategy.generator import generate_refined_candidates
+
+    parent = StrategyCandidate(
+        "over_2_5", "poisson_decay",
+        {"half_life_days": 90, "prior_strength": 8},
+        "git:parent", "Previously evaluated parent.",
+    )
+    weak = StrategyCandidate(
+        "over_2_5", "poisson_decay",
+        {"half_life_days": 60, "prior_strength": 4},
+        "git:parent", "Weak candidate.",
+    )
+    ranking = (
+        {
+            "rank": 1,
+            "candidate_id": parent.candidate_id,
+            "beats_benchmark_on_both_metrics_with_adjusted_intervals": True,
+        },
+        {
+            "rank": 2,
+            "candidate_id": weak.candidate_id,
+            "beats_benchmark_on_both_metrics_with_adjusted_intervals": False,
+        },
+    )
+    first = generate_refined_candidates((parent, weak), ranking, "git:next")
+    second = generate_refined_candidates((parent, weak), ranking, "git:next")
+    assert len(first) == 6
+    assert [item.candidate_id for item in first] == [item.candidate_id for item in second]
+    assert all(item.parent_strategy_id == parent.candidate_id for item in first)
+    assert all(item.candidate_id != weak.candidate_id for item in first)
+    assert all(item.code_version == "git:next" for item in first)
+
+
+def test_refinement_returns_empty_when_no_parent_passes_adjusted_intervals():
+    from omegaplus_engine.strategy.generator import generate_refined_candidates
+
+    parent = candidate()
+    result = generate_refined_candidates(
+        (parent,),
+        ({
+            "rank": 1,
+            "candidate_id": parent.candidate_id,
+            "beats_benchmark_on_both_metrics_with_adjusted_intervals": False,
+        },),
+        "git:next",
+    )
+    assert result == ()
+
+
+def test_refinement_rejects_unverified_or_out_of_cohort_ranking_rows():
+    import pytest
+    from omegaplus_engine.strategy.generator import generate_refined_candidates
+
+    parent = candidate()
+    with pytest.raises(ValueError, match="explicit robust interval"):
+        generate_refined_candidates(
+            (parent,),
+            ({"rank": 1, "candidate_id": parent.candidate_id},),
+            "git:next",
+        )
+    with pytest.raises(ValueError, match="outside parent_candidates"):
+        generate_refined_candidates(
+            (parent,),
+            ({
+                "rank": 1,
+                "candidate_id": "unknown-candidate",
+                "beats_benchmark_on_both_metrics_with_adjusted_intervals": True,
+            },),
+            "git:next",
+        )
+
+
+def test_refinement_rejects_budget_overflow_instead_of_silent_truncation():
+    import pytest
+    from omegaplus_engine.strategy.generator import generate_refined_candidates
+
+    parent = candidate()
+    with pytest.raises(ValueError, match="exceeds max_candidates"):
+        generate_refined_candidates(
+            (parent,),
+            ({
+                "rank": 1,
+                "candidate_id": parent.candidate_id,
+                "beats_benchmark_on_both_metrics_with_adjusted_intervals": True,
+            },),
+            "git:next",
+            max_candidates=5,
+        )
