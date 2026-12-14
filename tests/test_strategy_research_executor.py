@@ -327,3 +327,47 @@ def test_audit_snapshot_uses_one_sqlite_read_snapshot_during_concurrent_writes(t
     second.close()
     ledger.close()
     registry.close()
+
+
+def test_monitoring_summary_uses_one_sqlite_read_snapshot_during_concurrent_writes(tmp_path, monkeypatch):
+    database = tmp_path / "monitoring-ledger.sqlite"
+    registry, manifest, permit = _approved()
+    ledger = ResearchExecutionLedger(database)
+    ledger._db.execute("PRAGMA journal_mode=WAL")
+    second = ResearchExecutionLedger(database)
+    existing = ledger.reserve(permit, "existing-monitor-run", started_at_utc=STAMP)
+
+    original_list_runs = ledger.list_runs
+    created = {}
+
+    def create_and_review_run_after_snapshot_is_pinned():
+        new_run = second.reserve(permit, "concurrent-monitor-run", started_at_utc=STAMP)
+        second.record_review(
+            new_run,
+            actor="reviewer",
+            reason="Concurrent review after monitoring snapshot began.",
+            reviewed_at_utc=STAMP,
+        )
+        created["run_id"] = new_run
+        return original_list_runs()
+
+    monkeypatch.setattr(ledger, "list_runs", create_and_review_run_after_snapshot_is_pinned)
+    summary = ledger.monitoring_summary()
+
+    # The summary must reflect the pre-write state across all queried tables.
+    assert summary["total_runs"] == 1
+    assert summary["status_counts"] == {"running": 1, "completed": 0, "failed": 0}
+    assert summary["interrupted_run_ids"] == [existing]
+    assert summary["reviewed_no_retry_count"] == 0
+
+    monkeypatch.setattr(ledger, "list_runs", original_list_runs)
+    later = ledger.monitoring_summary()
+    assert later["total_runs"] == 2
+    assert later["status_counts"] == {"running": 2, "completed": 0, "failed": 0}
+    assert later["interrupted_run_ids"] == [existing]
+    assert later["reviewed_no_retry_count"] == 1
+    assert created["run_id"] not in later["interrupted_run_ids"]
+
+    second.close()
+    ledger.close()
+    registry.close()
