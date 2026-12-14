@@ -250,3 +250,38 @@ def test_monitoring_summary_emits_deterministic_warning_and_critical_alerts():
     ]
     ledger.close()
     registry.close()
+
+def test_audit_snapshot_is_deterministic_and_verifiable():
+    registry, manifest, permit = _approved()
+    ledger = ResearchExecutionLedger()
+    receipt = execute_approved_research_replay(
+        registry, manifest, permit, ledger, lambda: {"score": 0.73},
+        run_key="audit-snapshot", started_at_utc=STAMP, finished_at_utc=STAMP,
+    )
+    first = ledger.export_audit_snapshot()
+    second = ledger.export_audit_snapshot()
+    assert first == second
+    assert first["snapshot"]["runs"][0]["run_id"] == receipt.run_id
+    assert ResearchExecutionLedger.verify_audit_snapshot(first)["valid"] is True
+
+    altered = {
+        "snapshot": {
+            **first["snapshot"],
+            "runs": [{**first["snapshot"]["runs"][0], "status": "failed"}],
+        },
+        "fingerprint": first["fingerprint"],
+    }
+    report = ResearchExecutionLedger.verify_audit_snapshot(altered)
+    assert report["valid"] is False
+    assert report["expected_fingerprint"] != report["actual_fingerprint"]
+    ledger.close()
+    registry.close()
+
+
+def test_audit_snapshot_verifier_rejects_invalid_envelopes():
+    assert ResearchExecutionLedger.verify_audit_snapshot({}) == {
+        "valid": False, "reason": "invalid snapshot envelope"
+    }
+    assert ResearchExecutionLedger.verify_audit_snapshot({
+        "snapshot": {"schema_version": 99}, "fingerprint": "sha256:abc"
+    }) == {"valid": False, "reason": "unsupported snapshot schema"}
