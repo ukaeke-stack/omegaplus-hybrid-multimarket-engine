@@ -29,7 +29,7 @@ HOLDOUT_FP = "sha256:" + "2" * 64
 SHADOW_FP = "sha256:" + "3" * 64
 
 
-def policy():
+def policy(policy_version="research-policy-v1"):
     return PromotionPolicy(
         minimum_holdout_samples=500,
         minimum_shadow_settled_samples=300,
@@ -42,7 +42,7 @@ def policy():
         maximum_shadow_mce=0.15,
         maximum_competition_brier_degradation=0.02,
         minimum_familywise_confidence_level=0.99,
-        policy_version="research-policy-v1",
+        policy_version=policy_version,
     )
 
 
