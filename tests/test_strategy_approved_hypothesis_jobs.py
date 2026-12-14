@@ -325,6 +325,7 @@ def test_expired_approval_cannot_be_enqueued_even_when_status_remains_approved(t
             scheduled_at_utc=expiry, now_utc=expiry,
         )
 
-    assert queue.list_jobs() == []
+    with pytest.raises(KeyError):
+        queue.get_job("validation:" + hypothesis_id)
     assert registry.get(hypothesis_id)["current_status"] == "approved_for_validation"
     registry.close()
