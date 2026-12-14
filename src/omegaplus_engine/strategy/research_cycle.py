@@ -98,6 +98,8 @@ def _restore_checkpoint_candidates(
     next_specs = checkpoint.get("next_candidates")
     if stop_reason is not None and stop_reason != "no_evidence_qualified_refinements":
         raise ValueError("research cycle checkpoint stop reason is not recognized")
+    if stop_reason is not None and expected_round >= max_rounds:
+        raise ValueError("research cycle cannot stop for missing refinements after its final round")
     if stop_reason is not None or expected_round == max_rounds:
         if next_specs is not None:
             raise ValueError("terminal research cycle checkpoint cannot contain next candidates")
