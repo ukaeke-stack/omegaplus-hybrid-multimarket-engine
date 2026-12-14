@@ -9,20 +9,21 @@ import omegaplus_engine.strategy.champion as champion_module
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.champion import AutoPromotionAuthorization, ChampionRegistry
 from omegaplus_engine.strategy.contracts import StrategyCandidate
-from omegaplus_engine.strategy.runtime import run_champion_shadow_forecast
+from omegaplus_engine.strategy.runtime import run_candidate_shadow_forecast, run_champion_shadow_forecast
+from omegaplus_engine.strategy.shadow import ShadowForecastLedger
 
 UTC = timezone.utc
 BASE = datetime(2025, 1, 1, tzinfo=UTC)
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
 
 
-def candidate(code_version="git:runtime-test"):
+def candidate(half_life=90, code_version="git:runtime-test"):
     return StrategyCandidate(
         market_id="over_2_5",
         strategy_family="poisson_decay",
-        parameters={"half_life_days": 90, "prior_strength": 8},
+        parameters={"half_life_days": half_life, "prior_strength": 8},
         code_version=code_version,
-        hypothesis="Run the registered champion in shadow mode.",
+        hypothesis=f"Run the strategy with half-life {half_life}.",
     )
 
 
@@ -170,5 +171,64 @@ def test_shadow_runtime_rejects_forecasts_before_champion_activation(monkeypatch
             forecast_at_utc=NOW - timedelta(hours=1),
             expected_code_version="git:runtime-test",
             home_team="A", away_team="B", competition="League",
+        )
+    registry.close()
+
+
+
+def test_research_candidate_is_shadowed_against_active_champion_and_persisted(monkeypatch):
+    registry, active_champion = register_champion(monkeypatch)
+    research_candidate = candidate(180)
+    ledger = ShadowForecastLedger()
+    result = run_candidate_shadow_forecast(
+        registry, research_candidate, active_champion, records(),
+        ledger=ledger,
+        match_id="prospective-fixture-001",
+        competition="League",
+        kickoff_utc=NOW + timedelta(days=2),
+        fit_cutoff_utc=NOW - timedelta(days=1),
+        forecast_at_utc=NOW + timedelta(days=1),
+        candidate_frozen_at_utc=NOW,
+        research_dataset_fingerprint="sha256:" + "a" * 64,
+        expected_candidate_code_version="git:runtime-test",
+        expected_benchmark_code_version="git:runtime-test",
+        home_team="A", away_team="B",
+    )
+    assert result["status"] == "paired_shadow_forecast_not_production"
+    assert result["promotion_eligible"] is False
+    assert result["deployment_authorized"] is False
+    rows = ledger.list_forecasts("over_2_5", research_candidate.candidate_id)
+    assert len(rows) == 1
+    assert rows[0]["benchmark_id"] == active_champion.candidate_id
+    assert rows[0]["home_team"] == "A" and rows[0]["away_team"] == "B"
+    ledger.settle_fixture(
+        "over_2_5", research_candidate.candidate_id, "prospective-fixture-001",
+        outcome=True, settled_at_utc=NOW + timedelta(days=2, hours=3),
+    )
+    summary = ledger.build_evidence("over_2_5", research_candidate.candidate_id)
+    assert summary["evidence"].settled_count == 1
+    assert summary["evidence"].candidate_artifact_fingerprint == research_candidate.artifact_fingerprint
+    ledger.close()
+    registry.close()
+
+
+def test_research_candidate_shadow_rejects_non_active_benchmark(monkeypatch):
+    registry, active_champion = register_champion(monkeypatch)
+    research_candidate = candidate(180)
+    wrong_benchmark = candidate(240)
+    with pytest.raises(ValueError, match="does not match the active market champion"):
+        run_candidate_shadow_forecast(
+            registry, research_candidate, wrong_benchmark, records(),
+            ledger=ShadowForecastLedger(),
+            match_id="wrong-benchmark-fixture",
+            competition="League",
+            kickoff_utc=NOW + timedelta(days=2),
+            fit_cutoff_utc=NOW - timedelta(days=1),
+            forecast_at_utc=NOW + timedelta(days=1),
+            candidate_frozen_at_utc=NOW,
+            research_dataset_fingerprint="sha256:" + "a" * 64,
+            expected_candidate_code_version="git:runtime-test",
+            expected_benchmark_code_version="git:runtime-test",
+            home_team="A", away_team="B",
         )
     registry.close()
