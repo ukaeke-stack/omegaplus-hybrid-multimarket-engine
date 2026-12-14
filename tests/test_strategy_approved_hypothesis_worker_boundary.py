@@ -94,7 +94,7 @@ def test_worker_fails_closed_on_forged_approval_snapshot(tmp_path):
     executed = []
     guarded = bind_approved_hypothesis_executor(
         registry,
-        lambda payload: executed.append(payload) or {
+        lambda payload: executed.append(payload["hypothesis_id"]) or {
             "promotion_eligible": False,
             "deployment_authorized": False,
             "production_model_changed": False,
