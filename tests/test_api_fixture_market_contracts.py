@@ -93,6 +93,7 @@ def test_market_catalogue_uses_canonical_market_readiness():
 def test_market_availability_requires_model_and_research_opt_in():
     result = market_availability_response(
         ["over_2_5", "match_result_1x2"],
+        fixture=_fixture(),
         supported_market_ids=["over_2_5"],
         research_opt_in=False,
     )
@@ -114,7 +115,7 @@ def test_market_availability_requires_model_and_research_opt_in():
 
 def test_market_availability_returns_available_only_for_research_opted_in_model():
     result = market_availability_response(
-        ["over_2_5"], supported_market_ids=["over_2_5"], research_opt_in=True
+        ["over_2_5"], fixture=_fixture(), supported_market_ids=["over_2_5"], research_opt_in=True
     )
     assert result["data"][0]["availability"] == "available"
     assert result["data"][0]["readiness"] == "research_only"
@@ -122,7 +123,7 @@ def test_market_availability_returns_available_only_for_research_opted_in_model(
 
 def test_market_availability_reports_missing_specialist_without_fallback():
     result = market_availability_response(
-        ["over_2_5"], supported_market_ids=[], research_opt_in=True
+        ["over_2_5"], fixture=_fixture(), supported_market_ids=[], research_opt_in=True
     )
     assert result["data"][0]["availability"] == "unavailable"
     assert result["data"][0]["reason"] == "NO_SPECIALIST_MODEL"
@@ -131,5 +132,31 @@ def test_market_availability_reports_missing_specialist_without_fallback():
 def test_unknown_market_is_rejected_instead_of_guessed():
     with pytest.raises(KeyError, match="Unknown market_id"):
         market_availability_response(
-            ["over_2_5_typo"], supported_market_ids=["over_2_5"], research_opt_in=True
+            ["over_2_5_typo"], fixture=_fixture(), supported_market_ids=["over_2_5"], research_opt_in=True
         )
+
+
+
+@pytest.mark.parametrize(
+    ("fixture_overrides", "expected_reason"),
+    [
+        ({"stale": True}, "STALE_FIXTURE_DATA"),
+        ({"verification": "unverified"}, "FIXTURE_NOT_VERIFIED"),
+        ({"verification": "conflicted"}, "FIXTURE_NOT_VERIFIED"),
+        ({"status": "live"}, "FIXTURE_NOT_PREMATCH"),
+        ({"status": "completed"}, "FIXTURE_NOT_PREMATCH"),
+        ({"status": "postponed"}, "FIXTURE_NOT_PREMATCH"),
+        ({"status": "cancelled"}, "FIXTURE_NOT_PREMATCH"),
+        ({"status": "abandoned"}, "FIXTURE_NOT_PREMATCH"),
+        ({"status": "unknown"}, "FIXTURE_NOT_PREMATCH"),
+    ],
+)
+def test_fixture_state_blocks_market_availability(fixture_overrides, expected_reason):
+    result = market_availability_response(
+        ["over_2_5"],
+        fixture=_fixture(**fixture_overrides),
+        supported_market_ids=["over_2_5"],
+        research_opt_in=True,
+    )
+    assert result["data"][0]["availability"] == "unavailable"
+    assert result["data"][0]["reason"] == expected_reason
