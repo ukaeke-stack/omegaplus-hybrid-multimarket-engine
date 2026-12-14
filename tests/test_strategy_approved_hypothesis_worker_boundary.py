@@ -3,6 +3,8 @@ import hashlib
 import json
 import sqlite3
 
+import pytest
+
 from omegaplus_engine.strategy.approved_hypothesis_jobs import (
     bind_approved_hypothesis_executor,
     enqueue_approved_hypothesis_job,
