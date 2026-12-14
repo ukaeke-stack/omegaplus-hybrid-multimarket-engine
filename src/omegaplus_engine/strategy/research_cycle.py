@@ -92,6 +92,9 @@ def _restore_checkpoint_candidates(
         or any(char not in "0123456789abcdef" for char in fingerprint[7:])
     ):
         raise ValueError("research cycle checkpoint evidence fingerprint is invalid")
+    if len(experiment_ids) != len(expected_candidate_ids):
+        raise ValueError("research cycle checkpoint candidate and experiment counts differ")
+    experiment_by_candidate = dict(zip(expected_candidate_ids, experiment_ids))
     ranking = result.get("ranking")
     if not isinstance(ranking, list):
         raise ValueError("research cycle checkpoint ranking must be a list")
@@ -109,8 +112,11 @@ def _restore_checkpoint_candidates(
         if isinstance(rank, bool) or not isinstance(rank, int) or rank != expected_rank:
             raise ValueError("research cycle checkpoint ranking positions are not sequential")
         experiment_id = row.get("experiment_id")
-        if not isinstance(experiment_id, str) or experiment_id not in experiment_ids:
-            raise ValueError("research cycle checkpoint ranking references an unknown experiment")
+        if (
+            not isinstance(experiment_id, str)
+            or experiment_id != experiment_by_candidate[candidate_id]
+        ):
+            raise ValueError("research cycle checkpoint ranking experiment does not match its candidate")
         if row.get("research_status") != "candidate_research_rank_only":
             raise ValueError("research cycle checkpoint ranking is not marked research-only")
         if not isinstance(row.get("beats_benchmark_on_both_metrics_with_adjusted_intervals"), bool):
