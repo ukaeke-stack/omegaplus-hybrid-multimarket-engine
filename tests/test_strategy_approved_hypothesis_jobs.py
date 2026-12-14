@@ -496,3 +496,20 @@ def test_legacy_event_table_migration_preserves_foreign_keys_for_new_ledgers(tmp
     assert reopened._connection.execute("PRAGMA foreign_key_check").fetchall() == []
     assert reopened.get(proposal["hypothesis_id"])["current_status"] == "approved_for_validation"
     reopened.close()
+
+
+
+def test_atomic_acceptance_rejects_result_without_exact_hypothesis_identity(tmp_path):
+    database = tmp_path / "missing-result-identity.sqlite"
+    approved_at = datetime.now(timezone.utc) - timedelta(seconds=2)
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=5)
+    registry, hypothesis_id, approval_id = _approved_registry_with_expiry(
+        database, approved_at=approved_at, expires_at=expires_at
+    )
+    result = _safe_research_result(hypothesis_id)
+    result.pop("hypothesis_id")
+
+    with pytest.raises(ValueError, match="exact approved hypothesis"):
+        registry.accept_result(hypothesis_id, approval_id, result)
+    assert registry.get_accepted_result(hypothesis_id, approval_id) is None
+    registry.close()
