@@ -69,7 +69,8 @@ function runCommand(raw){
  const nav=[["fixtures",["show fixtures","open fixtures","find fixtures"]],["predictions",["open prediction centre","open predictions","prediction centre"]],["builder",["open builder","open research builder","show research set"]],["overview",["show overview","open overview","dashboard"]]];
  const route=nav.find(([,terms])=>terms.includes(v));
  if(route){go(route[0]);commandFeedback("Opened "+names[route[0]]+".","success");return;}
- if(v==="open request history"||v==="show request history"||v==="request history"){go("history");commandFeedback("Opened local request history. Records are stored only in this browser tab session.","success");return;}\n if(v==="validate research set"||v==="validate set"){go("builder");validateResearchSet();commandFeedback($("builder-validation").textContent,"warning");return;}
+ if(v==="open request history"||v==="show request history"||v==="request history"){go("history");commandFeedback("Opened local request history. Records are stored only in this browser tab session.","success");return;}
+ if(v==="validate research set"||v==="validate set"){go("builder");validateResearchSet();commandFeedback($("builder-validation").textContent,"warning");return;}
  if(v==="clear research set"||v==="clear selections"){
   selected.clear();manualOrder=[];marketAssignments={};persistBuilderState();renderSelected();renderFixtures();renderOverview();go("builder");commandFeedback("Research set cleared for this browser session. No external data was changed.","success");return;
  }
@@ -229,7 +230,8 @@ document.addEventListener("click",e=>{
  const download=e.target.closest("[data-request-download]");if(download){const record=requestLifecycle.get(download.dataset.requestDownload);if(downloadPreparedRequest(record)){const status=$("request-history-feedback");if(status)status.textContent="Prepared export downloaded again. No request was submitted.";}return;}
  const cancel=e.target.closest("[data-request-cancel]");if(cancel){const result=requestLifecycle.cancel(cancel.dataset.requestCancel);const status=$("request-history-feedback");if(status)status.textContent=result.ok?"Request cancelled locally.":"Unable to cancel: "+(result.error?.code||"invalid_transition");renderRequestHistory();return;}
 });
-\nfunction exportResearchSet(){
+
+function exportResearchSet(){
  const list=orderedSelection(),missing=list.filter(f=>!marketAssignments[f.id]),gate=forecastGate(list.map(f=>f.id),marketAssignments,DataProviders.forecast.isAvailable());
  if(!list.length||missing.length){$("export-status").textContent=!list.length?"Export blocked: add at least one fixture.":"Export blocked: assign a market to every selected fixture.";return;}
  const payload={schema_version:"omegaplus.research-set.v1",record_type:"research_only_not_betting_slip",created_at:new Date().toISOString(),source:"static_app_prototype_sample_data",submission_enabled:false,fixtures:list.map(f=>{const assessment=fixtureAssessment(f.id);return {fixture_id:f.id,home_team:f.home,away_team:f.away,competition:f.competition,country:f.country,kickoff_date:f.date,kickoff_time:f.kickoff,time_zone:"Africa/Lagos",fixture_status:f.status,market_key:marketAssignments[f.id],data_verified:Boolean(f.verified),contract_status:assessment.status,contract_issues:assessment.issues};}),validation:{unique_fixture_count:new Set(list.map(f=>f.id)).size,market_assignments_complete:true,fixture_contract_blockers:gate.blockers,forecast_ready:gate.ready,fixtures_verified:list.every(f=>fixtureAssessment(f.id)?.status==="valid_verified"),forecast_api_connected:false},forecast_readiness:{ready:false,blockers:gate.blockers}};
@@ -254,3 +256,4 @@ $("validate-research-set").addEventListener("click",validateResearchSet);
 $("export-research-set").addEventListener("click",exportResearchSet);
 $("clear-selections").addEventListener("click",()=>{selected.clear();manualOrder=[];marketAssignments={};persistBuilderState();renderSelected();renderFixtures();renderOverview();$("builder-validation").textContent="Research set cleared.";});
 restoreBuilderState();renderSelected();
+$("refresh-request-history")?.addEventListener("click",renderRequestHistory);
