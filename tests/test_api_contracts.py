@@ -31,6 +31,22 @@ def assert_invalid(name: str, payload: dict) -> None:
     assert list(validator(name).iter_errors(payload)), f"{name} unexpectedly accepted {payload!r}"
 
 
+def assert_probability_semantics(distribution: dict, tolerance: float = 1e-6) -> None:
+    """Validate cross-field probability rules that JSON Schema cannot express."""
+    assert_valid("ProbabilityDistribution", distribution)
+    kind = distribution["kind"]
+    outcomes = distribution["outcomes"]
+    names = [item["outcome"] for item in outcomes]
+    assert len(names) == len(set(names)), "Probability outcome names must be unique"
+    if kind == "binary":
+        assert len(outcomes) == 2, "Binary distributions require exactly two outcomes"
+    if kind in {"binary", "categorical"}:
+        total = sum(item["value"] for item in outcomes)
+        assert abs(total - 1.0) <= tolerance, f"Probability total {total} is outside tolerance"
+    if kind == "event_set":
+        assert distribution.get("event_set_definition"), "Event sets require an explicit definition"
+
+
 def test_openapi_document_is_valid() -> None:
     validate_spec(SPEC)
 
@@ -74,7 +90,7 @@ def test_provider_fixture_payload_contract() -> None:
 
 
 def test_provider_forecast_result_contract() -> None:
-    assert_valid("ForecastResult", {
+    payload = {
         "forecast_id": "forecast_opaque",
         "state": "succeeded",
         "fixture_id": "fixture_opaque",
@@ -90,7 +106,9 @@ def test_provider_forecast_result_contract() -> None:
         "settlement_definition": "90 minutes plus stoppage time; extra time excluded",
         "market_definition_version": "market-v1",
         "settlement_definition_version": "settlement-v1",
-    })
+    }
+    assert_valid("ForecastResult", payload)
+    assert_probability_semantics(payload["probability"])
 
 
 def test_provider_abstention_contract() -> None:
@@ -136,3 +154,42 @@ def test_provider_error_envelope_contract() -> None:
 def test_probability_bounds_are_enforced() -> None:
     assert_invalid("ProbabilityOutcome", {"outcome": "over", "value": 1.01})
     assert_invalid("ProbabilityOutcome", {"outcome": "over", "value": -0.01})
+
+
+
+def test_binary_and_categorical_probability_totals_are_checked() -> None:
+    assert_probability_semantics({
+        "kind": "binary",
+        "outcomes": [{"outcome": "over", "value": 0.61}, {"outcome": "under", "value": 0.39}],
+    })
+    assert_probability_semantics({
+        "kind": "categorical",
+        "outcomes": [
+            {"outcome": "home", "value": 0.45},
+            {"outcome": "draw", "value": 0.25},
+            {"outcome": "away", "value": 0.30},
+        ],
+    })
+    with pytest.raises(AssertionError, match="outside tolerance"):
+        assert_probability_semantics({
+            "kind": "binary",
+            "outcomes": [{"outcome": "over", "value": 0.61}, {"outcome": "under", "value": 0.38}],
+        })
+    with pytest.raises(AssertionError, match="exactly two"):
+        assert_probability_semantics({
+            "kind": "binary",
+            "outcomes": [{"outcome": "over", "value": 0.5}],
+        })
+
+
+def test_event_set_probabilities_may_overlap_and_need_definition() -> None:
+    assert_probability_semantics({
+        "kind": "event_set",
+        "event_set_definition": "Named overlapping event probabilities",
+        "outcomes": [{"outcome": "btts", "value": 0.62}, {"outcome": "over_2_5", "value": 0.57}],
+    })
+    with pytest.raises(AssertionError, match="explicit definition"):
+        assert_probability_semantics({
+            "kind": "event_set",
+            "outcomes": [{"outcome": "btts", "value": 0.62}],
+        })
