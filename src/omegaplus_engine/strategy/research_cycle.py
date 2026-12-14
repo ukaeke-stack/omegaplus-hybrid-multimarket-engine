@@ -170,10 +170,29 @@ def _verify_checkpoint_registry_evidence(
         artifact = stored.get("evaluation_artifact")
         if not isinstance(manifest, dict) or not isinstance(artifact, dict):
             raise ValueError("checkpoint experiment lacks its immutable manifest or evidence artifact")
+        expected_folds = cycle_inputs.get("folds")
+        if not isinstance(expected_folds, list) or not expected_folds:
+            raise ValueError("checkpoint frozen cycle inputs lack evaluation folds")
         expected_manifest = {
             "dataset_fingerprint": cycle_inputs["dataset_fingerprint"],
             "feature_version": cycle_inputs["feature_version"],
             "fit_cutoff_utc": cycle_inputs["fit_cutoff_utc"].replace("+00:00", "Z"),
+            "evaluation_windows": [
+                {
+                    "start_utc": fold["start_utc"].replace("+00:00", "Z"),
+                    "end_utc": fold["end_utc"].replace("+00:00", "Z"),
+                }
+                for fold in expected_folds
+            ],
+            "fold_fit_cutoffs_utc": [
+                fold["fit_cutoff_utc"].replace("+00:00", "Z")
+                for fold in expected_folds
+            ],
+            "benchmark_ids": ["league_prevalence"] + (
+                [cycle_inputs["champion_candidate_id"]]
+                if cycle_inputs.get("champion_candidate_id") else []
+            ),
+            "metric_names": ["brier_score", "log_loss"],
             "holdout_id": cycle_inputs["holdout_id"],
             "policy_version": cycle_inputs["policy_version"],
         }
