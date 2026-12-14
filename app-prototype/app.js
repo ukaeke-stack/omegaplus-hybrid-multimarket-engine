@@ -12,7 +12,9 @@ const DATA_PROVIDER_CONFIG=Object.freeze({
  forecast:{kind:"unconfigured",id:null,status:"unavailable",verified:false,live:false,source:null,asOf:null}
 });
 // APP-7 contract implementation is shared with the Node test suite.
-const {validateFixtureRecord,validateFixtureCatalogue,assessForecastReadiness}=window.OmegaFixtureContract;\nconst {validateResearchRequest}=window.OmegaResearchRequestContract;
+const {validateFixtureRecord,validateFixtureCatalogue,assessForecastReadiness}=window.OmegaFixtureContract;
+const {validateResearchRequest}=window.OmegaResearchRequestContract;
+const {serializeResearchRequest}=window.OmegaResearchSerializer;
 const DataProviders=Object.freeze({
  fixture:{getStatus:()=>({...DATA_PROVIDER_CONFIG.fixture}),list:()=>fixtures.map(f=>({...f,time_zone:"Africa/Lagos",source_id:DATA_PROVIDER_CONFIG.fixture.id,source_name:DATA_PROVIDER_CONFIG.fixture.source,verified:false,live:false,as_of:null}))},
  forecast:{getStatus:()=>({...DATA_PROVIDER_CONFIG.forecast}),isAvailable:()=>false,request:async()=>({ok:false,status:"unavailable",reason:"forecast_provider_not_configured",message:"No forecast provider is configured. No request was sent."})}
@@ -188,8 +190,10 @@ function moveFixture(id,direction){
 function exportResearchSet(){
  const list=orderedSelection(),missing=list.filter(f=>!marketAssignments[f.id]),gate=forecastGate(list.map(f=>f.id),marketAssignments,DataProviders.forecast.isAvailable());
  if(!list.length||missing.length){$("export-status").textContent=!list.length?"Export blocked: add at least one fixture.":"Export blocked: assign a market to every selected fixture.";return;}
- const payload={schema_version:"omegaplus.research-set.v1",record_type:"research_only_not_betting_slip",created_at:new Date().toISOString(),source:"static_app_prototype_sample_data",submission_enabled:false,fixtures:list.map(f=>{const assessment=fixtureAssessment(f.id);return {fixture_id:f.id,home_team:f.home,away_team:f.away,competition:f.competition,country:f.country,kickoff_date:f.date,kickoff_time:f.kickoff,time_zone:"Africa/Lagos",fixture_status:f.status,market_key:marketAssignments[f.id],data_verified:Boolean(f.verified),contract_status:assessment.status,contract_issues:assessment.issues};}),validation:{unique_fixture_count:new Set(list.map(f=>f.id)).size,market_assignments_complete:true,fixture_contract_blockers:gate.blockers,forecast_ready:gate.ready,fixtures_verified:list.every(f=>fixtureAssessment(f.id)?.status==="valid_verified"),forecast_api_connected:false},forecast_readiness:{ready:false,blockers:gate.blockers},submission_enabled:false};
- const contract=validateResearchRequest(payload);\n if(!contract.valid){$("export-status").textContent="Export blocked by request-contract validation: "+contract.errors.join(" · ");return;}\n const blob=new Blob([JSON.stringify(payload,null,2)],{type:"application/json"}),url=URL.createObjectURL(blob),link=document.createElement("a");
+ const payload={schema_version:"omegaplus.research-set.v1",record_type:"research_only_not_betting_slip",created_at:new Date().toISOString(),source:"static_app_prototype_sample_data",submission_enabled:false,fixtures:list.map(f=>{const assessment=fixtureAssessment(f.id);return {fixture_id:f.id,home_team:f.home,away_team:f.away,competition:f.competition,country:f.country,kickoff_date:f.date,kickoff_time:f.kickoff,time_zone:"Africa/Lagos",fixture_status:f.status,market_key:marketAssignments[f.id],data_verified:Boolean(f.verified),contract_status:assessment.status,contract_issues:assessment.issues};}),validation:{unique_fixture_count:new Set(list.map(f=>f.id)).size,market_assignments_complete:true,fixture_contract_blockers:gate.blockers,forecast_ready:gate.ready,fixtures_verified:list.every(f=>fixtureAssessment(f.id)?.status==="valid_verified"),forecast_api_connected:false},forecast_readiness:{ready:false,blockers:gate.blockers}};
+ const serialized=serializeResearchRequest(payload);
+ if(!serialized.ok){$("export-status").textContent="Export blocked: "+serialized.errors.map(e=>e.code+" ("+e.path+")").join(" · ");return;}
+ const blob=new Blob([serialized.json],{type:serialized.contentType}),url=URL.createObjectURL(blob),link=document.createElement("a");
  link.href=url;link.download="omegaplus-research-set.json";document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);
  $("export-status").textContent="JSON research export created. It contains unverified sample data and cannot be submitted as a live forecast request.";
 }
