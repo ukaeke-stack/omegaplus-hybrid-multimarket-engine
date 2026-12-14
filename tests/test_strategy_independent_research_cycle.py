@@ -185,3 +185,65 @@ def test_independent_cycle_resumes_after_interrupted_later_round(tmp_path, monke
     assert result["deployment_authorized"] is False
     assert result["production_model_changed"] is False
     registry.close()
+
+def test_retry_after_registered_cohort_before_checkpoint_is_idempotent(tmp_path, monkeypatch):
+    from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
+
+    registry = ExperimentRegistry()
+    journal = ResearchCycleJournal(tmp_path / "registration-checkpoint-gap.sqlite3")
+    first = dataset(1, "holdout-registration-gap")
+    original_append = journal.append_round
+    failures = {"remaining": 1}
+
+    def fail_once_after_cohort_registration(*args, **kwargs):
+        if failures["remaining"]:
+            failures["remaining"] -= 1
+            raise RuntimeError("simulated crash after cohort registration")
+        return original_append(*args, **kwargs)
+
+    monkeypatch.setattr(journal, "append_round", fail_once_after_cohort_registration)
+    kwargs = {"journal": journal, "worker_id": "worker-registration-gap"}
+
+    with pytest.raises(RuntimeError, match="after cohort registration"):
+        cycle.run_independent_research_cycles(
+            registry, (candidate(90),), (first,), **kwargs
+        )
+
+    registered_after_failure = registry.list_experiments()
+    assert len(registered_after_failure) == 1
+    experiment_id = registered_after_failure[0]["experiment_id"]
+    evidence_before_retry = registry.get(experiment_id)
+    assert evidence_before_retry["status"] == "evaluated"
+    assert evidence_before_retry["evaluation_artifact"] is not None
+    assert len(evidence_before_retry["fold_comparisons"]) == 1
+
+    # The cycle ID is deterministic; locate it through the durable journal.
+    with journal._connect() as db:
+        cycle_ids = [row["cycle_id"] for row in db.execute(
+            "SELECT cycle_id FROM research_cycles"
+        ).fetchall()]
+    assert len(cycle_ids) == 1
+    cycle_id = cycle_ids[0]
+    journal.release_lease(
+        cycle_id, owner_id="worker-registration-gap",
+        now_utc=datetime.now(UTC),
+    )
+
+    result = cycle.run_independent_research_cycles(
+        registry, (candidate(90),), (first,), **kwargs
+    )
+    registered_after_retry = registry.list_experiments()
+    evidence_after_retry = registry.get(experiment_id)
+    assert len(registered_after_retry) == 1
+    assert evidence_after_retry["status"] == "evaluated"
+    assert evidence_after_retry["evaluation_artifact"] == evidence_before_retry["evaluation_artifact"]
+    assert evidence_after_retry["fold_comparisons"] == evidence_before_retry["fold_comparisons"]
+    assert result["rounds_completed"] == 1
+    assert result["resumed_from_round"] == 0
+    assert len(journal.list_rounds(cycle_id)) == 1
+    assert journal.get_cycle(cycle_id)["status"] == "completed"
+    assert result["promotion_eligible"] is False
+    assert result["deployment_authorized"] is False
+    assert result["production_model_changed"] is False
+    registry.close()
+
