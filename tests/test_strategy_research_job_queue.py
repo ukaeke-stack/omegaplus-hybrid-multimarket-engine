@@ -56,6 +56,23 @@ def test_failure_uses_retry_delay_then_becomes_terminal(tmp_path):
     assert failed["attempts"] == 2
 
 
+def test_permanent_failure_is_terminal_before_attempt_budget(tmp_path):
+    queue = make_queue(tmp_path)
+    queue.enqueue("job-1", "key-1", {}, scheduled_at_utc=NOW, now_utc=NOW,
+                  max_attempts=5)
+    queue.claim_next("worker-a", now_utc=NOW)
+    failed = queue.fail(
+        "job-1", "worker-a", "approval revoked", now_utc=NOW, retryable=False
+    )
+    assert failed["status"] == "failed"
+    assert failed["attempts"] == 1
+    event = queue.list_events("job-1")[-1]
+    assert event["event_type"] == "failed_permanently"
+    assert event["details"]["retryable"] is False
+    assert event["details"]["next_attempt_at_utc"] is None
+    assert queue.claim_next("worker-b", now_utc=NOW + timedelta(days=1)) is None
+
+
 def test_expired_lease_is_reclaimed_and_attempt_budget_enforced(tmp_path):
     queue = make_queue(tmp_path)
     queue.enqueue("job-1", "key-1", {}, scheduled_at_utc=NOW, now_utc=NOW,
