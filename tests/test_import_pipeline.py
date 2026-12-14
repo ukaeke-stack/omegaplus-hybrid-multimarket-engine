@@ -11,6 +11,7 @@ from omegaplus_engine.data.pipeline import (
     import_reconciled_registered_source,
     import_registered_source,
 )
+from omegaplus_engine.data.manifest import verify_reconciliation_manifest
 from omegaplus_engine.data.snapshot import verify_canonical_snapshot, write_canonical_snapshot
 
 
@@ -182,6 +183,42 @@ def test_reconciled_import_writes_decision_and_approval_provenance(tmp_path):
     assert decision_provenance["selected_match_id"] == "m2"
     assert decision_provenance["reviewer_subject"] == "issuer|reviewer-1"
     assert decision_provenance["decision_id"] == "decision-1"
+    from omegaplus_engine.data.ingest import load_matches_csv
+    output_records = load_matches_csv(result.dataset_path)
+    verify_reconciliation_manifest(manifest, output_records)
+    decisions.close()
+
+
+@pytest.mark.parametrize("tamper", [
+    lambda data: data["reconciliation"].update(output_row_count=99),
+    lambda data: data["reconciliation"].update(applied_decision_ids=["forged-id"]),
+    lambda data: data["reconciliation"]["approval"].update(approval_id=""),
+    lambda data: data["reconciliation"]["applied_decisions"][0].update(
+        selected_match_id="missing-match"
+    ),
+    lambda data: data["reconciliation"]["applied_decisions"][0].update(
+        decided_at_utc="2025-08-05T00:00:00Z"
+    ),
+    lambda data: data["reconciliation"].update(input_canonical_records_sha256="not-a-digest"),
+])
+def test_reconciliation_manifest_verifier_rejects_tampering(tmp_path, tamper):
+    source = tmp_path / "conflicts.csv"
+    source.write_text(HEADER + CONFLICT_ROWS, encoding="utf-8")
+    registry_path = tmp_path / "sources.json"
+    _registry(registry_path)
+    from omegaplus_engine.data.ingest import load_matches_csv
+    rows = load_matches_csv(source)
+    decisions = _decision_registry(rows)
+    result = import_reconciled_registered_source(
+        CanonicalCsvAdapter("demo", source), registry_path,
+        tmp_path / "verified-output", decisions, APPROVAL,
+    )
+    manifest = json.loads(result.manifest_path.read_text(encoding="utf-8"))
+    tamper(manifest)
+    output_records = load_matches_csv(result.dataset_path)
+
+    with pytest.raises(ValueError, match="reconciliation"):
+        verify_reconciliation_manifest(manifest, output_records)
     decisions.close()
 
 
