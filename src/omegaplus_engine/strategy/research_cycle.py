@@ -63,6 +63,18 @@ def _run_with_cycle_heartbeat(
 
 
 
+
+def _finite_float(value: object) -> float | None:
+    """Convert a numeric checkpoint value without leaking overflow exceptions."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        converted = float(value)
+    except (OverflowError, ValueError):
+        return None
+    return converted if math.isfinite(converted) else None
+
+
 def _restore_checkpoint_candidates(
     checkpoint: dict,
     *,
@@ -132,28 +144,23 @@ def _restore_checkpoint_candidates(
             raise ValueError("research cycle checkpoint ranking mixes market identities")
         metric_values = []
         for metric in ("brier_score", "log_loss"):
-            value = row.get(metric)
-            if (isinstance(value, bool) or not isinstance(value, (int, float))
-                    or not math.isfinite(value) or value < 0
+            value = _finite_float(row.get(metric))
+            if (value is None or value < 0
                     or (metric == "brier_score" and value > 1)):
                 raise ValueError("research cycle checkpoint ranking metrics must be finite and in range")
-            metric_values.append(float(value))
+            metric_values.append(value)
         ranking_order.append((*metric_values, candidate_id))
         comparison_count = row.get("comparison_count")
         adjusted_confidence = row.get("familywise_adjusted_confidence_level")
         if isinstance(comparison_count, bool) or not isinstance(comparison_count, int) or comparison_count < 1:
             raise ValueError("research cycle checkpoint ranking comparison count is invalid")
-        if (
-            isinstance(adjusted_confidence, bool)
-            or not isinstance(adjusted_confidence, (int, float))
-            or not math.isfinite(adjusted_confidence)
-            or not 0.5 < adjusted_confidence < 1
-        ):
+        confidence_value = _finite_float(adjusted_confidence)
+        if confidence_value is None or not 0.5 < confidence_value < 1:
             raise ValueError("research cycle checkpoint ranking confidence level is invalid")
         if cohort_comparison_count is None:
             cohort_comparison_count = comparison_count
-            cohort_confidence = float(adjusted_confidence)
-        elif comparison_count != cohort_comparison_count or float(adjusted_confidence) != cohort_confidence:
+            cohort_confidence = confidence_value
+        elif comparison_count != cohort_comparison_count or confidence_value != cohort_confidence:
             raise ValueError("research cycle checkpoint ranking uses inconsistent cohort statistics")
         if not isinstance(row.get("comparison_benchmark"), str) or not row["comparison_benchmark"]:
             raise ValueError("research cycle checkpoint ranking benchmark is invalid")
