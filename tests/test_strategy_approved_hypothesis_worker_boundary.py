@@ -251,9 +251,12 @@ def test_worker_records_completed_execution_lifecycle(tmp_path):
     )
 
     assert len(result["jobs_completed"]) == 1
-    executions = registry.reconcile_executions()
+    executions = registry.reconcile_executions(queue)
     assert len(executions) == 1
+    assert executions[0]["job_id"] == job["job_id"]
+    assert executions[0]["queue_status"] == "completed"
     assert executions[0]["lifecycle_status"] == "completed"
+    assert executions[0]["reconciliation_status"] == "consistent_completed"
     events = registry.list_execution_events(executions[0]["execution_id"])
     assert [event["event_type"] for event in events] == ["started", "completed"]
     registry.close()
@@ -271,9 +274,12 @@ def test_worker_records_failed_execution_lifecycle(tmp_path):
     )
 
     assert result["jobs_completed"] == []
-    executions = registry.reconcile_executions()
+    executions = registry.reconcile_executions(queue)
     assert len(executions) == 1
+    assert executions[0]["job_id"] == job["job_id"]
+    assert executions[0]["queue_status"] == "queued"
     assert executions[0]["lifecycle_status"] == "failed"
+    assert executions[0]["reconciliation_status"] == "execution_failed_queue_pending_or_failed"
     events = registry.list_execution_events(executions[0]["execution_id"])
     assert [event["event_type"] for event in events] == ["started", "failed"]
     assert "controlled research executor failure" in events[-1]["note"]
@@ -287,7 +293,7 @@ def test_interrupted_execution_remains_unresolved_not_completed(tmp_path):
 
     execution_id = registry.authorize_execution(hypothesis_id, approval_id)
 
-    reconciled = registry.reconcile_executions()
+    reconciled = registry.reconcile_executions(queue)
     assert reconciled == [{
         "execution_id": execution_id,
         "hypothesis_id": hypothesis_id,
@@ -295,5 +301,27 @@ def test_interrupted_execution_remains_unresolved_not_completed(tmp_path):
         "started_at_utc": reconciled[0]["started_at_utc"],
         "latest_event_type": "started",
         "lifecycle_status": "unresolved",
+        "job_id": job["job_id"],
+        "queue_status": "queued",
+        "reconciliation_status": "execution_unresolved_queue_queued",
     }]
+    registry.close()
+
+
+
+def test_reconciliation_detects_queue_completed_but_execution_unresolved(tmp_path):
+    registry, queue, job = approved_job(tmp_path)
+    hypothesis_id = job["payload"]["hypothesis_id"]
+    approval_id = job["payload"]["approval"]["event_id"]
+    execution_id = registry.authorize_execution(hypothesis_id, approval_id)
+    registry.link_execution_job(execution_id, job["job_id"])
+
+    claimed = queue.claim_next("recovery-test-worker", now_utc=NOW, lease_seconds=300)
+    assert claimed["job_id"] == job["job_id"]
+    queue.complete(job["job_id"], "recovery-test-worker", now_utc=NOW)
+
+    reconciled = registry.reconcile_executions(queue)
+    assert reconciled[0]["lifecycle_status"] == "unresolved"
+    assert reconciled[0]["queue_status"] == "completed"
+    assert reconciled[0]["reconciliation_status"] == "queue_completed_execution_unresolved"
     registry.close()
