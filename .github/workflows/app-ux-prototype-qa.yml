@@ -1,0 +1,60 @@
+name: App UX prototype QA
+
+on:
+  pull_request:
+    paths:
+      - "prototypes/app-ux-v1/**"
+      - "scripts/qa/**"
+      - ".github/workflows/app-ux-prototype-qa.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prototype-contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Validate prototype interaction contracts
+        run: node scripts/qa/check-app-ux-prototype.mjs
+      - name: Check inline JavaScript syntax
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from html.parser import HTMLParser
+          from pathlib import Path
+
+          class Scripts(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.inside = False
+                  self.parts = []
+                  self.current = []
+
+              def handle_starttag(self, tag, attrs):
+                  if tag == "script":
+                      self.inside = True
+                      self.current = []
+
+              def handle_data(self, data):
+                  if self.inside:
+                      self.current.append(data)
+
+              def handle_endtag(self, tag):
+                  if tag == "script" and self.inside:
+                      self.parts.append("".join(self.current))
+                      self.inside = False
+
+          parser = Scripts()
+          parser.feed(Path("prototypes/app-ux-v1/index.html").read_text())
+          if not parser.parts:
+              raise SystemExit("No inline script found")
+          Path("/tmp/app-ux-inline.js").write_text("\n".join(parser.parts))
+          PY
+          node --check /tmp/app-ux-inline.js
