@@ -448,6 +448,8 @@ class ShadowForecastLedger:
         candidate_id: str,
         *,
         benchmark_id: str,
+        window_start_utc: datetime,
+        window_end_utc: datetime,
         window_id: str | None = None,
         minimum_samples: int = 100,
         bootstrap_replicates: int = 2000,
@@ -469,6 +471,10 @@ class ShadowForecastLedger:
                 raise ValueError(f"{name} must be a positive integer")
         if not isinstance(confidence_level, (int, float)) or isinstance(confidence_level, bool) or not 0 < confidence_level < 1:
             raise ValueError("confidence_level must be within (0, 1)")
+        start_bound = _utc(window_start_utc, "window_start_utc")
+        end_bound = _utc(window_end_utc, "window_end_utc")
+        if end_bound <= start_bound:
+            raise ValueError("health window must have positive duration")
         bundle = self.build_evidence(market_id, candidate_id, benchmark_id=benchmark_id)
         with self._lock:
             rows = self._connection.execute(
@@ -479,8 +485,11 @@ class ShadowForecastLedger:
                      ON s.market_id=f.market_id AND s.candidate_id=f.candidate_id
                     AND s.match_id=f.match_id
                    WHERE f.market_id=? AND f.candidate_id=?
+                     AND f.kickoff_utc>=? AND f.kickoff_utc<?
                    ORDER BY f.kickoff_utc, f.match_id""",
-                (market_id.strip(), candidate_id.strip()),
+                (market_id.strip(), candidate_id.strip(),
+                 start_bound.isoformat().replace("+00:00", "Z"),
+                 end_bound.isoformat().replace("+00:00", "Z")),
             ).fetchall()
         if len(rows) < minimum_samples:
             raise ValueError(
@@ -540,11 +549,8 @@ class ShadowForecastLedger:
             return ordered[lower] + (ordered[upper] - ordered[lower]) * (position - lower)
 
         ece, mce = _calibration(candidate_probs, outcomes)
-        starts = [datetime.fromisoformat(row["kickoff_utc"].replace("Z", "+00:00")) for row in rows]
-        start = min(starts).astimezone(timezone.utc)
-        end = max(starts).astimezone(timezone.utc)
-        if end <= start:
-            raise ValueError("health window requires distinct chronological kickoff timestamps")
+        start = start_bound
+        end = end_bound
         evidence_payload = {
             "base_evidence_fingerprint": bundle["evidence_fingerprint"],
             "fixture_ids": [row["match_id"] for row in rows],
