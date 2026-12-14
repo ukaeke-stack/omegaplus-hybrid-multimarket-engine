@@ -1,0 +1,24 @@
+name: App prototype fixture contract tests
+on:
+  pull_request:
+    paths:
+      - "app-prototype/**"
+      - "tests/app-prototype/**"
+      - ".github/workflows/app-prototype-contract-tests.yml"
+  push:
+    branches:
+      - "feature/app-shell-prototype"
+    paths:
+      - "app-prototype/**"
+      - "tests/app-prototype/**"
+      - ".github/workflows/app-prototype-contract-tests.yml"
+jobs:
+  fixture-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run fixture contract tests
+        run: node --test tests/app-prototype/fixture-contract.test.js
