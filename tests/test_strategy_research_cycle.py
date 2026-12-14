@@ -375,6 +375,7 @@ def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manif
             "candidate_brier_score": 0.21,
             "benchmark_log_loss": 0.68,
             "benchmark_brier_score": 0.24,
+            "evaluated_at_utc": (BASE + timedelta(days=5)).isoformat().replace("+00:00", "Z"),
         }],
         "evaluation_artifact": {
             "artifact_id": artifact_id,
