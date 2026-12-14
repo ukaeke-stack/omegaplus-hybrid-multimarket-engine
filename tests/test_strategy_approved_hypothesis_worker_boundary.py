@@ -345,3 +345,50 @@ def test_worker_rejects_approval_at_exact_expiry_boundary_before_executor(tmp_pa
     assert executed == []
     assert "expired" in queue.get_job(job["job_id"])["last_error"]
     registry.close()
+
+
+def test_worker_lease_reclaim_replays_durable_acceptance_without_reexecution(tmp_path):
+    from datetime import timedelta
+
+    registry, queue, job = approved_job(tmp_path)
+    calls = []
+    guarded = bind_approved_hypothesis_executor(
+        registry,
+        lambda payload: calls.append(payload["hypothesis_id"]) or {
+            "hypothesis_id": payload["hypothesis_id"],
+            "research_only": True,
+            "candidate_modified": False,
+            "experiment_created": False,
+            "promotion_eligible": False,
+            "deployment_authorized": False,
+            "production_model_changed": False,
+        },
+    )
+    later = NOW + timedelta(seconds=2)
+    clock_values = iter((NOW, later))
+    first = run_research_job_batch(
+        queue, "worker-one", guarded, now_utc=NOW,
+        lease_seconds=1, clock=lambda: next(clock_values), max_jobs=1,
+    )
+
+    assert first["jobs_completed"] == []
+    assert len(first["jobs_lease_lost"]) == 1
+    assert queue.get_job(job["job_id"])["status"] == "running"
+    assert len(calls) == 1
+    approval_id = job["payload"]["approval"]["event_id"]
+    assert registry.get_accepted_result(
+        job["payload"]["hypothesis_id"], approval_id
+    ) is not None
+
+    second = run_research_job_batch(
+        queue, "worker-two", guarded, now_utc=later,
+        lease_seconds=1, clock=lambda: later, max_jobs=1,
+    )
+
+    assert second["jobs_claimed"] == 1
+    assert second["jobs_completed"] == [
+        {"job_id": job["job_id"], "status": "completed"}
+    ]
+    assert queue.get_job(job["job_id"])["attempts"] == 2
+    assert len(calls) == 1
+    registry.close()
