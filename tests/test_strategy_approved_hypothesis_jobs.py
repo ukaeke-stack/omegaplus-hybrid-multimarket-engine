@@ -258,11 +258,14 @@ def test_legacy_approval_without_policy_is_reported_as_legacy_no_expiry(tmp_path
     policy = registry.get_approval_expiry_policy("legacy-approval")
     assert policy["policy_type"] == "no_expiry"
     assert policy["legacy"] is True
-    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
-        registry._connection.execute(
-            "UPDATE research_approval_expiry_policies SET policy_type = 'expires_at' "
-            "WHERE approval_event_id = 'legacy-approval'"
-        )
+    # Legacy approvals intentionally have no policy row. The absence of a
+    # row is the compatibility signal; an UPDATE matching zero rows must not
+    # be mistaken for an append-only trigger firing.
+    policy_rows = registry._connection.execute(
+        "SELECT COUNT(*) FROM research_approval_expiry_policies "
+        "WHERE approval_event_id = 'legacy-approval'"
+    ).fetchone()[0]
+    assert policy_rows == 0
     registry.close()
 
 
