@@ -179,78 +179,91 @@ def run_bounded_research_cycle(
                 "resumed_from_round": completed_rounds,
             }
 
-    for round_index in range(completed_rounds, max_rounds):
-        cohort = run_registered_candidate_cohort(
-            current,
-            records,
-            normalized_folds,
-            registry,
-            dataset_fingerprint=dataset_fingerprint,
-            feature_version=feature_version,
-            fit_cutoff_utc=fit_cutoff_utc,
-            holdout_id=holdout_id,
-            policy_version=policy_version,
-            evaluated_at_utc=evaluated_at,
-            champion=champion,
-            minimum_total_samples=minimum_total_samples,
-            minimum_samples_per_fold=minimum_samples_per_fold,
-            bootstrap_iterations=bootstrap_iterations,
-            confidence_level=confidence_level,
-            bootstrap_seed=bootstrap_seed + round_index * 100_003,
-        )
-        if cohort.get("promotion_eligible") is not False or cohort.get("deployment_authorized") is not False:
-            raise ValueError("candidate cohort violated the research-only authorization boundary")
-        round_result = {
-            "round": round_index + 1,
-            "candidate_ids": [item.candidate_id for item in current],
-            "experiment_ids": list(cohort.get("experiment_ids", ())),
-            "evidence_fingerprint": cohort.get("evidence_fingerprint"),
-            "ranking": cohort.get("ranking", []),
-            "cohort": cohort,
-        }
-        next_candidates = None
-        round_stop_reason = None
-        if round_index + 1 < max_rounds:
-            refined = generate_refined_candidates_from_registered_cohort(
-                registry,
+    try:
+        for round_index in range(completed_rounds, max_rounds):
+            cohort = run_registered_candidate_cohort(
                 current,
-                cohort,
-                code_version=f"research-cycle:{cycle_fingerprint}:round-{round_index + 2}",
-                max_candidates=max_candidates_per_round,
+                records,
+                normalized_folds,
+                registry,
+                dataset_fingerprint=dataset_fingerprint,
+                feature_version=feature_version,
+                fit_cutoff_utc=fit_cutoff_utc,
+                holdout_id=holdout_id,
+                policy_version=policy_version,
+                evaluated_at_utc=evaluated_at,
+                champion=champion,
+                minimum_total_samples=minimum_total_samples,
+                minimum_samples_per_fold=minimum_samples_per_fold,
+                bootstrap_iterations=bootstrap_iterations,
+                confidence_level=confidence_level,
+                bootstrap_seed=bootstrap_seed + round_index * 100_003,
             )
-            if not refined:
-                stop_reason = "no_evidence_qualified_refinements"
-                round_stop_reason = stop_reason
-            else:
-                parent_ids = {item.candidate_id for item in current}
-                if any(item.parent_strategy_id not in parent_ids for item in refined):
-                    raise ValueError("refined candidate does not identify a parent from the evaluated cohort")
-                if len({item.candidate_id for item in refined}) != len(refined):
-                    raise ValueError("refinement returned duplicate candidate identities")
-                current = tuple(refined)
-                next_candidates = current
-        rounds.append(round_result)
-        if journal is not None:
-            checkpoint = {
-                "round_result": {
-                    key: value for key, value in round_result.items() if key != "cohort"
-                },
-                "next_candidates": [item.to_dict() for item in next_candidates] if next_candidates else None,
-                "stop_reason": round_stop_reason,
+            if cohort.get("promotion_eligible") is not False or cohort.get("deployment_authorized") is not False:
+                raise ValueError("candidate cohort violated the research-only authorization boundary")
+            round_result = {
+                "round": round_index + 1,
+                "candidate_ids": [item.candidate_id for item in current],
+                "experiment_ids": list(cohort.get("experiment_ids", ())),
+                "evidence_fingerprint": cohort.get("evidence_fingerprint"),
+                "ranking": cohort.get("ranking", []),
+                "cohort": cohort,
             }
-            journal.append_round(
-                cycle_fingerprint, round_index + 1, checkpoint,
-                owner_id=worker_id, now_utc=datetime.now(timezone.utc),
+            next_candidates = None
+            round_stop_reason = None
+            if round_index + 1 < max_rounds:
+                refined = generate_refined_candidates_from_registered_cohort(
+                    registry,
+                    current,
+                    cohort,
+                    code_version=f"research-cycle:{cycle_fingerprint}:round-{round_index + 2}",
+                    max_candidates=max_candidates_per_round,
+                )
+                if not refined:
+                    stop_reason = "no_evidence_qualified_refinements"
+                    round_stop_reason = stop_reason
+                else:
+                    parent_ids = {item.candidate_id for item in current}
+                    if any(item.parent_strategy_id not in parent_ids for item in refined):
+                        raise ValueError("refined candidate does not identify a parent from the evaluated cohort")
+                    if len({item.candidate_id for item in refined}) != len(refined):
+                        raise ValueError("refinement returned duplicate candidate identities")
+                    current = tuple(refined)
+                    next_candidates = current
+            rounds.append(round_result)
+            if journal is not None:
+                checkpoint = {
+                    "round_result": {
+                        key: value for key, value in round_result.items() if key != "cohort"
+                    },
+                    "next_candidates": [item.to_dict() for item in next_candidates] if next_candidates else None,
+                    "stop_reason": round_stop_reason,
+                }
+                journal.append_round(
+                    cycle_fingerprint, round_index + 1, checkpoint,
+                    owner_id=worker_id, now_utc=datetime.now(timezone.utc),
+                )
+            if round_stop_reason:
+                break
+    
+        if journal is not None:
+            terminal = "stopped" if stop_reason == "no_evidence_qualified_refinements" else "completed"
+            journal.finish(
+                cycle_fingerprint, owner_id=worker_id, status=terminal,
+                stop_reason=stop_reason, now_utc=datetime.now(timezone.utc),
             )
-        if round_stop_reason:
-            break
-
-    if journal is not None:
-        terminal = "stopped" if stop_reason == "no_evidence_qualified_refinements" else "completed"
-        journal.finish(
-            cycle_fingerprint, owner_id=worker_id, status=terminal,
-            stop_reason=stop_reason, now_utc=datetime.now(timezone.utc),
-        )
+    
+    except Exception:
+        if journal is not None:
+            try:
+                journal.release_lease(
+                    cycle_fingerprint, owner_id=worker_id,
+                    now_utc=datetime.now(timezone.utc),
+                )
+            except (KeyError, RuntimeError, ValueError):
+                # Preserve the original execution error; lease expiry remains the fallback.
+                pass
+        raise
 
     return {
         "research_cycle_fingerprint": cycle_fingerprint,
