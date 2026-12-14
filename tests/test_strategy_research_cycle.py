@@ -766,7 +766,7 @@ def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manif
     def refresh_artifact_identity():
         evidence = stored["evaluation_artifact"]["evidence"]
         evidence["evidence_fingerprint"] = cycle.compute_evidence_fingerprint(
-            {key: value for key, value in evidence.items() if key != "evidence_fingerprint"}
+            {key: value for key, value in evidence.items() if key not in {"evidence_fingerprint", "status", "promotion_eligible"}}
         )
         refreshed_id = "evaluation_" + hashlib.sha256(
             json.dumps(
