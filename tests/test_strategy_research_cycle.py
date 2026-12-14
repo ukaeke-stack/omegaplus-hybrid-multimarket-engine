@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from omegaplus_engine.strategy import research_cycle as cycle
-from omegaplus_engine.strategy.contracts import StrategyCandidate
+from omegaplus_engine.strategy.contracts import ExperimentManifest, FoldComparison, StrategyCandidate
 from omegaplus_engine.strategy.evaluation import EvaluationFold
 from omegaplus_engine.strategy.registry import ExperimentRegistry
 
@@ -161,7 +161,7 @@ def test_durable_cycle_resumes_after_interruption_without_repeating_completed_ro
             "evidence_fingerprint": "sha256:" + "d" * 64,
             "ranking": [{
                 "rank": 1,
-                "candidate_id": seed.candidate_id,
+                "candidate_id": current[0].candidate_id,
                 "market_id": "over_2_5",
                 "brier_score": 0.2,
                 "log_loss": 0.5,
@@ -630,6 +630,7 @@ def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manif
     stored = {
         "status": "evaluated",
         "candidate_id": seed.candidate_id,
+        "market_id": seed.market_id,
         "manifest": manifest,
         "fold_comparisons": [{
             "fold_index": 0,
