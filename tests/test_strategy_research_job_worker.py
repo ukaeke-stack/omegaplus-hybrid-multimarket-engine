@@ -55,3 +55,25 @@ def test_worker_rejects_unbounded_batch_sizes(tmp_path, max_jobs):
     with pytest.raises(ValueError, match="max_jobs"):
         run_research_job_batch(queue, "worker-a", lambda payload: SAFE_RESULT,
                                now_utc=NOW, max_jobs=max_jobs)
+
+
+def test_worker_reports_failure_when_expired_lease_prevents_retry_recording(tmp_path, monkeypatch):
+    queue = queue_with_jobs(tmp_path, count=1)
+
+    def fail_with_expired_lease(*args, **kwargs):
+        raise RuntimeError("job lease has expired")
+
+    monkeypatch.setattr(queue, "fail", fail_with_expired_lease)
+
+    def broken(payload):
+        raise RuntimeError("research executor timed out")
+
+    result = run_research_job_batch(queue, "worker-a", broken, now_utc=NOW, max_jobs=1)
+
+    failure = result["jobs_failed_or_requeued"][0]
+    assert failure["status"] == "running"
+    assert failure["failure_recorded"] is False
+    assert failure["error"] == "research executor timed out"
+    assert failure["failure_recording_error"] == "job lease has expired"
+    assert queue.get_job("job-0")["status"] == "running"
+    assert result["jobs_claimed"] == 1
