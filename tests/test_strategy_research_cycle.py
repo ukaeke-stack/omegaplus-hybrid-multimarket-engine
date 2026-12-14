@@ -298,3 +298,50 @@ def test_checkpoint_restore_rejects_refinement_stop_after_final_round():
             expected_candidate_ids=[seed.candidate_id],
             max_rounds=2,
         )
+
+
+def test_checkpoint_restore_rejects_forged_or_malformed_ranking_rows():
+    seed = candidate(90)
+    checkpoint = {
+        "round_result": {
+            "round": 1,
+            "candidate_ids": [seed.candidate_id],
+            "experiment_ids": ["experiment-1"],
+            "evidence_fingerprint": "sha256:" + "d" * 64,
+            "ranking": [{
+                "rank": 1,
+                "candidate_id": seed.candidate_id,
+                "experiment_id": "experiment-1",
+                "research_status": "candidate_research_rank_only",
+                "beats_benchmark_on_both_metrics_with_adjusted_intervals": False,
+            }],
+        },
+        "next_candidates": [candidate(120, seed.candidate_id).to_dict()],
+        "stop_reason": None,
+    }
+    restored, _ = cycle._restore_checkpoint_candidates(
+        checkpoint,
+        expected_round=1,
+        expected_candidate_ids=[seed.candidate_id],
+        max_rounds=2,
+    )
+    assert len(restored) == 1
+
+    checkpoint["round_result"]["ranking"][0]["candidate_id"] = "strategy_forged"
+    with pytest.raises(ValueError, match="unknown or duplicate candidate"):
+        cycle._restore_checkpoint_candidates(
+            checkpoint,
+            expected_round=1,
+            expected_candidate_ids=[seed.candidate_id],
+            max_rounds=2,
+        )
+
+    checkpoint["round_result"]["ranking"][0]["candidate_id"] = seed.candidate_id
+    checkpoint["round_result"]["ranking"][0]["rank"] = 2
+    with pytest.raises(ValueError, match="positions are not sequential"):
+        cycle._restore_checkpoint_candidates(
+            checkpoint,
+            expected_round=1,
+            expected_candidate_ids=[seed.candidate_id],
+            max_rounds=2,
+        )
