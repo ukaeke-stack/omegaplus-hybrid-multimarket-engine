@@ -16,7 +16,7 @@
   const DEFAULTS = Object.freeze({ minMs: 1000, maxMs: 30000, baseMs: 2000 });
   const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
   function validDate(value) {
-    return typeof value === "string" && Number.isFinite(Date.parse(value)) && /^\\d{4}-\\d{2}-\\d{2}T/.test(value);
+    return typeof value === "string" && Number.isFinite(Date.parse(value)) && /^\d{4}-\d{2}-\d{2}T/.test(value);
   }
   function validateResponse(value) {
     const errors = [];
