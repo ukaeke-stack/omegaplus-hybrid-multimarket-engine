@@ -250,4 +250,24 @@ def test_existing_registry_database_migrates_without_losing_approval_history(tmp
     assert [event["event_id"] for event in after["events"][:2]] == [
         "legacy-created", "legacy-approved"
     ]
+
+    # The migration must restore the append-only protections and ordering index,
+    # not merely copy rows into a table that happens to accept the new status.
+    schema_objects = registry._connection.execute(
+        "SELECT type, name FROM sqlite_master WHERE name IN ("
+        "'research_hypothesis_events_no_update', "
+        "'research_hypothesis_events_no_delete', "
+        "'idx_research_hypothesis_events_order')"
+    ).fetchall()
+    assert {(row["type"], row["name"]) for row in schema_objects} == {
+        ("trigger", "research_hypothesis_events_no_update"),
+        ("trigger", "research_hypothesis_events_no_delete"),
+        ("index", "idx_research_hypothesis_events_order"),
+    }
+    assert registry._connection.execute("PRAGMA foreign_key_check").fetchall() == []
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        registry._connection.execute(
+            "UPDATE research_hypothesis_events SET note = 'tampered' "
+            "WHERE event_id = 'legacy-approved'"
+        )
     registry.close()
