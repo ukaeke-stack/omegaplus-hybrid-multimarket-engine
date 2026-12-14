@@ -42,6 +42,7 @@ def policy():
         maximum_shadow_mce=0.15,
         maximum_competition_brier_degradation=0.02,
         minimum_familywise_confidence_level=0.99,
+        policy_version="research-policy-v1",
     )
 
 
