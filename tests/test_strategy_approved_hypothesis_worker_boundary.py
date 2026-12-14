@@ -410,7 +410,7 @@ def test_unresolved_execution_blocks_expired_lease_until_human_safe_retry_review
 
     review_time = NOW + timedelta(days=2)
     review_id = registry.record_recovery_review(
-        execution_id, "safe_to_retry", reviewer="independent-recovery-reviewer",
+        execution_id, "safe_to_retry", queue=queue, reviewer="independent-recovery-reviewer",
         note="Prior worker process was confirmed stopped; external side effects were ruled out.",
         reviewed_at_utc=review_time,
     )
@@ -450,13 +450,13 @@ def test_unknown_recovery_review_blocks_retry_and_duplicate_review_is_rejected(t
 
     review_time = NOW + timedelta(days=2)
     registry.record_recovery_review(
-        execution_id, "outcome_unknown", reviewer="independent-recovery-reviewer",
+        execution_id, "outcome_unknown", queue=queue, reviewer="independent-recovery-reviewer",
         note="The prior executor outcome cannot be established.",
         reviewed_at_utc=review_time,
     )
     with pytest.raises(sqlite3.IntegrityError, match="UNIQUE constraint"):
         registry.record_recovery_review(
-            execution_id, "safe_to_retry", reviewer="second-reviewer",
+            execution_id, "safe_to_retry", queue=queue, reviewer="second-reviewer",
             note="Conflicting second decision.", reviewed_at_utc=review_time,
         )
 
@@ -495,5 +495,24 @@ def test_bound_approved_executor_automatically_guards_expired_job_claims(tmp_pat
     assert result["jobs_claimed"] == 0
     assert queue.get_job(job["job_id"])["status"] == "running"
     assert queue.get_job(job["job_id"])["attempts"] == 1
+    registry.close()
+
+def test_recovery_review_is_rejected_before_queue_lease_expiry(tmp_path):
+    from datetime import timedelta
+
+    registry, queue, job = approved_job(tmp_path)
+    queue.claim_next("worker-a", now_utc=NOW, lease_seconds=60)
+    execution_id = registry.authorize_execution(
+        job["payload"]["hypothesis_id"], job["payload"]["approval"]["event_id"]
+    )
+    registry.link_execution_job(execution_id, job["job_id"])
+
+    with pytest.raises(ValueError, match="only after the linked running job lease expires"):
+        registry.record_recovery_review(
+            execution_id, "safe_to_retry", queue=queue,
+            reviewer="independent-reviewer", note="Premature review attempt.",
+            reviewed_at_utc=NOW + timedelta(seconds=10),
+        )
+    assert registry.list_recovery_reviews(execution_id) == []
     registry.close()
 
