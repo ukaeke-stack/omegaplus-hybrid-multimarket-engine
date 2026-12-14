@@ -116,6 +116,30 @@ class ResearchCycleJournal:
             db.commit()
         return self.get_cycle(cycle_id)
 
+    def renew_lease(self, cycle_id: str, owner_id: str, *, now_utc: datetime, lease_seconds: int = 300) -> dict:
+        """Extend an active lease without allowing an expired owner to revive it."""
+        now = _utc(now_utc, "now_utc")
+        if not isinstance(owner_id, str) or not owner_id.strip():
+            raise ValueError("owner_id must be non-empty")
+        if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or not 1 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be an integer from 1 to 3600")
+        expiry = (now + timedelta(seconds=lease_seconds)).isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM research_cycles WHERE cycle_id=?", (cycle_id,)).fetchone()
+            if row is None:
+                raise KeyError(cycle_id)
+            current_expiry = row["lease_expires_utc"]
+            if (row["status"] != "running" or row["lease_owner"] != owner_id
+                    or not current_expiry or datetime.fromisoformat(current_expiry) <= now):
+                raise RuntimeError("an active, unexpired lease owned by this worker is required to renew")
+            db.execute(
+                "UPDATE research_cycles SET lease_expires_utc=?,updated_at_utc=? WHERE cycle_id=?",
+                (expiry, now.isoformat(), cycle_id),
+            )
+            db.commit()
+        return self.get_cycle(cycle_id)
+
     def append_round(self, cycle_id: str, round_index: int, checkpoint: Mapping[str, Any], *,
                      owner_id: str, now_utc: datetime) -> dict:
         now = _utc(now_utc, "now_utc")
