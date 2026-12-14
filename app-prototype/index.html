@@ -107,6 +107,9 @@
           <div class="section-heading forecast-history-heading"><div><h2>Forecast Result History</h2><p>Browse completed, validated results stored in this browser session.</p></div></div>
           <div class="notice"><span class="notice-icon">i</span><div><b>Historical results only</b><p>Read-only archive, separate from prepared requests. No forecasts are generated or submitted here.</p></div></div>
           <div id="forecast-result-history" aria-live="polite"><div class="empty-state">Loading saved forecast results…</div></div>
+          <div class="section-heading evaluation-heading"><div><h2>Forecast Evaluation Dashboard</h2><p>Aggregate performance from explicitly verified final outcomes.</p></div></div>
+          <div class="notice"><span class="notice-icon">i</span><div><b>Evidence-backed evaluation only</b><p>Read-only metrics from APP-23 evaluation records. No live result retrieval, automatic evaluation or forecast generation.</p></div></div>
+          <div id="forecast-evaluation-dashboard" aria-live="polite"><div class="empty-state">Loading evaluation records…</div></div>
         </section>
 
         <section class="view" id="view-command">
@@ -128,6 +131,9 @@
   <script src="./forecast-result-view.js"></script>
   <script src="./forecast-result-repository.js"></script>
   <script src="./forecast-history-view.js"></script>
+  <script src="./forecast-evaluation.js"></script>
+  <script src="./forecast-evaluation-repository.js"></script>
+  <script src="./forecast-evaluation-view.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>
