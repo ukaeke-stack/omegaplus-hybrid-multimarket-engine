@@ -39,3 +39,15 @@ All fixture attributes remain fictional sample data. No provider feed, API endpo
 - Added a visible request lifecycle concept (validate, queue, process, return).
 
 No prediction, probability, confidence score, request ID, queue job or result is fabricated. The Prediction Centre remains an interface prototype until API-1 is approved and a real provider/model service is implemented and deployed.
+
+
+## APP-4 Multi-Match Builder increment
+- Per-fixture market assignment from the prototype's illustrative market list.
+- Manual reordering and sort modes (kick-off, country, competition).
+- Duplicate prevention through fixture-ID keyed selection state.
+- Local validation for empty sets and missing market assignments; validation does not approve fixture data or market definitions.
+- Summary counters for selected fixtures, unique fixture IDs, market assignments and unverified records.
+- JSON research-set export with a versioned schema label, explicit research-only record type, `submission_enabled: false`, and unverified-data flags.
+- Market assignments and order are stored in browser sessionStorage only.
+
+The export is a local research artifact, not a betting slip, odds accumulator, API submission, or verified forecast request. All available fixture records remain fictional sample data.
