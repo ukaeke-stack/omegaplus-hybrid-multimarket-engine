@@ -7,7 +7,7 @@ predictions, authorize serving, or call a provider.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Iterable
 
 from omegaplus_engine.api.fixtures import (
@@ -73,5 +73,5 @@ def evaluate_forecast_request(
         match_id=fixture.match_id,
         market_id=market_id,
         reason_code=reason,
-        evaluated_at_utc=requested_at_utc,
+        evaluated_at_utc=requested_at_utc.astimezone(timezone.utc),
     )
