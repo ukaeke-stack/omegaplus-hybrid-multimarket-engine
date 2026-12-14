@@ -237,3 +237,49 @@ def test_settle_from_match_record_rejects_pre_kickoff_or_invalid_scores():
     with pytest.raises(ValueError, match="non-negative integer"):
         ledger.settle_from_match_record(item.market_id, item.candidate_id, invalid)
     ledger.close()
+
+
+
+def test_paired_shadow_confidence_bounds_detect_candidate_degradation():
+    ledger = ShadowForecastLedger()
+    item, benchmark = candidate(), candidate(180)
+    for index, (candidate_probability, benchmark_probability, outcome) in enumerate((
+        (0.1, 0.9, True),
+        (0.9, 0.1, False),
+    )):
+        kickoff = NOW + timedelta(days=index + 1)
+        ledger.record_paired_forecast(
+            item, benchmark, match_id=f"bad-shadow-{index}",
+            competition="League A", home_team="Home", away_team="Away",
+            kickoff_utc=kickoff, forecast_at_utc=kickoff - timedelta(hours=2),
+            candidate_frozen_at_utc=NOW, research_dataset_fingerprint=RESEARCH_FP,
+            candidate_probability=candidate_probability,
+            benchmark_probability=benchmark_probability,
+        )
+        ledger.settle_fixture(
+            item.market_id, item.candidate_id, f"bad-shadow-{index}",
+            outcome=outcome, source_provenance="official-results:test",
+            settled_at_utc=kickoff + timedelta(hours=2),
+            retrieved_at_utc=kickoff + timedelta(hours=2, minutes=5),
+        )
+    result = ledger.build_evidence(item.market_id, item.candidate_id)
+    assert result["candidate_brier_delta_ci_upper"] > 0
+    assert result["candidate_log_loss_delta_ci_upper"] > 0
+    ledger.close()
+
+
+def test_shadow_bootstrap_rejects_weak_confidence_or_iteration_count():
+    ledger = ShadowForecastLedger()
+    item, benchmark = candidate(), candidate(180)
+    record(ledger, item, benchmark, 0, 0.95)
+    ledger.settle_fixture(
+        item.market_id, item.candidate_id, "fixture-0",
+        outcome=True, source_provenance="official-results:test",
+        settled_at_utc=NOW + timedelta(days=1, hours=3),
+        retrieved_at_utc=NOW + timedelta(days=1, hours=4),
+    )
+    with pytest.raises(ValueError, match="bootstrap_iterations"):
+        ledger.build_evidence(item.market_id, item.candidate_id, bootstrap_iterations=10)
+    with pytest.raises(ValueError, match="confidence_level"):
+        ledger.build_evidence(item.market_id, item.candidate_id, confidence_level=0.5)
+    ledger.close()
