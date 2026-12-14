@@ -210,3 +210,43 @@ def test_monitoring_summary_reports_result_integrity_failure():
     assert summary["healthy"] is False
     ledger.close()
     registry.close()
+
+def test_monitoring_summary_excludes_reviewed_running_records_from_alerts():
+    from omegaplus_engine.strategy.research_executor import review_interrupted_research_run
+
+    registry, manifest, permit = _approved()
+    ledger = ResearchExecutionLedger()
+    run_id = ledger.reserve(permit, "reviewed-monitor-run", started_at_utc=STAMP)
+    review_interrupted_research_run(
+        registry, manifest, permit, ledger, run_id,
+        actor="operator", reason="Explicitly reviewed; do not retry.", reviewed_at_utc=STAMP,
+    )
+    summary = ledger.monitoring_summary()
+    assert summary["status_counts"]["running"] == 1
+    assert summary["interrupted_run_ids"] == []
+    assert summary["reviewed_no_retry_count"] == 1
+    assert summary["alerts"] == []
+    assert summary["healthy"] is True
+    ledger.close()
+    registry.close()
+
+
+def test_monitoring_summary_emits_deterministic_warning_and_critical_alerts():
+    registry, manifest, permit = _approved()
+    ledger = ResearchExecutionLedger()
+    with pytest.raises(RuntimeError):
+        execute_approved_research_replay(
+            registry, manifest, permit, ledger,
+            lambda: (_ for _ in ()).throw(RuntimeError("not persisted")),
+            run_key="alert-failure", started_at_utc=STAMP, finished_at_utc=STAMP,
+        )
+    interrupted_id = ledger.reserve(permit, "alert-interrupted", started_at_utc=STAMP)
+    summary = ledger.monitoring_summary()
+    assert summary["alerts"] == [
+        {"severity": "critical", "code": "interrupted_run", "run_id": interrupted_id},
+        {"severity": "warning", "code": "execution_failed",
+         "run_id": next(r["run_id"] for r in ledger.list_runs() if r["status"] == "failed"),
+         "error_type": "RuntimeError"},
+    ]
+    ledger.close()
+    registry.close()
