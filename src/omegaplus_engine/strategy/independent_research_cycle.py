@@ -149,7 +149,7 @@ def run_independent_research_cycles(
 
     cycle_payload = {
         "controller": "independent-chronological-research-cycle-v1",
-        "seed_candidate_ids": [item.candidate_id for item in candidates],
+        "seed_candidates": [item.to_dict() for item in candidates],
         "rounds": [
             {
                 "dataset_fingerprint": item.dataset_fingerprint,
@@ -159,10 +159,19 @@ def run_independent_research_cycles(
                 "policy_version": item.policy_version,
                 "evaluated_at_utc": _utc(item.evaluated_at_utc, "evaluated_at_utc").isoformat(),
                 "fixture_ids": sorted(match.match_id for match in item.matches),
+                "folds": [
+                    {
+                        "fold_id": fold.fold_id,
+                        "fit_cutoff_utc": _utc(fold.fit_cutoff_utc, "fold fit cutoff").isoformat(),
+                        "evaluation_start_utc": _utc(fold.evaluation_start_utc, "fold evaluation start").isoformat(),
+                        "evaluation_end_utc": _utc(fold.evaluation_end_utc, "fold evaluation end").isoformat(),
+                    }
+                    for fold in item.folds
+                ],
             }
             for item in round_datasets
         ],
-        "champion_candidate_id": champion.candidate_id if champion else None,
+        "champion": champion.to_dict() if champion else None,
         "max_candidates_per_round": max_candidates_per_round,
         "confidence_level": confidence_level,
         "bootstrap_iterations": bootstrap_iterations,
