@@ -129,6 +129,102 @@ def _restore_checkpoint_candidates(
     return tuple(restored), None
 
 
+
+def _verify_checkpoint_registry_evidence(
+    registry: ExperimentRegistry,
+    round_result: dict,
+    *,
+    expected_candidate_ids: Sequence[str],
+    cycle_inputs: dict,
+) -> None:
+    """Bind a durable cycle checkpoint to immutable evaluated registry artifacts."""
+    experiment_ids = round_result.get("experiment_ids")
+    if not isinstance(experiment_ids, list) or len(experiment_ids) != len(expected_candidate_ids):
+        raise ValueError("checkpoint experiment count does not match its candidate cohort")
+    if len(set(experiment_ids)) != len(experiment_ids):
+        raise ValueError("checkpoint experiment identities must be unique")
+
+    ranking = round_result.get("ranking")
+    if not isinstance(ranking, list) or len(ranking) != len(expected_candidate_ids):
+        raise ValueError("checkpoint ranking must cover the complete candidate cohort")
+    ranked_by_candidate = {}
+    for row in ranking:
+        if not isinstance(row, dict):
+            raise ValueError("checkpoint ranking rows must be mappings")
+        candidate_id = row.get("candidate_id")
+        if not isinstance(candidate_id, str) or candidate_id in ranked_by_candidate:
+            raise ValueError("checkpoint ranking candidate identities must be unique")
+        ranked_by_candidate[candidate_id] = row
+    if set(ranked_by_candidate) != set(expected_candidate_ids):
+        raise ValueError("checkpoint ranking does not cover the expected candidate cohort")
+
+    frozen_signature = None
+    for candidate_id, experiment_id in zip(expected_candidate_ids, experiment_ids):
+        try:
+            stored = registry.get(experiment_id)
+        except (KeyError, TypeError) as exc:
+            raise ValueError("checkpoint references an experiment absent from the registry") from exc
+        if stored.get("status") != "evaluated" or stored.get("candidate_id") != candidate_id:
+            raise ValueError("checkpoint experiment status or candidate identity differs from registry")
+        manifest = stored.get("manifest")
+        artifact = stored.get("evaluation_artifact")
+        if not isinstance(manifest, dict) or not isinstance(artifact, dict):
+            raise ValueError("checkpoint experiment lacks its immutable manifest or evidence artifact")
+        expected_manifest = {
+            "dataset_fingerprint": cycle_inputs["dataset_fingerprint"],
+            "feature_version": cycle_inputs["feature_version"],
+            "fit_cutoff_utc": cycle_inputs["fit_cutoff_utc"],
+            "holdout_id": cycle_inputs["holdout_id"],
+            "policy_version": cycle_inputs["policy_version"],
+        }
+        for key, expected in expected_manifest.items():
+            if manifest.get(key) != expected:
+                raise ValueError("checkpoint experiment manifest differs from frozen cycle inputs")
+        signature = {
+            key: manifest.get(key)
+            for key in (
+                "dataset_fingerprint", "feature_version", "fit_cutoff_utc",
+                "evaluation_windows", "fold_fit_cutoffs_utc", "benchmark_ids",
+                "metric_names", "holdout_id", "policy_version",
+            )
+        }
+        if frozen_signature is None:
+            frozen_signature = signature
+        elif signature != frozen_signature:
+            raise ValueError("checkpoint experiments do not share one frozen cohort manifest")
+
+        evidence = artifact.get("evidence")
+        fingerprint = artifact.get("evidence_fingerprint")
+        if not isinstance(evidence, dict) or evidence.get("candidate_id") != candidate_id:
+            raise ValueError("checkpoint evidence candidate identity differs from registry")
+        if evidence.get("evidence_fingerprint") != fingerprint:
+            raise ValueError("checkpoint evidence fingerprint metadata differs from registry")
+        payload = {
+            key: value for key, value in evidence.items()
+            if key not in {"evidence_fingerprint", "status", "promotion_eligible"}
+        }
+        calculated = "sha256:" + hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        ).hexdigest()
+        if calculated != fingerprint:
+            raise ValueError("checkpoint registry evidence failed SHA-256 verification")
+        calculated_artifact_id = "evaluation_" + hashlib.sha256(
+            json.dumps(
+                {"experiment_id": experiment_id, "evidence": evidence},
+                sort_keys=True, separators=(",", ":"), allow_nan=False,
+            ).encode("utf-8")
+        ).hexdigest()[:24]
+        if artifact.get("artifact_id") != calculated_artifact_id:
+            raise ValueError("checkpoint registry artifact identity failed verification")
+
+        row = ranked_by_candidate[candidate_id]
+        if (
+            row.get("experiment_id") != experiment_id
+            or row.get("evaluation_artifact_id") != calculated_artifact_id
+            or row.get("evidence_fingerprint") != fingerprint
+        ):
+            raise ValueError("checkpoint ranking does not match its immutable registry evidence")
+
 def run_bounded_research_cycle(
     registry: ExperimentRegistry,
     seed_candidates: Sequence[StrategyCandidate],
@@ -247,11 +343,17 @@ def run_bounded_research_cycle(
             if record.get("round_index") != expected_round:
                 raise ValueError("journal research cycle rounds are not sequential")
             checkpoint = record["checkpoint"]
+            expected_ids = [item.candidate_id for item in current]
             restored, checkpoint_stop = _restore_checkpoint_candidates(
                 checkpoint,
                 expected_round=expected_round,
-                expected_candidate_ids=[item.candidate_id for item in current],
+                expected_candidate_ids=expected_ids,
                 max_rounds=max_rounds,
+            )
+            _verify_checkpoint_registry_evidence(
+                registry, checkpoint["round_result"],
+                expected_candidate_ids=expected_ids,
+                cycle_inputs=cycle_inputs,
             )
             rounds.append(checkpoint["round_result"])
             completed_rounds += 1
