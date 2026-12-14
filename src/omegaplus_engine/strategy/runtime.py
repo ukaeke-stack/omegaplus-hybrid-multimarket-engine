@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Iterable
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.results_verification import ResultSourceTrustPolicy, reconcile_result_sources
 from omegaplus_engine.strategy.champion import ChampionRegistry
 from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.runner import run_strategy_candidate
@@ -326,5 +327,46 @@ def run_active_champion_health_shadow_forecast(
         "ledger_record": recorded,
         "status": "active_champion_health_shadow_not_production",
         "production_eligible": False,
+        "deployment_authorized": False,
+    }
+
+
+def settle_shadow_forecast_from_consensus_sources(
+    ledger: ShadowForecastLedger,
+    market_id: str,
+    candidate_id: str,
+    result_records: Iterable[MatchRecord],
+    *,
+    source_policy: ResultSourceTrustPolicy,
+) -> dict:
+    """Reconcile independent configured sources, then settle one frozen shadow.
+
+    This is an orchestration boundary only. Source identifiers must be backed
+    by trusted ingestion adapters and operator configuration; the consensus
+    function does not cryptographically authenticate providers or responses.
+    """
+    if not isinstance(ledger, ShadowForecastLedger):
+        raise ValueError("ledger must be a ShadowForecastLedger")
+    if not isinstance(source_policy, ResultSourceTrustPolicy):
+        raise ValueError("source_policy must be a ResultSourceTrustPolicy")
+    consensus = reconcile_result_sources(result_records, source_policy)
+    provenance = (
+        f"result-consensus:v1|fingerprint={consensus.consensus_fingerprint}|"
+        f"policy={consensus.policy_version}|sources={','.join(consensus.source_ids)}"
+    )
+    settlement = ledger.settle_from_match_record(
+        market_id, candidate_id, consensus.match_record,
+        source_provenance=provenance,
+    )
+    return {
+        "market_id": market_id,
+        "candidate_id": candidate_id,
+        "match_id": consensus.match_record.match_id,
+        "source_ids": consensus.source_ids,
+        "consensus_fingerprint": consensus.consensus_fingerprint,
+        "policy_version": consensus.policy_version,
+        "settlement": settlement,
+        "status": "shadow_settlement_from_independent_source_consensus",
+        "promotion_eligible": False,
         "deployment_authorized": False,
     }
