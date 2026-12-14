@@ -424,7 +424,9 @@ def test_heartbeat_failure_prevents_round_checkpoint_and_completion(tmp_path, mo
         ).fetchone()
     assert row["status"] == "running"
     assert row["lease_owner"] == "heartbeat-failure-worker"
-    assert journal.list_rounds(
-        journal._connect().execute("SELECT cycle_id FROM research_cycles").fetchone()["cycle_id"]
-    ) == []
+    with journal._connect() as db:
+        cycle_id = db.execute(
+            "SELECT cycle_id FROM research_cycles"
+        ).fetchone()["cycle_id"]
+    assert journal.list_rounds(cycle_id) == []
     registry.close()
