@@ -131,3 +131,57 @@ def test_independent_cycle_refuses_promotion_claim(monkeypatch):
     with pytest.raises(ValueError, match="research-only authorization boundary"):
         cycle.run_independent_research_cycles(registry, (candidate(90),), (first,))
     registry.close()
+
+
+def test_independent_cycle_resumes_after_interrupted_later_round(tmp_path, monkeypatch):
+    from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
+
+    registry = ExperimentRegistry()
+    journal = ResearchCycleJournal(tmp_path / "independent-cycles.sqlite3")
+    parent, child = candidate(90), candidate(120)
+    first, second = dataset(1, "holdout-1"), dataset(10, "holdout-2")
+    calls = []
+
+    def evaluate(current, matches, folds, active_registry, **options):
+        calls.append(tuple(item.candidate_id for item in current))
+        if len(calls) == 2:
+            raise RuntimeError("simulated interruption before round two checkpoint")
+        return {
+            "experiment_ids": ["exp-first"],
+            "evidence_fingerprint": "sha256:" + "1" * 64,
+            "ranking": [],
+            "promotion_eligible": False,
+            "deployment_authorized": False,
+        }
+
+    monkeypatch.setattr(cycle, "run_registered_candidate_cohort", evaluate)
+    monkeypatch.setattr(
+        cycle, "generate_refined_candidates_from_registered_cohort",
+        lambda *args, **kwargs: (child,),
+    )
+    kwargs = {"journal": journal, "worker_id": "worker-a"}
+    with pytest.raises(RuntimeError, match="simulated interruption"):
+        cycle.run_independent_research_cycles(registry, (parent,), (first, second), **kwargs)
+
+    saved = journal.list_rounds(
+        journal.get_cycle(journal.list_rounds.__self__ if False else "missing")["cycle_id"]
+    ) if False else None
+    cycles = journal._connect().execute("SELECT cycle_id FROM research_cycles").fetchall()
+    assert len(cycles) == 1
+    cycle_id = cycles[0]["cycle_id"]
+    checkpointed = journal.list_rounds(cycle_id)
+    assert len(checkpointed) == 1
+    assert checkpointed[0]["checkpoint"]["next_candidates"][0]["candidate_id"] == child.candidate_id
+
+    journal.release_lease(cycle_id, owner_id="worker-a", now_utc=datetime.now(UTC))
+    result = cycle.run_independent_research_cycles(registry, (parent,), (first, second), **kwargs)
+
+    assert calls == [(parent.candidate_id,), (child.candidate_id,)]
+    assert result["rounds_completed"] == 2
+    assert result["resumed_from_round"] == 1
+    assert journal.get_cycle(cycle_id)["status"] == "completed"
+    assert len(journal.list_rounds(cycle_id)) == 2
+    assert result["promotion_eligible"] is False
+    assert result["deployment_authorized"] is False
+    assert result["production_model_changed"] is False
+    registry.close()
