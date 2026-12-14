@@ -153,3 +153,11 @@ The export is a local research artifact, not a betting slip, odds accumulator, A
 - Fixed a builder rendering defect discovered during end-to-end test preparation: fixture assessment is now defined for each selected fixture before contract status and issue details are rendered.
 - CI installs Playwright and Chromium, then runs all app-prototype tests, including the real browser workflow.
 - This is automated Chromium coverage at desktop and mobile viewport sizes. It is not a physical Android-device test, and it does not verify live provider/API integration.
+
+
+## APP-16 Client-side rendering and session-state hardening
+- Added a shared HTML-escaping function and applied it to dynamic fixture text rendered in discovery, details and builder views; request-history text uses the same escaping function.
+- Session selection restoration now rejects non-array data and ignores unknown fixture IDs.
+- Builder restoration validates object/array shapes, retains only selected known fixtures, and allow-lists market keys before rendering or reuse.
+- Added regression checks for escaped dynamic content, malformed session-state guards, market allow-listing and the unchanged offline forecast boundary.
+- This is defensive client-side hardening, not a security audit, penetration test, authentication layer or server-side authorization control.
