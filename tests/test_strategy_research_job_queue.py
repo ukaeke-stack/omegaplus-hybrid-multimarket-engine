@@ -118,3 +118,50 @@ def test_concurrent_duplicate_enqueues_create_one_job_and_one_event(tmp_path):
     assert {result["status"] for result in results} == {"queued"}
     assert len(queue.list_events("job-concurrent")) == 1
     assert queue.list_events("job-concurrent")[0]["event_type"] == "enqueued"
+
+
+def test_expired_lease_guard_blocks_reclaim_when_execution_outcome_is_unknown(tmp_path):
+    queue = make_queue(tmp_path)
+    queue.enqueue("job-guarded", "key-guarded", {"kind": "approved"}, 
+                  scheduled_at_utc=NOW, now_utc=NOW, max_attempts=3)
+    queue.claim_next("worker-a", now_utc=NOW, lease_seconds=10)
+
+    reclaimed = queue.claim_next(
+        "worker-b",
+        now_utc=NOW + timedelta(seconds=11),
+        lease_seconds=10,
+        expired_lease_guard=lambda expired_job: False,
+    )
+
+    assert reclaimed is None
+    stored = queue.get_job("job-guarded")
+    assert stored["status"] == "running"
+    assert stored["lease_owner"] == "worker-a"
+    assert stored["attempts"] == 1
+    assert [event["event_type"] for event in queue.list_events("job-guarded")] == [
+        "enqueued", "claimed"
+    ]
+
+
+def test_expired_lease_guard_can_allow_reclaim_after_external_review(tmp_path):
+    queue = make_queue(tmp_path)
+    queue.enqueue("job-reviewed", "key-reviewed", {"kind": "approved"},
+                  scheduled_at_utc=NOW, now_utc=NOW, max_attempts=2)
+    queue.claim_next("worker-a", now_utc=NOW, lease_seconds=10)
+
+    reviewed_job_ids = []
+    def reviewed_safe_to_retry(expired_job):
+        reviewed_job_ids.append(expired_job["job_id"])
+        return True
+
+    reclaimed = queue.claim_next(
+        "worker-b",
+        now_utc=NOW + timedelta(seconds=11),
+        lease_seconds=10,
+        expired_lease_guard=reviewed_safe_to_retry,
+    )
+
+    assert reclaimed["job_id"] == "job-reviewed"
+    assert reclaimed["lease_owner"] == "worker-b"
+    assert reclaimed["attempts"] == 2
+    assert reviewed_job_ids == ["job-reviewed"]

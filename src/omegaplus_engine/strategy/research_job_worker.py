@@ -22,6 +22,7 @@ def run_research_job_batch(
     queue: ResearchJobQueue, worker_id: str, executor: ResearchExecutor, *,
     now_utc: datetime, max_jobs: int = 1, lease_seconds: int = 3600,
     retry_delay_seconds: int = 60, clock: UtcClock | None = None,
+    expired_lease_guard: Callable[[Mapping[str, Any]], bool] | None = None,
 ) -> dict:
     """Claim and execute at most max_jobs due jobs in this invocation.
 
@@ -37,6 +38,8 @@ def run_research_job_batch(
         raise ValueError("executor must be callable")
     if clock is not None and not callable(clock):
         raise ValueError("clock must be callable")
+    if expired_lease_guard is not None and not callable(expired_lease_guard):
+        raise ValueError("expired_lease_guard must be callable")
     if isinstance(max_jobs, bool) or not isinstance(max_jobs, int) or not 1 <= max_jobs <= 10:
         raise ValueError("max_jobs must be an integer from 1 to 10")
 
@@ -44,7 +47,10 @@ def run_research_job_batch(
     completed, failed, lease_lost = [], [], []
     for _ in range(max_jobs):
         claimed_at = current_time()
-        job = queue.claim_next(worker_id, now_utc=claimed_at, lease_seconds=lease_seconds)
+        job = queue.claim_next(
+            worker_id, now_utc=claimed_at, lease_seconds=lease_seconds,
+            expired_lease_guard=expired_lease_guard,
+        )
         if job is None:
             break
         finished_at = None

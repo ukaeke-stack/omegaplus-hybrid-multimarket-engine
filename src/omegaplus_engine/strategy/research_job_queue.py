@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import sqlite3
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 
 def _utc(value: datetime, name: str) -> datetime:
@@ -116,12 +116,17 @@ class ResearchJobQueue:
             db.commit()
         return self.get_job(job_id)
 
-    def claim_next(self, worker_id: str, *, now_utc: datetime, lease_seconds: int = 300) -> dict | None:
+    def claim_next(
+        self, worker_id: str, *, now_utc: datetime, lease_seconds: int = 300,
+        expired_lease_guard: Callable[[Mapping[str, Any]], bool] | None = None,
+    ) -> dict | None:
         now = _utc(now_utc, "now_utc")
         if not isinstance(worker_id, str) or not worker_id.strip():
             raise ValueError("worker_id must be non-empty")
         if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or not 1 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be an integer from 1 to 3600")
+        if expired_lease_guard is not None and not callable(expired_lease_guard):
+            raise ValueError("expired_lease_guard must be callable")
         now_s = now.isoformat()
         expiry = (now + timedelta(seconds=lease_seconds)).isoformat()
         with closing(self._connect()) as db:
@@ -131,6 +136,10 @@ class ResearchJobQueue:
                    AND lease_expires_utc IS NOT NULL AND lease_expires_utc<=?""", (now_s,)
             ).fetchall()
             for row in expired:
+                # Lease expiry alone does not prove the previous executor stopped.
+                # A caller-supplied guard can keep uncertain work unavailable.
+                if expired_lease_guard is not None and not expired_lease_guard(dict(row)):
+                    continue
                 status = "failed" if row["attempts"] >= row["max_attempts"] else "queued"
                 next_at = now_s
                 db.execute(
