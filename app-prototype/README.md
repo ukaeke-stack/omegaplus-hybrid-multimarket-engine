@@ -223,3 +223,8 @@ The export is a local research artifact, not a betting slip, odds accumulator, A
 - Added automated rendering tests for completed, active, failed, abstained, malformed, missing-confidence and HTML-injection cases.
 - Run all app-prototype tests with `node --test tests/app-prototype/*.test.js`.
 - No live provider, forecast API, polling, or submission was enabled. API-1 approval and actual fixture/model integrations remain blockers.
+
+
+## APP-20 browser rendering integration
+- Added a real Chromium integration test that opens the Prediction Centre, mounts a validated completed response through the app's render handoff, verifies probability/confidence/provenance content, rejects malformed results, and checks HTML-injection escaping.
+- Added responsive presentation styles for forecast cards and explicit failed/abstained/invalid states.
