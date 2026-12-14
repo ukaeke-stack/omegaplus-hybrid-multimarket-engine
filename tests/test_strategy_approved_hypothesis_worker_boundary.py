@@ -203,47 +203,45 @@ def test_revoked_approval_is_append_only_and_blocks_queued_worker(tmp_path):
 
 
 
-def test_execution_authorization_serializes_concurrent_revocation(tmp_path):
+def test_revocation_during_computation_discards_result_without_holding_registry_lock(tmp_path):
     registry, queue, job = approved_job(tmp_path)
     second_connection = ResearchHypothesisRegistry(tmp_path / "hypotheses.sqlite")
     hypothesis_id = job["payload"]["hypothesis_id"]
-    approval_id = job["payload"]["approval"]["event_id"]
-    revoker_started = threading.Event()
-    revoker_finished = threading.Event()
-    errors = []
+    executed = []
 
-    def revoke_from_other_connection():
-        revoker_started.set()
-        try:
-            second_connection.revoke_approval(
-                hypothesis_id,
-                actor="independent-reviewer",
-                note="Revocation submitted during execution.",
-                occurred_at_utc=NOW.replace(second=1),
-            )
-        except Exception as exc:
-            errors.append(exc)
-        finally:
-            revoker_finished.set()
+    def compute_only(payload):
+        executed.append(payload["hypothesis_id"])
+        # A second connection must be able to revoke while computation runs.
+        second_connection.revoke_approval(
+            hypothesis_id,
+            actor="independent-reviewer",
+            note="Approval withdrawn while research was computing.",
+            occurred_at_utc=NOW.replace(second=1),
+        )
+        return {
+            "research_only": True,
+            "candidate_modified": False,
+            "experiment_created": False,
+            "promotion_eligible": False,
+            "deployment_authorized": False,
+            "production_model_changed": False,
+        }
 
-    def bounded_executor():
-        thread = threading.Thread(target=revoke_from_other_connection)
-        thread.start()
-        assert revoker_started.wait(timeout=2)
-        # BEGIN IMMEDIATE must hold the writer reservation until the callback
-        # commits, so the competing revocation cannot linearize mid-execution.
-        assert not revoker_finished.wait(timeout=0.1)
-        return {"accepted": True}
-
-    result = registry.execute_if_current_approval(
-        hypothesis_id, approval_id, bounded_executor
+    guarded = bind_approved_hypothesis_executor(registry, compute_only)
+    result = run_research_job_batch(
+        queue, "approved-hypothesis-worker", guarded,
+        now_utc=NOW.replace(second=2), max_jobs=1,
     )
-    assert result == {"accepted": True}
-    assert revoker_finished.wait(timeout=3)
-    assert errors == []
+
+    assert executed == [hypothesis_id]
+    assert result["jobs_completed"] == []
+    assert len(result["jobs_failed_or_requeued"]) == 1
+    assert queue.get_job(job["job_id"])["status"] == "failed"
+    assert queue.list_events(job["job_id"])[-1]["event_type"] == "failed_permanently"
     assert registry.get(hypothesis_id)["current_status"] == "approval_revoked"
     second_connection.close()
     registry.close()
+
 
 
 def test_existing_registry_database_migrates_without_losing_approval_history(tmp_path):
