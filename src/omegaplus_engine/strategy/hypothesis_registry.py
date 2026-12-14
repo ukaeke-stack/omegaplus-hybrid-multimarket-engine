@@ -338,7 +338,6 @@ class ResearchHypothesisRegistry:
         hypothesis_id: str,
         approval_event_id: str,
         result: Any,
-        *,
     ) -> dict:
         """Atomically accept one immutable result while its exact approval is current.
 
