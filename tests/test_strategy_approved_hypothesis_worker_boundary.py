@@ -182,7 +182,9 @@ def test_revoked_approval_is_append_only_and_blocks_queued_worker(tmp_path):
     assert result["jobs_completed"] == []
     assert len(result["jobs_failed_or_requeued"]) == 1
     assert executed == []
-    assert queue.get_job(job["job_id"])["status"] == "queued"
+    assert queue.get_job(job["job_id"])["status"] == "failed"
+    assert registry.get(hypothesis_id)["current_status"] == "approval_revoked"
+    assert queue.list_events(job["job_id"])[-1]["event_type"] == "failed_permanently"
 
     try:
         registry.revoke_approval(
