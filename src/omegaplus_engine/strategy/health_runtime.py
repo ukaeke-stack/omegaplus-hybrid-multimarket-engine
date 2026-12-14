@@ -71,11 +71,14 @@ def evaluate_active_champion_health_window(
     if end <= start:
         raise ValueError("health window end must follow the previous window boundary")
 
+    if isinstance(block_size, bool) or not isinstance(block_size, int) or block_size < 1:
+        raise ValueError("block_size must be a positive integer")
     settled_count = ledger.count_settled_forecasts(
         market_id.strip(), active["candidate_id"],
+        window_start_utc=start, window_end_utc=end,
     )
     if settled_count < 1:
-        raise ValueError("health monitoring requires at least one settled paired fixture")
+        raise ValueError("health window has no settled paired observations")
     effective_block_size = min(block_size, settled_count)
     evidence = ledger.build_health_window(
         market_id.strip(),
