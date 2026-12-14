@@ -384,3 +384,63 @@ def test_checkpoint_restore_rejects_ranking_candidate_outside_evaluated_cohort()
             checkpoint, expected_round=1,
             expected_candidate_ids=[seed.candidate_id], max_rounds=2,
         )
+
+
+def test_checkpoint_restore_rejects_inconsistent_or_reordered_cohort_rankings():
+    first = candidate(90)
+    second = candidate(95)
+
+    def row(rank, item, experiment_id, brier, comparisons=4):
+        return {
+            "rank": rank,
+            "candidate_id": item.candidate_id,
+            "market_id": "over_2_5",
+            "brier_score": brier,
+            "log_loss": 0.5,
+            "comparison_benchmark": "league_prevalence",
+            "familywise_adjusted_confidence_level": 0.95,
+            "comparison_count": comparisons,
+            "beats_benchmark_on_both_metrics_with_adjusted_intervals": False,
+            "research_status": "candidate_research_rank_only",
+            "experiment_id": experiment_id,
+            "evaluation_artifact_id": f"evaluation_{rank}",
+            "evidence_fingerprint": "sha256:" + str(rank) * 64,
+        }
+
+    checkpoint = {
+        "round_result": {
+            "round": 1,
+            "candidate_ids": [first.candidate_id, second.candidate_id],
+            "experiment_ids": ["experiment-1", "experiment-2"],
+            "evidence_fingerprint": "sha256:" + "9" * 64,
+            "ranking": [
+                row(1, first, "experiment-1", 0.2),
+                row(2, second, "experiment-2", 0.3),
+            ],
+        },
+        "next_candidates": [candidate(120, first.candidate_id).to_dict()],
+        "stop_reason": None,
+    }
+
+    checkpoint["round_result"]["ranking"][1]["comparison_count"] = 5
+    with pytest.raises(ValueError, match="inconsistent cohort statistics"):
+        cycle._restore_checkpoint_candidates(
+            checkpoint, expected_round=1,
+            expected_candidate_ids=[first.candidate_id, second.candidate_id], max_rounds=2,
+        )
+
+    checkpoint["round_result"]["ranking"][1]["comparison_count"] = 4
+    checkpoint["round_result"]["ranking"].reverse()
+    with pytest.raises(ValueError, match="ranking order"):
+        cycle._restore_checkpoint_candidates(
+            checkpoint, expected_round=1,
+            expected_candidate_ids=[first.candidate_id, second.candidate_id], max_rounds=2,
+        )
+
+    checkpoint["round_result"]["ranking"].reverse()
+    checkpoint["round_result"]["ranking"][0]["brier_score"] = 1.01
+    with pytest.raises(ValueError, match="finite and in range"):
+        cycle._restore_checkpoint_candidates(
+            checkpoint, expected_round=1,
+            expected_candidate_ids=[first.candidate_id, second.candidate_id], max_rounds=2,
+        )
