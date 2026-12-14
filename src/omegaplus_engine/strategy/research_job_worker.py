@@ -49,7 +49,14 @@ def run_research_job_batch(
                 or not 1 <= heartbeat_interval_seconds < lease_seconds):
             raise ValueError("heartbeat_interval_seconds must be an integer shorter than lease_seconds")
 
-    current_time = clock or (lambda: now_utc)
+    # Heartbeat-enabled workers must use wall-clock timestamps for claim,
+    # renewal, completion and retry. Reusing the invocation timestamp would
+    # make completion events appear earlier than their lease-renewal events
+    # and could validate completion against an obsolete point in time.
+    current_time = clock or (
+        (lambda: datetime.now(timezone.utc))
+        if heartbeat_interval_seconds is not None else (lambda: now_utc)
+    )
     completed, failed, lease_lost = [], [], []
     for _ in range(max_jobs):
         claimed_at = current_time()
