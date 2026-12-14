@@ -127,6 +127,8 @@ class ResearchJobQueue:
             raise ValueError("worker_id must be non-empty")
         if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or not 1 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be an integer from 1 to 3600")
+        if expired_lease_guard is not None and not callable(expired_lease_guard):
+            raise ValueError("expired_lease_guard must be callable")
         now_s = now.isoformat()
         expiry = (now + timedelta(seconds=lease_seconds)).isoformat()
         with closing(self._connect()) as db:
