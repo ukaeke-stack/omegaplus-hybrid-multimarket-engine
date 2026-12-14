@@ -232,3 +232,108 @@ def test_research_candidate_shadow_rejects_non_active_benchmark(monkeypatch):
             home_team="A", away_team="B",
         )
     registry.close()
+
+
+def _verified_assessment_for(item, policy_version="shadow-runtime-v1"):
+    verified = {
+        "candidate_id": item.candidate_id,
+        "candidate_artifact_fingerprint": item.artifact_fingerprint,
+        "eligible_for_human_promotion_review": True,
+        "promotion_eligible": False,
+        "deployment_authorized": False,
+        "fixture_partition_verified": True,
+        "fixture_partition_fingerprint": "sha256:" + "b" * 64,
+        "experiment_id": "experiment_" + item.candidate_id[:12],
+        "research_artifact_id": "evaluation_" + "c" * 24,
+        "research_artifact_fingerprint": "sha256:" + "d" * 64,
+        "policy_version": policy_version,
+        "reasons": [],
+    }
+    verified["assessment_fingerprint"] = "sha256:" + hashlib.sha256(
+        json.dumps(verified, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    ).hexdigest()
+    return verified
+
+
+def test_previous_champion_snapshot_returns_full_manifest_after_promotion(monkeypatch):
+    registry, first = register_champion(monkeypatch)
+    second = candidate(180)
+    verified = _verified_assessment_for(second)
+    monkeypatch.setattr(
+        champion_module, "assess_registered_promotion_eligibility_with_partitions",
+        lambda *args: verified,
+    )
+    registry.promote_from_registered_evidence(
+        second, experiment_registry=object(), experiment_id="experiment_" + second.candidate_id[:12],
+        holdout=object(), shadow_ledger=object(), policy=object(), partitions=object(),
+        authorization_id="runtime-auth", occurred_at_utc=NOW + timedelta(days=2),
+    )
+    previous = registry.get_previous_champion("over_2_5")
+    assert previous["candidate_id"] == first.candidate_id
+    assert previous["candidate"]["candidate_id"] == first.candidate_id
+    assert previous["artifact_fingerprint"] == first.artifact_fingerprint
+    assert registry.get_previous_champion_candidate("over_2_5") == first.candidate_id
+    registry.close()
+
+
+def test_active_champion_health_shadow_runs_against_previous_champion(monkeypatch):
+    from omegaplus_engine.strategy.runtime import run_active_champion_health_shadow_forecast
+
+    registry, first = register_champion(monkeypatch)
+    second = candidate(180)
+    verified = _verified_assessment_for(second)
+    monkeypatch.setattr(
+        champion_module, "assess_registered_promotion_eligibility_with_partitions",
+        lambda *args: verified,
+    )
+    registry.promote_from_registered_evidence(
+        second, experiment_registry=object(), experiment_id="experiment_" + second.candidate_id[:12],
+        holdout=object(), shadow_ledger=object(), policy=object(), partitions=object(),
+        authorization_id="runtime-auth", occurred_at_utc=NOW + timedelta(days=2),
+    )
+    ledger = ShadowForecastLedger()
+    forecast = run_active_champion_health_shadow_forecast(
+        registry, "over_2_5", records(),
+        ledger=ledger, match_id="post-promotion-fixture",
+        competition="League", kickoff_utc=NOW + timedelta(days=4),
+        fit_cutoff_utc=NOW + timedelta(days=1),
+        forecast_at_utc=NOW + timedelta(days=3),
+        research_dataset_fingerprint="sha256:" + "e" * 64,
+        expected_current_code_version="git:runtime-test",
+        expected_previous_code_version="git:runtime-test",
+        home_team="A", away_team="B",
+    )
+    assert forecast["candidate_id"] == second.candidate_id
+    assert forecast["benchmark_id"] == first.candidate_id
+    assert forecast["ledger_record"]["status"] == "forecast_recorded"
+    assert forecast["production_eligible"] is False
+    assert forecast["deployment_authorized"] is False
+    rows = ledger.list_forecasts("over_2_5", second.candidate_id)
+    assert len(rows) == 1
+    assert rows[0]["benchmark_id"] == first.candidate_id
+    ledger.close()
+    registry.close()
+
+
+def test_previous_champion_lookup_uses_latest_transition_after_rollback(monkeypatch):
+    registry, first = register_champion(monkeypatch)
+    second = candidate(180)
+    verified = _verified_assessment_for(second)
+    monkeypatch.setattr(
+        champion_module, "assess_registered_promotion_eligibility_with_partitions",
+        lambda *args: verified,
+    )
+    registry.promote_from_registered_evidence(
+        second, experiment_registry=object(), experiment_id="experiment_" + second.candidate_id[:12],
+        holdout=object(), shadow_ledger=object(), policy=object(), partitions=object(),
+        authorization_id="runtime-auth", occurred_at_utc=NOW + timedelta(days=2),
+    )
+    rollback = registry.rollback(
+        "over_2_5", authorization_id="runtime-auth",
+        occurred_at_utc=NOW + timedelta(days=3),
+        reason="test rollback", expected_current_candidate_id=second.candidate_id,
+    )
+    assert rollback["candidate_id"] == first.candidate_id
+    previous = registry.get_previous_champion("over_2_5")
+    assert previous["candidate_id"] == second.candidate_id
+    registry.close()
