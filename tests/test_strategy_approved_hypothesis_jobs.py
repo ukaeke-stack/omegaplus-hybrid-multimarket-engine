@@ -133,3 +133,34 @@ def test_registry_does_not_allow_post_approval_reversal(tmp_path):
         "awaiting_research_review", "approved_for_validation"
     ]
     registry.close()
+
+
+def test_human_revocation_is_append_only_terminal_and_blocks_reapproval(tmp_path):
+    registry = ResearchHypothesisRegistry(tmp_path / "hypotheses.sqlite")
+    hypothesis_id = registry.enqueue(make_proposal(), created_at_utc=NOW)
+    registry.record_review(
+        hypothesis_id, "approved_for_validation", actor="reviewer-1",
+        note="Approved after protocol review.", occurred_at_utc=NOW,
+    )
+    revoked_at = NOW.replace(hour=1)
+    event_id = registry.revoke_approval(
+        hypothesis_id, actor="reviewer-2", note="Evidence integrity concern.",
+        occurred_at_utc=revoked_at,
+    )
+    record = registry.get(hypothesis_id)
+    assert record["current_status"] == "approval_revoked"
+    assert [event["status"] for event in record["events"]] == [
+        "awaiting_research_review", "approved_for_validation", "approval_revoked"
+    ]
+    assert record["events"][-1]["event_id"] == event_id
+    with pytest.raises(ValueError, match="currently approved"):
+        registry.revoke_approval(
+            hypothesis_id, actor="reviewer-3", note="Second revocation.",
+            occurred_at_utc=revoked_at.replace(hour=2),
+        )
+    with pytest.raises(ValueError, match="awaiting review"):
+        registry.record_review(
+            hypothesis_id, "approved_for_validation", actor="reviewer-3",
+            note="Attempt to reapprove.", occurred_at_utc=revoked_at.replace(hour=2),
+        )
+    registry.close()
