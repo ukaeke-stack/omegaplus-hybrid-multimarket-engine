@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import sqlite3
 import threading
-from typing import Any
+from typing import Any, Mapping
 
 _ALLOWED_DECISIONS = {"approved_for_validation", "rejected"}
 
