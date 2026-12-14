@@ -24,7 +24,7 @@ from omegaplus_engine.strategy.workflow import (
 
 
 def _run_with_lease_heartbeat(
-    operation: Callable[[], object],
+    operation: Callable[[Callable[[], None]], object],
     journal: ResearchCycleJournal | None,
     cycle_id: str,
     worker_id: str | None,
@@ -32,7 +32,7 @@ def _run_with_lease_heartbeat(
 ) -> object:
     """Keep a durable cycle lease alive during a potentially long research operation."""
     if journal is None:
-        return operation()
+        return operation(lambda: None)
     if not isinstance(worker_id, str) or not worker_id.strip():
         raise ValueError("worker_id is required for lease heartbeats")
     interval = max(0.1, lease_seconds / 3)
@@ -54,9 +54,13 @@ def _run_with_lease_heartbeat(
     thread = threading.Thread(
         target=heartbeat, name="omegaplus-research-cycle-lease", daemon=True
     )
+    def ensure_lease() -> None:
+        if heartbeat_errors:
+            raise RuntimeError("research-cycle lease heartbeat failed") from heartbeat_errors[0]
+
     thread.start()
     try:
-        result = operation()
+        result = operation(ensure_lease)
     finally:
         stopped.set()
         thread.join()
@@ -305,7 +309,7 @@ def run_independent_research_cycles(
     for index in range(completed_rounds, len(round_datasets)):
         dataset = round_datasets[index]
 
-        def execute_complete_round():
+        def execute_complete_round(ensure_lease):
             nonlocal current, stop_reason
             cohort = run_registered_candidate_cohort(
                 current, dataset.matches, dataset.folds, registry,
@@ -357,6 +361,7 @@ def run_independent_research_cycles(
                     current = tuple(refined)
                     next_candidates = current
             if journal is not None:
+                ensure_lease()
                 checkpoint = {
                     "round_result": {key: value for key, value in round_result.items() if key != "cohort"},
                     "next_candidates": [item.to_dict() for item in next_candidates] if next_candidates else None,
