@@ -43,10 +43,33 @@ def run_research_job_batch(
             stored = queue.complete(job["job_id"], worker_id, now_utc=now_utc, result=dict(result))
             completed.append({"job_id": job["job_id"], "status": stored["status"]})
         except Exception as exc:
-            stored = queue.fail(job["job_id"], worker_id, str(exc) or exc.__class__.__name__,
-                                now_utc=now_utc, retry_delay_seconds=retry_delay_seconds)
-            failed.append({"job_id": job["job_id"], "status": stored["status"],
-                           "error": stored["last_error"]})
+            error = str(exc) or exc.__class__.__name__
+            try:
+                stored = queue.fail(
+                    job["job_id"], worker_id, error, now_utc=now_utc,
+                    retry_delay_seconds=retry_delay_seconds,
+                )
+            except Exception as record_exc:
+                # A lost/expired lease or storage failure can make the retry
+                # transition impossible. Preserve that fact rather than
+                # allowing a second exception to abort the entire batch or
+                # falsely reporting the job as requeued.
+                try:
+                    current_status = queue.get_job(job["job_id"])["status"]
+                except Exception:
+                    current_status = "unknown"
+                failed.append({
+                    "job_id": job["job_id"],
+                    "status": current_status,
+                    "error": error,
+                    "failure_recorded": False,
+                    "failure_recording_error": str(record_exc) or record_exc.__class__.__name__,
+                })
+            else:
+                failed.append({
+                    "job_id": job["job_id"], "status": stored["status"],
+                    "error": stored["last_error"], "failure_recorded": True,
+                })
     return {
         "jobs_claimed": len(completed) + len(failed),
         "jobs_completed": completed, "jobs_failed_or_requeued": failed,
