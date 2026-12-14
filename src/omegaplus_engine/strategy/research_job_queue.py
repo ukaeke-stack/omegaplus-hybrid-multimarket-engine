@@ -8,6 +8,7 @@ from __future__ import annotations
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import json
+import hashlib
 import sqlite3
 from pathlib import Path
 from typing import Any, Mapping
@@ -60,6 +61,17 @@ class ResearchJobQueue:
                     worker_id TEXT,
                     details_json TEXT NOT NULL,
                     occurred_at_utc TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS research_job_checkpoints (
+                    checkpoint_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    job_id TEXT NOT NULL REFERENCES research_jobs(job_id),
+                    checkpoint_key TEXT NOT NULL,
+                    sequence INTEGER NOT NULL CHECK(sequence >= 1),
+                    payload_json TEXT NOT NULL,
+                    fingerprint TEXT NOT NULL,
+                    created_at_utc TEXT NOT NULL,
+                    UNIQUE(job_id, checkpoint_key),
+                    UNIQUE(job_id, sequence)
                 );
             """)
 
@@ -251,6 +263,85 @@ class ResearchJobQueue:
         result = dict(row)
         result["payload"] = json.loads(result.pop("payload_json"))
         return result
+
+    def save_checkpoint(self, job_id: str, worker_id: str, checkpoint_key: str,
+                        payload: Mapping[str, Any], *, now_utc: datetime) -> dict:
+        """Persist an immutable, idempotent progress checkpoint under a live lease."""
+        now = _utc(now_utc, "now_utc")
+        if not isinstance(worker_id, str) or not worker_id.strip():
+            raise ValueError("worker_id must be non-empty")
+        if not isinstance(checkpoint_key, str) or not checkpoint_key.strip():
+            raise ValueError("checkpoint_key must be non-empty")
+        if not isinstance(payload, Mapping):
+            raise ValueError("checkpoint payload must be a mapping")
+        encoded = _encode(dict(payload))
+        fingerprint = "sha256:" + hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            job = db.execute("SELECT * FROM research_jobs WHERE job_id=?", (job_id,)).fetchone()
+            if job is None:
+                raise KeyError(job_id)
+            self._assert_live_owner(job, worker_id, now)
+            existing = db.execute(
+                "SELECT * FROM research_job_checkpoints WHERE job_id=? AND checkpoint_key=?",
+                (job_id, checkpoint_key),
+            ).fetchone()
+            if existing is not None:
+                if existing["payload_json"] != encoded:
+                    raise ValueError("checkpoint key already belongs to different checkpoint data")
+                db.commit()
+                return self._checkpoint_dict(existing)
+            sequence = db.execute(
+                "SELECT COALESCE(MAX(sequence), 0) + 1 AS next_sequence "
+                "FROM research_job_checkpoints WHERE job_id=?", (job_id,)
+            ).fetchone()["next_sequence"]
+            cursor = db.execute(
+                """INSERT INTO research_job_checkpoints(
+                    job_id,checkpoint_key,sequence,payload_json,fingerprint,created_at_utc
+                ) VALUES(?,?,?,?,?,?)""",
+                (job_id, checkpoint_key, sequence, encoded, fingerprint, now.isoformat()),
+            )
+            checkpoint = db.execute(
+                "SELECT * FROM research_job_checkpoints WHERE checkpoint_id=?",
+                (cursor.lastrowid,),
+            ).fetchone()
+            self._event(
+                db, job_id, "checkpoint_saved", worker_id,
+                {"checkpoint_key": checkpoint_key, "sequence": sequence,
+                 "fingerprint": fingerprint}, now.isoformat(),
+            )
+            db.commit()
+        return self._checkpoint_dict(checkpoint)
+
+    @staticmethod
+    def _checkpoint_dict(row: sqlite3.Row) -> dict:
+        result = dict(row)
+        result["payload"] = json.loads(result.pop("payload_json"))
+        return result
+
+    def get_latest_checkpoint(self, job_id: str) -> dict | None:
+        """Return the most recent durable checkpoint, if one exists."""
+        with closing(self._connect()) as db:
+            job = db.execute("SELECT 1 FROM research_jobs WHERE job_id=?", (job_id,)).fetchone()
+            if job is None:
+                raise KeyError(job_id)
+            row = db.execute(
+                "SELECT * FROM research_job_checkpoints WHERE job_id=? "
+                "ORDER BY sequence DESC LIMIT 1", (job_id,)
+            ).fetchone()
+        return None if row is None else self._checkpoint_dict(row)
+
+    def list_checkpoints(self, job_id: str) -> list[dict]:
+        """List immutable progress checkpoints in their persisted order."""
+        with closing(self._connect()) as db:
+            job = db.execute("SELECT 1 FROM research_jobs WHERE job_id=?", (job_id,)).fetchone()
+            if job is None:
+                raise KeyError(job_id)
+            rows = db.execute(
+                "SELECT * FROM research_job_checkpoints WHERE job_id=? ORDER BY sequence",
+                (job_id,),
+            ).fetchall()
+        return [self._checkpoint_dict(row) for row in rows]
 
     def list_events(self, job_id: str) -> list[dict]:
         with closing(self._connect()) as db:
