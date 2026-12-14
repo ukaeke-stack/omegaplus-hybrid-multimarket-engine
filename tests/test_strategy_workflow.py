@@ -9,6 +9,7 @@ from omegaplus_engine.strategy.registry import ExperimentRegistry
 from omegaplus_engine.strategy.workflow import (
     generate_and_evaluate_registered_cohort,
     run_registered_candidate_cohort,
+    compute_match_dataset_fingerprint,
 )
 
 UTC = timezone.utc
@@ -281,7 +282,7 @@ def test_refined_candidate_is_compared_with_parent_only_on_later_fixtures():
     result = run_prospective_refinement_validation(
         (child,), parent, parent_result, registry,
         prospective_records(), prospective_folds(), registry,
-        dataset_fingerprint=__import__("omegaplus_engine.strategy.workflow", fromlist=["compute_match_dataset_fingerprint"]).compute_match_dataset_fingerprint(prospective_records()),
+        dataset_fingerprint=compute_match_dataset_fingerprint(prospective_records()),
         feature_version="features:v2", holdout_id="future-holdout-v2",
         policy_version="research-policy-v2",
         evaluated_at_utc=datetime(2027, 1, 2, tzinfo=UTC),
