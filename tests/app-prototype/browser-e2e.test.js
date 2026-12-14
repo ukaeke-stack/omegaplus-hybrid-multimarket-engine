@@ -16,7 +16,7 @@ test("application browser workflow: navigation, selection, export, history, reco
  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
  let browser;
  try{
-  browser=await chromium.launch({headless:true});
+  browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||undefined});
   const context=await browser.newContext({acceptDownloads:true,viewport:{width:1280,height:900}});
   const page=await context.newPage(),pageErrors=[];
   page.on("pageerror",error=>pageErrors.push(error.message));
