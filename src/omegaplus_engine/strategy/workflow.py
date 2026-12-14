@@ -460,8 +460,34 @@ def run_prospective_refinement_validation(
             or not isinstance(artifact.get("evidence"), dict)
         ):
             continue
+        evidence = artifact["evidence"]
+        fingerprint = evidence.get("evidence_fingerprint")
+        fingerprint_payload = {
+            key: value for key, value in evidence.items()
+            if key not in {"evidence_fingerprint", "status", "promotion_eligible"}
+        }
+        calculated_fingerprint = "sha256:" + hashlib.sha256(
+            json.dumps(
+                fingerprint_payload, sort_keys=True, separators=(",", ":"), allow_nan=False
+            ).encode("utf-8")
+        ).hexdigest()
+        calculated_artifact_id = "evaluation_" + hashlib.sha256(
+            json.dumps(
+                {"experiment_id": experiment_id, "evidence": evidence},
+                sort_keys=True, separators=(",", ":"), allow_nan=False,
+            ).encode("utf-8")
+        ).hexdigest()[:24]
+        if (
+            evidence.get("candidate_id") != parent_candidate.candidate_id
+            or evidence.get("market_id") != parent_candidate.market_id
+            or not isinstance(fingerprint, str)
+            or artifact.get("evidence_fingerprint") != fingerprint
+            or fingerprint != calculated_fingerprint
+            or artifact.get("artifact_id") != calculated_artifact_id
+        ):
+            raise ValueError("parent evaluation artifact failed immutable evidence integrity checks")
         parent_manifests.append(manifest)
-        ids = artifact["evidence"].get("evaluation_fixture_ids", [])
+        ids = evidence.get("evaluation_fixture_ids", [])
         if not isinstance(ids, list):
             raise ValueError("parent evaluation fixture IDs are malformed")
         parent_evaluation_ids.update(ids)
@@ -486,8 +512,8 @@ def run_prospective_refinement_validation(
         raise ValueError("prospective validation requires a new holdout ID")
 
     records = tuple(matches)
-    if not records:
-        raise ValueError("prospective validation requires new match records")
+    if not records or any(not isinstance(item, MatchRecord) for item in records):
+        raise ValueError("prospective validation requires valid new match records")
     new_match_ids = [item.match_id for item in records]
     if len(new_match_ids) != len(set(new_match_ids)):
         raise ValueError("prospective match IDs must be unique")
