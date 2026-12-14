@@ -4,6 +4,7 @@ import json
 import sqlite3
 import threading
 from types import MappingProxyType
+from types import MappingProxyType
 
 import pytest
 
@@ -130,8 +131,15 @@ def test_result_acceptance_is_durable_idempotent_and_ordered_before_revocation(t
         "evaluation_fingerprint": "sha256:" + "a" * 64,
     }
 
+    with pytest.raises(ValueError, match="cannot precede its approval"):
+        registry.accept_result(
+            hypothesis_id, approval_event_id, accepted_result,
+            accepted_at_utc=NOW.replace(day=13),
+        )
+
     first = registry.accept_result(
-        hypothesis_id, approval_event_id, accepted_result, accepted_at_utc=NOW
+        hypothesis_id, approval_event_id, MappingProxyType(accepted_result),
+        accepted_at_utc=NOW
     )
     repeated = registry.accept_result(
         hypothesis_id, approval_event_id, accepted_result,
