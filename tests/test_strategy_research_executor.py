@@ -1,0 +1,103 @@
+from dataclasses import replace
+from datetime import datetime, timezone
+
+import pytest
+
+from omegaplus_engine.strategy.approved_evidence import build_approved_evidence_manifest
+from omegaplus_engine.strategy.execution_gateway import authorize_approved_research_execution
+from omegaplus_engine.strategy.research_executor import (
+    ResearchExecutionLedger,
+    execute_approved_research_replay,
+)
+from test_strategy_approved_evidence import setup_approved_registry
+
+
+STAMP = datetime(2024, 2, 6, tzinfo=timezone.utc)
+
+
+def _approved():
+    registry, experiment_id = setup_approved_registry()
+    manifest = build_approved_evidence_manifest(registry, experiment_id)
+    permit = authorize_approved_research_execution(registry, manifest)
+    return registry, manifest, permit
+
+
+def test_executor_persists_result_and_append_only_lifecycle():
+    registry, manifest, permit = _approved()
+    ledger = ResearchExecutionLedger()
+    calls = []
+    receipt = execute_approved_research_replay(
+        registry, manifest, permit, ledger,
+        lambda: calls.append("called") or {"forecast_count": 12},
+        run_key="replay-001", started_at_utc=STAMP, finished_at_utc=STAMP,
+    )
+
+    stored = ledger.get(receipt.run_id)
+    assert receipt.status == "completed"
+    assert stored["status"] == "completed"
+    assert [event["status"] for event in stored["events"]] == ["started", "completed"]
+    assert stored["result"] == {"forecast_count": 12}
+    assert len(calls) == 1
+    ledger.close()
+    registry.close()
+
+
+def test_executor_blocks_duplicate_run_key_before_runner_invocation():
+    registry, manifest, permit = _approved()
+    ledger = ResearchExecutionLedger()
+    calls = []
+    execute_approved_research_replay(
+        registry, manifest, permit, ledger,
+        lambda: calls.append("first") or {"ok": True},
+        run_key="same-key", started_at_utc=STAMP, finished_at_utc=STAMP,
+    )
+    with pytest.raises(ValueError, match="already been claimed"):
+        execute_approved_research_replay(
+            registry, manifest, permit, ledger,
+            lambda: calls.append("duplicate") or {"ok": True},
+            run_key="same-key", started_at_utc=STAMP, finished_at_utc=STAMP,
+        )
+    assert calls == ["first"]
+    ledger.close()
+    registry.close()
+
+
+def test_executor_rejects_forged_permit_without_running():
+    registry, manifest, permit = _approved()
+    ledger = ResearchExecutionLedger()
+    called = []
+    forged = replace(permit, candidate_id="candidate:forged")
+    with pytest.raises(ValueError, match="forged or no longer matches"):
+        execute_approved_research_replay(
+            registry, manifest, forged, ledger,
+            lambda: called.append(True) or {},
+            run_key="forged", started_at_utc=STAMP,
+        )
+    assert called == []
+    ledger.close()
+    registry.close()
+
+
+def test_executor_records_failure_and_blocks_automatic_retry():
+    registry, manifest, permit = _approved()
+    ledger = ResearchExecutionLedger()
+
+    def fail():
+        raise RuntimeError("private details must not be persisted")
+
+    with pytest.raises(RuntimeError):
+        execute_approved_research_replay(
+            registry, manifest, permit, ledger, fail,
+            run_key="failed-once", started_at_utc=STAMP, finished_at_utc=STAMP,
+        )
+    runs = ledger._db.execute("SELECT run_id FROM research_runs").fetchall()
+    stored = ledger.get(runs[0]["run_id"])
+    assert stored["status"] == "failed"
+    assert stored["events"][-1]["payload"] == {"error_type": "RuntimeError"}
+    with pytest.raises(ValueError, match="already been claimed"):
+        execute_approved_research_replay(
+            registry, manifest, permit, ledger, lambda: {"retry": True},
+            run_key="failed-once", started_at_utc=STAMP, finished_at_utc=STAMP,
+        )
+    ledger.close()
+    registry.close()
