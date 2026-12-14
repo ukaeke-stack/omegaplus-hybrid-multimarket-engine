@@ -103,3 +103,14 @@ The export is a local research artifact, not a betting slip, odds accumulator, A
 - The schema is explicitly provisional: API-1 engineering approval is still pending. It does not authorize a production endpoint, forecast request or provider integration.
 - Run all app-prototype contract tests with `node --test tests/app-prototype/*.test.js`.
 - Live fixture-provider and forecast-service integrations remain separate blockers.
+
+
+## APP-11 Research-set serialization and API adapter boundary
+- Added a pure serializer that validates before serialization, emits JSON, parses the serialized body back, and revalidates the round-trip representation.
+- Serializer failures use a normalized error envelope: `code`, `path`, and a stable human-readable `message`.
+- The browser export now uses serializer output rather than directly stringifying the request object.
+- Added a preparation-only API adapter boundary. It produces an explicit `prepared_not_submitted` envelope and never performs network I/O or invents an endpoint URL.
+- Added automated tests for successful round-trip equality, invalid request rejection, normalized errors, content type and the non-submission adapter guarantee.
+- Corrected escaped newline artifacts in APP-10 script references/export code so browser scripts are valid source.
+- Run tests with `node --test tests/app-prototype/*.test.js`.
+- API-1 approval, live fixture provider and forecast service remain separate integration blockers.
