@@ -380,7 +380,7 @@ class ExperimentRegistry:
                 or not isinstance(adjusted, (int, float)) or not 0.5 < adjusted < 1):
             raise ValueError("persisted cohort statistical metadata is invalid")
 
-        for evidence in artifacts:
+        for evidence, _evaluation in artifacts:
             if (evidence.get("candidate_ids") != expected_ids
                     or evidence.get("ranking") != ranking
                     or evidence.get("cohort_evidence_fingerprint") != cohort_fingerprint
