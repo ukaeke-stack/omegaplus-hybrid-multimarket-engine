@@ -281,6 +281,50 @@ class ResearchExecutionLedger:
             "healthy": not interrupted and not integrity_failures,
         }
 
+    @staticmethod
+    def _canonical_json(value: Any) -> str:
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+    def export_audit_snapshot(self) -> dict[str, Any]:
+        """Export a deterministic, content-addressed snapshot for independent retention."""
+        with self._lock:
+            reviews = self._db.execute(
+                """SELECT review_id, run_id, decision, actor, reason, reviewed_at_utc
+                   FROM research_run_reviews ORDER BY reviewed_at_utc, review_id"""
+            ).fetchall()
+        snapshot = {
+            "schema_version": 1,
+            "runs": self.list_runs(),
+            "reviews": [dict(row) for row in reviews],
+        }
+        fingerprint = "sha256:" + hashlib.sha256(
+            self._canonical_json(snapshot).encode("utf-8")
+        ).hexdigest()
+        return {"snapshot": snapshot, "fingerprint": fingerprint}
+
+    @classmethod
+    def verify_audit_snapshot(cls, exported: dict[str, Any]) -> dict[str, Any]:
+        """Verify an exported snapshot; independent retention is required for tamper evidence."""
+        if not isinstance(exported, dict) or set(exported) != {"snapshot", "fingerprint"}:
+            return {"valid": False, "reason": "invalid snapshot envelope"}
+        snapshot = exported.get("snapshot")
+        fingerprint = exported.get("fingerprint")
+        if not isinstance(snapshot, dict) or snapshot.get("schema_version") != 1:
+            return {"valid": False, "reason": "unsupported snapshot schema"}
+        if not isinstance(fingerprint, str) or not fingerprint.startswith("sha256:"):
+            return {"valid": False, "reason": "invalid snapshot fingerprint"}
+        try:
+            actual = "sha256:" + hashlib.sha256(
+                cls._canonical_json(snapshot).encode("utf-8")
+            ).hexdigest()
+        except (TypeError, ValueError):
+            return {"valid": False, "reason": "snapshot is not canonical JSON data"}
+        return {
+            "valid": actual == fingerprint,
+            "expected_fingerprint": fingerprint,
+            "actual_fingerprint": actual,
+        }
+
     def get(self, run_id: str) -> dict[str, Any]:
         with self._lock:
             run = self._db.execute("SELECT * FROM research_runs WHERE run_id=?", (run_id,)).fetchone()
