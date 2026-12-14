@@ -30,7 +30,7 @@ def _run_with_lease_heartbeat(
     worker_id: str | None,
     lease_seconds: int,
 ) -> dict:
-    """Keep a durable cycle lease alive while a cohort evaluation is running."""
+    """Keep a durable cycle lease alive during a potentially long research operation."""
     if journal is None:
         return operation()
     if not isinstance(worker_id, str) or not worker_id.strip():
@@ -340,10 +340,13 @@ def run_independent_research_cycles(
         next_candidates = None
         round_stop_reason = None
         if index + 1 < len(round_datasets):
-            refined = generate_refined_candidates_from_registered_cohort(
-                registry, current, cohort,
-                code_version=f"independent-cycle:{cycle_fingerprint}:round-{index + 2}",
-                max_candidates=max_candidates_per_round,
+            refined = _run_with_lease_heartbeat(
+                lambda: generate_refined_candidates_from_registered_cohort(
+                    registry, current, cohort,
+                    code_version=f"independent-cycle:{cycle_fingerprint}:round-{index + 2}",
+                    max_candidates=max_candidates_per_round,
+                ),
+                journal, cycle_fingerprint, worker_id, lease_seconds,
             )
             if not refined:
                 stop_reason = "no_evidence_qualified_refinements"
@@ -363,9 +366,12 @@ def run_independent_research_cycles(
                 "next_candidates": [item.to_dict() for item in next_candidates] if next_candidates else None,
                 "stop_reason": round_stop_reason,
             }
-            journal.append_round(
-                cycle_fingerprint, index + 1, checkpoint,
-                owner_id=worker_id, now_utc=datetime.now(timezone.utc),
+            _run_with_lease_heartbeat(
+                lambda: journal.append_round(
+                    cycle_fingerprint, index + 1, checkpoint,
+                    owner_id=worker_id, now_utc=datetime.now(timezone.utc),
+                ),
+                journal, cycle_fingerprint, worker_id, lease_seconds,
             )
         if round_stop_reason:
             break
