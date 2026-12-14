@@ -74,3 +74,10 @@ This executor is for controlled research replay only. The runner callback must n
 ### Monitoring alerts and reviewed-run semantics
 
 `monitoring_summary()` emits deterministic alert records: unresolved running records and result-fingerprint mismatches are critical; failed executions are warnings classified by bounded exception type. A run with an append-only `do_not_retry` review remains `running` in historical status counts but is excluded from unresolved alerts. The `healthy` flag therefore measures unresolved work and result integrity only; warning-level failed runs remain visible without being conflated with ledger corruption or an unreviewed interruption. Alert records are returned to the caller; this library does not send notifications or contact external services.
+
+
+## Deterministic audit snapshot export
+
+`ResearchExecutionLedger.export_audit_snapshot()` exports a stable JSON-compatible snapshot of run identities, lifecycle events, result payloads and review records, together with a SHA-256 fingerprint over canonical JSON. Repeated exports of unchanged ledger state produce the same fingerprint. `verify_audit_snapshot(...)` checks that an exported payload still matches its included fingerprint and detects accidental or unsophisticated modification.
+
+The export is a handoff artifact, not an independent trust anchor. For meaningful tamper evidence, retain the snapshot and fingerprint outside the ledger under separately controlled, append-only or write-once storage; an administrator able to rewrite both the local database and a locally stored export can recompute the digest. Exporting includes research result payloads and review reasons, so callers must apply appropriate access controls and retention policy. This feature does not transmit snapshots, create external checkpoints, or call third-party services.
