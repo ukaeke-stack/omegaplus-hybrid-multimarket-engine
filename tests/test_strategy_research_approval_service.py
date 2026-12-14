@@ -60,6 +60,31 @@ def test_service_derives_audit_actor_from_authenticated_principal(tmp_path):
     registry.close()
 
 
+def test_trusted_approval_service_persists_explicit_expiry_policy(tmp_path):
+    registry = ResearchHypothesisRegistry(tmp_path / "registry.sqlite")
+    hypothesis_id = registry.enqueue(make_proposal(), created_at_utc=NOW)
+    principal = AuthenticatedResearchPrincipal(
+        "reviewer:42", frozenset({"research_approval:review"})
+    )
+    service = ResearchApprovalService(registry, lambda _credential: principal)
+    expires_at = NOW.replace(hour=1)
+
+    approval_id = service.approve_or_reject(
+        "session",
+        hypothesis_id,
+        "approved_for_validation",
+        note="Approved for a bounded validation window.",
+        occurred_at_utc=NOW,
+        expires_at_utc=expires_at,
+    )
+
+    policy = registry.get_approval_expiry_policy(approval_id)
+    assert policy["policy_type"] == "expires_at"
+    assert policy["expires_at_utc"] == "2026-12-14T01:00:00Z"
+    assert policy["legacy"] is False
+    registry.close()
+
+
 def test_unrecognized_credential_cannot_write_review(tmp_path):
     registry = ResearchHypothesisRegistry(tmp_path / "registry.sqlite")
     hypothesis_id = registry.enqueue(make_proposal(), created_at_utc=NOW)
