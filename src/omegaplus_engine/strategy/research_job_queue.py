@@ -37,6 +37,8 @@ class ResearchJobQueue:
         Path(self.database).parent.mkdir(parents=True, exist_ok=True)
         with closing(self._connect()) as db:
             db.executescript("""
+                DROP TRIGGER IF EXISTS research_job_checkpoints_no_update;
+                DROP TRIGGER IF EXISTS research_job_checkpoints_no_delete;
                 CREATE TABLE IF NOT EXISTS research_jobs (
                     job_id TEXT PRIMARY KEY,
                     idempotency_key TEXT NOT NULL UNIQUE,
@@ -73,6 +75,37 @@ class ResearchJobQueue:
                     UNIQUE(job_id, checkpoint_key),
                     UNIQUE(job_id, sequence)
                 );
+                CREATE TRIGGER IF NOT EXISTS research_job_checkpoints_no_update
+                BEFORE UPDATE ON research_job_checkpoints
+                BEGIN
+                    SELECT RAISE(ABORT, 'research job checkpoints are immutable');
+                END;
+                CREATE TRIGGER IF NOT EXISTS research_job_checkpoints_no_delete
+                BEFORE DELETE ON research_job_checkpoints
+                BEGIN
+                    SELECT RAISE(ABORT, 'research job checkpoints are immutable');
+                END;
+            """)
+            # Upgrade legacy payload-only hashes before restoring immutability guards.
+            rows = db.execute(
+                "SELECT * FROM research_job_checkpoints ORDER BY job_id, sequence"
+            ).fetchall()
+            for row in rows:
+                payload_hash = "sha256:" + hashlib.sha256(
+                    row["payload_json"].encode("utf-8")
+                ).hexdigest()
+                if row["fingerprint"] == payload_hash:
+                    envelope = {
+                        "job_id": row["job_id"], "checkpoint_key": row["checkpoint_key"],
+                        "sequence": row["sequence"], "payload_json": row["payload_json"],
+                        "created_at_utc": row["created_at_utc"],
+                    }
+                    fingerprint = "sha256:" + hashlib.sha256(_encode(envelope).encode("utf-8")).hexdigest()
+                    db.execute(
+                        "UPDATE research_job_checkpoints SET fingerprint=? WHERE checkpoint_id=?",
+                        (fingerprint, row["checkpoint_id"]),
+                    )
+            db.executescript("""
                 CREATE TRIGGER IF NOT EXISTS research_job_checkpoints_no_update
                 BEFORE UPDATE ON research_job_checkpoints
                 BEGIN
@@ -285,7 +318,6 @@ class ResearchJobQueue:
         if not isinstance(payload, Mapping):
             raise ValueError("checkpoint payload must be a mapping")
         encoded = _encode(dict(payload))
-        fingerprint = "sha256:" + hashlib.sha256(encoded.encode("utf-8")).hexdigest()
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             job = db.execute("SELECT * FROM research_jobs WHERE job_id=?", (job_id,)).fetchone()
@@ -305,6 +337,12 @@ class ResearchJobQueue:
                 "SELECT COALESCE(MAX(sequence), 0) + 1 AS next_sequence "
                 "FROM research_job_checkpoints WHERE job_id=?", (job_id,)
             ).fetchone()["next_sequence"]
+            envelope = {
+                "job_id": job_id, "checkpoint_key": checkpoint_key,
+                "sequence": sequence, "payload_json": encoded,
+                "created_at_utc": now.isoformat(),
+            }
+            fingerprint = "sha256:" + hashlib.sha256(_encode(envelope).encode("utf-8")).hexdigest()
             cursor = db.execute(
                 """INSERT INTO research_job_checkpoints(
                     job_id,checkpoint_key,sequence,payload_json,fingerprint,created_at_utc
@@ -331,7 +369,12 @@ class ResearchJobQueue:
             payload = json.loads(payload_json)
         except (TypeError, ValueError) as exc:
             raise ValueError("research job checkpoint payload is corrupt") from exc
-        expected = "sha256:" + hashlib.sha256(payload_json.encode("utf-8")).hexdigest()
+        envelope = {
+            "job_id": result["job_id"], "checkpoint_key": result["checkpoint_key"],
+            "sequence": result["sequence"], "payload_json": payload_json,
+            "created_at_utc": result["created_at_utc"],
+        }
+        expected = "sha256:" + hashlib.sha256(_encode(envelope).encode("utf-8")).hexdigest()
         if result.get("fingerprint") != expected:
             raise ValueError("research job checkpoint fingerprint verification failed")
         result["payload"] = payload
@@ -359,7 +402,17 @@ class ResearchJobQueue:
                 "SELECT * FROM research_job_checkpoints WHERE job_id=? ORDER BY sequence",
                 (job_id,),
             ).fetchall()
-        return [self._checkpoint_dict(row) for row in rows]
+        checkpoints = [self._checkpoint_dict(row) for row in rows]
+        if [item["sequence"] for item in checkpoints] != list(range(1, len(checkpoints) + 1)):
+            raise ValueError("research job checkpoint sequence is incomplete")
+        with closing(self._connect()) as db:
+            saved_events = db.execute(
+                "SELECT COUNT(*) FROM research_job_events WHERE job_id=? AND event_type='checkpoint_saved'",
+                (job_id,),
+            ).fetchone()[0]
+        if saved_events != len(checkpoints):
+            raise ValueError("research job checkpoint history does not match its audit events")
+        return checkpoints
 
     def list_events(self, job_id: str) -> list[dict]:
         with closing(self._connect()) as db:
