@@ -393,7 +393,7 @@ class ResearchHypothesisRegistry:
                 if execution is None:
                     raise KeyError(f"unknown execution_id: {execution_id}")
                 linked = self._connection.execute(
-                    "SELECT 1 FROM research_hypothesis_execution_queue_links WHERE execution_id = ?",
+                    "SELECT job_id FROM research_hypothesis_execution_queue_links WHERE execution_id = ?",
                     (execution_id,),
                 ).fetchone()
                 if linked is None:
