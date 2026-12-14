@@ -281,7 +281,7 @@ def test_refined_candidate_is_compared_with_parent_only_on_later_fixtures():
     result = run_prospective_refinement_validation(
         (child,), parent, parent_result, registry,
         prospective_records(), prospective_folds(), registry,
-        dataset_fingerprint="sha256:" + "f" * 64,
+        dataset_fingerprint=__import__("omegaplus_engine.strategy.workflow", fromlist=["compute_match_dataset_fingerprint"]).compute_match_dataset_fingerprint(prospective_records()),
         feature_version="features:v2", holdout_id="future-holdout-v2",
         policy_version="research-policy-v2",
         evaluated_at_utc=datetime(2027, 1, 2, tzinfo=UTC),
@@ -342,6 +342,30 @@ def test_prospective_validation_rejects_parent_evaluation_fixture_reuse():
             (child,), parent, parent_result, registry,
             future, prospective_folds(), registry,
             dataset_fingerprint="sha256:" + "f" * 64,
+            feature_version="features:v2", holdout_id="future-holdout-v2",
+            policy_version="research-policy-v2",
+            evaluated_at_utc=datetime(2027, 1, 2, tzinfo=UTC),
+        )
+    registry.close()
+
+
+def test_prospective_validation_rejects_caller_supplied_unverified_dataset_fingerprint():
+    from omegaplus_engine.strategy.workflow import run_prospective_refinement_validation
+
+    registry = ExperimentRegistry()
+    parent = candidate()
+    parent_result = run(registry)
+    child = StrategyCandidate(
+        "over_2_5", "poisson_decay",
+        {"half_life_days": 120, "prior_strength": 8},
+        "test:prospective-child", "Test a refined decay parameter prospectively.",
+        parent_strategy_id=parent.candidate_id,
+    )
+    with pytest.raises(ValueError, match="does not match canonical prospective match records"):
+        run_prospective_refinement_validation(
+            (child,), parent, parent_result, registry,
+            prospective_records(), prospective_folds(), registry,
+            dataset_fingerprint="sha256:" + "d" * 64,
             feature_version="features:v2", holdout_id="future-holdout-v2",
             policy_version="research-policy-v2",
             evaluated_at_utc=datetime(2027, 1, 2, tzinfo=UTC),
