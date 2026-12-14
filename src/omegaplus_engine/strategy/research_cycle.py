@@ -73,7 +73,13 @@ def _restore_checkpoint_candidates(
     if not isinstance(checkpoint, dict):
         raise ValueError("research cycle checkpoint must be a mapping")
     result = checkpoint.get("round_result")
-    if not isinstance(result, dict) or result.get("round") != expected_round:
+    round_index = result.get("round") if isinstance(result, dict) else None
+    if (
+        not isinstance(result, dict)
+        or isinstance(round_index, bool)
+        or not isinstance(round_index, int)
+        or round_index != expected_round
+    ):
         raise ValueError("research cycle checkpoint round identity is inconsistent")
     candidate_ids = result.get("candidate_ids")
     if candidate_ids != list(expected_candidate_ids):
