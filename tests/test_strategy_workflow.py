@@ -218,4 +218,19 @@ def test_refinement_rechecks_ranking_claims_against_immutable_registry_artifacts
         generate_refined_candidates_from_registered_cohort(
             registry, parents, forged_decision, "test:forged-decision",
         )
+
+    forged_metric = deepcopy(result)
+    forged_metric["ranking"][0]["brier_score"] += 0.01
+    with pytest.raises(ValueError, match="ranking metrics differ"):
+        generate_refined_candidates_from_registered_cohort(
+            registry, parents, forged_metric, "test:forged-metric",
+        )
+
+    forged_rank = deepcopy(result)
+    forged_rank["ranking"][0]["rank"] = 2
+    forged_rank["ranking"][1]["rank"] = 1
+    with pytest.raises(ValueError, match="contiguous, and ordered"):
+        generate_refined_candidates_from_registered_cohort(
+            registry, parents, forged_rank, "test:forged-rank",
+        )
     registry.close()
