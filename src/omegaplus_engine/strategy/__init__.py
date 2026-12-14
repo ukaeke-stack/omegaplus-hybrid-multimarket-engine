@@ -13,7 +13,7 @@ from omegaplus_engine.strategy.experiment import evaluate_registered_cohort, eva
 from omegaplus_engine.strategy.evidence_partition import (
     FixturePartitionManifest, assess_registered_promotion_eligibility_with_partitions,
 )
-from omegaplus_engine.strategy.workflow import run_registered_candidate_cohort
+from omegaplus_engine.strategy.workflow import generate_and_evaluate_registered_cohort, run_registered_candidate_cohort
 from omegaplus_engine.strategy.promotion import (
     IndependentValidationEvidence, PromotionPolicy, ProspectiveShadowEvidence,
     assess_promotion_eligibility,
@@ -25,7 +25,7 @@ from omegaplus_engine.strategy.evaluation import (
 __all__ = [
     "AutoPromotionAuthorization", "ChampionHealthMonitor", "ChampionHealthPolicy", "ChampionHealthWindow", "ChampionRegistry", "DecayedGoalRateModel", "EvaluationFold", "ExperimentManifest", "ExperimentRegistry", "FoldComparison",
     "StrategyCandidate", "IndependentValidationEvidence", "PromotionPolicy",
-    "evaluate_registered_cohort", "evaluate_registered_experiment", "run_champion_shadow_forecast", "run_registered_candidate_cohort",
+    "evaluate_registered_cohort", "evaluate_registered_experiment", "run_champion_shadow_forecast", "generate_and_evaluate_registered_cohort", "run_registered_candidate_cohort",
     "FixturePartitionManifest", "assess_registered_promotion_eligibility_with_partitions",
     "ProspectiveShadowEvidence", "assess_promotion_eligibility",
     "evaluate_candidate_cohort", "evaluate_rolling_origin",
