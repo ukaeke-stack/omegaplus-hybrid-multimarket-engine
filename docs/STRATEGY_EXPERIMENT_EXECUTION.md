@@ -32,3 +32,10 @@ Generated results are research-only. They cannot change the active champion. A s
 The ledger allows one immutable forecast per candidate/fixture and one immutable settlement after kickoff. Conflicting replays are rejected. Its evidence builder computes settled-sample calibration, Brier score and log loss, and returns the exact forecast and settled fixture IDs. Those IDs must be copied into the fixture partition manifest; registry-bound promotion review verifies exact equality against the ledger.
 
 The ledger does not fetch results or authenticate the source of settlements. A trusted results-ingestion process must supply the binary outcome, settlement time, retrieval time and a non-empty source-provenance declaration; these are included in the immutable settlement fingerprint. The current paired runtime adapter supports only the `over_2_5` market; other markets require their own outcome-specific adapters and scoring rules. The shadow evidence is prospective and non-production; it cannot by itself authorize a champion change.
+
+
+## Human-approved evidence manifest
+
+`build_approved_evidence_manifest(registry, experiment_id)` creates a deterministic, content-addressed reference only after the registered experiment reaches the human-approved lifecycle state. It binds the exact frozen experiment manifest, candidate artifact fingerprint, immutable evaluation artifact ID and evidence fingerprint to the human approval event and timestamp. The builder rejects non-approved experiments, mismatched candidate or market identity, inconsistent evidence fingerprints, and artifact payloads that no longer reproduce the immutable artifact ID.
+
+The resulting manifest is an audit and handoff contract, not a production authorization. It does not promote a champion, deploy a model, change market release status, or authorize wagering. Those actions remain behind their separate validation and explicit release controls.
