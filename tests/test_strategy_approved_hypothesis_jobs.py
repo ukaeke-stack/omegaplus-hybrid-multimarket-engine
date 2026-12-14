@@ -91,7 +91,12 @@ def test_guarded_executor_rechecks_registry_approval_and_exact_snapshot(tmp_path
             "deployment_authorized": False, "production_model_changed": False,
         },
     )
-    assert guarded(job["payload"]) == {"ok": True, "hypothesis_id": hypothesis_id}
+    assert guarded(job["payload"]) == {
+        "ok": True, "hypothesis_id": hypothesis_id,
+        "research_only": True, "candidate_modified": False,
+        "experiment_created": False, "promotion_eligible": False,
+        "deployment_authorized": False, "production_model_changed": False,
+    }
     assert seen == [hypothesis_id]
 
     forged = {**job["payload"], "proposal": {**proposal, "candidate_id": "forged"}}
@@ -329,7 +334,7 @@ def test_atomic_result_acceptance_rejects_expired_approval_and_replays_prior_acc
 
     accepted = registry.accept_result(
         hypothesis_id, approval_id, result,
-        accepted_at_utc=expires_at.replace(minute=59, second=59, microsecond=999999),
+        accepted_at_utc=expires_at - timedelta(microseconds=1),
     )
     assert accepted["result"] == result
 
