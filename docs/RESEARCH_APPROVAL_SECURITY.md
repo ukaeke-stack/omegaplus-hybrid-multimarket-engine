@@ -27,7 +27,7 @@ Before calling `record_review()` or `revoke_approval()`, a trusted service must:
 5. Record the authorization outcome in a tamper-resistant audit trail appropriate to the deployment.
 6. Call the registry only after all checks pass.
 
-A direct Python call to the registry bypasses these service-boundary controls. The current repository code does not yet provide a complete authenticated reviewer service; do not claim that it does.
+A direct Python call to the registry bypasses these service-boundary controls. `ResearchApprovalService` now provides a narrow application boundary: it resolves an opaque credential through an injected trusted adapter, checks separate review/revocation permissions, and derives the registry actor from the resolved principal. The repository still does not provide an identity provider, session verifier, target-specific policy engine, separation-of-duties enforcement, or tamper-resistant external audit sink. Those remain deployment responsibilities; a resolver that trusts caller-supplied actor strings would invalidate the boundary.
 
 ## Worker and result-acceptance boundary
 
