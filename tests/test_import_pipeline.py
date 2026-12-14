@@ -207,12 +207,19 @@ def test_reconciled_import_collapses_agreeing_duplicates_with_provenance(tmp_pat
     decisions.close()
 
 
-@pytest.mark.parametrize("timestamp", [
-    datetime(2025, 8, 4),
-    datetime(2025, 8, 4, tzinfo=timezone.utc).replace(tzinfo=timezone.utc),
-])
-def test_reconciliation_approval_requires_timezone_aware_utc(timestamp):
-    if timestamp.tzinfo is not None:
-        return
+def test_reconciliation_approval_requires_timezone_aware_utc():
     with pytest.raises(ValueError, match="timezone"):
-        DatasetReconciliationApproval("a", "subject", timestamp, "reviewed")
+        DatasetReconciliationApproval(
+            "a", "subject", datetime(2025, 8, 4), "reviewed"
+        )
+
+
+def test_reconciliation_approval_rejects_non_utc_offset():
+    from datetime import timedelta
+
+    with pytest.raises(ValueError, match="UTC"):
+        DatasetReconciliationApproval(
+            "a", "subject",
+            datetime(2025, 8, 4, tzinfo=timezone(timedelta(hours=1))),
+            "reviewed",
+        )
