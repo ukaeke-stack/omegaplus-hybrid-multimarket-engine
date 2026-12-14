@@ -210,3 +210,71 @@ def test_durable_cycle_heartbeat_keeps_lease_alive_during_long_evaluation(monkey
     assert result["rounds_completed"] == 1
     assert journal.get_cycle(result["research_cycle_fingerprint"])["status"] == "completed"
     registry.close()
+
+
+def test_durable_cycle_rejects_evaluation_when_heartbeat_renewal_fails(monkeypatch, tmp_path):
+    import threading
+    import time
+    from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
+
+    registry = ExperimentRegistry()
+    journal = ResearchCycleJournal(tmp_path / "failed-heartbeat-cycle.sqlite3")
+    renewal_failed = threading.Event()
+
+    def fail_renewal(*args, **kwargs):
+        renewal_failed.set()
+        raise RuntimeError("simulated lease renewal failure")
+
+    def slow_evaluate(*args, **kwargs):
+        time.sleep(0.7)
+        return {
+            "experiment_ids": ["must-not-be-accepted"],
+            "evidence_fingerprint": "sha256:" + "f" * 64,
+            "ranking": [],
+            "promotion_eligible": False,
+            "deployment_authorized": False,
+        }
+
+    monkeypatch.setattr(journal, "renew_lease", fail_renewal)
+    monkeypatch.setattr(cycle, "run_registered_candidate_cohort", slow_evaluate)
+    options = kwargs(registry, max_rounds=1)
+    options.update(journal=journal, worker_id="worker-a", lease_seconds=1)
+
+    with pytest.raises(RuntimeError, match="heartbeat failed; evaluation result rejected"):
+        cycle.run_bounded_research_cycle(**options)
+
+    cycle_id = cycle.run_bounded_research_cycle.__name__
+    assert renewal_failed.is_set()
+    stored = journal.get_cycle(
+        "sha256:" + __import__("hashlib").sha256(
+            __import__("json").dumps(
+                {
+                    "controller_version": "bounded-evidence-cycle-v1",
+                    "seed_candidate_ids": [candidate(90).candidate_id],
+                    "dataset_fingerprint": "sha256:" + "a" * 64,
+                    "feature_version": "features:v1",
+                    "fit_cutoff_utc": (BASE + timedelta(days=2)).isoformat(),
+                    "folds": [{
+                        "fit_cutoff_utc": fold().fit_cutoff_utc.isoformat(),
+                        "start_utc": fold().evaluation_start_utc.isoformat(),
+                        "end_utc": fold().evaluation_end_utc.isoformat(),
+                    }],
+                    "holdout_id": "sealed-v1",
+                    "policy_version": "research-v1",
+                    "evaluated_at_utc": (BASE + timedelta(days=5)).isoformat(),
+                    "champion_candidate_id": None,
+                    "max_rounds": 1,
+                    "max_candidates_per_round": 150,
+                    "minimum_total_samples": 1,
+                    "minimum_samples_per_fold": 1,
+                    "bootstrap_iterations": 2000,
+                    "confidence_level": 0.95,
+                    "bootstrap_seed": 1729,
+                },
+                sort_keys=True, separators=(",", ":"), allow_nan=False,
+            ).encode("utf-8")
+        ).hexdigest(),
+    )
+    assert stored["status"] == "running"
+    assert journal.list_rounds(stored["cycle_id"]) == []
+    registry.close()
