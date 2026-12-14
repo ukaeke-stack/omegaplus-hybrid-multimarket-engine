@@ -76,7 +76,7 @@ def promote_verified(registry, item, authorization, when, monkeypatch):
         experiment_registry=object(),
         experiment_id=verified["experiment_id"],
         holdout=object(),
-        shadow=object(),
+        shadow_ledger=object(),
         policy=object(),
         partitions=object(),
         authorization_id=authorization.authorization_id,
