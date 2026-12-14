@@ -247,3 +247,40 @@ def test_durable_cycle_rejects_evaluation_when_heartbeat_renewal_fails(monkeypat
     assert journal.list_rounds(cycle_id) == []
     assert journal.get_cycle(cycle_id)["status"] == "running"
     registry.close()
+
+
+def test_durable_cycle_heartbeat_keeps_lease_alive_during_long_candidate_refinement(monkeypatch, tmp_path):
+    import time
+    from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
+
+    registry = ExperimentRegistry()
+    journal = ResearchCycleJournal(tmp_path / "heartbeat-refinement-cycle.sqlite3")
+    seed = candidate(90)
+    child = candidate(120, seed.candidate_id)
+
+    monkeypatch.setattr(
+        cycle, "run_registered_candidate_cohort",
+        lambda *args, **options: {
+            "experiment_ids": ["refinement-heartbeat-experiment"],
+            "evidence_fingerprint": "sha256:" + "a" * 64,
+            "ranking": [],
+            "promotion_eligible": False,
+            "deployment_authorized": False,
+        },
+    )
+
+    def slow_refine(*args, **options):
+        time.sleep(1.3)
+        return (child,)
+
+    monkeypatch.setattr(cycle, "generate_refined_candidates_from_registered_cohort", slow_refine)
+    options = kwargs(registry, max_rounds=2)
+    options.update(journal=journal, worker_id="worker-a", lease_seconds=1)
+
+    result = cycle.run_bounded_research_cycle(**options)
+
+    assert result["rounds_completed"] == 2
+    assert result["resumed_from_round"] == 0
+    assert journal.get_cycle(result["research_cycle_fingerprint"])["status"] == "completed"
+    assert len(journal.list_rounds(result["research_cycle_fingerprint"])) == 2
+    registry.close()
