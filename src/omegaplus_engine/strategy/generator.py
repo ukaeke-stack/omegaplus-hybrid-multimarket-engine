@@ -7,6 +7,7 @@ import math
 from typing import Mapping, Sequence, Any
 
 from omegaplus_engine.strategy.contracts import StrategyCandidate
+from omegaplus_engine.strategy.registry import ExperimentRegistry
 
 
 _GRAMMAR: dict[str, dict[str, tuple[float | int, ...]]] = {
@@ -112,3 +113,119 @@ def generate_candidates(
 
 def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+def generate_refined_candidates(
+    parent_candidates: Sequence[StrategyCandidate],
+    evidence_ranking: Sequence[Mapping[str, Any]],
+    code_version: str,
+    *,
+    max_candidates: int = 150,
+) -> tuple[StrategyCandidate, ...]:
+    """Explore one-parameter neighbours of candidates with robust cohort evidence.
+
+    A parent is eligible only when its persisted cohort ranking explicitly says
+    that paired, family-wise-adjusted Brier and log-loss intervals both beat the
+    registered benchmark. This is candidate discovery, not promotion. Mutations
+    stay inside the same versioned strategy grammar and are reproducible.
+    """
+    if not isinstance(code_version, str) or not code_version.strip():
+        raise ValueError("code_version must be non-empty")
+    if (isinstance(max_candidates, bool) or not isinstance(max_candidates, int)
+            or not 1 <= max_candidates <= _MAX_CANDIDATES):
+        raise ValueError(f"max_candidates must be an integer from 1 to {_MAX_CANDIDATES}")
+    parents = tuple(parent_candidates)
+    if not parents or any(not isinstance(item, StrategyCandidate) for item in parents):
+        raise ValueError("parent_candidates must contain at least one StrategyCandidate")
+    if len({item.candidate_id for item in parents}) != len(parents):
+        raise ValueError("parent_candidates must have unique candidate identities")
+    market_ids = {item.market_id for item in parents}
+    if len(market_ids) != 1 or next(iter(market_ids)) not in _SUPPORTED_MARKETS:
+        raise ValueError("parent candidates must share a supported market")
+    if isinstance(evidence_ranking, (str, bytes)) or not evidence_ranking:
+        raise ValueError("evidence_ranking must contain registered ranking rows")
+
+    eligible: dict[str, tuple[int, StrategyCandidate]] = {}
+    seen_ranks: set[int] = set()
+    seen_candidate_ids: set[str] = set()
+    parent_by_id = {item.candidate_id: item for item in parents}
+    for row in evidence_ranking:
+        if not isinstance(row, Mapping):
+            raise ValueError("each evidence ranking row must be a mapping")
+        candidate_id = row.get("candidate_id")
+        rank = row.get("rank")
+        robust = row.get("beats_benchmark_on_both_metrics_with_adjusted_intervals")
+        if not isinstance(candidate_id, str) or not candidate_id.strip():
+            raise ValueError("ranking rows require a candidate_id")
+        if candidate_id in seen_candidate_ids:
+            raise ValueError("ranking candidate IDs must be unique")
+        seen_candidate_ids.add(candidate_id)
+        if isinstance(rank, bool) or not isinstance(rank, int) or rank < 1:
+            raise ValueError("ranking rows require a positive integer rank")
+        if rank in seen_ranks:
+            raise ValueError("ranking ranks must be unique")
+        seen_ranks.add(rank)
+        if not isinstance(robust, bool):
+            raise ValueError("ranking rows require an explicit robust interval decision")
+        if candidate_id not in parent_by_id:
+            raise ValueError("ranking row references a candidate outside parent_candidates")
+        if robust:
+            eligible[candidate_id] = (rank, parent_by_id[candidate_id])
+
+    generated: list[tuple[int, str, StrategyCandidate]] = []
+    for candidate_id, (rank, parent) in sorted(eligible.items(), key=lambda item: (item[1][0], item[0])):
+        grammar = _GRAMMAR.get(parent.strategy_family)
+        if grammar is None:
+            raise ValueError("parent strategy family is not in the approved grammar")
+        parameters = dict(parent.parameters)
+        if set(parameters) != set(grammar):
+            raise ValueError("parent parameters do not match the approved strategy grammar")
+        for name, current in sorted(parameters.items()):
+            if not _valid_value(name, current):
+                raise ValueError(f"parent parameter {name} is outside the approved grammar")
+            for alternative in sorted(grammar[name], key=_canonical):
+                if _canonical(alternative) == _canonical(current):
+                    continue
+                mutated = dict(parameters)
+                mutated[name] = alternative
+                child = StrategyCandidate(
+                    market_id=parent.market_id,
+                    strategy_family=parent.strategy_family,
+                    parameters=mutated,
+                    code_version=code_version,
+                    hypothesis=(
+                        f"One-parameter refinement of robustly evaluated parent "
+                        f"{parent.candidate_id}; only {name} changed."
+                    ),
+                    parent_strategy_id=parent.candidate_id,
+                )
+                generated.append((rank, candidate_id, child))
+
+    generated.sort(key=lambda item: (
+        item[0], item[1], item[2].strategy_family,
+        _canonical(item[2].parameters), item[2].candidate_id,
+    ))
+    candidates = tuple(item[2] for item in generated)
+    unique = {item.candidate_id: item for item in candidates}
+    if len(unique) != len(candidates):
+        raise ValueError("refinement generated duplicate candidate identities")
+    if len(candidates) > max_candidates:
+        raise ValueError(f"refined candidate set exceeds max_candidates={max_candidates}")
+    return candidates
+
+
+
+def generate_refined_candidates_from_registry(
+    registry: ExperimentRegistry,
+    experiment_ids: Sequence[str],
+    parent_candidates: Sequence[StrategyCandidate],
+    code_version: str,
+    *,
+    max_candidates: int = 150,
+) -> tuple[StrategyCandidate, ...]:
+    """Generate refinements only from integrity-checked persisted cohort evidence."""
+    if not isinstance(registry, ExperimentRegistry):
+        raise ValueError("registry must be an ExperimentRegistry")
+    ranking = registry.get_verified_cohort_ranking(tuple(experiment_ids))
+    return generate_refined_candidates(
+        parent_candidates, ranking, code_version, max_candidates=max_candidates
+    )
