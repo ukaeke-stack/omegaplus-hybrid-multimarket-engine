@@ -114,8 +114,9 @@ All request/response timestamps must be timezone-aware. The API must identify st
 
 ### UX-1 — Product requirements and navigation
 - Confirm user roles, core journeys, navigation hierarchy, terminology, and mobile/web breakpoints.
-- Produce a screen inventory and text wireframes.
-- Acceptance: every primary journey above has a documented happy path, empty state, error state, and permission boundary.
+- Produce a screen inventory and text wireframes. Initial screen flows and interaction contracts are documented in [APP_SCREEN_FLOWS.md](APP_SCREEN_FLOWS.md).
+- Status: **In progress** — initial text wireframes and shared interaction-state requirements are drafted; product-owner review and terminology confirmation remain open.
+- Acceptance: every primary journey above has a documented happy path, empty state, error state, and permission boundary, followed by review and acceptance.
 
 ### UX-2 — Visual system and interactive prototype
 - Define typography, spacing, colour semantics, accessible status patterns, reusable fixture/market/prediction cards, and responsive layouts.
@@ -155,5 +156,12 @@ All request/response timestamps must be timezone-aware. The API must identify st
 - No real bookmaker account, wallet, payment, or bet-placement integration is included in this workstream.
 
 ## Progress tracking
+
+| Stage | Status | Evidence / remaining gate |
+|---|---|---|
+| UX-1 Product requirements and navigation | In progress | `APP_SCREEN_FLOWS.md` contains first-pass text wireframes and interaction contracts; product-owner review and terminology confirmation remain. |
+| UX-2 Visual system and interactive prototype | Not started | Requires approved UX-1 flows and a visual design/prototype artefact. |
+| API-1 Contract alignment | Not started | Requires versioned backend request/response schemas and contract tests. |
+| APP-1 to APP-5 | Not started | Production implementation remains gated by API, security, operational and market release readiness. |
 
 Track each stage independently as Not started, In progress, Blocked, or Complete. Report evidence (design link, contract, code, tests, or release artefact) for every completion claim. Do not report a percentage based only on planned screens or document volume.
