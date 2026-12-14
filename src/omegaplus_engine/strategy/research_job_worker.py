@@ -48,7 +48,10 @@ def run_research_job_batch(
             result = executor(job["payload"])
             if not isinstance(result, Mapping):
                 raise ValueError("research executor must return a mapping")
-            if (result.get("promotion_eligible") is not False
+            if (result.get("research_only") is not True
+                    or result.get("candidate_modified") is not False
+                    or result.get("experiment_created") is not False
+                    or result.get("promotion_eligible") is not False
                     or result.get("deployment_authorized") is not False
                     or result.get("production_model_changed") is not False):
                 raise ValueError("research executor result violated the research-only boundary")
