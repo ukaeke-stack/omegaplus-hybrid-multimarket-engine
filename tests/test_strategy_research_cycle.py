@@ -679,7 +679,7 @@ def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manif
     )
 
     round_result["ranking"][0]["comparison_benchmark"] = "champion"
-    with pytest.raises(ValueError, match="not part of the frozen manifest"):
+    with pytest.raises(ValueError, match="absent paired benchmark"):
         cycle._verify_checkpoint_registry_evidence(
             RegistryStub(), round_result,
             expected_candidate_ids=[seed.candidate_id],
