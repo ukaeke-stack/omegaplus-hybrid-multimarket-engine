@@ -187,8 +187,11 @@ def bind_approved_hypothesis_expired_lease_guard(
             return False
         if not isinstance(payload, dict):
             return False
-        if (payload.get("schema_version") != SCHEMA_VERSION
-                or payload.get("job_type") != JOB_TYPE):
+        # This guard is scoped to approved-hypothesis work. Other job types
+        # retain the queue's normal lease-recovery behavior.
+        if payload.get("job_type") != JOB_TYPE:
+            return True
+        if payload.get("schema_version") != SCHEMA_VERSION:
             return False
         hypothesis_id = payload.get("hypothesis_id")
         approval = payload.get("approval")
