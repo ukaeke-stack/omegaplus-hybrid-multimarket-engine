@@ -327,18 +327,32 @@ def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manif
     cycle_inputs = {
         "dataset_fingerprint": "sha256:" + "a" * 64,
         "feature_version": "features:v1",
-        "fit_cutoff_utc": (BASE + timedelta(days=2)).isoformat(),
+        "fit_cutoff_utc": (BASE + timedelta(days=1)).isoformat(),
+        "folds": [{
+            "fit_cutoff_utc": (BASE + timedelta(days=1)).isoformat(),
+            "start_utc": (BASE + timedelta(days=2)).isoformat(),
+            "end_utc": (BASE + timedelta(days=3)).isoformat(),
+        }],
+        "champion_candidate_id": None,
         "holdout_id": "sealed-v1",
         "policy_version": "research-v1",
     }
     manifest = {
-        **cycle_inputs,
+        key: value for key, value in cycle_inputs.items()
+        if key not in {"folds", "champion_candidate_id"}
+    }
+    manifest.update({
         "fit_cutoff_utc": cycle_inputs["fit_cutoff_utc"].replace("+00:00", "Z"),
-        "evaluation_windows": [{"start_utc": "2025-01-03T00:00:00Z", "end_utc": "2025-01-04T00:00:00Z"}],
-        "fold_fit_cutoffs_utc": [cycle_inputs["fit_cutoff_utc"]],
+        "evaluation_windows": [{
+            "start_utc": cycle_inputs["folds"][0]["start_utc"].replace("+00:00", "Z"),
+            "end_utc": cycle_inputs["folds"][0]["end_utc"].replace("+00:00", "Z"),
+        }],
+        "fold_fit_cutoffs_utc": [
+            cycle_inputs["folds"][0]["fit_cutoff_utc"].replace("+00:00", "Z")
+        ],
         "benchmark_ids": ["league_prevalence"],
         "metric_names": ["brier_score", "log_loss"],
-    }
+    })
     stored = {
         "status": "evaluated",
         "candidate_id": seed.candidate_id,
@@ -372,6 +386,15 @@ def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manif
 
     round_result["ranking"][0]["evidence_fingerprint"] = "sha256:" + "f" * 64
     with pytest.raises(ValueError, match="ranking does not match"):
+        cycle._verify_checkpoint_registry_evidence(
+            RegistryStub(), round_result,
+            expected_candidate_ids=[seed.candidate_id],
+            cycle_inputs=cycle_inputs,
+        )
+
+    round_result["ranking"][0]["evidence_fingerprint"] = fingerprint
+    stored["manifest"]["evaluation_windows"][0]["end_utc"] = "2025-01-05T00:00:00Z"
+    with pytest.raises(ValueError, match="frozen cycle inputs"):
         cycle._verify_checkpoint_registry_evidence(
             RegistryStub(), round_result,
             expected_candidate_ids=[seed.candidate_id],
