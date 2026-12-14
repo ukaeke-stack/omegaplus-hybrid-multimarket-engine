@@ -240,3 +240,13 @@ The export is a local research artifact, not a betting slip, odds accumulator, A
 - Added unit tests for validation, state transitions, idempotency, persistence fallback, result comparisons and missing values. Added browser integration coverage for history display and comparison.
 - Run all prototype tests with `node --test tests/app-prototype/*.test.js`.
 - History is not a model performance report. It does not establish prediction accuracy or calibration. No live API, polling, or forecast provider was connected.
+
+
+## APP-22 Forecast outcome reconciliation and evaluation
+- Added a validated settlement evidence contract linked to the original forecast result, fixture and market identities.
+- Settled records require explicit verified status, an actual outcome, settlement timestamp and source evidence. Void, postponed, abandoned and unverified records remain excluded from metrics.
+- Reconciliation rejects identity mismatches and outcomes absent from the original forecast.
+- Computes multiclass mean-squared Brier score, log loss (including explicit infinite-loss handling for zero-probability outcomes), and selected-outcome accuracy where a selection exists.
+- Aggregate output reports eligible sample size and exclusions. Calibration bins remain withheld pending an approved minimum-sample and binning policy.
+- This is a pure evaluation contract for supplied snapshots and evidence. It does not fetch results, independently authenticate sources, settle bets, or claim live OMEGAPLUS performance.
+- Run all prototype tests with `node --test tests/app-prototype/*.test.js`.
