@@ -16,7 +16,7 @@ from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.contracts import ExperimentManifest, StrategyCandidate
 from omegaplus_engine.strategy.evaluation import EvaluationFold
 from omegaplus_engine.strategy.experiment import evaluate_registered_cohort, evaluate_registered_experiment
-from omegaplus_engine.strategy.generator import generate_candidates
+from omegaplus_engine.strategy.generator import generate_candidates, generate_refined_candidates
 from omegaplus_engine.strategy.registry import ExperimentRegistry
 
 
@@ -237,3 +237,111 @@ def generate_and_evaluate_registered_cohort(
         "promotion_eligible": False,
         "deployment_authorized": False,
     }
+
+
+
+def generate_refined_candidates_from_registered_cohort(
+    registry: ExperimentRegistry,
+    parent_candidates: Sequence[StrategyCandidate],
+    cohort_result: dict,
+    code_version: str,
+    *,
+    max_candidates: int = 150,
+) -> tuple[StrategyCandidate, ...]:
+    """Refine only after independently re-reading each ranking claim from the registry.
+
+    The caller's cohort payload is treated as an index, never as evidence.
+    Candidate identity, experiment status, artifact ID, fingerprint, market,
+    benchmark key and paired confidence-interval bounds are checked against
+    immutable registry artifacts before any parent is allowed to seed a child.
+    """
+    if not isinstance(registry, ExperimentRegistry):
+        raise ValueError("registry must be an ExperimentRegistry")
+    if not isinstance(cohort_result, dict) or cohort_result.get("status") not in {
+        "research_cohort_only", "evaluated"
+    }:
+        raise ValueError("cohort_result must identify a completed research cohort")
+    if cohort_result.get("promotion_eligible") is not False or cohort_result.get("deployment_authorized") is not False:
+        raise ValueError("cohort result must remain research-only")
+    parents = tuple(parent_candidates)
+    if not parents or any(not isinstance(item, StrategyCandidate) for item in parents):
+        raise ValueError("parent_candidates must contain StrategyCandidate values")
+    market_ids = {item.market_id for item in parents}
+    if len(market_ids) != 1 or cohort_result.get("market_id") not in market_ids:
+        raise ValueError("parent candidates and registered cohort must share one market")
+    ranking = cohort_result.get("ranking")
+    if not isinstance(ranking, (list, tuple)) or not ranking:
+        raise ValueError("cohort result must include ranking rows")
+    experiment_ids = cohort_result.get("experiment_ids")
+    if not isinstance(experiment_ids, (list, tuple)) or not experiment_ids:
+        raise ValueError("cohort result must include registered experiment IDs")
+    stored_by_candidate: dict[str, dict] = {}
+    for experiment_id in experiment_ids:
+        if not isinstance(experiment_id, str) or not experiment_id:
+            raise ValueError("cohort experiment IDs must be non-empty strings")
+        stored = registry.get(experiment_id)
+        candidate_id = stored.get("candidate_id")
+        if candidate_id in stored_by_candidate:
+            raise ValueError("registered cohort contains duplicate candidate experiments")
+        if stored.get("market_id") not in market_ids or stored.get("status") != "evaluated":
+            raise ValueError("every cohort experiment must be evaluated in the requested market")
+        artifact = stored.get("evaluation_artifact")
+        if not isinstance(artifact, dict) or not isinstance(artifact.get("evidence"), dict):
+            raise ValueError("every cohort experiment must have a persisted evidence artifact")
+        evidence = artifact["evidence"]
+        fingerprint = evidence.get("evidence_fingerprint")
+        if artifact.get("evidence_fingerprint") != fingerprint or not isinstance(fingerprint, str):
+            raise ValueError("persisted artifact fingerprint is inconsistent")
+        stored_by_candidate[candidate_id] = {
+            "experiment_id": experiment_id,
+            "artifact_id": artifact.get("artifact_id"),
+            "fingerprint": fingerprint,
+            "evidence": evidence,
+        }
+
+    verified_rows = []
+    seen = set()
+    for row in ranking:
+        if not isinstance(row, dict):
+            raise ValueError("cohort ranking rows must be mappings")
+        candidate_id = row.get("candidate_id")
+        if not isinstance(candidate_id, str) or candidate_id in seen:
+            raise ValueError("cohort ranking candidate IDs must be unique non-empty strings")
+        seen.add(candidate_id)
+        stored = stored_by_candidate.get(candidate_id)
+        if stored is None:
+            raise ValueError("ranking candidate is not present in the registered cohort")
+        if row.get("experiment_id") != stored["experiment_id"]:
+            raise ValueError("ranking experiment ID does not match registry")
+        if row.get("evaluation_artifact_id") != stored["artifact_id"]:
+            raise ValueError("ranking artifact ID does not match registry")
+        if row.get("evidence_fingerprint") != stored["fingerprint"]:
+            raise ValueError("ranking fingerprint does not match registry")
+        evidence = stored["evidence"]
+        paired = evidence.get("paired_deltas")
+        benchmark_key = row.get("comparison_benchmark")
+        if not isinstance(paired, dict) or not isinstance(benchmark_key, str) or benchmark_key not in paired:
+            raise ValueError("persisted evidence lacks the registered paired benchmark comparison")
+        comparison = paired[benchmark_key]
+        try:
+            brier_upper = comparison["brier_score_delta_confidence_interval"]["upper"]
+            log_upper = comparison["log_loss_delta_confidence_interval"]["upper"]
+        except (KeyError, TypeError) as exc:
+            raise ValueError("persisted paired evidence lacks confidence-interval upper bounds") from exc
+        for value in (brier_upper, log_upper):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError("persisted confidence-interval bounds must be numeric")
+        robust = brier_upper < 0 and log_upper < 0
+        if row.get("beats_benchmark_on_both_metrics_with_adjusted_intervals") is not robust:
+            raise ValueError("ranking decision differs from immutable paired evidence")
+        verified_rows.append({
+            "rank": row.get("rank"),
+            "candidate_id": candidate_id,
+            "beats_benchmark_on_both_metrics_with_adjusted_intervals": robust,
+        })
+
+    if set(stored_by_candidate) != seen:
+        raise ValueError("cohort ranking must cover every registered candidate exactly once")
+    return generate_refined_candidates(
+        parents, verified_rows, code_version, max_candidates=max_candidates
+    )
