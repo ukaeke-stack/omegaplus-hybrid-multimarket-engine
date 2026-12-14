@@ -947,3 +947,48 @@ def test_checkpoint_registry_verification_rejects_malformed_experiment_ids():
             cycle_inputs={},
         )
     registry.close()
+
+def test_expired_worker_result_is_rejected_after_lease_takeover(tmp_path):
+    import time
+    from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
+
+    journal = ResearchCycleJournal(tmp_path / "lease-takeover.sqlite3")
+    cycle_id = "cycle-lease-takeover"
+    now = datetime.now(UTC)
+    journal.create_or_get_cycle(cycle_id, {"policy_version": "test-v1"}, now_utc=now)
+    journal.acquire_lease(cycle_id, "worker-a", now_utc=now, lease_seconds=1)
+
+    def evaluation_with_takeover():
+        # Simulate recovery after worker A's lease has expired. Worker B owns
+        # the cycle before A's long-running evaluation returns.
+        journal.acquire_lease(
+            cycle_id, "worker-b", now_utc=now + timedelta(seconds=2),
+            lease_seconds=30,
+        )
+        time.sleep(0.5)
+        return {"result": "stale-worker-output"}
+
+    with pytest.raises(RuntimeError, match="heartbeat failed"):
+        cycle._run_with_cycle_heartbeat(
+            journal, cycle_id, "worker-a", 1, evaluation_with_takeover,
+        )
+
+    current = journal.get_cycle(cycle_id)
+    assert current["lease_owner"] == "worker-b"
+    assert current["status"] == "running"
+    with pytest.raises(RuntimeError, match="valid worker lease"):
+        journal.append_round(
+            cycle_id, 1, {"result": "stale-worker-output"},
+            owner_id="worker-a", now_utc=now + timedelta(seconds=2, milliseconds=600),
+        )
+    with pytest.raises(RuntimeError, match="only the lease owner"):
+        journal.finish(
+            cycle_id, owner_id="worker-a", status="completed",
+            stop_reason="", now_utc=now + timedelta(seconds=2, milliseconds=600),
+        )
+
+    journal.append_round(
+        cycle_id, 1, {"result": "worker-b-output"},
+        owner_id="worker-b", now_utc=now + timedelta(seconds=2, milliseconds=700),
+    )
+    assert journal.get_round(cycle_id, 1)["checkpoint"] == {"result": "worker-b-output"}
