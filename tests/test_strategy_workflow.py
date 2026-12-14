@@ -238,3 +238,111 @@ def test_refinement_rejects_registry_artifact_content_that_fails_fingerprint(mon
             registry, parents, result, "test:tampered-artifact",
         )
     registry.close()
+
+
+def prospective_records():
+    return [
+        MatchRecord(
+            f"future-{item.match_id}",
+            item.kickoff_utc + timedelta(days=14),
+            item.competition, item.home_team, item.away_team,
+            item.home_goals, item.away_goals, item.source,
+            item.retrieved_at_utc + timedelta(days=14),
+        )
+        for item in records()
+    ]
+
+
+def prospective_folds():
+    return (
+        EvaluationFold(
+            "future-fold-1", BASE + timedelta(days=19), BASE + timedelta(days=20),
+            BASE + timedelta(days=22),
+        ),
+        EvaluationFold(
+            "future-fold-2", BASE + timedelta(days=23), BASE + timedelta(days=24),
+            BASE + timedelta(days=26),
+        ),
+    )
+
+
+def test_refined_candidate_is_compared_with_parent_only_on_later_fixtures():
+    from omegaplus_engine.strategy.workflow import run_prospective_refinement_validation
+
+    registry = ExperimentRegistry()
+    parent = candidate()
+    parent_result = run(registry, models=(parent, candidate("dixon_coles_decay")))
+    child = StrategyCandidate(
+        "over_2_5", "poisson_decay",
+        {"half_life_days": 120, "prior_strength": 8},
+        "test:prospective-child", "Test a refined decay parameter prospectively.",
+        parent_strategy_id=parent.candidate_id,
+    )
+    result = run_prospective_refinement_validation(
+        (child,), parent, parent_result, registry,
+        prospective_records(), prospective_folds(), registry,
+        dataset_fingerprint="sha256:" + "f" * 64,
+        feature_version="features:v2", holdout_id="future-holdout-v2",
+        policy_version="research-policy-v2",
+        evaluated_at_utc=BASE + timedelta(days=40),
+        bootstrap_iterations=100,
+    )
+    assert result["validation_mode"] == "prospective_parent_comparison"
+    assert result["parent_candidate_id"] == parent.candidate_id
+    assert result["promotion_eligible"] is False
+    assert result["deployment_authorized"] is False
+    assert result["ranking"][0]["comparison_benchmark"] == "champion"
+    stored = registry.get(result["experiment_ids"][0])
+    assert stored["manifest"]["holdout_id"] == "future-holdout-v2"
+    assert stored["manifest"]["dataset_fingerprint"] != parent_result["candidate_results"][0]["evidence"]["evidence_fingerprint"]
+    registry.close()
+
+
+def test_prospective_validation_rejects_reused_dataset_fingerprint():
+    from omegaplus_engine.strategy.workflow import run_prospective_refinement_validation
+
+    registry = ExperimentRegistry()
+    parent = candidate()
+    parent_result = run(registry, models=(parent, candidate("dixon_coles_decay")))
+    child = StrategyCandidate(
+        "over_2_5", "poisson_decay",
+        {"half_life_days": 120, "prior_strength": 8},
+        "test:prospective-child", "Test a refined decay parameter prospectively.",
+        parent_strategy_id=parent.candidate_id,
+    )
+    with pytest.raises(ValueError, match="new dataset fingerprint"):
+        run_prospective_refinement_validation(
+            (child,), parent, parent_result, registry,
+            prospective_records(), prospective_folds(), registry,
+            dataset_fingerprint="sha256:" + "a" * 64,
+            feature_version="features:v2", holdout_id="future-holdout-v2",
+            policy_version="research-policy-v2",
+            evaluated_at_utc=BASE + timedelta(days=40),
+        )
+    registry.close()
+
+
+def test_prospective_validation_rejects_parent_evaluation_fixture_reuse():
+    from omegaplus_engine.strategy.workflow import run_prospective_refinement_validation
+
+    registry = ExperimentRegistry()
+    parent = candidate()
+    parent_result = run(registry, models=(parent, candidate("dixon_coles_decay")))
+    child = StrategyCandidate(
+        "over_2_5", "poisson_decay",
+        {"half_life_days": 120, "prior_strength": 8},
+        "test:prospective-child", "Test a refined decay parameter prospectively.",
+        parent_strategy_id=parent.candidate_id,
+    )
+    future = prospective_records()
+    future[0] = records()[0]
+    with pytest.raises(ValueError, match="cannot reuse parent evaluation fixtures"):
+        run_prospective_refinement_validation(
+            (child,), parent, parent_result, registry,
+            future, prospective_folds(), registry,
+            dataset_fingerprint="sha256:" + "f" * 64,
+            feature_version="features:v2", holdout_id="future-holdout-v2",
+            policy_version="research-policy-v2",
+            evaluated_at_utc=BASE + timedelta(days=40),
+        )
+    registry.close()
