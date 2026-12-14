@@ -130,7 +130,7 @@ def bind_approved_hypothesis_executor(
                 or approval_event["status"] != "approved_for_validation"
                 or approval_event["actor"].strip().casefold() == "system"
                 or dict(approval) != expected_approval):
-            raise ValueError("queued approval does not match the recorded human approval event")
+            raise ValueError("queued approval does not match the current human approval event record")
 
         # Replay a durable result even if approval has since expired or been revoked.
         accepted = registry.get_accepted_result(hypothesis_id, approval_event["event_id"])
