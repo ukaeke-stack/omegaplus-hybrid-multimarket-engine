@@ -130,9 +130,11 @@ def bind_approved_hypothesis_executor(
         # or otherwise act on it. Revalidate immediately before returning so a
         # result computed under a revoked approval is discarded by the worker.
         result = executor(payload)
+        if not isinstance(result, Mapping):
+            raise ValueError("approved research executor must return a mapping")
         try:
             accepted = registry.accept_result(
-                hypothesis_id, approval["event_id"], result
+                hypothesis_id, approval["event_id"], dict(result)
             )
         except ApprovalAuthorizationError as exc:
             raise PermanentResearchJobError(
