@@ -497,6 +497,149 @@ class ShadowForecastLedger:
             "evidence_fingerprint": evidence_fingerprint,
         }
 
+    def build_health_window(
+        self, market_id: str, candidate_id: str, *, benchmark_id: str,
+        window_start_utc: datetime, window_end_utc: datetime,
+        window_id: str | None = None, minimum_samples: int = 100,
+        bootstrap_replicates: int = 2000, block_size: int = 5,
+        confidence_level: float = 0.95,
+    ):
+        """Build paired block-bootstrap health evidence for this exact fixture window.
+
+        Evidence fingerprints and deterministic seeds are scoped to the selected
+        settled cohort. Positive loss differences mean the candidate is worse.
+        """
+        import random
+        from omegaplus_engine.strategy.health import ChampionHealthWindow
+
+        for name, value in (("minimum_samples", minimum_samples),
+                            ("bootstrap_replicates", bootstrap_replicates),
+                            ("block_size", block_size)):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(f"{name} must be a positive integer")
+        if (isinstance(confidence_level, bool)
+                or not isinstance(confidence_level, (int, float))
+                or not math.isfinite(confidence_level)
+                or not 0 < confidence_level < 1):
+            raise ValueError("confidence_level must be finite and within (0, 1)")
+        start_bound = _utc(window_start_utc, "window_start_utc")
+        end_bound = _utc(window_end_utc, "window_end_utc")
+        if end_bound <= start_bound:
+            raise ValueError("health window must have positive duration")
+        for name, value in (("market_id", market_id), ("candidate_id", candidate_id),
+                            ("benchmark_id", benchmark_id)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be non-empty")
+        if candidate_id.strip() == benchmark_id.strip():
+            raise ValueError("candidate and benchmark must be distinct")
+
+        # Reuse the cohort-level identity and settlement consistency checks.
+        self.build_evidence(market_id, candidate_id, benchmark_id=benchmark_id)
+        with self._lock:
+            rows = self._connection.execute(
+                """SELECT f.match_id, f.kickoff_utc, f.forecast_at_utc,
+                          f.candidate_probability, f.benchmark_probability,
+                          f.forecast_fingerprint, f.candidate_artifact_fingerprint,
+                          f.benchmark_artifact_fingerprint,
+                          s.outcome, s.source_provenance, s.settled_at_utc,
+                          s.retrieved_at_utc, s.settlement_fingerprint
+                   FROM shadow_forecasts f
+                   JOIN shadow_settlements s
+                     ON s.market_id=f.market_id AND s.candidate_id=f.candidate_id
+                    AND s.match_id=f.match_id
+                   WHERE f.market_id=? AND f.candidate_id=? AND f.benchmark_id=?
+                     AND f.kickoff_utc>=? AND f.kickoff_utc<?
+                   ORDER BY f.kickoff_utc, f.match_id""",
+                (market_id.strip(), candidate_id.strip(), benchmark_id.strip(),
+                 start_bound.isoformat().replace("+00:00", "Z"),
+                 end_bound.isoformat().replace("+00:00", "Z")),
+            ).fetchall()
+        if len(rows) < minimum_samples:
+            raise ValueError(
+                f"health window requires at least {minimum_samples} settled paired fixtures; found {len(rows)}"
+            )
+        if len({row["match_id"] for row in rows}) != len(rows):
+            raise ValueError("health window contains duplicate fixture identities")
+        if block_size > len(rows):
+            raise ValueError("block_size cannot exceed settled sample size")
+
+        outcomes = [int(row["outcome"]) for row in rows]
+        candidate_probs = [float(row["candidate_probability"]) for row in rows]
+        benchmark_probs = [float(row["benchmark_probability"]) for row in rows]
+        differences = []
+        epsilon = 1e-15
+        for cp, bp, outcome in zip(candidate_probs, benchmark_probs, outcomes):
+            cp_brier, bp_brier = (cp - outcome) ** 2, (bp - outcome) ** 2
+            cp_log = -(outcome * math.log(max(cp, epsilon))
+                       + (1 - outcome) * math.log(max(1 - cp, epsilon)))
+            bp_log = -(outcome * math.log(max(bp, epsilon))
+                       + (1 - outcome) * math.log(max(1 - bp, epsilon)))
+            differences.append((cp_brier - bp_brier, cp_log - bp_log))
+
+        fixture_payload = [
+            {key: row[key] for key in (
+                "match_id", "kickoff_utc", "forecast_at_utc",
+                "candidate_probability", "benchmark_probability",
+                "forecast_fingerprint", "candidate_artifact_fingerprint",
+                "benchmark_artifact_fingerprint", "outcome", "source_provenance",
+                "settled_at_utc", "retrieved_at_utc", "settlement_fingerprint",
+            )} for row in rows
+        ]
+        cohort_fingerprint = _sha({
+            "market_id": market_id.strip(), "candidate_id": candidate_id.strip(),
+            "benchmark_id": benchmark_id.strip(),
+            "window_start_utc": start_bound.isoformat().replace("+00:00", "Z"),
+            "window_end_utc": end_bound.isoformat().replace("+00:00", "Z"),
+            "fixtures": fixture_payload,
+        })
+        bootstrap_config = {
+            "cohort_fingerprint": cohort_fingerprint,
+            "block_size": block_size, "replicates": bootstrap_replicates,
+            "confidence_level": float(confidence_level),
+        }
+        rng = random.Random(int(cohort_fingerprint[7:23], 16))
+        n = len(differences)
+        blocks_needed = math.ceil(n / block_size)
+        brier_samples, log_samples = [], []
+        for _ in range(bootstrap_replicates):
+            sample = []
+            for _block in range(blocks_needed):
+                block_start = rng.randrange(n)
+                sample.extend(differences[(block_start + j) % n] for j in range(block_size))
+            sample = sample[:n]
+            brier_samples.append(sum(item[0] for item in sample) / n)
+            log_samples.append(sum(item[1] for item in sample) / n)
+
+        alpha = (1.0 - float(confidence_level)) / 2.0
+        def percentile(values: list[float], probability: float) -> float:
+            ordered = sorted(values)
+            position = (len(ordered) - 1) * probability
+            lower, upper = math.floor(position), math.ceil(position)
+            if lower == upper:
+                return ordered[lower]
+            return ordered[lower] + (ordered[upper] - ordered[lower]) * (position - lower)
+
+        ece, mce = _calibration(candidate_probs, outcomes)
+        evidence_payload = {
+            "cohort_fingerprint": cohort_fingerprint,
+            "bootstrap": bootstrap_config,
+            "brier_degradation_ci_lower": percentile(brier_samples, alpha),
+            "log_loss_degradation_ci_lower": percentile(log_samples, alpha),
+            "expected_calibration_error": ece, "maximum_calibration_error": mce,
+        }
+        fingerprint = _sha(evidence_payload)
+        return ChampionHealthWindow(
+            market_id=market_id.strip(), candidate_id=candidate_id.strip(),
+            benchmark_candidate_id=benchmark_id.strip(),
+            window_id=window_id or fingerprint[7:31],
+            window_start_utc=start_bound, window_end_utc=end_bound,
+            sample_size=n,
+            brier_degradation_ci_lower=evidence_payload["brier_degradation_ci_lower"],
+            log_loss_degradation_ci_lower=evidence_payload["log_loss_degradation_ci_lower"],
+            expected_calibration_error=ece, maximum_calibration_error=mce,
+            evidence_fingerprint=fingerprint,
+        )
+
     def list_forecasts(self, market_id: str, candidate_id: str) -> list[dict]:
         with self._lock:
             rows = self._connection.execute(

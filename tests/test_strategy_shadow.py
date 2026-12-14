@@ -234,3 +234,94 @@ def test_settle_from_match_record_rejects_pre_kickoff_or_invalid_scores():
     with pytest.raises(ValueError, match="non-negative integer"):
         ledger.settle_from_match_record(item.market_id, item.candidate_id, invalid)
     ledger.close()
+
+
+
+def test_health_window_uses_paired_chronological_block_bootstrap_and_is_deterministic():
+    ledger = ShadowForecastLedger()
+    item, benchmark = candidate(), candidate(180)
+    for index in range(30):
+        kickoff = NOW + timedelta(days=index + 1)
+        record(ledger, item, benchmark, index, 0.78 if index % 3 else 0.22)
+        ledger.settle_fixture(
+            item.market_id, item.candidate_id, f"fixture-{index}",
+            outcome=index % 2 == 0, source_provenance="official-results:test",
+            settled_at_utc=kickoff + timedelta(hours=3),
+            retrieved_at_utc=kickoff + timedelta(hours=3, minutes=5),
+        )
+    first = ledger.build_health_window(
+        item.market_id, item.candidate_id, benchmark_id=benchmark.candidate_id,
+        window_start_utc=NOW, window_end_utc=NOW + timedelta(days=32),
+        minimum_samples=20, bootstrap_replicates=300, block_size=4,
+    )
+    second = ledger.build_health_window(
+        item.market_id, item.candidate_id, benchmark_id=benchmark.candidate_id,
+        window_start_utc=NOW, window_end_utc=NOW + timedelta(days=32),
+        minimum_samples=20, bootstrap_replicates=300, block_size=4,
+    )
+    assert first == second
+    assert first.sample_size == 30
+    assert first.candidate_id == item.candidate_id
+    assert first.benchmark_candidate_id == benchmark.candidate_id
+    assert first.window_end_utc > first.window_start_utc
+    assert first.evidence_fingerprint.startswith("sha256:")
+    assert -1 <= first.brier_degradation_ci_lower <= 1
+    assert first.log_loss_degradation_ci_lower > -100
+    assert 0 <= first.expected_calibration_error <= 1
+    assert 0 <= first.maximum_calibration_error <= 1
+    ledger.close()
+
+
+def test_health_window_rejects_underpowered_sample_and_invalid_bootstrap_configuration():
+    ledger = ShadowForecastLedger()
+    item, benchmark = candidate(), candidate(180)
+    for index in range(3):
+        kickoff = NOW + timedelta(days=index + 1)
+        record(ledger, item, benchmark, index)
+        ledger.settle_fixture(
+            item.market_id, item.candidate_id, f"fixture-{index}",
+            outcome=index % 2 == 0, source_provenance="results:test",
+            settled_at_utc=kickoff + timedelta(hours=3),
+            retrieved_at_utc=kickoff + timedelta(hours=4),
+        )
+    with pytest.raises(ValueError, match="requires at least 10 settled"):
+        ledger.build_health_window(
+            item.market_id, item.candidate_id, benchmark_id=benchmark.candidate_id,
+            window_start_utc=NOW, window_end_utc=NOW + timedelta(days=4),
+            minimum_samples=10, bootstrap_replicates=100, block_size=2,
+        )
+    with pytest.raises(ValueError, match="block_size cannot exceed"):
+        ledger.build_health_window(
+            item.market_id, item.candidate_id, benchmark_id=benchmark.candidate_id,
+            window_start_utc=NOW, window_end_utc=NOW + timedelta(days=4),
+            minimum_samples=3, bootstrap_replicates=100, block_size=4,
+        )
+    ledger.close()
+
+
+def test_health_window_fingerprint_is_scoped_to_selected_fixture_window():
+    ledger = ShadowForecastLedger()
+    item, benchmark = candidate(), candidate(180)
+    for index in range(4):
+        kickoff = NOW + timedelta(days=index + 1)
+        record(ledger, item, benchmark, index)
+        ledger.settle_fixture(
+            item.market_id, item.candidate_id, f"fixture-{index}",
+            outcome=index % 2 == 0, source_provenance="results:test",
+            settled_at_utc=kickoff + timedelta(hours=3),
+            retrieved_at_utc=kickoff + timedelta(hours=4),
+        )
+    first = ledger.build_health_window(
+        item.market_id, item.candidate_id, benchmark_id=benchmark.candidate_id,
+        window_start_utc=NOW, window_end_utc=NOW + timedelta(days=3),
+        minimum_samples=2, bootstrap_replicates=100, block_size=2,
+    )
+    second = ledger.build_health_window(
+        item.market_id, item.candidate_id, benchmark_id=benchmark.candidate_id,
+        window_start_utc=NOW, window_end_utc=NOW + timedelta(days=5),
+        minimum_samples=2, bootstrap_replicates=100, block_size=2,
+    )
+    assert first.sample_size == 2
+    assert second.sample_size == 4
+    assert first.evidence_fingerprint != second.evidence_fingerprint
+    ledger.close()
