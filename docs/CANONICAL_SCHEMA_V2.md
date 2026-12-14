@@ -35,7 +35,10 @@ chronological splits.
 timestamp-precision v2 records. It reports date-only exclusions and keeps
 same-kickoff fixtures out of one another's histories. Team aliases are applied
 only through the explicit, scope-aware `TeamMapping` registry; unresolved names
-remain distinct rather than being fuzzy-merged.
+remain distinct rather than being fuzzy-merged. Historical results are included
+only when their recorded retrieval/availability timestamp is strictly before
+the target fixture's kickoff; a past kickoff alone is insufficient evidence
+that its result was knowable at prediction time.
 
 Training use is fail-closed. Callers must pass an explicit
 `approved_training_licences` allowlist. The empty default yields no examples.
