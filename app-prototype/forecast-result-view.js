@@ -1,9 +1,9 @@
 /* APP-20: safe rendering for validated forecast-job observations. No provider/network integration. */
 (function(root,factory){
- const api=factory();
+ const api=factory(root);
  if(typeof module==="object"&&module.exports)module.exports=api;
  if(root)root.OmegaForecastResultView=api;
-})(typeof globalThis!=="undefined"?globalThis:this,function(){
+})(typeof globalThis!=="undefined"?globalThis:this,function(root){
  "use strict";
  const escapeHTML=value=>String(value??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
  const isRecord=value=>value!==null&&typeof value==="object"&&!Array.isArray(value);
