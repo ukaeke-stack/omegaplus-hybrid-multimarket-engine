@@ -1,0 +1,180 @@
+"""Bounded, evidence-gated orchestration for repeatable strategy research cycles.
+
+The controller automates candidate evaluation and evidence-verified refinement.
+It deliberately stops before prospective shadow promotion or deployment.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import hashlib
+import json
+from typing import Iterable, Sequence
+
+from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.strategy.contracts import StrategyCandidate
+from omegaplus_engine.strategy.evaluation import EvaluationFold
+from omegaplus_engine.strategy.registry import ExperimentRegistry
+from omegaplus_engine.strategy.workflow import (
+    generate_refined_candidates_from_registered_cohort,
+    run_registered_candidate_cohort,
+)
+
+
+def run_bounded_research_cycle(
+    registry: ExperimentRegistry,
+    seed_candidates: Sequence[StrategyCandidate],
+    matches: Iterable[MatchRecord],
+    folds: Sequence[EvaluationFold],
+    *,
+    dataset_fingerprint: str,
+    feature_version: str,
+    fit_cutoff_utc: datetime,
+    holdout_id: str,
+    policy_version: str,
+    evaluated_at_utc: datetime,
+    max_rounds: int = 2,
+    max_candidates_per_round: int = 150,
+    champion: StrategyCandidate | None = None,
+    minimum_total_samples: int = 1,
+    minimum_samples_per_fold: int = 1,
+    bootstrap_iterations: int = 2000,
+    confidence_level: float = 0.95,
+    bootstrap_seed: int = 1729,
+) -> dict:
+    """Evaluate a bounded cohort, verify its stored evidence, and refine iteratively.
+
+    All rounds reuse the same frozen dataset, folds, benchmarks and evaluation
+    timestamp. The ExperimentRegistry remains the durable record: repeating a
+    cycle with identical inputs is safe only when those frozen inputs are kept
+    identical. Every returned round is research-only; this function cannot
+    promote, activate, rollback or deploy a strategy.
+    """
+    if not isinstance(registry, ExperimentRegistry):
+        raise ValueError("registry must be an ExperimentRegistry")
+    candidates = tuple(seed_candidates)
+    if not candidates or any(not isinstance(item, StrategyCandidate) for item in candidates):
+        raise ValueError("seed_candidates must contain StrategyCandidate values")
+    if len({item.candidate_id for item in candidates}) != len(candidates):
+        raise ValueError("seed_candidates must have unique candidate identities")
+    normalized_folds = tuple(folds)
+    if not normalized_folds or any(not isinstance(item, EvaluationFold) for item in normalized_folds):
+        raise ValueError("folds must contain at least one EvaluationFold")
+    if not isinstance(evaluated_at_utc, datetime) or evaluated_at_utc.tzinfo is None or evaluated_at_utc.utcoffset() is None:
+        raise ValueError("evaluated_at_utc must be timezone-aware")
+    if not isinstance(fit_cutoff_utc, datetime) or fit_cutoff_utc.tzinfo is None or fit_cutoff_utc.utcoffset() is None:
+        raise ValueError("fit_cutoff_utc must be timezone-aware")
+    if fit_cutoff_utc.astimezone(timezone.utc) != normalized_folds[0].fit_cutoff_utc:
+        raise ValueError("fit_cutoff_utc must match the first fold's frozen fit cutoff")
+    for name, value in (
+        ("dataset_fingerprint", dataset_fingerprint),
+        ("feature_version", feature_version),
+        ("holdout_id", holdout_id),
+        ("policy_version", policy_version),
+    ):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{name} must be non-empty")
+    if isinstance(max_rounds, bool) or not isinstance(max_rounds, int) or not 1 <= max_rounds <= 5:
+        raise ValueError("max_rounds must be an integer from 1 to 5")
+    if (
+        isinstance(max_candidates_per_round, bool)
+        or not isinstance(max_candidates_per_round, int)
+        or not 1 <= max_candidates_per_round <= 150
+    ):
+        raise ValueError("max_candidates_per_round must be an integer from 1 to 150")
+
+    records = tuple(matches)
+    if any(not isinstance(item, MatchRecord) for item in records):
+        raise ValueError("matches must contain canonical MatchRecord values")
+    evaluated_at = evaluated_at_utc.astimezone(timezone.utc)
+    cycle_inputs = {
+        "controller_version": "bounded-evidence-cycle-v1",
+        "seed_candidate_ids": [item.candidate_id for item in candidates],
+        "dataset_fingerprint": dataset_fingerprint,
+        "feature_version": feature_version,
+        "fit_cutoff_utc": fit_cutoff_utc.astimezone(timezone.utc).isoformat(),
+        "folds": [
+            {
+                "fit_cutoff_utc": fold.fit_cutoff_utc.isoformat(),
+                "start_utc": fold.evaluation_start_utc.isoformat(),
+                "end_utc": fold.evaluation_end_utc.isoformat(),
+            }
+            for fold in normalized_folds
+        ],
+        "holdout_id": holdout_id,
+        "policy_version": policy_version,
+        "evaluated_at_utc": evaluated_at.isoformat(),
+        "champion_candidate_id": champion.candidate_id if champion else None,
+        "max_rounds": max_rounds,
+        "max_candidates_per_round": max_candidates_per_round,
+        "minimum_total_samples": minimum_total_samples,
+        "minimum_samples_per_fold": minimum_samples_per_fold,
+        "bootstrap_iterations": bootstrap_iterations,
+        "confidence_level": confidence_level,
+        "bootstrap_seed": bootstrap_seed,
+    }
+    cycle_fingerprint = "sha256:" + hashlib.sha256(
+        json.dumps(cycle_inputs, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    ).hexdigest()
+
+    rounds: list[dict] = []
+    current = candidates
+    stop_reason = "maximum_rounds_reached"
+    for round_index in range(max_rounds):
+        cohort = run_registered_candidate_cohort(
+            current,
+            records,
+            normalized_folds,
+            registry,
+            dataset_fingerprint=dataset_fingerprint,
+            feature_version=feature_version,
+            fit_cutoff_utc=fit_cutoff_utc,
+            holdout_id=holdout_id,
+            policy_version=policy_version,
+            evaluated_at_utc=evaluated_at,
+            champion=champion,
+            minimum_total_samples=minimum_total_samples,
+            minimum_samples_per_fold=minimum_samples_per_fold,
+            bootstrap_iterations=bootstrap_iterations,
+            confidence_level=confidence_level,
+            bootstrap_seed=bootstrap_seed + round_index * 100_003,
+        )
+        if cohort.get("promotion_eligible") is not False or cohort.get("deployment_authorized") is not False:
+            raise ValueError("candidate cohort violated the research-only authorization boundary")
+        rounds.append({
+            "round": round_index + 1,
+            "candidate_ids": [item.candidate_id for item in current],
+            "experiment_ids": list(cohort.get("experiment_ids", ())),
+            "evidence_fingerprint": cohort.get("evidence_fingerprint"),
+            "ranking": cohort.get("ranking", []),
+            "cohort": cohort,
+        })
+        if round_index + 1 == max_rounds:
+            break
+
+        refined = generate_refined_candidates_from_registered_cohort(
+            registry,
+            current,
+            cohort,
+            code_version=f"research-cycle:{cycle_fingerprint}:round-{round_index + 2}",
+            max_candidates=max_candidates_per_round,
+        )
+        if not refined:
+            stop_reason = "no_evidence_qualified_refinements"
+            break
+        parent_ids = {item.candidate_id for item in current}
+        if any(item.parent_strategy_id not in parent_ids for item in refined):
+            raise ValueError("refined candidate does not identify a parent from the evaluated cohort")
+        if len({item.candidate_id for item in refined}) != len(refined):
+            raise ValueError("refinement returned duplicate candidate identities")
+        current = tuple(refined)
+
+    return {
+        "research_cycle_fingerprint": cycle_fingerprint,
+        "controller_version": cycle_inputs["controller_version"],
+        "rounds_completed": len(rounds),
+        "rounds": rounds,
+        "stop_reason": stop_reason,
+        "promotion_eligible": False,
+        "deployment_authorized": False,
+        "production_model_changed": False,
+    }
