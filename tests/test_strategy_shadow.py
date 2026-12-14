@@ -325,3 +325,67 @@ def test_health_window_fingerprint_is_scoped_to_selected_fixture_window():
     assert second.sample_size == 4
     assert first.evidence_fingerprint != second.evidence_fingerprint
     ledger.close()
+
+
+def test_verified_independent_result_sources_settle_shadow_and_preserve_consensus_provenance():
+    from omegaplus_engine.data.ingest import MatchRecord
+    from omegaplus_engine.data.results_verification import ResultSourceTrustPolicy
+
+    ledger = ShadowForecastLedger()
+    item, benchmark = candidate(), candidate(180)
+    record(ledger, item, benchmark, 0)
+    kickoff = NOW + timedelta(days=1)
+    records = [
+        MatchRecord(
+            match_id="fixture-0", kickoff_utc=kickoff, competition="League A",
+            home_team="Home 0", away_team="Away 0", home_goals=2, away_goals=1,
+            source="provider-a", retrieved_at_utc=kickoff + timedelta(hours=3),
+        ),
+        MatchRecord(
+            match_id="fixture-0", kickoff_utc=kickoff, competition="League A",
+            home_team="Home 0", away_team="Away 0", home_goals=2, away_goals=1,
+            source="provider-b", retrieved_at_utc=kickoff + timedelta(hours=4),
+        ),
+    ]
+    policy = ResultSourceTrustPolicy(frozenset({"provider-a", "provider-b"}))
+    result = ledger.settle_from_verified_result_sources(
+        item.market_id, item.candidate_id, records, policy,
+    )
+    assert result["status"] == "settlement_recorded"
+    assert result["source_ids"] == ("provider-a", "provider-b")
+    assert result["policy_version"] == policy.policy_version
+    assert result["consensus_fingerprint"].startswith("sha256:")
+    evidence = ledger.build_evidence(item.market_id, item.candidate_id)
+    assert evidence["settled_fixture_ids"] == ("fixture-0",)
+    ledger.close()
+
+
+def test_verified_result_source_settlement_rejects_disagreement_without_writing():
+    from omegaplus_engine.data.ingest import MatchRecord
+    from omegaplus_engine.data.results_verification import ResultSourceTrustPolicy
+
+    ledger = ShadowForecastLedger()
+    item, benchmark = candidate(), candidate(180)
+    record(ledger, item, benchmark, 0)
+    kickoff = NOW + timedelta(days=1)
+    records = [
+        MatchRecord(
+            match_id="fixture-0", kickoff_utc=kickoff, competition="League A",
+            home_team="Home 0", away_team="Away 0", home_goals=2, away_goals=1,
+            source="provider-a", retrieved_at_utc=kickoff + timedelta(hours=3),
+        ),
+        MatchRecord(
+            match_id="fixture-0", kickoff_utc=kickoff, competition="League A",
+            home_team="Home 0", away_team="Away 0", home_goals=1, away_goals=1,
+            source="provider-b", retrieved_at_utc=kickoff + timedelta(hours=4),
+        ),
+    ]
+    policy = ResultSourceTrustPolicy(frozenset({"provider-a", "provider-b"}))
+    with pytest.raises(ValueError, match="disagree on full-time score"):
+        ledger.settle_from_verified_result_sources(
+            item.market_id, item.candidate_id, records, policy,
+        )
+    assert ledger.list_forecasts(item.market_id, item.candidate_id)
+    with pytest.raises(ValueError, match="at least one settled"):
+        ledger.build_evidence(item.market_id, item.candidate_id)
+    ledger.close()

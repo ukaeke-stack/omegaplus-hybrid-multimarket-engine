@@ -91,6 +91,7 @@ def evaluate_active_champion_health_window(
         bootstrap_replicates=bootstrap_replicates,
         block_size=effective_block_size,
         confidence_level=confidence_level,
+        require_verified_sources=True,
     )
     decision = monitor.evaluate_window(
         registry,

@@ -11,6 +11,10 @@ import threading
 from typing import Mapping
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.results_verification import (
+    ResultSourceTrustPolicy,
+    reconcile_result_sources,
+)
 from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.promotion import ProspectiveShadowEvidence
 
@@ -338,6 +342,8 @@ class ShadowForecastLedger:
         market_id: str,
         candidate_id: str,
         match: MatchRecord,
+        *,
+        source_provenance: str | None = None,
     ) -> dict:
         """Settle from a canonical full-time MatchRecord matching the frozen fixture.
 
@@ -382,10 +388,43 @@ class ShadowForecastLedger:
             candidate_id,
             match.match_id,
             outcome=match.over_2_5,
-            source_provenance=match.source,
+            source_provenance=source_provenance or match.source,
             settled_at_utc=retrieved,
             retrieved_at_utc=retrieved,
         )
+
+    def settle_from_verified_result_sources(
+        self,
+        market_id: str,
+        candidate_id: str,
+        records: list[MatchRecord] | tuple[MatchRecord, ...],
+        policy: ResultSourceTrustPolicy,
+    ) -> dict:
+        """Verify independent provider records and settle their matching shadow fixture.
+
+        Consensus is recomputed here rather than trusting a caller-constructed
+        VerifiedResultConsensus object. The settlement provenance retains the
+        consensus fingerprint, policy version and exact sorted source IDs.
+        """
+        consensus = reconcile_result_sources(records, policy)
+        match = consensus.match_record
+        provenance = (
+            f"consensus:{consensus.consensus_fingerprint}"
+            f"|policy:{consensus.policy_version}"
+            f"|sources:{','.join(consensus.source_ids)}"
+        )
+        settlement = self.settle_from_match_record(
+            market_id,
+            candidate_id,
+            match,
+            source_provenance=provenance,
+        )
+        return {
+            **settlement,
+            "consensus_fingerprint": consensus.consensus_fingerprint,
+            "source_ids": consensus.source_ids,
+            "policy_version": consensus.policy_version,
+        }
 
     def build_evidence(
         self,
@@ -503,6 +542,7 @@ class ShadowForecastLedger:
         window_id: str | None = None, minimum_samples: int = 100,
         bootstrap_replicates: int = 2000, block_size: int = 5,
         confidence_level: float = 0.95,
+        require_verified_sources: bool = False,
     ):
         """Build paired block-bootstrap health evidence for this exact fixture window.
 
@@ -558,6 +598,18 @@ class ShadowForecastLedger:
             raise ValueError(
                 f"health window requires at least {minimum_samples} settled paired fixtures; found {len(rows)}"
             )
+        if require_verified_sources:
+            unverified = [
+                row["match_id"] for row in rows
+                if not row["source_provenance"].startswith("consensus:sha256:")
+                or "|policy:" not in row["source_provenance"]
+                or "|sources:" not in row["source_provenance"]
+            ]
+            if unverified:
+                raise ValueError(
+                    "health window contains settlements without verified result consensus: "
+                    + ", ".join(unverified[:5])
+                )
         if len({row["match_id"] for row in rows}) != len(rows):
             raise ValueError("health window contains duplicate fixture identities")
         if block_size > len(rows):
