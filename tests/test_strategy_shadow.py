@@ -199,6 +199,7 @@ def test_health_window_uses_paired_chronological_block_bootstrap_and_is_determin
         )
     first = ledger.build_health_window(
         item.market_id, item.candidate_id, benchmark_id=benchmark.candidate_id,
+        window_start_utc=NOW, window_end_utc=NOW + timedelta(days=32),
         minimum_samples=20, bootstrap_replicates=300, block_size=4,
     )
     second = ledger.build_health_window(
@@ -233,11 +234,13 @@ def test_health_window_rejects_underpowered_sample_and_invalid_bootstrap_configu
     with pytest.raises(ValueError, match="requires at least 10 settled"):
         ledger.build_health_window(
             item.market_id, item.candidate_id, benchmark_id=benchmark.candidate_id,
+            window_start_utc=NOW, window_end_utc=NOW + timedelta(days=4),
             minimum_samples=10, bootstrap_replicates=100, block_size=2,
         )
     with pytest.raises(ValueError, match="block_size cannot exceed"):
         ledger.build_health_window(
             item.market_id, item.candidate_id, benchmark_id=benchmark.candidate_id,
+            window_start_utc=NOW, window_end_utc=NOW + timedelta(days=4),
             minimum_samples=3, bootstrap_replicates=100, block_size=4,
         )
     ledger.close()
