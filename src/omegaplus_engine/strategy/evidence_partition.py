@@ -153,7 +153,7 @@ def assess_registered_promotion_eligibility_with_partitions(
     registry: ExperimentRegistry,
     experiment_id: str,
     holdout: IndependentValidationEvidence,
-    shadow: ProspectiveShadowEvidence,
+    shadow_ledger: ShadowForecastLedger,
     policy: PromotionPolicy,
     partitions: FixturePartitionManifest,
 ) -> dict:
