@@ -34,14 +34,18 @@ def assert_invalid(name: str, payload: dict) -> None:
 
 def assert_probability_semantics(distribution: dict, tolerance: float = 1e-6) -> None:
     """Validate cross-field probability rules that JSON Schema cannot express."""
+    # Check finiteness before schema bounds so NaN and infinities share one
+    # explicit rejection path instead of relying on validator-specific errors.
+    for item in distribution.get("outcomes", []):
+        value = item.get("value")
+        assert isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value), (
+            "Probability values must be finite numbers"
+        )
     assert_valid("ProbabilityDistribution", distribution)
     kind = distribution["kind"]
     outcomes = distribution["outcomes"]
     names = [item["outcome"] for item in outcomes]
     assert len(names) == len(set(names)), "Probability outcome names must be unique"
-    for item in outcomes:
-        value = item["value"]
-        assert math.isfinite(value), "Probability values must be finite numbers"
     if kind == "binary":
         assert len(outcomes) == 2, "Binary distributions require exactly two outcomes"
     if kind in {"binary", "categorical"}:
