@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import json
-import math
 from typing import Iterable
 
 from omegaplus_engine.data.ingest import MatchRecord
