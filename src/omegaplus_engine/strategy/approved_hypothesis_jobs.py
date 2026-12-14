@@ -131,11 +131,13 @@ def bind_approved_hypothesis_executor(
         # result computed under a revoked approval is discarded by the worker.
         result = executor(payload)
         try:
-            registry.assert_current_approval(hypothesis_id, approval["event_id"])
+            accepted = registry.accept_result(
+                hypothesis_id, approval["event_id"], result
+            )
         except ApprovalAuthorizationError as exc:
             raise PermanentResearchJobError(
-                "approval was revoked during research; computed result discarded"
+                "approval was revoked before result acceptance; computed result discarded"
             ) from exc
-        return result
+        return accepted["result"]
 
     return guarded
