@@ -307,16 +307,26 @@ def test_registry_verifies_each_artifact_and_reconstructs_complete_cohort_finger
             "research_status": "candidate_research_rank_only",
         },
     ]
-    evaluations = [
-        {
-            "candidate_id": item.candidate_id,
+    evaluations = []
+    for index, item in enumerate(models):
+        evaluation = {
             "market_id": item.market_id,
+            "candidate_id": item.candidate_id,
             "champion_candidate_id": None,
+            "folds": [],
+            "metrics": {},
+            "paired_deltas": {},
             "forecast_rows": [{"match_id": f"fixture-{index}"}],
+            "training_fixture_ids": [f"train-{index}"],
+            "evaluation_fixture_ids": [f"fixture-{index}"],
             "sample_size": 120,
+            "status": "research_evaluation_not_promotion_evidence",
+            "promotion_eligible": False,
         }
-        for index, item in enumerate(models)
-    ]
+        evaluation["evidence_fingerprint"] = "sha256:" + hashlib.sha256(
+            json.dumps(evaluation, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+        ).hexdigest()
+        evaluations.append(evaluation)
     cohort = {
         "market_id": "over_2_5",
         "candidate_ids": candidate_ids,
