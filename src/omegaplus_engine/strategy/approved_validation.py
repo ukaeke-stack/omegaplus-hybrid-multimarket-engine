@@ -110,3 +110,97 @@ def prepare_approved_hypothesis_validation(
         "deployment_authorized": False,
         "wagering_authorized": False,
     }
+
+
+def run_approved_hypothesis_validation(
+    hypothesis_registry: ResearchHypothesisRegistry,
+    experiment_registry: ExperimentRegistry,
+    hypothesis_id: str,
+    manifest: ExperimentManifest,
+    matches,
+    folds,
+    *,
+    benchmark_id_map: dict[str, str],
+    evaluated_at_utc: datetime,
+    champion: StrategyCandidate | None = None,
+    minimum_total_samples: int = 1,
+    minimum_samples_per_fold: int = 1,
+    bootstrap_iterations: int = 2000,
+    confidence_level: float = 0.95,
+    bootstrap_seed: int = 1729,
+) -> dict:
+    """Execute the existing leakage-aware evaluator behind the human approval gate.
+
+    The registry's immutable manifest and current approval are rechecked at
+    execution time. Evaluation remains research-only and cannot promote or
+    deploy a candidate. Dataset fingerprint provenance is the caller's
+    responsibility: this function verifies the frozen manifest identity, but
+    does not independently attest how the supplied MatchRecord collection was
+    assembled or fingerprinted.
+    """
+    from omegaplus_engine.strategy.evaluation import EvaluationFold
+    from omegaplus_engine.strategy.experiment import evaluate_registered_experiment
+
+    if not isinstance(hypothesis_registry, ResearchHypothesisRegistry):
+        raise ValueError("hypothesis_registry must be a ResearchHypothesisRegistry")
+    if not isinstance(experiment_registry, ExperimentRegistry):
+        raise ValueError("experiment_registry must be an ExperimentRegistry")
+    if not isinstance(manifest, ExperimentManifest):
+        raise ValueError("manifest must be an ExperimentManifest")
+    if not isinstance(evaluated_at_utc, datetime) or evaluated_at_utc.tzinfo is None or evaluated_at_utc.utcoffset() is None:
+        raise ValueError("evaluated_at_utc must be timezone-aware")
+
+    hypothesis = hypothesis_registry.get(hypothesis_id)
+    if hypothesis["current_status"] != "approved_for_validation":
+        raise ValueError("hypothesis is not currently approved for validation")
+    approval = hypothesis["events"][-1]
+    if approval["status"] != "approved_for_validation" or approval["actor"].strip().casefold() == "system":
+        raise ValueError("latest hypothesis event is not an explicit human approval")
+    if manifest.candidate.candidate_id != hypothesis["proposal"]["candidate_id"]:
+        raise ValueError("manifest candidate does not match the approved hypothesis")
+    if manifest.candidate.market_id != hypothesis["proposal"]["market_id"]:
+        raise ValueError("manifest market does not match the approved hypothesis")
+
+    stored = experiment_registry.get(manifest.experiment_id)
+    if stored["manifest"] != manifest.to_dict():
+        raise ValueError("supplied manifest differs from the immutable registered manifest")
+    if stored["status"] != "proposed":
+        raise ValueError("only a proposed experiment can begin validation")
+    approved_at = datetime.fromisoformat(approval["occurred_at_utc"].replace("Z", "+00:00"))
+    registered_at = datetime.fromisoformat(stored["created_at_utc"].replace("Z", "+00:00"))
+    evaluated_at = evaluated_at_utc.astimezone(timezone.utc)
+    if registered_at < approved_at or evaluated_at < registered_at:
+        raise ValueError("validation chronology predates approval or experiment registration")
+
+    normalized_folds = tuple(folds)
+    if any(not isinstance(fold, EvaluationFold) for fold in normalized_folds):
+        raise ValueError("folds must contain only EvaluationFold values")
+    if len(normalized_folds) != len(manifest.evaluation_windows):
+        raise ValueError("fold count differs from the frozen manifest")
+    for index, fold in enumerate(normalized_folds):
+        start, end = (value.astimezone(timezone.utc) for value in manifest.evaluation_windows[index])
+        if (fold.evaluation_start_utc != start or fold.evaluation_end_utc != end
+                or fold.fit_cutoff_utc != manifest.fold_fit_cutoffs_utc[index]):
+            raise ValueError("evaluation folds differ from the frozen manifest")
+
+    result = evaluate_registered_experiment(
+        experiment_registry, manifest, tuple(matches), normalized_folds,
+        benchmark_id_map=benchmark_id_map,
+        evaluated_at_utc=evaluated_at,
+        champion=champion,
+        minimum_total_samples=minimum_total_samples,
+        minimum_samples_per_fold=minimum_samples_per_fold,
+        bootstrap_iterations=bootstrap_iterations,
+        confidence_level=confidence_level,
+        bootstrap_seed=bootstrap_seed,
+    )
+    return {
+        **result,
+        "hypothesis_id": hypothesis_id,
+        "human_approval_event_id": approval["event_id"],
+        "human_approver": approval["actor"],
+        "status": "evaluated_research_only",
+        "promotion_eligible": False,
+        "deployment_authorized": False,
+        "wagering_authorized": False,
+    }
