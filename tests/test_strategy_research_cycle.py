@@ -22,6 +22,17 @@ def candidate(half_life: int, parent: str | None = None) -> StrategyCandidate:
     )
 
 
+
+
+def ranking_row(candidate_id: str, experiment_id: str) -> dict:
+    return {
+        "rank": 1,
+        "candidate_id": candidate_id,
+        "experiment_id": experiment_id,
+        "research_status": "candidate_research_rank_only",
+        "beats_benchmark_on_both_metrics_with_adjusted_intervals": False,
+    }
+
 def fold() -> EvaluationFold:
     return EvaluationFold(
         "fold-1",
@@ -59,7 +70,7 @@ def test_bounded_cycle_evaluates_then_refines_only_from_registry_verified_eviden
             "status": "research_cohort_only",
             "experiment_ids": [f"experiment-{len(calls)}"],
             "evidence_fingerprint": f"sha256:{len(calls):064d}",
-            "ranking": [],
+            "ranking": [ranking_row(current[0].candidate_id, f"experiment-{len(calls)}")],
             "promotion_eligible": False,
             "deployment_authorized": False,
         }
@@ -91,7 +102,7 @@ def test_cycle_stops_when_no_refinement_is_supported_by_evidence(monkeypatch):
         lambda *args, **kwargs: {
             "experiment_ids": ["experiment-1"],
             "evidence_fingerprint": "sha256:" + "b" * 64,
-            "ranking": [],
+            "ranking": [ranking_row(candidate(90).candidate_id, "experiment-1")],
             "promotion_eligible": False,
             "deployment_authorized": False,
         },
@@ -129,7 +140,7 @@ def test_cycle_fingerprint_is_stable_for_identical_frozen_inputs(monkeypatch):
         lambda *args, **kwargs: {
             "experiment_ids": ["experiment-1"],
             "evidence_fingerprint": "sha256:" + "c" * 64,
-            "ranking": [],
+            "ranking": [ranking_row(candidate(90).candidate_id, "experiment-1")],
             "promotion_eligible": False,
             "deployment_authorized": False,
         },
@@ -156,7 +167,7 @@ def test_durable_cycle_resumes_after_interruption_without_repeating_completed_ro
         return {
             "experiment_ids": ["experiment-round-1"],
             "evidence_fingerprint": "sha256:" + "d" * 64,
-            "ranking": [],
+            "ranking": [ranking_row(seed.candidate_id, "experiment-round-1")],
             "promotion_eligible": False,
             "deployment_authorized": False,
         }
@@ -197,7 +208,7 @@ def test_durable_cycle_heartbeat_keeps_lease_alive_during_long_evaluation(monkey
         return {
             "experiment_ids": ["slow-experiment"],
             "evidence_fingerprint": "sha256:" + "e" * 64,
-            "ranking": [],
+            "ranking": [ranking_row(candidate(90).candidate_id, "slow-experiment")],
             "promotion_eligible": False,
             "deployment_authorized": False,
         }
@@ -221,7 +232,7 @@ def test_checkpoint_restore_validates_candidate_lineage_and_evidence_identity():
             "candidate_ids": [seed.candidate_id],
             "experiment_ids": ["experiment-1"],
             "evidence_fingerprint": "sha256:" + "a" * 64,
-            "ranking": [],
+            "ranking": [ranking_row(seed.candidate_id, "experiment-1")],
         },
         "next_candidates": [child.to_dict()],
         "stop_reason": None,
@@ -265,7 +276,7 @@ def test_checkpoint_restore_rejects_candidate_manifest_identity_and_unknown_pare
             "candidate_ids": [seed.candidate_id],
             "experiment_ids": ["experiment-1"],
             "evidence_fingerprint": "sha256:" + "b" * 64,
-            "ranking": [],
+            "ranking": [ranking_row(seed.candidate_id, "experiment-1")],
         },
         "next_candidates": [child.to_dict()],
         "stop_reason": None,
@@ -296,7 +307,7 @@ def test_checkpoint_restore_rejects_refinement_stop_after_final_round():
             "candidate_ids": [seed.candidate_id],
             "experiment_ids": ["experiment-final"],
             "evidence_fingerprint": "sha256:" + "c" * 64,
-            "ranking": [],
+            "ranking": [ranking_row(seed.candidate_id, "experiment-final")],
         },
         "next_candidates": None,
         "stop_reason": "no_evidence_qualified_refinements",
@@ -336,6 +347,16 @@ def test_checkpoint_restore_rejects_forged_or_malformed_ranking_rows():
         max_rounds=2,
     )
     assert len(restored) == 1
+
+    checkpoint["round_result"]["ranking"] = []
+    with pytest.raises(ValueError, match="cover every candidate exactly once"):
+        cycle._restore_checkpoint_candidates(
+            checkpoint,
+            expected_round=1,
+            expected_candidate_ids=[seed.candidate_id],
+            max_rounds=2,
+        )
+    checkpoint["round_result"]["ranking"] = [ranking_row(seed.candidate_id, "experiment-1")]
 
     checkpoint["round_result"]["ranking"][0]["candidate_id"] = "strategy_forged"
     with pytest.raises(ValueError, match="unknown or duplicate candidate"):
