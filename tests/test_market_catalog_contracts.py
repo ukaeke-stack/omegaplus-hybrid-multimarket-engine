@@ -76,3 +76,45 @@ def test_binary_probabilities_must_sum_to_one_and_have_both_outcomes():
 def test_prediction_rejects_naive_timestamps():
     with pytest.raises(ValueError, match="timezone-aware"):
         PredictionRequest("m1", "over_2_5", datetime(2026, 12, 20, 15))
+
+
+def test_router_rejects_prediction_generated_at_exact_kickoff():
+    class AtKickoffModel(DummyOver25Model):
+        def predict(self, request):
+            prediction = super().predict(request)
+            return Prediction(
+                match_id=prediction.match_id,
+                market_id=prediction.market_id,
+                probabilities=prediction.probabilities,
+                generated_at_utc=KICKOFF,
+                model_id=prediction.model_id,
+                model_version=prediction.model_version,
+                fit_cutoff_utc=prediction.fit_cutoff_utc,
+                dataset_fingerprint=prediction.dataset_fingerprint,
+                feature_version=prediction.feature_version,
+            )
+
+    router = MarketModelRouter({"over_2_5": AtKickoffModel()}, allow_research=True)
+    with pytest.raises(ValueError, match="after kickoff"):
+        router.predict(PredictionRequest("m1", "over_2_5", KICKOFF))
+
+
+def test_router_rejects_prediction_generated_one_microsecond_after_kickoff():
+    class AfterKickoffModel(DummyOver25Model):
+        def predict(self, request):
+            prediction = super().predict(request)
+            return Prediction(
+                match_id=prediction.match_id,
+                market_id=prediction.market_id,
+                probabilities=prediction.probabilities,
+                generated_at_utc=KICKOFF + timedelta(microseconds=1),
+                model_id=prediction.model_id,
+                model_version=prediction.model_version,
+                fit_cutoff_utc=prediction.fit_cutoff_utc,
+                dataset_fingerprint=prediction.dataset_fingerprint,
+                feature_version=prediction.feature_version,
+            )
+
+    router = MarketModelRouter({"over_2_5": AfterKickoffModel()}, allow_research=True)
+    with pytest.raises(ValueError, match="after kickoff"):
+        router.predict(PredictionRequest("m1", "over_2_5", KICKOFF))
