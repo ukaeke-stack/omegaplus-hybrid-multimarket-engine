@@ -444,3 +444,102 @@ def test_checkpoint_restore_rejects_inconsistent_or_reordered_cohort_rankings():
             checkpoint, expected_round=1,
             expected_candidate_ids=[first.candidate_id, second.candidate_id], max_rounds=2,
         )
+
+
+def test_checkpoint_resume_rederives_next_candidates_from_registry_evidence(monkeypatch):
+    seed = candidate(90)
+    child = candidate(120, seed.candidate_id)
+    cycle_fingerprint = "sha256:" + "a" * 64
+    checkpoint = {
+        "round_result": {
+            "round": 1,
+            "candidate_ids": [seed.candidate_id],
+            "experiment_ids": ["experiment-1"],
+            "evidence_fingerprint": "sha256:" + "b" * 64,
+            "ranking": [{
+                "rank": 1,
+                "candidate_id": seed.candidate_id,
+                "market_id": "over_2_5",
+                "brier_score": 0.2,
+                "log_loss": 0.5,
+                "comparison_benchmark": "league_prevalence",
+                "familywise_adjusted_confidence_level": 0.95,
+                "comparison_count": 2,
+                "beats_benchmark_on_both_metrics_with_adjusted_intervals": False,
+                "research_status": "candidate_research_rank_only",
+                "experiment_id": "experiment-1",
+                "evaluation_artifact_id": "evaluation_test",
+                "evidence_fingerprint": "sha256:" + "c" * 64,
+            }],
+        },
+        "next_candidates": [child.to_dict()],
+        "stop_reason": None,
+    }
+    observed = {}
+
+    def verify(registry, parents, cohort_result, code_version, *, max_candidates):
+        observed["parents"] = parents
+        observed["cohort"] = cohort_result
+        observed["code_version"] = code_version
+        observed["max_candidates"] = max_candidates
+        return (child,)
+
+    monkeypatch.setattr(cycle, "generate_refined_candidates_from_registered_cohort", verify)
+    cycle._verify_checkpoint_refinement(
+        object(), (seed,), checkpoint, (child,),
+        cycle_fingerprint=cycle_fingerprint,
+        round_index=1,
+        max_candidates=25,
+    )
+
+    assert observed["parents"] == (seed,)
+    assert observed["cohort"]["experiment_ids"] == ["experiment-1"]
+    assert observed["cohort"]["market_id"] == "over_2_5"
+    assert observed["cohort"]["promotion_eligible"] is False
+    assert observed["cohort"]["deployment_authorized"] is False
+    assert observed["code_version"] == f"research-cycle:{cycle_fingerprint}:round-2"
+    assert observed["max_candidates"] == 25
+
+
+def test_checkpoint_resume_rejects_candidates_not_reproduced_by_registry_evidence(monkeypatch):
+    seed = candidate(90)
+    stored_child = candidate(120, seed.candidate_id)
+    forged_child = candidate(150, seed.candidate_id)
+    checkpoint = {
+        "round_result": {
+            "round": 1,
+            "candidate_ids": [seed.candidate_id],
+            "experiment_ids": ["experiment-1"],
+            "evidence_fingerprint": "sha256:" + "d" * 64,
+            "ranking": [{
+                "rank": 1,
+                "candidate_id": seed.candidate_id,
+                "market_id": "over_2_5",
+                "brier_score": 0.2,
+                "log_loss": 0.5,
+                "comparison_benchmark": "league_prevalence",
+                "familywise_adjusted_confidence_level": 0.95,
+                "comparison_count": 2,
+                "beats_benchmark_on_both_metrics_with_adjusted_intervals": False,
+                "research_status": "candidate_research_rank_only",
+                "experiment_id": "experiment-1",
+                "evaluation_artifact_id": "evaluation_test",
+                "evidence_fingerprint": "sha256:" + "e" * 64,
+            }],
+        },
+        "next_candidates": [stored_child.to_dict()],
+        "stop_reason": None,
+    }
+    monkeypatch.setattr(
+        cycle,
+        "generate_refined_candidates_from_registered_cohort",
+        lambda *args, **kwargs: (forged_child,),
+    )
+
+    with pytest.raises(ValueError, match="registry-verified refinement"):
+        cycle._verify_checkpoint_refinement(
+            object(), (seed,), checkpoint, (stored_child,),
+            cycle_fingerprint="sha256:" + "a" * 64,
+            round_index=1,
+            max_candidates=25,
+        )
