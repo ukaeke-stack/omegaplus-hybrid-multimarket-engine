@@ -242,7 +242,7 @@ class ResearchHypothesisRegistry:
                     raise ValueError("hypothesis has no lifecycle event")
                 if row["status"] != "awaiting_research_review":
                     raise ValueError("only hypotheses awaiting review can receive a decision")
-                if occurred < row["occurred_at_utc"]:
+                if _parse_utc(occurred) < _parse_utc(row["occurred_at_utc"]):
                     raise ValueError("event timestamps must be non-decreasing")
                 event_id = self._append_event(hypothesis_id, decision, actor.strip(), note.strip(), occurred)
                 if decision == "approved_for_validation":
@@ -324,7 +324,7 @@ class ResearchHypothesisRegistry:
                     raise ValueError("hypothesis has no lifecycle event")
                 if row["status"] != "approved_for_validation":
                     raise ValueError("only currently approved hypotheses can have approval revoked")
-                if occurred < row["occurred_at_utc"]:
+                if _parse_utc(occurred) < _parse_utc(row["occurred_at_utc"]):
                     raise ValueError("event timestamps must be non-decreasing")
                 event_id = self._append_event(hypothesis_id, "approval_revoked", actor.strip(), note.strip(), occurred)
                 self._connection.execute("COMMIT")

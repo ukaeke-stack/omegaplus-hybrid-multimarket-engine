@@ -727,3 +727,59 @@ def test_concurrent_revocation_and_result_acceptance_have_serializable_outcome(t
     revoker.close()
     accepter.close()
 
+
+
+def _set_legacy_event_timestamp_with_offset(registry, hypothesis_id, status):
+    # Simulate a pre-existing ISO-8601 event stored with a non-UTC offset.
+    # Event history is normally immutable; the trigger is disabled only to
+    # construct this legacy-fixture condition.
+    registry._connection.execute("DROP TRIGGER research_hypothesis_events_no_update")
+    registry._connection.execute(
+        "UPDATE research_hypothesis_events SET occurred_at_utc = ? "
+        "WHERE hypothesis_id = ? AND status = ?",
+        ("2026-12-14T01:00:00+01:00", hypothesis_id, status),
+    )
+    registry._connection.execute("""
+        CREATE TRIGGER research_hypothesis_events_no_update
+        BEFORE UPDATE ON research_hypothesis_events
+        BEGIN SELECT RAISE(ABORT, 'hypothesis events are append-only'); END
+    """)
+
+
+def test_review_chronology_compares_instants_not_iso8601_strings(tmp_path):
+    registry = ResearchHypothesisRegistry(tmp_path / "hypotheses.sqlite")
+    hypothesis_id = registry.enqueue(make_proposal(), created_at_utc=NOW)
+    _set_legacy_event_timestamp_with_offset(
+        registry, hypothesis_id, "awaiting_research_review"
+    )
+
+    # 00:30Z is later than 01:00+01:00 (00:00Z), despite sorting earlier
+    # as text. The review must be accepted as chronologically valid.
+    review_at = datetime(2026, 12, 14, 0, 30, tzinfo=timezone.utc)
+    event_id = registry.record_review(
+        hypothesis_id, "approved_for_validation", actor="reviewer-1",
+        note="Offset-aware chronology check.", occurred_at_utc=review_at,
+    )
+    assert registry.get(hypothesis_id)["events"][-1]["event_id"] == event_id
+    registry.close()
+
+
+def test_revocation_chronology_compares_instants_not_iso8601_strings(tmp_path):
+    registry = ResearchHypothesisRegistry(tmp_path / "hypotheses.sqlite")
+    hypothesis_id = registry.enqueue(make_proposal(), created_at_utc=NOW)
+    registry.record_review(
+        hypothesis_id, "approved_for_validation", actor="reviewer-1",
+        note="Approval for offset-aware chronology check.", occurred_at_utc=NOW,
+    )
+    _set_legacy_event_timestamp_with_offset(
+        registry, hypothesis_id, "approved_for_validation"
+    )
+
+    revoke_at = datetime(2026, 12, 14, 0, 30, tzinfo=timezone.utc)
+    event_id = registry.revoke_approval(
+        hypothesis_id, actor="reviewer-2",
+        note="Offset-aware revocation chronology check.",
+        occurred_at_utc=revoke_at,
+    )
+    assert registry.get(hypothesis_id)["events"][-1]["event_id"] == event_id
+    registry.close()
