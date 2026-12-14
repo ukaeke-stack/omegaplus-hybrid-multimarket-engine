@@ -15,7 +15,8 @@ from typing import Iterable, Sequence
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.contracts import ExperimentManifest, StrategyCandidate
 from omegaplus_engine.strategy.evaluation import EvaluationFold
-from omegaplus_engine.strategy.experiment import evaluate_registered_experiment
+from omegaplus_engine.strategy.experiment import evaluate_registered_cohort, evaluate_registered_experiment
+from omegaplus_engine.strategy.generator import generate_candidates
 from omegaplus_engine.strategy.registry import ExperimentRegistry
 
 
@@ -90,7 +91,6 @@ def run_registered_candidate_cohort(
         )
         for item in cohort
     )
-    # Pre-register every candidate before any candidate is evaluated.
     for manifest in manifests:
         registry.register(manifest)
 
@@ -100,10 +100,7 @@ def run_registered_candidate_cohort(
     results = []
     for index, manifest in enumerate(manifests):
         result = evaluate_registered_experiment(
-            registry,
-            manifest,
-            records,
-            windows,
+            registry, manifest, records, windows,
             benchmark_id_map=benchmark_map,
             evaluated_at_utc=evaluated_at_utc,
             champion=champion,
@@ -131,40 +128,112 @@ def run_registered_candidate_cohort(
         brier_upper = paired["brier_score_delta_confidence_interval"]["upper"]
         log_upper = paired["log_loss_delta_confidence_interval"]["upper"]
         ranking.append({
-            "rank": rank,
-            "candidate_id": evidence["candidate_id"],
+            "rank": rank, "candidate_id": evidence["candidate_id"],
             "market_id": evidence["market_id"],
             "brier_score": evidence["metrics"]["candidate"]["brier_score"],
             "log_loss": evidence["metrics"]["candidate"]["log_loss"],
             "comparison_benchmark": comparison_key,
             "familywise_adjusted_confidence_level": adjusted_confidence,
             "comparison_count": comparison_count,
-            "beats_benchmark_on_both_metrics_with_adjusted_intervals": (
-                brier_upper < 0 and log_upper < 0
-            ),
+            "beats_benchmark_on_both_metrics_with_adjusted_intervals": brier_upper < 0 and log_upper < 0,
             "research_status": "candidate_research_rank_only",
             "experiment_id": item["experiment_id"],
             "evaluation_artifact_id": item["artifact_id"],
             "evidence_fingerprint": evidence["evidence_fingerprint"],
         })
     cohort_payload = {
-        "market_id": market_id,
-        "candidate_ids": candidate_ids,
+        "market_id": market_id, "candidate_ids": candidate_ids,
         "benchmark_ids": list(benchmark_ids),
         "requested_confidence_level": float(confidence_level),
         "familywise_adjusted_confidence_level": adjusted_confidence,
-        "comparison_count": comparison_count,
-        "ranking": ranking,
+        "comparison_count": comparison_count, "ranking": ranking,
         "experiment_ids": [item["experiment_id"] for item in results],
-        "promotion_eligible": False,
-        "deployment_authorized": False,
+        "promotion_eligible": False, "deployment_authorized": False,
         "status": "research_cohort_only",
     }
     cohort_payload["evidence_fingerprint"] = "sha256:" + hashlib.sha256(
         json.dumps(cohort_payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
     ).hexdigest()
+    return {**cohort_payload, "candidate_results": results, "registry_status": "evaluated"}
+
+
+def generate_and_evaluate_registered_cohort(
+    market_id: str,
+    code_version: str,
+    matches: Iterable[MatchRecord],
+    folds: Sequence[EvaluationFold],
+    registry: ExperimentRegistry,
+    *,
+    dataset_fingerprint: str,
+    feature_version: str,
+    fit_cutoff_utc: datetime,
+    holdout_id: str,
+    policy_version: str,
+    evaluated_at_utc: datetime,
+    parent_strategy_id: str | None = None,
+    strategy_families: Sequence[str] | None = None,
+    parameter_overrides: dict | None = None,
+    max_candidates: int = 150,
+    champion: StrategyCandidate | None = None,
+    minimum_total_samples: int = 1,
+    minimum_samples_per_fold: int = 1,
+    bootstrap_iterations: int = 2000,
+    confidence_level: float = 0.95,
+    bootstrap_seed: int = 1729,
+) -> dict:
+    """Generate a deterministic bounded search cohort and evaluate it.
+
+    The search-space fingerprint is returned with the registered experiment
+    IDs so the generated cohort can be reproduced. This is research-only:
+    no candidate is promoted or deployed by this function.
+    """
+    candidates = generate_candidates(
+        market_id, code_version, parent_strategy_id=parent_strategy_id,
+        strategy_families=strategy_families,
+        parameter_overrides=parameter_overrides,
+        max_candidates=max_candidates,
+    )
+    search_space = {
+        "generator_version": "bounded-strategy-grammar-v1",
+        "market_id": market_id,
+        "code_version": code_version,
+        "parent_strategy_id": parent_strategy_id,
+        "strategy_families": sorted(strategy_families) if strategy_families is not None else ["dixon_coles_decay", "poisson_decay"],
+        "parameter_overrides": parameter_overrides or {},
+        "max_candidates": max_candidates,
+        "candidate_ids": [item.candidate_id for item in candidates],
+    }
+    search_space_fingerprint = "sha256:" + hashlib.sha256(
+        json.dumps(search_space, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    ).hexdigest()
+    normalized_folds = tuple(folds)
+    if not normalized_folds:
+        raise ValueError("at least one evaluation fold is required")
+    if fit_cutoff_utc != normalized_folds[0].fit_cutoff_utc:
+        raise ValueError("fit_cutoff_utc must match the first registered fold cutoff")
+    benchmark_id_map = {"league_prevalence": "league_prevalence"}
+    if champion is not None:
+        benchmark_id_map["champion"] = champion.candidate_id
+    result = evaluate_registered_cohort(
+        registry, candidates, matches, normalized_folds,
+        dataset_fingerprint=dataset_fingerprint,
+        feature_version=feature_version,
+        holdout_id=holdout_id,
+        policy_version=policy_version,
+        benchmark_id_map=benchmark_id_map,
+        evaluated_at_utc=evaluated_at_utc,
+        champion=champion,
+        minimum_total_samples=minimum_total_samples,
+        minimum_samples_per_fold=minimum_samples_per_fold,
+        bootstrap_iterations=bootstrap_iterations,
+        confidence_level=confidence_level,
+        bootstrap_seed=bootstrap_seed,
+    )
     return {
-        **cohort_payload,
-        "candidate_results": results,
-        "registry_status": "evaluated",
+        **result,
+        "generated_candidate_count": len(candidates),
+        "search_space": search_space,
+        "search_space_fingerprint": search_space_fingerprint,
+        "promotion_eligible": False,
+        "deployment_authorized": False,
     }
