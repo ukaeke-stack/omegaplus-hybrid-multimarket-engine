@@ -191,7 +191,21 @@ def test_retry_after_registered_cohort_before_checkpoint_is_idempotent(tmp_path,
 
     registry = ExperimentRegistry()
     journal = ResearchCycleJournal(tmp_path / "registration-checkpoint-gap.sqlite3")
-    first = dataset(1, "holdout-registration-gap")
+    # The real evaluator needs both a pre-cutoff training row and a row inside
+    # the evaluation window. The generic dataset() helper intentionally contains
+    # only one training fixture for tests that stub the evaluator.
+    base = dataset(1, "holdout-registration-gap")
+    training_match = match("fixture-registration-training", 1)
+    evaluation_match = match("fixture-registration-evaluation", 3)
+    matches = (training_match, evaluation_match)
+    first = cycle.ResearchRoundDataset(
+        matches=matches, folds=base.folds,
+        dataset_fingerprint=cycle._canonical_dataset_fingerprint(matches),
+        feature_version=base.feature_version,
+        fit_cutoff_utc=base.fit_cutoff_utc,
+        holdout_id=base.holdout_id, policy_version=base.policy_version,
+        evaluated_at_utc=base.evaluated_at_utc,
+    )
     original_append = journal.append_round
     failures = {"remaining": 1}
 
