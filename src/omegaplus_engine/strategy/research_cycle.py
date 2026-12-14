@@ -428,8 +428,8 @@ def _verify_checkpoint_registry_evidence(
         benchmark_key = row.get("comparison_benchmark")
         if not isinstance(candidate_metrics, dict) or not isinstance(paired, dict):
             raise ValueError("checkpoint evidence lacks candidate metrics or paired comparisons")
-        if not isinstance(benchmark_key, str) or benchmark_key not in paired:
-            raise ValueError("checkpoint ranking references an absent paired benchmark")
+        if not isinstance(benchmark_key, str):
+            raise ValueError("checkpoint ranking benchmark is invalid")
         manifest_benchmarks = manifest.get("benchmark_ids", [])
         expected_benchmark_id = (
             cycle_inputs.get("champion_candidate_id")
@@ -438,6 +438,8 @@ def _verify_checkpoint_registry_evidence(
         )
         if expected_benchmark_id is None or expected_benchmark_id not in manifest_benchmarks:
             raise ValueError("checkpoint ranking benchmark is not part of the frozen manifest")
+        if benchmark_key not in paired:
+            raise ValueError("checkpoint ranking references an absent paired benchmark")
         try:
             brier_upper = paired[benchmark_key]["brier_score_delta_confidence_interval"]["upper"]
             log_upper = paired[benchmark_key]["log_loss_delta_confidence_interval"]["upper"]
