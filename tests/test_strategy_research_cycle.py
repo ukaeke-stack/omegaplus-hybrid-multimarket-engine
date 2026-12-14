@@ -31,7 +31,7 @@ def fold() -> EvaluationFold:
     )
 
 
-def kwargs(registry):
+def kwargs(registry, *, max_rounds=2):
     return {
         "registry": registry,
         "seed_candidates": (candidate(90),),
@@ -43,7 +43,7 @@ def kwargs(registry):
         "holdout_id": "sealed-v1",
         "policy_version": "research-v1",
         "evaluated_at_utc": BASE + timedelta(days=5),
-        "max_rounds": 2,
+        "max_rounds": max_rounds,
     }
 
 
@@ -117,7 +117,7 @@ def test_cycle_rejects_any_cohort_that_claims_promotion_or_deployment(monkeypatc
         },
     )
     with pytest.raises(ValueError, match="research-only authorization boundary"):
-        cycle.run_bounded_research_cycle(**kwargs(registry), max_rounds=1)
+        cycle.run_bounded_research_cycle(**kwargs(registry, max_rounds=1))
     registry.close()
 
 
