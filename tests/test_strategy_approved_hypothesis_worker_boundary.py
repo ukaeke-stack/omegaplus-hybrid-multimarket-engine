@@ -11,6 +11,7 @@ from omegaplus_engine.strategy.approved_hypothesis_jobs import (
     bind_approved_hypothesis_executor,
     bind_approved_hypothesis_expired_lease_guard,
     enqueue_approved_hypothesis_job,
+    run_approved_hypothesis_job_batch,
 )
 from omegaplus_engine.strategy.hypothesis_registry import (
     ApprovalAuthorizationError,
@@ -707,3 +708,35 @@ def test_claim_next_rejects_non_callable_expired_lease_guard(tmp_path):
     queue = ResearchJobQueue(tmp_path / "jobs.sqlite")
     with pytest.raises(ValueError, match="expired_lease_guard must be callable"):
         queue.claim_next("worker", now_utc=NOW, expired_lease_guard=True)
+
+
+
+def test_approved_worker_entrypoint_wires_fail_closed_expired_lease_guard(tmp_path):
+    registry, queue, job = approved_job(tmp_path)
+    first_claim = queue.claim_next(
+        "original-worker", now_utc=NOW, lease_seconds=1
+    )
+    assert first_claim["job_id"] == job["job_id"]
+
+    executed = []
+    result = run_approved_hypothesis_job_batch(
+        queue,
+        registry,
+        "replacement-worker",
+        lambda payload: executed.append(payload["hypothesis_id"]) or {
+            "research_only": True,
+            "candidate_modified": False,
+            "experiment_created": False,
+            "promotion_eligible": False,
+            "deployment_authorized": False,
+            "production_model_changed": False,
+        },
+        now_utc=NOW.replace(second=2),
+        max_jobs=1,
+    )
+
+    assert result["jobs_claimed"] == 0
+    assert executed == []
+    assert queue.get_job(job["job_id"])["status"] == "running"
+    assert queue.get_job(job["job_id"])["lease_owner"] == "original-worker"
+    registry.close()
