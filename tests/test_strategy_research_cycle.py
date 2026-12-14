@@ -787,7 +787,7 @@ def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manif
             expected_candidate_ids=[seed.candidate_id],
             cycle_inputs=cycle_inputs,
         )
-    stored["evaluation_artifact"]["evidence"]["folds"][0]["evaluation_end_utc"] = "2025-01-03T00:00:00Z"
+    stored["evaluation_artifact"]["evidence"]["folds"][0]["evaluation_end_utc"] = "2025-01-04T00:00:00Z"
     refresh_artifact_identity()
 
     stored["evaluation_artifact"]["evidence"]["folds"][0]["evaluation_sample_size"] = 11
