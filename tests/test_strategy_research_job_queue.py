@@ -342,3 +342,45 @@ def test_legacy_checkpoint_hash_migration_restores_immutability_guards(tmp_path)
                 "UPDATE research_job_checkpoints SET checkpoint_key=? WHERE checkpoint_id=?",
                 ("mutated", saved["checkpoint_id"]),
             )
+
+
+def test_research_job_audit_events_reject_direct_update_and_delete(tmp_path):
+    queue = make_queue(tmp_path)
+    queue.enqueue("job-1", "key-1", {}, scheduled_at_utc=NOW, now_utc=NOW)
+    event = queue.list_events("job-1")[0]
+
+    import sqlite3
+    with sqlite3.connect(queue.database) as db:
+        with pytest.raises(sqlite3.IntegrityError, match="audit events are immutable"):
+            db.execute(
+                "UPDATE research_job_events SET event_type=? WHERE event_id=?",
+                ("rewritten", event["event_id"]),
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="audit events are immutable"):
+            db.execute(
+                "DELETE FROM research_job_events WHERE event_id=?",
+                (event["event_id"],),
+            )
+
+
+def test_checkpoint_history_detects_audit_metadata_tampering(tmp_path):
+    queue = make_queue(tmp_path)
+    queue.enqueue("job-1", "key-1", {}, scheduled_at_utc=NOW, now_utc=NOW)
+    queue.claim_next("worker-a", now_utc=NOW)
+    queue.save_checkpoint(
+        "job-1", "worker-a", "fold-1", {"score": 0.2}, now_utc=NOW
+    )
+
+    import sqlite3
+    with sqlite3.connect(queue.database) as db:
+        db.execute("DROP TRIGGER research_job_events_no_update")
+        db.execute(
+            "UPDATE research_job_events SET details_json=? "
+            "WHERE job_id=? AND event_type='checkpoint_saved'",
+            ('{"checkpoint_key":"rewritten","sequence":1,"fingerprint":"sha256:forged"}', "job-1"),
+        )
+
+    with pytest.raises(ValueError, match="metadata does not match its audit event"):
+        queue.list_checkpoints("job-1")
+    with pytest.raises(ValueError, match="metadata does not match its audit event"):
+        queue.get_latest_checkpoint("job-1")
