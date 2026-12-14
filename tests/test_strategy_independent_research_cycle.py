@@ -389,3 +389,42 @@ def test_durable_cycle_renews_lease_during_slow_checkpoint_write(tmp_path, monke
     assert result["deployment_authorized"] is False
     assert result["production_model_changed"] is False
     registry.close()
+
+
+
+def test_heartbeat_failure_prevents_round_checkpoint_and_completion(tmp_path, monkeypatch):
+    import time
+    from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
+
+    registry = ExperimentRegistry()
+    journal = ResearchCycleJournal(tmp_path / "heartbeat-failure.sqlite3")
+    first = dataset(1, "heartbeat-failure-holdout")
+
+    def fail_renewal(*args, **kwargs):
+        raise RuntimeError("simulated lease renewal failure")
+
+    def slow_cohort(*args, **kwargs):
+        time.sleep(1.4)
+        return {
+            "experiment_ids": [], "evidence_fingerprint": "sha256:" + "6" * 64,
+            "ranking": [], "promotion_eligible": False, "deployment_authorized": False,
+        }
+
+    monkeypatch.setattr(journal, "renew_lease", fail_renewal)
+    monkeypatch.setattr(cycle, "run_registered_candidate_cohort", slow_cohort)
+    with pytest.raises(RuntimeError, match="research-cycle lease heartbeat failed"):
+        cycle.run_independent_research_cycles(
+            registry, (candidate(90),), (first,), journal=journal,
+            worker_id="heartbeat-failure-worker", lease_seconds=1,
+        )
+
+    with journal._connect() as db:
+        row = db.execute(
+            "SELECT status, lease_owner FROM research_cycles"
+        ).fetchone()
+    assert row["status"] == "running"
+    assert row["lease_owner"] == "heartbeat-failure-worker"
+    assert journal.list_rounds(
+        journal._connect().execute("SELECT cycle_id FROM research_cycles").fetchone()["cycle_id"]
+    ) == []
+    registry.close()
