@@ -1,6 +1,6 @@
 # OMEGAPLUS Hybrid Multimarket Engine
 
-A standalone, evidence-first football modelling platform. The first engineering phase is historical data acquisition, dataset quality control, leakage-safe validation, and reproducible baselines. It is not yet a betting automation system and it does not claim predictive accuracy until prospective evidence exists.
+A standalone, evidence-first football modelling platform. The first engineering phase is historical data acquisition, dataset quality control, leakage-safe validation, and reproducible baselines. It is not a betting automation system and it does not claim predictive accuracy until prospective evidence exists.
 
 ## Current status
 
@@ -18,7 +18,8 @@ A standalone, evidence-first football modelling platform. The first engineering 
 3. **Leakage-safe evaluation:** chronological holdouts, season/competition stress tests, baselines, calibration and uncertainty.
 4. **Market models:** central multimarket catalogue; specialist model and independent validation for each market. Over 2.5 remains research-only until its gates pass.
 5. **Prospective tracking:** timestamped predictions, closing-line comparisons where available, settled outcomes, drift monitoring.
-6. **Application:** standalone API and web/mobile clients after the data and model gates pass.
+6. **Application experience (parallel workstream):** begin product requirements, navigation, UX, wireframes and a clearly labelled prototype while engine research continues. Production integration remains gated by stable API contracts, operational readiness and market approval. See [the application experience workstream](docs/APPLICATION_EXPERIENCE_WORKSTREAM.md).
+7. **Serving and clients:** authenticated API, monitoring, and separate web/mobile interfaces after the applicable data, model, security and serving gates pass.
 
 ## Quick start
 
@@ -51,4 +52,4 @@ Timestamps must be ISO-8601 and include a timezone. Scores must be non-negative 
 - Do not silently fill missing results, odds, lineups, or team identities.
 - Store credentials in deployment secrets, never in Git.
 
-See [the architecture and validation plan](docs/ENGINE_ARCHITECTURE.md), the [multimarket catalogue and release gates](docs/MULTIMARKET_CATALOG_AND_GATES.md), and the [market definitions in code](src/omegaplus_engine/markets/catalog.py).
+See [the architecture and validation plan](docs/ENGINE_ARCHITECTURE.md), the [multimarket catalogue and release gates](docs/MULTIMARKET_CATALOG_AND_GATES.md), [the application experience workstream](docs/APPLICATION_EXPERIENCE_WORKSTREAM.md), and the [market definitions in code](src/omegaplus_engine/markets/catalog.py).
