@@ -502,7 +502,7 @@ def test_checkpoint_recovery_verifies_real_append_only_registry_records():
     evidence = {
         "candidate_id": seed.candidate_id,
         "market_id": seed.market_id,
-        "metrics": {"brier_score": 0.21, "log_loss": 0.61},
+        "metrics": {"candidate": {"brier_score": 0.21, "log_loss": 0.61}},
         "promotion_eligible": False,
         "status": "registered_cohort_research_only",
     }
@@ -521,6 +521,9 @@ def test_checkpoint_recovery_verifies_real_append_only_registry_records():
         "experiment_ids": [experiment_id],
         "ranking": [{
             "candidate_id": seed.candidate_id,
+            "market_id": seed.market_id,
+            "brier_score": 0.21,
+            "log_loss": 0.61,
             "experiment_id": experiment_id,
             "evaluation_artifact_id": artifact_id,
             "evidence_fingerprint": evidence["evidence_fingerprint"],
