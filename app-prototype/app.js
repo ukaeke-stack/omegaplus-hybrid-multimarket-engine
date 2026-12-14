@@ -12,7 +12,7 @@ const DATA_PROVIDER_CONFIG=Object.freeze({
  forecast:{kind:"unconfigured",id:null,status:"unavailable",verified:false,live:false,source:null,asOf:null}
 });
 // APP-7 contract implementation is shared with the Node test suite.
-const {validateFixtureRecord,validateFixtureCatalogue}=window.OmegaFixtureContract;
+const {validateFixtureRecord,validateFixtureCatalogue,assessForecastReadiness}=window.OmegaFixtureContract;
 const DataProviders=Object.freeze({
  fixture:{getStatus:()=>({...DATA_PROVIDER_CONFIG.fixture}),list:()=>fixtures.map(f=>({...f,time_zone:"Africa/Lagos",source_id:DATA_PROVIDER_CONFIG.fixture.id,source_name:DATA_PROVIDER_CONFIG.fixture.source,verified:false,live:false,as_of:null}))},
  forecast:{getStatus:()=>({...DATA_PROVIDER_CONFIG.forecast}),isAvailable:()=>false,request:async()=>({ok:false,status:"unavailable",reason:"forecast_provider_not_configured",message:"No forecast provider is configured. No request was sent."})}
@@ -31,7 +31,7 @@ function renderProviderStatus(){
  if(fixture)fixture.innerHTML=`<b>Fixture source: ${providerLabel(f)}</b><span>${f.source} · verification: ${f.verified?"verified":"not verified"} · live feed: ${f.live?"connected":"unavailable"} · timestamp: not supplied</span>`;
  if(forecast)forecast.innerHTML=`<b>Forecast source: ${providerLabel(p)}</b><span>${p.message||"No endpoint, authentication, model service or live response source is connected."}</span>`;
 }
-const selected=new Set(),$=id=>document.getElementById(id);
+const selected=new Set(),$=id=>document.getElementById(id);\nfunction fixtureAssessment(id){return validateFixtureCatalogue(DataProviders.fixture.list()).find(r=>r.fixture.id===id)||null;}\nfunction forecastGate(ids,assignments,providerAvailable){return assessForecastReadiness(DataProviders.fixture.list(),ids,assignments,providerAvailable);}
 const names={overview:"Overview",fixtures:"Fixtures",predictions:"Prediction Centre",builder:"Multi-Match Builder",command:"Command Centre"},storeKey="omegaplus.research-set.v1";
 function loadSelection(){try{const saved=JSON.parse(sessionStorage.getItem(storeKey)||"[]");saved.filter(id=>fixtures.some(f=>f.id===id)).forEach(id=>selected.add(id));}catch(_){try{sessionStorage.removeItem(storeKey);}catch(__){}}}
 function saveSelection(){try{sessionStorage.setItem(storeKey,JSON.stringify([...selected]));}catch(_){}}
@@ -157,13 +157,13 @@ function renderSelected(){
  $("selected-fixtures").innerHTML=list.length?list.map((f,index)=>{
   const assigned=marketAssignments[f.id]||"";
   const options=marketOptions.map(([key,label])=>`<option value="${key}" ${assigned===key?"selected":""}>${label}</option>`).join("");
-  return `<article class="builder-fixture-card"><div class="builder-fixture-top"><div><b>${f.home} vs ${f.away}</b><small>${f.competition} · ${f.country} · ${f.date} · ${f.kickoff} WAT</small></div><span class="sample-chip">SAMPLE</span></div><div class="builder-fixture-controls"><label>Market<select class="wide-select fixture-market" data-market-fixture="${f.id}"><option value="">Choose a market</option>${options}</select></label><div class="order-controls"><button class="icon-control" data-move-up="${f.id}" ${index===0?"disabled":""} aria-label="Move fixture up">↑</button><button class="icon-control" data-move-down="${f.id}" ${index===list.length-1?"disabled":""} aria-label="Move fixture down">↓</button><button class="text-button remove-fixture" data-remove-fixture="${f.id}">Remove</button></div></div></article>`;
+  return `<article class="builder-fixture-card"><div class="builder-fixture-top"><div><b>${f.home} vs ${f.away}</b><small>${f.competition} · ${f.country} · ${f.date} · ${f.kickoff} WAT</small></div><span class="sample-chip">SAMPLE · ${assessment.status.replaceAll("_"," ")}</span></div><small class="fixture-contract-issues">${assessment.issues.length?assessment.issues.join(" · "):"Contract checks passed; provider verification still required."}</small><div class="builder-fixture-controls"><label>Market<select class="wide-select fixture-market" data-market-fixture="${f.id}"><option value="">Choose a market</option>${options}</select></label><div class="order-controls"><button class="icon-control" data-move-up="${f.id}" ${index===0?"disabled":""} aria-label="Move fixture up">↑</button><button class="icon-control" data-move-down="${f.id}" ${index===list.length-1?"disabled":""} aria-label="Move fixture down">↓</button><button class="text-button remove-fixture" data-remove-fixture="${f.id}">Remove</button></div></div></article>`;
  }).join(""):'<div class="empty-state">No fixtures selected. Add fixtures from Fixture Discovery.</div>';
  $("builder-total").textContent=list.length;$("builder-subtitle").textContent=list.length?list.length+" fixture(s) in this research set.":"No fixtures selected yet.";
  $("slip-count").textContent=list.length;$("overview-selections").textContent=String(list.length).padStart(2,"0");
  $("unique-fixture-count").textContent=new Set(list.map(f=>f.id)).size;
  $("market-assignment-count").textContent=list.filter(f=>marketAssignments[f.id]).length;
- $("unverified-fixture-count").textContent=list.length;
+ $("unverified-fixture-count").textContent=list.filter(f=>fixtureAssessment(f.id)?.status!=="valid_verified").length;
 }
 function toggle(id){
  if(!fixtures.some(f=>f.id===id))return;
@@ -173,11 +173,11 @@ function toggle(id){
  if($("fixture-detail").dataset.fixtureId===id)showDetail(id);
 }
 function validateResearchSet(){
- const list=orderedSelection(),missing=list.filter(f=>!marketAssignments[f.id]),duplicates=list.length-new Set(list.map(f=>f.id)).size;
+ const list=orderedSelection(),missing=list.filter(f=>!marketAssignments[f.id]),duplicates=list.length-new Set(list.map(f=>f.id)).size,gate=forecastGate(list.map(f=>f.id),marketAssignments,DataProviders.forecast.isAvailable());
  const box=$("builder-validation");
  if(!list.length){box.className="request-status blocked";box.textContent="Cannot validate an empty research set. Add at least one fixture.";return;}
  if(missing.length||duplicates){box.className="request-status blocked";box.textContent=`Validation incomplete: ${missing.length} fixture(s) have no market; ${duplicates} duplicate fixture(s) detected.`;return;}
- box.className="request-status blocked";box.textContent="Structure valid for local research export. Forecast submission remains blocked: sample fixtures are unverified and no production API is connected.";
+ box.className="request-status blocked";box.textContent="Research structure valid, but forecast readiness FAILED. "+gate.blockers.join(" · ")+". Research export remains available and explicitly non-submittable.";
 }
 function moveFixture(id,direction){
  const index=manualOrder.indexOf(id),next=index+direction;
@@ -186,9 +186,9 @@ function moveFixture(id,direction){
  persistBuilderState();$("builder-sort").value="manual";renderSelected();
 }
 function exportResearchSet(){
- const list=orderedSelection(),missing=list.filter(f=>!marketAssignments[f.id]);
+ const list=orderedSelection(),missing=list.filter(f=>!marketAssignments[f.id]),gate=forecastGate(list.map(f=>f.id),marketAssignments,DataProviders.forecast.isAvailable());
  if(!list.length||missing.length){$("export-status").textContent=!list.length?"Export blocked: add at least one fixture.":"Export blocked: assign a market to every selected fixture.";return;}
- const payload={schema_version:"omegaplus.research-set.v1",record_type:"research_only_not_betting_slip",created_at:new Date().toISOString(),source:"static_app_prototype_sample_data",submission_enabled:false,fixtures:list.map(f=>({fixture_id:f.id,home_team:f.home,away_team:f.away,competition:f.competition,country:f.country,kickoff_date:f.date,kickoff_time:f.kickoff,time_zone:"Africa/Lagos",fixture_status:f.status,market_key:marketAssignments[f.id],data_verified:false})),validation:{unique_fixture_count:new Set(list.map(f=>f.id)).size,market_assignments_complete:true,fixtures_verified:false,forecast_api_connected:false}};
+ const payload={schema_version:"omegaplus.research-set.v1",record_type:"research_only_not_betting_slip",created_at:new Date().toISOString(),source:"static_app_prototype_sample_data",submission_enabled:false,fixtures:list.map(f=>{const assessment=fixtureAssessment(f.id);return {fixture_id:f.id,home_team:f.home,away_team:f.away,competition:f.competition,country:f.country,kickoff_date:f.date,kickoff_time:f.kickoff,time_zone:"Africa/Lagos",fixture_status:f.status,market_key:marketAssignments[f.id],data_verified:Boolean(f.verified),contract_status:assessment.status,contract_issues:assessment.issues};}),validation:{unique_fixture_count:new Set(list.map(f=>f.id)).size,market_assignments_complete:true,fixture_contract_blockers:gate.blockers,forecast_ready:gate.ready,fixtures_verified:list.every(f=>fixtureAssessment(f.id)?.status==="valid_verified"),forecast_api_connected:false},forecast_readiness:{ready:false,blockers:gate.blockers},submission_enabled:false};
  const blob=new Blob([JSON.stringify(payload,null,2)],{type:"application/json"}),url=URL.createObjectURL(blob),link=document.createElement("a");
  link.href=url;link.download="omegaplus-research-set.json";document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);
  $("export-status").textContent="JSON research export created. It contains unverified sample data and cannot be submitted as a live forecast request.";
