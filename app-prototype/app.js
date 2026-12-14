@@ -257,3 +257,12 @@ $("export-research-set").addEventListener("click",exportResearchSet);
 $("clear-selections").addEventListener("click",()=>{selected.clear();manualOrder=[];marketAssignments={};persistBuilderState();renderSelected();renderFixtures();renderOverview();$("builder-validation").textContent="Research set cleared.";});
 restoreBuilderState();renderSelected();
 $("refresh-request-history")?.addEventListener("click",renderRequestHistory);
+
+
+// APP-20: provider-to-view handoff. This function only renders a supplied observation;
+// it does not submit, poll, fetch, or manufacture forecast data.
+window.renderOmegaForecastObservation=function(job){
+ const target=$("forecast-response");
+ if(!window.OmegaForecastResultView)return {ok:false,kind:"invalid",code:"renderer_unavailable"};
+ return window.OmegaForecastResultView.mount(target,job);
+};
