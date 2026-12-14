@@ -37,6 +37,50 @@ class ResearchHypothesisRegistry:
         self._initialize()
 
     def _initialize(self) -> None:
+        # Older persisted databases have a CHECK constraint that predates revocation.
+        # Rebuild only that event table while preserving every immutable event row.
+        table = self._connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'research_hypothesis_events'"
+        ).fetchone()
+        if table is not None and "'approval_revoked'" not in (table["sql"] or ""):
+            self._connection.execute("PRAGMA foreign_keys = OFF")
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                for trigger in (
+                    "research_hypothesis_events_no_update",
+                    "research_hypothesis_events_no_delete",
+                ):
+                    self._connection.execute(f"DROP TRIGGER IF EXISTS {trigger}")
+                self._connection.execute("DROP INDEX IF EXISTS idx_research_hypothesis_events_order")
+                self._connection.execute(
+                    "ALTER TABLE research_hypothesis_events RENAME TO research_hypothesis_events_legacy"
+                )
+                self._connection.execute("""
+                    CREATE TABLE research_hypothesis_events (
+                        event_id TEXT PRIMARY KEY,
+                        hypothesis_id TEXT NOT NULL REFERENCES research_hypotheses(hypothesis_id),
+                        status TEXT NOT NULL CHECK(status IN (
+                            'awaiting_research_review','approved_for_validation','rejected','approval_revoked'
+                        )),
+                        actor TEXT NOT NULL,
+                        note TEXT NOT NULL,
+                        occurred_at_utc TEXT NOT NULL
+                    )
+                """)
+                self._connection.execute("""
+                    INSERT INTO research_hypothesis_events
+                    (event_id, hypothesis_id, status, actor, note, occurred_at_utc)
+                    SELECT event_id, hypothesis_id, status, actor, note, occurred_at_utc
+                    FROM research_hypothesis_events_legacy
+                """)
+                self._connection.execute("DROP TABLE research_hypothesis_events_legacy")
+                self._connection.execute("COMMIT")
+            except Exception:
+                self._connection.execute("ROLLBACK")
+                raise
+            finally:
+                self._connection.execute("PRAGMA foreign_keys = ON")
+
         self._connection.executescript("""
             CREATE TABLE IF NOT EXISTS research_hypotheses (
                 hypothesis_id TEXT PRIMARY KEY,
@@ -47,7 +91,7 @@ class ResearchHypothesisRegistry:
             CREATE TABLE IF NOT EXISTS research_hypothesis_events (
                 event_id TEXT PRIMARY KEY,
                 hypothesis_id TEXT NOT NULL REFERENCES research_hypotheses(hypothesis_id),
-                status TEXT NOT NULL CHECK(status IN ('awaiting_research_review','approved_for_validation','rejected')),
+                status TEXT NOT NULL CHECK(status IN ('awaiting_research_review','approved_for_validation','rejected','approval_revoked')),
                 actor TEXT NOT NULL,
                 note TEXT NOT NULL,
                 occurred_at_utc TEXT NOT NULL
@@ -151,6 +195,41 @@ class ResearchHypothesisRegistry:
                 if occurred < row["occurred_at_utc"]:
                     raise ValueError("event timestamps must be non-decreasing")
                 event_id = self._append_event(hypothesis_id, decision, actor.strip(), note.strip(), occurred)
+                self._connection.execute("COMMIT")
+                return event_id
+            except Exception:
+                self._connection.execute("ROLLBACK")
+                raise
+
+    def revoke_approval(self, hypothesis_id: str, *, actor: str, note: str,
+                        occurred_at_utc: datetime | None = None) -> str:
+        """Append a human revocation; never rewrite the original approval event."""
+        if not isinstance(actor, str) or not actor.strip() or actor.strip().casefold() == "system":
+            raise ValueError("approval revocation requires an explicitly named human actor")
+        if not isinstance(note, str) or not note.strip():
+            raise ValueError("revocation note must be non-empty")
+        occurred = _utc(occurred_at_utc)
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._connection.execute(
+                    "SELECT status, occurred_at_utc FROM research_hypothesis_events "
+                    "WHERE hypothesis_id = ? ORDER BY rowid DESC LIMIT 1", (hypothesis_id,),
+                ).fetchone()
+                if row is None:
+                    exists = self._connection.execute(
+                        "SELECT 1 FROM research_hypotheses WHERE hypothesis_id = ?", (hypothesis_id,)
+                    ).fetchone()
+                    if exists is None:
+                        raise KeyError(f"unknown hypothesis_id: {hypothesis_id}")
+                    raise ValueError("hypothesis has no lifecycle event")
+                if row["status"] != "approved_for_validation":
+                    raise ValueError("only currently approved hypotheses can be revoked")
+                if occurred < row["occurred_at_utc"]:
+                    raise ValueError("event timestamps must be non-decreasing")
+                event_id = self._append_event(
+                    hypothesis_id, "approval_revoked", actor.strip(), note.strip(), occurred
+                )
                 self._connection.execute("COMMIT")
                 return event_id
             except Exception:

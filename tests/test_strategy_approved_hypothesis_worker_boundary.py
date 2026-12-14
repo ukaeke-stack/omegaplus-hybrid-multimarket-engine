@@ -139,3 +139,57 @@ def test_worker_rejects_executor_result_claiming_candidate_mutation(tmp_path):
     assert len(result["jobs_failed_or_requeued"]) == 1
     assert queue.get_job(job["job_id"])["status"] == "queued"
     registry.close()
+
+
+def test_revoked_approval_is_append_only_and_blocks_queued_worker(tmp_path):
+    registry, queue, job = approved_job(tmp_path)
+    hypothesis_id = job["payload"]["hypothesis_id"]
+    approval_before = registry.get(hypothesis_id)["events"][-1]
+
+    registry.revoke_approval(
+        hypothesis_id,
+        actor="independent-reviewer",
+        note="New evidence invalidated the approval.",
+        occurred_at_utc=NOW.replace(second=1),
+    )
+
+    lifecycle = registry.get(hypothesis_id)
+    assert lifecycle["current_status"] == "approval_revoked"
+    assert lifecycle["events"][-2] == approval_before
+    assert lifecycle["events"][-1]["actor"] == "independent-reviewer"
+    assert lifecycle["events"][-1]["note"] == "New evidence invalidated the approval."
+
+    executed = []
+    guarded = bind_approved_hypothesis_executor(
+        registry,
+        lambda payload: executed.append(payload["hypothesis_id"]) or {
+            "research_only": True,
+            "candidate_modified": False,
+            "experiment_created": False,
+            "promotion_eligible": False,
+            "deployment_authorized": False,
+            "production_model_changed": False,
+        },
+    )
+    result = run_research_job_batch(
+        queue, "approved-hypothesis-worker", guarded,
+        now_utc=NOW.replace(second=2), max_jobs=1,
+    )
+
+    assert result["jobs_completed"] == []
+    assert len(result["jobs_failed_or_requeued"]) == 1
+    assert executed == []
+    assert queue.get_job(job["job_id"])["status"] == "queued"
+
+    try:
+        registry.revoke_approval(
+            hypothesis_id,
+            actor="independent-reviewer",
+            note="Duplicate revocation must fail.",
+            occurred_at_utc=NOW.replace(second=3),
+        )
+    except ValueError as exc:
+        assert "only currently approved" in str(exc)
+    else:
+        raise AssertionError("revoked approval was allowed to be revoked twice")
+    registry.close()
