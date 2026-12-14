@@ -21,4 +21,4 @@ jobs:
         with:
           node-version: "22"
       - name: Run fixture contract tests
-        run: node --test tests/app-prototype/fixture-contract.test.js
+        run: node --test tests/app-prototype/*.test.js
