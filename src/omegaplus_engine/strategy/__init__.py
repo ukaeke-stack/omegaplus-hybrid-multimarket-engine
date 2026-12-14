@@ -21,6 +21,9 @@ from omegaplus_engine.strategy.promotion import (
 from omegaplus_engine.strategy.evaluation import (
     EvaluationFold, evaluate_candidate_cohort, evaluate_rolling_origin,
 )
+from omegaplus_engine.strategy.shadow_ledger import (
+    PairedShadowForecast, ShadowForecastSettlementLedger,
+)
 
 __all__ = [
     "AutoPromotionAuthorization", "ChampionHealthMonitor", "ChampionHealthPolicy", "ChampionHealthWindow", "ChampionRegistry", "DecayedGoalRateModel", "EvaluationFold", "ExperimentManifest", "ExperimentRegistry", "FoldComparison",
@@ -30,7 +33,7 @@ __all__ = [
     "ProspectiveShadowEvidence", "assess_promotion_eligibility",
     "evaluate_candidate_cohort", "evaluate_rolling_origin",
     "fit_decayed_goal_rate_model", "generate_candidates",
-    "run_strategy_candidate",
+    "run_strategy_candidate", "PairedShadowForecast", "ShadowForecastSettlementLedger",
 ]
 
 from omegaplus_engine.strategy.runner import (
