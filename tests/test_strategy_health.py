@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import hashlib
 import sqlite3
 
 import pytest
@@ -87,7 +88,7 @@ def window(item, benchmark, name, start, end, **overrides):
         log_loss_degradation_ci_lower=0.03,
         expected_calibration_error=0.04,
         maximum_calibration_error=0.10,
-        evidence_fingerprint="sha256:" + (str(len(name)) * 64),
+        evidence_fingerprint="sha256:" + hashlib.sha256(name.encode()).hexdigest(),
     )
     values.update(overrides)
     return ChampionHealthWindow(**values)
