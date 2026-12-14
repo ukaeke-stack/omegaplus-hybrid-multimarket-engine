@@ -30,7 +30,7 @@ def _run_with_cycle_heartbeat(
     cycle_id: str,
     worker_id: str,
     lease_seconds: int,
-    operation: Callable[[], _T],
+    operation: Callable[[Callable[[], None]], _T],
 ) -> _T:
     """Keep the durable lease alive during a potentially long evaluation."""
     stop = threading.Event()
@@ -49,10 +49,16 @@ def _run_with_cycle_heartbeat(
                 stop.set()
                 return
 
+    def ensure_lease_healthy() -> None:
+        if failures:
+            raise RuntimeError(
+                "research cycle lease heartbeat failed; checkpoint path rejected"
+            ) from failures[0]
+
     thread = threading.Thread(target=heartbeat, name="research-cycle-heartbeat", daemon=True)
     thread.start()
     try:
-        result = operation()
+        result = operation(ensure_lease_healthy)
     finally:
         stop.set()
         thread.join()
@@ -220,7 +226,7 @@ def run_bounded_research_cycle(
             }
 
     for round_index in range(completed_rounds, max_rounds):
-        def execute_complete_round():
+        def execute_complete_round(ensure_lease_healthy=lambda: None):
             cohort = run_registered_candidate_cohort(
                 current,
                 records,
@@ -269,6 +275,9 @@ def run_bounded_research_cycle(
                         raise ValueError("refinement returned duplicate candidate identities")
                     next_candidates = tuple(refined)
             if journal is not None:
+                # A renewal may fail while refinement is running. Recheck the
+                # heartbeat immediately before the durable checkpoint write.
+                ensure_lease_healthy()
                 checkpoint = {
                     "round_result": {
                         key: value for key, value in round_result.items() if key != "cohort"
