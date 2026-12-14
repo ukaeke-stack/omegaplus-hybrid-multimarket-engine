@@ -309,14 +309,25 @@ def _verify_checkpoint_registry_evidence(
                 }
                 for field, expected_value in expected_values.items():
                     actual_value = comparison.get(field)
+                    if field == "sample_size":
+                        valid_actual = (
+                            isinstance(actual_value, int) and not isinstance(actual_value, bool)
+                        )
+                    else:
+                        valid_actual = (
+                            isinstance(actual_value, (int, float))
+                            and not isinstance(actual_value, bool)
+                        )
                     if (
                         isinstance(expected_value, bool)
                         or not isinstance(expected_value, (int, float))
-                        or isinstance(actual_value, bool)
-                        or not isinstance(actual_value, (int, float))
+                        or not valid_actual
                         or actual_value != expected_value
                     ):
                         raise ValueError("checkpoint registry fold comparison differs from immutable evaluation evidence")
+                expected_timestamp = cycle_inputs["evaluated_at_utc"].replace("+00:00", "Z")
+                if comparison.get("evaluated_at_utc") != expected_timestamp:
+                    raise ValueError("checkpoint registry fold comparison timestamp differs from frozen cycle inputs")
 
         row = ranked_by_candidate[candidate_id]
         candidate_metrics = evidence.get("metrics", {}).get("candidate", {})
