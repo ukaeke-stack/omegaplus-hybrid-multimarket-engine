@@ -284,7 +284,7 @@ def test_refined_candidate_is_compared_with_parent_only_on_later_fixtures():
         dataset_fingerprint="sha256:" + "f" * 64,
         feature_version="features:v2", holdout_id="future-holdout-v2",
         policy_version="research-policy-v2",
-        evaluated_at_utc=BASE + timedelta(days=40),
+        evaluated_at_utc=datetime(2027, 1, 2, tzinfo=UTC),
         bootstrap_iterations=100,
     )
     assert result["validation_mode"] == "prospective_parent_comparison"
@@ -318,7 +318,7 @@ def test_prospective_validation_rejects_reused_dataset_fingerprint():
             dataset_fingerprint="sha256:" + "a" * 64,
             feature_version="features:v2", holdout_id="future-holdout-v2",
             policy_version="research-policy-v2",
-            evaluated_at_utc=BASE + timedelta(days=40),
+            evaluated_at_utc=datetime(2027, 1, 2, tzinfo=UTC),
         )
     registry.close()
 
@@ -336,7 +336,7 @@ def test_prospective_validation_rejects_parent_evaluation_fixture_reuse():
         parent_strategy_id=parent.candidate_id,
     )
     future = prospective_records()
-    future[0] = records()[0]
+    future[0] = records()[4]
     with pytest.raises(ValueError, match="cannot reuse parent evaluation fixtures"):
         run_prospective_refinement_validation(
             (child,), parent, parent_result, registry,
@@ -344,6 +344,6 @@ def test_prospective_validation_rejects_parent_evaluation_fixture_reuse():
             dataset_fingerprint="sha256:" + "f" * 64,
             feature_version="features:v2", holdout_id="future-holdout-v2",
             policy_version="research-policy-v2",
-            evaluated_at_utc=BASE + timedelta(days=40),
+            evaluated_at_utc=datetime(2027, 1, 2, tzinfo=UTC),
         )
     registry.close()
