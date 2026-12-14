@@ -12,6 +12,8 @@ from typing import Callable, Mapping, Any
 from omegaplus_engine.strategy.research_job_queue import ResearchJobQueue
 
 ResearchExecutor = Callable[[Mapping[str, Any]], Mapping[str, Any]]
+CheckpointWriter = Callable[[str, Mapping[str, Any]], Mapping[str, Any]]
+CheckpointExecutor = Callable[[Mapping[str, Any], Mapping[str, Any] | None, CheckpointWriter], Mapping[str, Any]]
 UtcClock = Callable[[], datetime]
 
 
@@ -25,6 +27,7 @@ def run_research_job_batch(
     now_utc: datetime, max_jobs: int = 1, lease_seconds: int = 3600,
     retry_delay_seconds: int = 60, clock: UtcClock | None = None,
     heartbeat_interval_seconds: int | None = None,
+    checkpoint_executor: CheckpointExecutor | None = None,
 ) -> dict:
     """Claim and execute at most max_jobs due jobs in this invocation.
 
@@ -37,6 +40,8 @@ def run_research_job_batch(
         raise ValueError("worker_id must be non-empty")
     if not callable(executor):
         raise ValueError("executor must be callable")
+    if checkpoint_executor is not None and not callable(checkpoint_executor):
+        raise ValueError("checkpoint_executor must be callable")
     if clock is not None and not callable(clock):
         raise ValueError("clock must be callable")
     if isinstance(max_jobs, bool) or not isinstance(max_jobs, int) or not 1 <= max_jobs <= 10:
@@ -88,7 +93,40 @@ def run_research_job_batch(
                 )
                 heartbeat_thread.start()
             try:
-                result = executor(job["payload"])
+                if checkpoint_executor is None:
+                    result = executor(job["payload"])
+                else:
+                    frozen_manifest = job["payload"].get("manifest_fingerprint")
+                    frozen_dataset = job["payload"].get("dataset_fingerprint")
+                    if (not isinstance(frozen_manifest, str) or not frozen_manifest.strip()
+                            or not isinstance(frozen_dataset, str) or not frozen_dataset.strip()):
+                        raise ValueError(
+                            "checkpoint execution requires frozen manifest_fingerprint "
+                            "and dataset_fingerprint in the job payload"
+                        )
+                    latest = queue.get_latest_checkpoint(job["job_id"])
+                    if latest is not None:
+                        checkpoint_payload = latest["payload"]
+                        if (checkpoint_payload.get("manifest_fingerprint") != frozen_manifest
+                                or checkpoint_payload.get("dataset_fingerprint") != frozen_dataset):
+                            raise ValueError(
+                                "saved checkpoint does not match the job's frozen manifest and dataset"
+                            )
+
+                    def save_progress(checkpoint_key: str, checkpoint_payload: Mapping[str, Any]):
+                        if not isinstance(checkpoint_payload, Mapping):
+                            raise ValueError("checkpoint payload must be a mapping")
+                        if (checkpoint_payload.get("manifest_fingerprint") != frozen_manifest
+                                or checkpoint_payload.get("dataset_fingerprint") != frozen_dataset):
+                            raise ValueError(
+                                "checkpoint payload must preserve the job's frozen manifest and dataset"
+                            )
+                        return queue.save_checkpoint(
+                            job["job_id"], worker_id, checkpoint_key, checkpoint_payload,
+                            now_utc=current_time(),
+                        )
+
+                    result = checkpoint_executor(job["payload"], latest, save_progress)
             finally:
                 heartbeat_stop.set()
                 if heartbeat_thread is not None:
