@@ -142,6 +142,9 @@ def test_cycle_fingerprint_is_stable_for_identical_frozen_inputs(monkeypatch):
 
 def test_durable_cycle_resumes_after_interruption_without_repeating_completed_round(monkeypatch, tmp_path):
     from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
+    # This test isolates journal resume semantics; registry-evidence validation
+    # has dedicated tests below and is intentionally stubbed here.
+    monkeypatch.setattr(cycle, "_verify_checkpoint_registry_evidence", lambda *args, **kwargs: None)
 
     registry = ExperimentRegistry()
     journal = ResearchCycleJournal(tmp_path / "durable-cycle.sqlite3")
@@ -332,6 +335,7 @@ def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manif
     }
     manifest = {
         **cycle_inputs,
+        "fit_cutoff_utc": cycle_inputs["fit_cutoff_utc"].replace("+00:00", "Z"),
         "evaluation_windows": [{"start_utc": "2025-01-03T00:00:00Z", "end_utc": "2025-01-04T00:00:00Z"}],
         "fold_fit_cutoffs_utc": [cycle_inputs["fit_cutoff_utc"]],
         "benchmark_ids": ["league_prevalence"],
