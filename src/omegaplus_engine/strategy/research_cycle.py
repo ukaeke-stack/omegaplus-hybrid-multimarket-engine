@@ -286,10 +286,27 @@ def _verify_checkpoint_registry_evidence(
         if set(comparison_index) != expected_keys:
             raise ValueError("checkpoint registry fold comparisons do not match manifest folds and benchmarks")
         for fold_index, fold_evidence in enumerate(folds_evidence):
-            metrics = fold_evidence.get("metrics") if isinstance(fold_evidence, dict) else None
+            if not isinstance(fold_evidence, dict):
+                raise ValueError("checkpoint evaluation artifact fold entries must be mappings")
+            frozen_fold = cycle_inputs["folds"][fold_index]
+            expected_fold_metadata = {
+                "fit_cutoff_utc": frozen_fold["fit_cutoff_utc"].replace("+00:00", "Z"),
+                "evaluation_start_utc": frozen_fold["start_utc"].replace("+00:00", "Z"),
+                "evaluation_end_utc": frozen_fold["end_utc"].replace("+00:00", "Z"),
+            }
+            if any(fold_evidence.get(key) != value for key, value in expected_fold_metadata.items()):
+                raise ValueError("checkpoint evaluation fold metadata differs from frozen cycle inputs")
+            metrics = fold_evidence.get("metrics")
             if not isinstance(metrics, dict) or not isinstance(metrics.get("candidate"), dict):
                 raise ValueError("checkpoint evaluation artifact lacks candidate fold metrics")
             candidate_metrics = metrics["candidate"]
+            evaluation_sample_size = fold_evidence.get("evaluation_sample_size")
+            if (
+                isinstance(evaluation_sample_size, bool)
+                or not isinstance(evaluation_sample_size, int)
+                or candidate_metrics.get("sample_size") != evaluation_sample_size
+            ):
+                raise ValueError("checkpoint evaluation fold sample size differs from its candidate metrics")
             for benchmark_id in benchmarks:
                 evaluator_key = (
                     "league_prevalence" if benchmark_id == "league_prevalence"
