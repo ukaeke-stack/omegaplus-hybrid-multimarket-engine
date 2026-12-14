@@ -542,10 +542,12 @@ def test_checkpoint_recovery_verifies_real_append_only_registry_records():
 
 def test_checkpoint_registry_verification_rejects_malformed_experiment_ids():
     seed = candidate(90)
+    registry = ExperimentRegistry()
     with pytest.raises(ValueError, match="experiment identities"):
         cycle._verify_checkpoint_registry_evidence(
-            ExperimentRegistry(),
+            registry,
             {"experiment_ids": [{}], "ranking": []},
             expected_candidate_ids=[seed.candidate_id],
             cycle_inputs={},
         )
+    registry.close()
