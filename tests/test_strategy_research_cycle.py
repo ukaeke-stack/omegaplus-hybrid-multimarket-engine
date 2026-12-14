@@ -232,6 +232,14 @@ def test_durable_cycle_rejects_evaluation_when_heartbeat_renewal_fails(monkeypat
             "deployment_authorized": False,
         }
 
+    cycle_ids = []
+    original_create = journal.create_or_get_cycle
+
+    def capture_cycle_id(cycle_id, manifest, *, now_utc):
+        cycle_ids.append(cycle_id)
+        return original_create(cycle_id, manifest, now_utc=now_utc)
+
+    monkeypatch.setattr(journal, "create_or_get_cycle", capture_cycle_id)
     monkeypatch.setattr(journal, "renew_lease", fail_renewal)
     monkeypatch.setattr(cycle, "run_registered_candidate_cohort", slow_evaluate)
     options = kwargs(registry, max_rounds=1)
@@ -240,12 +248,8 @@ def test_durable_cycle_rejects_evaluation_when_heartbeat_renewal_fails(monkeypat
     with pytest.raises(RuntimeError, match="heartbeat failed"):
         cycle.run_bounded_research_cycle(**options)
 
-    state = journal.get_cycle(cycle._cycle_fingerprint(
-        options["seed_candidates"], options["matches"], options["folds"],
-        options["dataset_fingerprint"], options["feature_version"],
-        options["fit_cutoff_utc"], options["holdout_id"],
-        options["policy_version"], options["max_rounds"],
-    ))
+    assert len(cycle_ids) == 1
+    state = journal.get_cycle(cycle_ids[0])
     assert state["status"] == "running"
-    assert state["rounds_completed"] == 0
+    assert journal.list_rounds(cycle_ids[0]) == []
     registry.close()
