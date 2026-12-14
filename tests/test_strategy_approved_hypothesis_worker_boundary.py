@@ -86,6 +86,63 @@ def test_worker_executes_only_through_current_human_approval_guard(tmp_path):
     registry.close()
 
 
+def test_result_acceptance_is_durable_idempotent_and_ordered_before_revocation(tmp_path):
+    registry, queue, job = approved_job(tmp_path)
+    hypothesis_id = job["payload"]["hypothesis_id"]
+    approval_event_id = job["payload"]["approval"]["event_id"]
+    accepted_result = {
+        "hypothesis_id": hypothesis_id,
+        "research_only": True,
+        "candidate_modified": False,
+        "experiment_created": False,
+        "promotion_eligible": False,
+        "deployment_authorized": False,
+        "production_model_changed": False,
+        "evaluation_fingerprint": "sha256:" + "a" * 64,
+    }
+
+    first = registry.accept_result(
+        hypothesis_id, approval_event_id, accepted_result, accepted_at_utc=NOW
+    )
+    repeated = registry.accept_result(
+        hypothesis_id, approval_event_id, accepted_result,
+        accepted_at_utc=NOW.replace(second=10),
+    )
+    assert repeated["result_id"] == first["result_id"]
+    assert repeated["result_fingerprint"] == first["result_fingerprint"]
+    assert registry.get_accepted_result(hypothesis_id, approval_event_id)["result"] == accepted_result
+
+    # The acceptance transaction is the canonical commit point. A later
+    # revocation cannot retroactively invalidate a result already accepted.
+    registry.revoke_approval(
+        hypothesis_id,
+        actor="independent-reviewer",
+        note="Approval withdrawn after result acceptance.",
+        occurred_at_utc=NOW.replace(second=1),
+    )
+    replay = registry.accept_result(
+        hypothesis_id, approval_event_id, accepted_result, accepted_at_utc=NOW
+    )
+    assert replay["result_id"] == first["result_id"]
+    assert registry.get(hypothesis_id)["current_status"] == "approval_revoked"
+
+    altered = {**accepted_result, "evaluation_fingerprint": "sha256:" + "b" * 64}
+    with pytest.raises(ValueError, match="different accepted result"):
+        registry.accept_result(hypothesis_id, approval_event_id, altered, accepted_at_utc=NOW)
+
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        registry._connection.execute(
+            "UPDATE research_hypothesis_results SET result_json = '{}' WHERE result_id = ?",
+            (first["result_id"],),
+        )
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        registry._connection.execute(
+            "DELETE FROM research_hypothesis_results WHERE result_id = ?",
+            (first["result_id"],),
+        )
+    registry.close()
+
+
 def test_worker_fails_closed_on_forged_approval_snapshot(tmp_path):
     registry, queue, job = approved_job(tmp_path)
     original = job["payload"]
