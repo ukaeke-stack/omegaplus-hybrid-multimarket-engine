@@ -55,6 +55,7 @@ class ResearchApprovalService(Generic[Credential]):
         *,
         note: str,
         occurred_at_utc: datetime | None = None,
+        expires_at_utc: datetime | None = None,
     ) -> str:
         principal = self._authorize(credential, REVIEW_PERMISSION)
         return self._registry.record_review(
@@ -63,6 +64,7 @@ class ResearchApprovalService(Generic[Credential]):
             actor=principal.subject_id,
             note=note,
             occurred_at_utc=occurred_at_utc,
+            expires_at_utc=expires_at_utc,
         )
 
     def revoke(
