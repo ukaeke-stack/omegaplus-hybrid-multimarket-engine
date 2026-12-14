@@ -13,6 +13,10 @@ from pathlib import Path
 from typing import Any, Mapping
 
 
+class PermanentResearchJobError(ValueError):
+    """A job rejection that must not be retried without changing its inputs."""
+
+
 def _utc(value: datetime, name: str) -> datetime:
     if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
         raise ValueError(f"{name} must be timezone-aware")
@@ -181,10 +185,12 @@ class ResearchJobQueue:
         return self.get_job(job_id)
 
     def fail(self, job_id: str, worker_id: str, error: str, *, now_utc: datetime,
-             retry_delay_seconds: int = 60) -> dict:
+             retry_delay_seconds: int = 60, retryable: bool = True) -> dict:
         now = _utc(now_utc, "now_utc")
         if not isinstance(error, str) or not error.strip():
             raise ValueError("error must be non-empty")
+        if not isinstance(retryable, bool):
+            raise ValueError("retryable must be a boolean")
         if isinstance(retry_delay_seconds, bool) or not isinstance(retry_delay_seconds, int) or not 0 <= retry_delay_seconds <= 86400:
             raise ValueError("retry_delay_seconds must be an integer from 0 to 86400")
         with closing(self._connect()) as db:
@@ -193,16 +199,18 @@ class ResearchJobQueue:
             if row is None:
                 raise KeyError(job_id)
             self._assert_live_owner(row, worker_id, now)
-            retry = row["attempts"] < row["max_attempts"]
+            retry = retryable and row["attempts"] < row["max_attempts"]
             status = "queued" if retry else "failed"
+            event_type = "retry_scheduled" if retry else ("failed_permanently" if not retryable else "failed")
             next_at = (now + timedelta(seconds=retry_delay_seconds)).isoformat()
             db.execute(
                 """UPDATE research_jobs SET status=?,next_attempt_at_utc=?,last_error=?,
                    lease_owner=NULL,lease_expires_utc=NULL,updated_at_utc=? WHERE job_id=?""",
                 (status, next_at, error[:2000], now.isoformat(), job_id),
             )
-            self._event(db, job_id, "retry_scheduled" if retry else "failed", worker_id,
-                        {"error": error[:2000], "next_attempt_at_utc": next_at}, now.isoformat())
+            self._event(db, job_id, event_type, worker_id,
+                        {"error": error[:2000], "retryable": retryable,
+                         "next_attempt_at_utc": next_at if retry else None}, now.isoformat())
             db.commit()
         return self.get_job(job_id)
 
