@@ -131,3 +131,82 @@ def test_lease_renewal_rejects_invalid_duration(tmp_path, lease_seconds):
         queue.renew_lease(
             "job-1", "worker-a", now_utc=NOW, lease_seconds=lease_seconds
         )
+
+
+def test_checkpoints_are_durable_ordered_and_idempotent_after_reopen(tmp_path):
+    database = tmp_path / "jobs.sqlite3"
+    queue = ResearchJobQueue(database)
+    queue.enqueue("job-1", "key-1", {}, scheduled_at_utc=NOW, now_utc=NOW)
+    queue.claim_next("worker-a", now_utc=NOW)
+
+    first = queue.save_checkpoint(
+        "job-1", "worker-a", "fold-1",
+        {"completed_folds": 1, "evidence_fingerprint": "sha256:abc"},
+        now_utc=NOW + timedelta(seconds=1),
+    )
+    repeated = queue.save_checkpoint(
+        "job-1", "worker-a", "fold-1",
+        {"evidence_fingerprint": "sha256:abc", "completed_folds": 1},
+        now_utc=NOW + timedelta(seconds=2),
+    )
+    second = queue.save_checkpoint(
+        "job-1", "worker-a", "fold-2",
+        {"completed_folds": 2, "evidence_fingerprint": "sha256:def"},
+        now_utc=NOW + timedelta(seconds=3),
+    )
+
+    reopened = ResearchJobQueue(database)
+    assert first["sequence"] == 1
+    assert repeated["checkpoint_id"] == first["checkpoint_id"]
+    assert repeated["fingerprint"] == first["fingerprint"]
+    assert second["sequence"] == 2
+    assert reopened.get_latest_checkpoint("job-1")["payload"]["completed_folds"] == 2
+    assert [item["checkpoint_key"] for item in reopened.list_checkpoints("job-1")] == [
+        "fold-1", "fold-2"
+    ]
+    checkpoint_events = [
+        event for event in reopened.list_events("job-1")
+        if event["event_type"] == "checkpoint_saved"
+    ]
+    assert len(checkpoint_events) == 2
+
+
+def test_checkpoint_key_cannot_be_reused_for_different_evidence(tmp_path):
+    queue = make_queue(tmp_path)
+    queue.enqueue("job-1", "key-1", {}, scheduled_at_utc=NOW, now_utc=NOW)
+    queue.claim_next("worker-a", now_utc=NOW)
+    queue.save_checkpoint("job-1", "worker-a", "fold-1", {"score": 0.2}, now_utc=NOW)
+    with pytest.raises(ValueError, match="different checkpoint data"):
+        queue.save_checkpoint("job-1", "worker-a", "fold-1", {"score": 0.9}, now_utc=NOW)
+
+
+def test_checkpoint_requires_current_live_lease_owner(tmp_path):
+    queue = make_queue(tmp_path)
+    queue.enqueue("job-1", "key-1", {}, scheduled_at_utc=NOW, now_utc=NOW)
+    queue.claim_next("worker-a", now_utc=NOW, lease_seconds=10)
+    with pytest.raises(RuntimeError, match="active job lease owner"):
+        queue.save_checkpoint("job-1", "worker-b", "fold-1", {"done": True}, now_utc=NOW)
+    with pytest.raises(RuntimeError, match="expired"):
+        queue.save_checkpoint(
+            "job-1", "worker-a", "fold-1", {"done": True},
+            now_utc=NOW + timedelta(seconds=10),
+        )
+    assert queue.list_checkpoints("job-1") == []
+
+
+def test_checkpoint_rejects_invalid_or_non_finite_data(tmp_path):
+    queue = make_queue(tmp_path)
+    queue.enqueue("job-1", "key-1", {}, scheduled_at_utc=NOW, now_utc=NOW)
+    queue.claim_next("worker-a", now_utc=NOW)
+    with pytest.raises(ValueError, match="checkpoint_key"):
+        queue.save_checkpoint("job-1", "worker-a", " ", {}, now_utc=NOW)
+    with pytest.raises(ValueError, match="finite JSON"):
+        queue.save_checkpoint("job-1", "worker-a", "fold-1", {"score": float("nan")}, now_utc=NOW)
+
+
+def test_checkpoint_lookup_rejects_unknown_job(tmp_path):
+    queue = make_queue(tmp_path)
+    with pytest.raises(KeyError):
+        queue.get_latest_checkpoint("missing")
+    with pytest.raises(KeyError):
+        queue.list_checkpoints("missing")
