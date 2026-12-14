@@ -152,7 +152,6 @@ function renderForecastJobResponse(response){
 }
 window.OmegaPlusForecastPresentation=Object.freeze({render:renderForecastJobResponse});
 renderForecastJobResponse(null);
-renderForecastResultHistory();
 
 
 // APP-4 Multi-Match Builder research workspace.
@@ -221,8 +220,8 @@ let forecastHistoryRepository=null,forecastHistoryQuery="",forecastHistoryMarket
 function getForecastHistoryRepository(){
  if(forecastHistoryRepository)return forecastHistoryRepository;
  const api=window.OmegaForecastResultRepository,job=window.ResearchJobResponse,result=window.ForecastResultContract;
- if(!api||!job||!result||!window.sessionStorage)return null;
- try{forecastHistoryRepository=api.createForecastResultRepository({adapter:api.createStorageAdapter(window.sessionStorage,"omegaplus.forecast-results.v1"),validateJob:job.validateResponse,validateResult:result.validateForecastResult});return forecastHistoryRepository;}catch(_){return null;}
+ if(!api||!job||!result)return null;
+ try{const storage=window.sessionStorage;if(!storage)return null;forecastHistoryRepository=api.createForecastResultRepository({adapter:api.createStorageAdapter(storage,"omegaplus.forecast-results.v1"),validateJob:job.validateResponse,validateResult:result.validateForecastResult});return forecastHistoryRepository;}catch(_){return null;}
 }
 function renderForecastResultHistory(){
  const host=$("forecast-result-history");if(!host)return;
