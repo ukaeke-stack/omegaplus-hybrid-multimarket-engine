@@ -167,7 +167,7 @@ def test_durable_cycle_resumes_after_interruption_without_repeating_completed_ro
         return {
             "experiment_ids": ["experiment-round-1"],
             "evidence_fingerprint": "sha256:" + "d" * 64,
-            "ranking": [ranking_row(seed.candidate_id, "experiment-round-1")],
+            "ranking": [ranking_row(current[0].candidate_id, "experiment-round-1")],
             "promotion_eligible": False,
             "deployment_authorized": False,
         }
