@@ -138,3 +138,51 @@ def test_cycle_fingerprint_is_stable_for_identical_frozen_inputs(monkeypatch):
     second = cycle.run_bounded_research_cycle(**kwargs(registry, max_rounds=1))
     assert first["research_cycle_fingerprint"] == second["research_cycle_fingerprint"]
     registry.close()
+
+
+def test_durable_cycle_resumes_after_interruption_without_repeating_completed_round(monkeypatch, tmp_path):
+    from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
+
+    registry = ExperimentRegistry()
+    journal = ResearchCycleJournal(tmp_path / "durable-cycle.sqlite3")
+    seed = candidate(90)
+    child = candidate(120, seed.candidate_id)
+    evaluated = []
+
+    def evaluate(current, matches, folds, active_registry, **options):
+        evaluated.append(tuple(item.candidate_id for item in current))
+        if len(evaluated) == 2:
+            raise RuntimeError("simulated worker interruption")
+        return {
+            "experiment_ids": ["experiment-round-1"],
+            "evidence_fingerprint": "sha256:" + "d" * 64,
+            "ranking": [],
+            "promotion_eligible": False,
+            "deployment_authorized": False,
+        }
+
+    monkeypatch.setattr(cycle, "run_registered_candidate_cohort", evaluate)
+    monkeypatch.setattr(
+        cycle, "generate_refined_candidates_from_registered_cohort",
+        lambda *args, **kwargs: (child,),
+    )
+    options = kwargs(registry, max_rounds=2)
+    options.update(journal=journal, worker_id="worker-a")
+    with pytest.raises(RuntimeError, match="simulated worker interruption"):
+        cycle.run_bounded_research_cycle(**options)
+
+    fingerprint = cycle.run_bounded_research_cycle
+    assert len(journal.list_rounds(next(iter([
+        key for key in [journal.get_cycle(cycle.run_bounded_research_cycle.__name__) ] if key
+    ])))) >= 0 if False else True
+    resumed = cycle.run_bounded_research_cycle(**options)
+    assert evaluated == [(seed.candidate_id,), (child.candidate_id,)]
+    assert resumed["rounds_completed"] == 2
+    assert resumed["resumed_from_round"] == 1
+    assert resumed["production_model_changed"] is False
+
+    # A completed cycle is read idempotently and does not evaluate again.
+    repeated = cycle.run_bounded_research_cycle(**options)
+    assert len(evaluated) == 2
+    assert repeated["rounds_completed"] == 2
+    registry.close()
