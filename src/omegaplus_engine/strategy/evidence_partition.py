@@ -206,6 +206,8 @@ def assess_registered_promotion_eligibility_with_partitions(
         raise ValueError("registered evidence is missing its cohort candidate manifest or ranking")
     if not isinstance(cohort_fingerprint, str) or len(cohort_fingerprint) != 71 or not cohort_fingerprint.startswith("sha256:"):
         raise ValueError("registered cohort evidence fingerprint is missing or invalid")
+    if manifest.get("policy_version") != policy.policy_version:
+        raise ValueError("promotion policy version does not match the registered experiment manifest")
     if manifest.get("dataset_fingerprint") != holdout.research_dataset_fingerprint:
         raise ValueError("holdout research dataset fingerprint does not match the registered manifest")
     if manifest.get("dataset_fingerprint") != shadow.research_dataset_fingerprint:
@@ -234,6 +236,7 @@ def assess_registered_promotion_eligibility_with_partitions(
         "research_artifact_id": artifact["artifact_id"],
         "research_artifact_fingerprint": artifact["evidence_fingerprint"],
         "candidate_artifact_fingerprint": candidate_artifact_fingerprint,
+        "policy_version": policy.policy_version,
     })
     result.pop("assessment_fingerprint", None)
     result["assessment_fingerprint"] = _sha256_json(result)
