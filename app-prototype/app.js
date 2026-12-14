@@ -16,7 +16,7 @@ const {validateFixtureRecord,validateFixtureCatalogue,assessForecastReadiness}=w
 const {validateResearchRequest}=window.OmegaResearchRequestContract;
 const {serializeResearchRequest}=window.OmegaResearchSerializer;
 const {createResearchRequestLifecycle,createStorageRepository,createMemoryRepository}=window.OmegaResearchLifecycle;
-const requestRepository=(()=>{try{return createStorageRepository(window.sessionStorage,"omegaplus.request-lifecycle.v1");}catch(_){return createMemoryRepository();}})();
+const requestRepository=(()=>{const fallback=createMemoryRepository();let primary;try{primary=createStorageRepository(window.sessionStorage,"omegaplus.request-lifecycle.v1");}catch(_){return fallback;}return {save(record){try{primary.save(record);}catch(_){fallback.save(record);}},get(id){try{return primary.get(id);}catch(_){return fallback.get(id);}},list(){try{return primary.list();}catch(_){return fallback.list();}}};})();
 const requestLifecycle=createResearchRequestLifecycle({validator:validateResearchRequest,serializer:serializeResearchRequest,repository:requestRepository,idFactory:()=>window.crypto?.randomUUID?window.crypto.randomUUID():"req-"+Date.now()+"-"+Math.random().toString(36).slice(2),clock:()=>new Date().toISOString()});
 const DataProviders=Object.freeze({
  fixture:{getStatus:()=>({...DATA_PROVIDER_CONFIG.fixture}),list:()=>fixtures.map(f=>({...f,time_zone:"Africa/Lagos",source_id:DATA_PROVIDER_CONFIG.fixture.id,source_name:DATA_PROVIDER_CONFIG.fixture.source,verified:false,live:false,as_of:null}))},
