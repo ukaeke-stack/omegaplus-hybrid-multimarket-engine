@@ -317,7 +317,7 @@ def _safe_research_result(hypothesis_id):
     }
 
 
-def test_atomic_result_acceptance_rejects_expired_approval_and_replays_prior_acceptance(tmp_path):
+def test_atomic_result_acceptance_rejects_expired_approval_and_replays_prior_acceptance(tmp_path, monkeypatch):
     database = tmp_path / "atomic-expiry.sqlite"
     approved_at = NOW
     expires_at = NOW.replace(hour=1)
@@ -326,23 +326,28 @@ def test_atomic_result_acceptance_rejects_expired_approval_and_replays_prior_acc
     )
     result = _safe_research_result(hypothesis_id)
 
+    clock = lambda value=None: expires_at.isoformat().replace("+00:00", "Z")
+    monkeypatch.setattr(
+        "omegaplus_engine.strategy.hypothesis_registry._utc", clock
+    )
     with pytest.raises(ValueError, match="expired before result acceptance"):
-        registry.accept_result(
-            hypothesis_id, approval_id, result, accepted_at_utc=expires_at
-        )
+        registry.accept_result(hypothesis_id, approval_id, result)
     assert registry.get_accepted_result(hypothesis_id, approval_id) is None
 
-    accepted = registry.accept_result(
-        hypothesis_id, approval_id, result,
-        accepted_at_utc=expires_at - timedelta(microseconds=1),
+    before_expiry = expires_at - timedelta(microseconds=1)
+    monkeypatch.setattr(
+        "omegaplus_engine.strategy.hypothesis_registry._utc",
+        lambda value=None: before_expiry.isoformat().replace("+00:00", "Z"),
     )
+    accepted = registry.accept_result(hypothesis_id, approval_id, result)
     assert accepted["result"] == result
 
     # A result committed while approval was valid remains the canonical result;
     # replay after expiry returns that same durable record, not a new acceptance.
-    replay = registry.accept_result(
-        hypothesis_id, approval_id, result, accepted_at_utc=expires_at
+    monkeypatch.setattr(
+        "omegaplus_engine.strategy.hypothesis_registry._utc", clock
     )
+    replay = registry.accept_result(hypothesis_id, approval_id, result)
     assert replay["result_id"] == accepted["result_id"]
     registry.close()
 
