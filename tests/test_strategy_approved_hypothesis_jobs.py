@@ -482,6 +482,20 @@ def test_legacy_event_table_migration_preserves_foreign_keys_for_new_ledgers(tmp
     assert registry.get(proposal["hypothesis_id"])["current_status"] == "approved_for_validation"
     assert registry.get_approval_expiry_policy("old-approved")["legacy"] is True
 
+    # The table rebuild must restore append-only protections as well as its
+    # schema and foreign-key relationships.
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        registry._connection.execute(
+            "UPDATE research_hypothesis_events SET note = ? WHERE event_id = ?",
+            ("tampered", "old-approved"),
+        )
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        registry._connection.execute(
+            "DELETE FROM research_hypothesis_events WHERE event_id = ?",
+            ("old-approved",),
+        )
+    assert registry.get_approval_expiry_policy("old-approved")["legacy"] is True
+
     foreign_key_errors = registry._connection.execute("PRAGMA foreign_key_check").fetchall()
     assert foreign_key_errors == []
     for table in ("research_approval_expiry_policies", "research_hypothesis_results"):
