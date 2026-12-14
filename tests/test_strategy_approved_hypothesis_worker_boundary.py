@@ -571,7 +571,8 @@ def test_result_acceptance_and_revocation_serialize_across_connections(tmp_path,
         )
 
     def revoke():
-        return second_writer_registry.revoke_approval(
+        revocation_registry = second_writer_registry if first_writer == "acceptance" else first_registry
+        return revocation_registry.revoke_approval(
             hypothesis_id,
             actor="independent-reviewer",
             note="Concurrent revocation serialization test.",
