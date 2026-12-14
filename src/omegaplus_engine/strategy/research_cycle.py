@@ -310,7 +310,7 @@ def _verify_checkpoint_registry_evidence(
             raise ValueError("checkpoint evidence fingerprint metadata differs from registry")
         payload = {
             key: value for key, value in evidence.items()
-            if key != "evidence_fingerprint"
+            if key not in {"evidence_fingerprint", "status", "promotion_eligible"}
         }
         calculated = compute_evidence_fingerprint(payload)
         if calculated != fingerprint:
