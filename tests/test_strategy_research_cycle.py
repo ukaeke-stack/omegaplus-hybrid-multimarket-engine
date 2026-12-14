@@ -213,6 +213,7 @@ def test_durable_cycle_heartbeat_keeps_lease_alive_during_long_evaluation(monkey
 
 
 def test_durable_cycle_rejects_evaluation_when_heartbeat_renewal_fails(monkeypatch, tmp_path):
+    import sqlite3
     import time
     from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
 
@@ -221,7 +222,8 @@ def test_durable_cycle_rejects_evaluation_when_heartbeat_renewal_fails(monkeypat
             raise RuntimeError("simulated lease renewal failure")
 
     registry = ExperimentRegistry()
-    journal = FailingRenewalJournal(tmp_path / "failed-heartbeat-cycle.sqlite3")
+    database = tmp_path / "failed-heartbeat-cycle.sqlite3"
+    journal = FailingRenewalJournal(database)
 
     def slow_evaluate(*args, **kwargs):
         time.sleep(0.7)
@@ -240,34 +242,8 @@ def test_durable_cycle_rejects_evaluation_when_heartbeat_renewal_fails(monkeypat
     with pytest.raises(RuntimeError, match="heartbeat failed"):
         cycle.run_bounded_research_cycle(**options)
 
-    cycle_id = "sha256:" + __import__("hashlib").sha256(
-        __import__("json").dumps(
-            {
-                "controller_version": "bounded-evidence-cycle-v1",
-                "seed_candidate_ids": [candidate(90).candidate_id],
-                "dataset_fingerprint": "sha256:" + "a" * 64,
-                "feature_version": "features:v1",
-                "fit_cutoff_utc": (BASE + timedelta(days=2)).isoformat(),
-                "folds": [{
-                    "fit_cutoff_utc": (BASE + timedelta(days=2)).isoformat(),
-                    "start_utc": (BASE + timedelta(days=3)).isoformat(),
-                    "end_utc": (BASE + timedelta(days=4)).isoformat(),
-                }],
-                "holdout_id": "sealed-v1",
-                "policy_version": "research-v1",
-                "evaluated_at_utc": (BASE + timedelta(days=5)).isoformat(),
-                "champion_candidate_id": None,
-                "max_rounds": 1,
-                "max_candidates_per_round": 150,
-                "minimum_total_samples": 1,
-                "minimum_samples_per_fold": 1,
-                "bootstrap_iterations": 2000,
-                "confidence_level": 0.95,
-                "bootstrap_seed": 1729,
-            },
-            sort_keys=True, separators=(",", ":"), allow_nan=False,
-        ).encode("utf-8")
-    ).hexdigest()
+    with sqlite3.connect(database) as db:
+        cycle_id = db.execute("SELECT cycle_id FROM research_cycles").fetchone()[0]
     assert journal.list_rounds(cycle_id) == []
     assert journal.get_cycle(cycle_id)["status"] == "running"
     registry.close()
