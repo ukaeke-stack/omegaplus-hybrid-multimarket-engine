@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Callable, Mapping, Any
 
-from omegaplus_engine.strategy.research_job_queue import ResearchJobQueue
+from omegaplus_engine.strategy.research_job_queue import PermanentResearchJobError, ResearchJobQueue
 
 ResearchExecutor = Callable[[Mapping[str, Any]], Mapping[str, Any]]
 UtcClock = Callable[[], datetime]
@@ -65,6 +65,7 @@ def run_research_job_batch(
                 stored = queue.fail(
                     job["job_id"], worker_id, str(exc) or exc.__class__.__name__,
                     now_utc=finished_at, retry_delay_seconds=retry_delay_seconds,
+                    retryable=not isinstance(exc, PermanentResearchJobError),
                 )
             except RuntimeError as lease_error:
                 lease_lost.append({"job_id": job["job_id"], "error": str(lease_error)})
