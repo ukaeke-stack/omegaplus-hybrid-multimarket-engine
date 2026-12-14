@@ -421,20 +421,34 @@ class ResearchJobQueue:
                     "SELECT * FROM research_job_checkpoints WHERE job_id=? ORDER BY sequence",
                     (job_id,),
                 ).fetchall()
-                saved_events = db.execute(
-                    "SELECT COUNT(*) FROM research_job_events "
-                    "WHERE job_id=? AND event_type='checkpoint_saved'",
+                event_rows = db.execute(
+                    "SELECT event_id, details_json, occurred_at_utc FROM research_job_events "
+                    "WHERE job_id=? AND event_type='checkpoint_saved' ORDER BY event_id",
                     (job_id,),
-                ).fetchone()[0]
+                ).fetchall()
                 checkpoints = [self._checkpoint_dict(row) for row in rows]
                 if [item["sequence"] for item in checkpoints] != list(
                     range(1, len(checkpoints) + 1)
                 ):
                     raise ValueError("research job checkpoint sequence is incomplete")
-                if saved_events != len(checkpoints):
+                if len(event_rows) != len(checkpoints):
                     raise ValueError(
                         "research job checkpoint history does not match its audit events"
                     )
+                for checkpoint, event in zip(checkpoints, event_rows):
+                    try:
+                        details = json.loads(event["details_json"])
+                    except (TypeError, ValueError) as exc:
+                        raise ValueError("research job checkpoint audit details are corrupt") from exc
+                    expected_details = {
+                        "checkpoint_key": checkpoint["checkpoint_key"],
+                        "sequence": checkpoint["sequence"],
+                        "fingerprint": checkpoint["fingerprint"],
+                    }
+                    if details != expected_details or event["occurred_at_utc"] != checkpoint["created_at_utc"]:
+                        raise ValueError(
+                            "research job checkpoint metadata does not match its audit event"
+                        )
                 db.commit()
                 return checkpoints
             except Exception:
