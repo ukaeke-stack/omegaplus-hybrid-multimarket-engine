@@ -153,10 +153,25 @@ def test_durable_cycle_resumes_after_interruption_without_repeating_completed_ro
         evaluated.append(tuple(item.candidate_id for item in current))
         if len(evaluated) == 2:
             raise RuntimeError("simulated worker interruption")
+        experiment_id = "experiment-round-1"
         return {
-            "experiment_ids": ["experiment-round-1"],
+            "experiment_ids": [experiment_id],
             "evidence_fingerprint": "sha256:" + "d" * 64,
-            "ranking": [],
+            "ranking": [{
+                "rank": 1,
+                "candidate_id": current[0].candidate_id,
+                "market_id": "over_2_5",
+                "brier_score": 0.2,
+                "log_loss": 0.5,
+                "comparison_benchmark": "league_prevalence",
+                "familywise_adjusted_confidence_level": 0.95,
+                "comparison_count": 2,
+                "beats_benchmark_on_both_metrics_with_adjusted_intervals": False,
+                "research_status": "candidate_research_rank_only",
+                "experiment_id": experiment_id,
+                "evaluation_artifact_id": "evaluation_round_1",
+                "evidence_fingerprint": "sha256:" + "e" * 64,
+            }],
             "promotion_eligible": False,
             "deployment_authorized": False,
         }
