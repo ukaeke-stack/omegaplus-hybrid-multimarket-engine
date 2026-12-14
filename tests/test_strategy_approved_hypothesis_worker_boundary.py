@@ -228,3 +228,72 @@ def test_execution_authorization_is_audited_and_revocation_blocks_later_start(tm
 
     assert len(registry.list_executions(hypothesis_id)) == 1
     registry.close()
+
+
+
+def test_worker_records_completed_execution_lifecycle(tmp_path):
+    registry, queue, job = approved_job(tmp_path)
+    guarded = bind_approved_hypothesis_executor(
+        registry,
+        lambda payload: {
+            "hypothesis_id": payload["hypothesis_id"],
+            "research_only": True,
+            "candidate_modified": False,
+            "experiment_created": False,
+            "promotion_eligible": False,
+            "deployment_authorized": False,
+            "production_model_changed": False,
+        },
+    )
+
+    result = run_research_job_batch(
+        queue, "approved-hypothesis-worker", guarded, now_utc=NOW, max_jobs=1
+    )
+
+    assert len(result["jobs_completed"]) == 1
+    executions = registry.reconcile_executions()
+    assert len(executions) == 1
+    assert executions[0]["lifecycle_status"] == "completed"
+    events = registry.list_execution_events(executions[0]["execution_id"])
+    assert [event["event_type"] for event in events] == ["started", "completed"]
+    registry.close()
+
+
+def test_worker_records_failed_execution_lifecycle(tmp_path):
+    registry, queue, job = approved_job(tmp_path)
+
+    def failing_executor(_payload):
+        raise RuntimeError("controlled research executor failure")
+
+    guarded = bind_approved_hypothesis_executor(registry, failing_executor)
+    result = run_research_job_batch(
+        queue, "approved-hypothesis-worker", guarded, now_utc=NOW, max_jobs=1
+    )
+
+    assert result["jobs_completed"] == []
+    executions = registry.reconcile_executions()
+    assert len(executions) == 1
+    assert executions[0]["lifecycle_status"] == "failed"
+    events = registry.list_execution_events(executions[0]["execution_id"])
+    assert [event["event_type"] for event in events] == ["started", "failed"]
+    assert "controlled research executor failure" in events[-1]["note"]
+    registry.close()
+
+
+def test_interrupted_execution_remains_unresolved_not_completed(tmp_path):
+    registry, queue, job = approved_job(tmp_path)
+    hypothesis_id = job["payload"]["hypothesis_id"]
+    approval_id = job["payload"]["approval"]["event_id"]
+
+    execution_id = registry.authorize_execution(hypothesis_id, approval_id)
+
+    reconciled = registry.reconcile_executions()
+    assert reconciled == [{
+        "execution_id": execution_id,
+        "hypothesis_id": hypothesis_id,
+        "approval_event_id": approval_id,
+        "started_at_utc": reconciled[0]["started_at_utc"],
+        "latest_event_type": "started",
+        "lifecycle_status": "unresolved",
+    }]
+    registry.close()

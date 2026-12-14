@@ -80,6 +80,21 @@ class ResearchHypothesisRegistry:
             CREATE TRIGGER IF NOT EXISTS research_hypothesis_executions_no_delete
                 BEFORE DELETE ON research_hypothesis_executions
                 BEGIN SELECT RAISE(ABORT, 'hypothesis execution events are append-only'); END;
+            CREATE TABLE IF NOT EXISTS research_hypothesis_execution_events (
+                event_id TEXT PRIMARY KEY,
+                execution_id TEXT NOT NULL REFERENCES research_hypothesis_executions(execution_id),
+                event_type TEXT NOT NULL CHECK(event_type IN ('started','completed','failed')),
+                occurred_at_utc TEXT NOT NULL,
+                note TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_hypothesis_execution_events_order
+                ON research_hypothesis_execution_events(execution_id, occurred_at_utc, event_id);
+            CREATE TRIGGER IF NOT EXISTS research_hypothesis_execution_events_no_update
+                BEFORE UPDATE ON research_hypothesis_execution_events
+                BEGIN SELECT RAISE(ABORT, 'execution lifecycle events are append-only'); END;
+            CREATE TRIGGER IF NOT EXISTS research_hypothesis_execution_events_no_delete
+                BEFORE DELETE ON research_hypothesis_execution_events
+                BEGIN SELECT RAISE(ABORT, 'execution lifecycle events are append-only'); END;
         """)
         self._migrate_revocation_status()
 
@@ -272,11 +287,85 @@ class ResearchHypothesisRegistry:
                     "INSERT INTO research_hypothesis_executions VALUES (?, ?, ?, ?)",
                     (execution_id, hypothesis_id, approval_event_id, started),
                 )
+                self._connection.execute(
+                    "INSERT INTO research_hypothesis_execution_events VALUES (?, ?, 'started', ?, ?)",
+                    ("hyp_exec_event_" + uuid.uuid4().hex, execution_id, started, ""),
+                )
                 self._connection.execute("COMMIT")
                 return execution_id
             except Exception:
                 self._connection.execute("ROLLBACK")
                 raise
+
+    def finish_execution(self, execution_id: str, outcome: str, *, note: str = "") -> str:
+        """Append one terminal outcome; an execution may finish only once."""
+        if outcome not in {"completed", "failed"}:
+            raise ValueError("outcome must be completed or failed")
+        if not isinstance(note, str):
+            raise ValueError("note must be a string")
+        occurred = _utc(None)
+        import uuid
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                exists = self._connection.execute(
+                    "SELECT 1 FROM research_hypothesis_executions WHERE execution_id = ?",
+                    (execution_id,),
+                ).fetchone()
+                if exists is None:
+                    raise KeyError(f"unknown execution_id: {execution_id}")
+                latest = self._connection.execute(
+                    "SELECT event_type FROM research_hypothesis_execution_events "
+                    "WHERE execution_id = ? ORDER BY rowid DESC LIMIT 1",
+                    (execution_id,),
+                ).fetchone()
+                if latest is None or latest["event_type"] != "started":
+                    raise ValueError("execution already has a terminal lifecycle event")
+                event_id = "hyp_exec_event_" + uuid.uuid4().hex
+                self._connection.execute(
+                    "INSERT INTO research_hypothesis_execution_events VALUES (?, ?, ?, ?, ?)",
+                    (event_id, execution_id, outcome, occurred, note.strip()),
+                )
+                self._connection.execute("COMMIT")
+                return event_id
+            except Exception:
+                self._connection.execute("ROLLBACK")
+                raise
+
+    def list_execution_events(self, execution_id: str) -> list[dict]:
+        """Read the append-only lifecycle timeline for one execution."""
+        with self._lock:
+            exists = self._connection.execute(
+                "SELECT 1 FROM research_hypothesis_executions WHERE execution_id = ?",
+                (execution_id,),
+            ).fetchone()
+            if exists is None:
+                raise KeyError(f"unknown execution_id: {execution_id}")
+            rows = self._connection.execute(
+                "SELECT event_id, execution_id, event_type, occurred_at_utc, note "
+                "FROM research_hypothesis_execution_events WHERE execution_id = ? ORDER BY rowid",
+                (execution_id,),
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def reconcile_executions(self) -> list[dict]:
+        """Classify starts without a terminal event as unresolved, never as success."""
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT x.execution_id, x.hypothesis_id, x.approval_event_id, x.started_at_utc, "
+                "e.event_type AS latest_event_type FROM research_hypothesis_executions x "
+                "LEFT JOIN research_hypothesis_execution_events e ON e.rowid = ("
+                "SELECT MAX(e2.rowid) FROM research_hypothesis_execution_events e2 "
+                "WHERE e2.execution_id = x.execution_id) "
+                "ORDER BY x.started_at_utc, x.execution_id"
+            ).fetchall()
+            return [
+                {**dict(row), "lifecycle_status": (
+                    row["latest_event_type"] if row["latest_event_type"] in {"completed", "failed"}
+                    else "unresolved"
+                )}
+                for row in rows
+            ]
 
     def list_executions(self, hypothesis_id: str | None = None) -> list[dict]:
         """Return immutable execution-start audit records in deterministic order."""
