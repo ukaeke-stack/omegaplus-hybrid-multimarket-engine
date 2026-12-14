@@ -12,6 +12,9 @@ from datetime import datetime, timezone
 from typing import Sequence
 
 from omegaplus_engine.validation.metrics import binary_classification_metrics
+from omegaplus_engine.data.feature_dataset import FeatureDataset, build_v2_feature_dataset
+from omegaplus_engine.data.schema_v2 import CanonicalMatchV2
+from omegaplus_engine.data.team_mapping import TeamMapping
 
 
 def _utc(value: datetime, field: str) -> datetime:
@@ -35,6 +38,58 @@ class Over25Forecast:
     forecast_generated_at_utc: datetime
     model_fit_cutoff_utc: datetime
     probability: float
+
+
+@dataclass(frozen=True, slots=True)
+class WalkForwardInputs:
+    """Licence-gated features paired with their timestamped evaluation labels."""
+
+    feature_dataset: FeatureDataset
+    outcomes: tuple[HistoricalOver25Outcome, ...]
+
+
+def build_v2_walk_forward_inputs(
+    records: Sequence[CanonicalMatchV2],
+    *,
+    approved_training_licences: Sequence[str],
+    team_mapping: TeamMapping | None = None,
+    feature_window: int = 5,
+) -> WalkForwardInputs:
+    """Build walk-forward features and labels from the same approved v2 rows.
+
+    This adapter deliberately delegates row eligibility, licence filtering,
+    date-precision handling, and feature-history availability cutoffs to the
+    canonical feature-dataset builder. It then derives evaluation labels only
+    for examples emitted by that builder, preserving each source row's result
+    retrieval timestamp. No unapproved or date-only row can enter this pair.
+    """
+    dataset = build_v2_feature_dataset(
+        records,
+        team_mapping=team_mapping,
+        approved_training_licences=approved_training_licences,
+        window=feature_window,
+    )
+    source_by_id = {row.match_id: row for row in records}
+    outcomes = []
+    for example in dataset.examples:
+        source = source_by_id[example.match_id]
+        if source.kickoff_utc is None or source.date_precision != "timestamp":
+            raise ValueError(f"walk-forward example {example.match_id} lacks a verified kickoff")
+        kickoff = _utc(source.kickoff_utc, "source kickoff_utc")
+        available = _utc(source.retrieved_at_utc, "source retrieved_at_utc")
+        if available < kickoff:
+            raise ValueError(
+                f"walk-forward outcome {example.match_id} is marked available before kickoff"
+            )
+        outcomes.append(HistoricalOver25Outcome(
+            match_id=source.match_id,
+            kickoff_utc=kickoff,
+            result_available_at_utc=available,
+            over_2_5=source.over_2_5,
+        ))
+    if len(outcomes) != len(dataset.examples):
+        raise ValueError("walk-forward outcomes do not match eligible feature examples")
+    return WalkForwardInputs(feature_dataset=dataset, outcomes=tuple(outcomes))
 
 
 @dataclass(frozen=True, slots=True)
