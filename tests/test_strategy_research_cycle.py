@@ -135,6 +135,6 @@ def test_cycle_fingerprint_is_stable_for_identical_frozen_inputs(monkeypatch):
         },
     )
     first = cycle.run_bounded_research_cycle(**kwargs(registry, max_rounds=1))
-    second = cycle.run_bounded_research_cycle(**kwargs(registry), max_rounds=1)
+    second = cycle.run_bounded_research_cycle(**kwargs(registry, max_rounds=1))
     assert first["research_cycle_fingerprint"] == second["research_cycle_fingerprint"]
     registry.close()
