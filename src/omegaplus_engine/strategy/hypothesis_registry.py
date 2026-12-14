@@ -68,6 +68,12 @@ class ResearchHypothesisRegistry:
                     OR (policy_type = 'expires_at' AND expires_at_utc IS NOT NULL)
                 )
             );
+            CREATE TRIGGER IF NOT EXISTS research_approval_expiry_policies_no_update
+                BEFORE UPDATE ON research_approval_expiry_policies
+                BEGIN SELECT RAISE(ABORT, 'approval expiry policies are append-only'); END;
+            CREATE TRIGGER IF NOT EXISTS research_approval_expiry_policies_no_delete
+                BEFORE DELETE ON research_approval_expiry_policies
+                BEGIN SELECT RAISE(ABORT, 'approval expiry policies are append-only'); END;
             CREATE TRIGGER IF NOT EXISTS research_hypotheses_no_update
                 BEFORE UPDATE ON research_hypotheses
                 BEGIN SELECT RAISE(ABORT, 'hypothesis proposals are immutable'); END;
