@@ -703,6 +703,9 @@ def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manif
             expected_candidate_ids=[seed.candidate_id],
             cycle_inputs=cycle_inputs,
         )
+    stored["manifest"]["evaluation_windows"][0]["end_utc"] = (
+        cycle_inputs["folds"][0]["end_utc"].replace("+00:00", "Z")
+    )
 
     # Recovery must reject tampering in the persisted registry record itself.
     round_result["ranking"][0]["evidence_fingerprint"] = fingerprint
