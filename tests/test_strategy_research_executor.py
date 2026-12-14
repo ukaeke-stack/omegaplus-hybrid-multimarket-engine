@@ -285,3 +285,45 @@ def test_audit_snapshot_verifier_rejects_invalid_envelopes():
     assert ResearchExecutionLedger.verify_audit_snapshot({
         "snapshot": {"schema_version": 99}, "fingerprint": "sha256:abc"
     }) == {"valid": False, "reason": "unsupported snapshot schema"}
+
+
+def test_audit_snapshot_uses_one_sqlite_read_snapshot_during_concurrent_writes(tmp_path, monkeypatch):
+    database = tmp_path / "audit-ledger.sqlite"
+    registry, manifest, permit = _approved()
+    ledger = ResearchExecutionLedger(database)
+    ledger._db.execute("PRAGMA journal_mode=WAL")
+    second = ResearchExecutionLedger(database)
+    existing = ledger.reserve(permit, "existing-run", started_at_utc=STAMP)
+
+    original_list_runs = ledger.list_runs
+    created = {}
+
+    def create_and_review_run_after_snapshot_is_pinned():
+        new_run = second.reserve(permit, "concurrent-run", started_at_utc=STAMP)
+        second.record_review(
+            new_run,
+            actor="reviewer",
+            reason="Concurrent review after snapshot began.",
+            reviewed_at_utc=STAMP,
+        )
+        created["run_id"] = new_run
+        return original_list_runs()
+
+    monkeypatch.setattr(ledger, "list_runs", create_and_review_run_after_snapshot_is_pinned)
+    exported = ledger.export_audit_snapshot()
+
+    # The export sees the pre-write database state: neither the new run nor
+    # its review may leak into the same snapshot independently.
+    assert [run["run_id"] for run in exported["snapshot"]["runs"]] == [existing]
+    assert exported["snapshot"]["reviews"] == []
+    assert ResearchExecutionLedger.verify_audit_snapshot(exported)["valid"] is True
+
+    # A later export sees both committed records together.
+    monkeypatch.setattr(ledger, "list_runs", original_list_runs)
+    later = ledger.export_audit_snapshot()
+    assert created["run_id"] in [run["run_id"] for run in later["snapshot"]["runs"]]
+    assert [review["run_id"] for review in later["snapshot"]["reviews"]] == [created["run_id"]]
+
+    second.close()
+    ledger.close()
+    registry.close()

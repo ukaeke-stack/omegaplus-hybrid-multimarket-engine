@@ -286,17 +286,31 @@ class ResearchExecutionLedger:
         return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
     def export_audit_snapshot(self) -> dict[str, Any]:
-        """Export a deterministic, content-addressed snapshot for independent retention."""
+        """Export one transactionally consistent snapshot for independent retention.
+
+        A read transaction pins one SQLite snapshot across run, event, result,
+        and review queries. Without it, a concurrent writer could create a run
+        and its review between separate reads, yielding a mixed-time export.
+        """
         with self._lock:
-            reviews = self._db.execute(
-                """SELECT review_id, run_id, decision, actor, reason, reviewed_at_utc
-                   FROM research_run_reviews ORDER BY reviewed_at_utc, review_id"""
-            ).fetchall()
-        snapshot = {
-            "schema_version": 1,
-            "runs": self.list_runs(),
-            "reviews": [dict(row) for row in reviews],
-        }
+            self._db.execute("BEGIN")
+            try:
+                # Pin the SQLite read snapshot before any other connection can write.
+                self._db.execute("SELECT COUNT(*) FROM research_runs").fetchone()
+                runs = self.list_runs()
+                reviews = self._db.execute(
+                    """SELECT review_id, run_id, decision, actor, reason, reviewed_at_utc
+                       FROM research_run_reviews ORDER BY reviewed_at_utc, review_id"""
+                ).fetchall()
+                snapshot = {
+                    "schema_version": 1,
+                    "runs": runs,
+                    "reviews": [dict(row) for row in reviews],
+                }
+                self._db.execute("COMMIT")
+            except Exception:
+                self._db.execute("ROLLBACK")
+                raise
         fingerprint = "sha256:" + hashlib.sha256(
             self._canonical_json(snapshot).encode("utf-8")
         ).hexdigest()
