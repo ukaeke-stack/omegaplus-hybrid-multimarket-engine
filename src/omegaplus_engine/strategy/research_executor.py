@@ -229,57 +229,72 @@ class ResearchExecutionLedger:
         return [self.get(row["run_id"]) for row in rows]
 
     def monitoring_summary(self) -> dict[str, Any]:
-        """Summarize execution health without invoking runners or changing ledger state."""
-        runs = self.list_runs()
-        counts = {"running": 0, "completed": 0, "failed": 0}
-        failures: dict[str, int] = {}
-        integrity_failures: list[str] = []
-        for run in runs:
-            status = run["status"]
-            counts[status] += 1
-            if status == "failed":
-                failure_type = "UnknownError"
-                for event in reversed(run["events"]):
-                    if event["status"] == "failed":
-                        failure_type = event["payload"].get("error_type", failure_type)
-                        break
-                failures[failure_type] = failures.get(failure_type, 0) + 1
-            elif status == "completed":
-                if not self.verify_result(run["run_id"])["valid"]:
-                    integrity_failures.append(run["run_id"])
-        # A reviewed do_not_retry record remains historically running, but is no
-        # longer an unresolved operational alert.
-        interrupted = [run["run_id"] for run in self.list_interrupted()]
+        """Summarize one database-consistent ledger snapshot without side effects.
+
+        The read transaction is necessary in addition to the process-local lock:
+        another ledger instance or process can write through a separate SQLite
+        connection while this method is collecting runs, reviews, and results.
+        """
         with self._lock:
-            reviewed_count = self._db.execute(
-                "SELECT COUNT(*) AS total FROM research_run_reviews"
-            ).fetchone()["total"]
-        alerts: list[dict[str, str]] = []
-        for run_id in interrupted:
-            alerts.append({"severity": "critical", "code": "interrupted_run", "run_id": run_id})
-        for run in runs:
-            if run["status"] == "failed":
-                error_type = next(
-                    (event["payload"].get("error_type", "UnknownError")
-                     for event in reversed(run["events"]) if event["status"] == "failed"),
-                    "UnknownError",
-                )
-                alerts.append({"severity": "warning", "code": "execution_failed",
-                               "run_id": run["run_id"], "error_type": error_type})
-        for run_id in integrity_failures:
-            alerts.append({"severity": "critical", "code": "result_integrity_failure", "run_id": run_id})
-        severity_order = {"critical": 0, "warning": 1}
-        alerts.sort(key=lambda item: (severity_order[item["severity"]], item["code"], item["run_id"]))
-        return {
-            "total_runs": len(runs),
-            "status_counts": counts,
-            "failed_by_error_type": dict(sorted(failures.items())),
-            "interrupted_run_ids": interrupted,
-            "reviewed_no_retry_count": reviewed_count,
-            "result_integrity_failure_run_ids": integrity_failures,
-            "alerts": alerts,
-            "healthy": not interrupted and not integrity_failures,
-        }
+            self._db.execute("BEGIN")
+            try:
+                # Pin the SQLite snapshot before reading any related tables.
+                self._db.execute("SELECT COUNT(*) FROM research_runs").fetchone()
+                runs = self.list_runs()
+                counts = {"running": 0, "completed": 0, "failed": 0}
+                failures: dict[str, int] = {}
+                integrity_failures: list[str] = []
+                for run in runs:
+                    status = run["status"]
+                    counts[status] += 1
+                    if status == "failed":
+                        failure_type = "UnknownError"
+                        for event in reversed(run["events"]):
+                            if event["status"] == "failed":
+                                failure_type = event["payload"].get("error_type", failure_type)
+                                break
+                        failures[failure_type] = failures.get(failure_type, 0) + 1
+                    elif status == "completed":
+                        if not self.verify_result(run["run_id"])["valid"]:
+                            integrity_failures.append(run["run_id"])
+
+                # A reviewed do_not_retry record remains historically running,
+                # but is excluded from unresolved operational alerts.
+                interrupted = [run["run_id"] for run in self.list_interrupted()]
+                reviewed_count = self._db.execute(
+                    "SELECT COUNT(*) AS total FROM research_run_reviews"
+                ).fetchone()["total"]
+                alerts: list[dict[str, str]] = []
+                for run_id in interrupted:
+                    alerts.append({"severity": "critical", "code": "interrupted_run", "run_id": run_id})
+                for run in runs:
+                    if run["status"] == "failed":
+                        error_type = next(
+                            (event["payload"].get("error_type", "UnknownError")
+                             for event in reversed(run["events"]) if event["status"] == "failed"),
+                            "UnknownError",
+                        )
+                        alerts.append({"severity": "warning", "code": "execution_failed",
+                                       "run_id": run["run_id"], "error_type": error_type})
+                for run_id in integrity_failures:
+                    alerts.append({"severity": "critical", "code": "result_integrity_failure", "run_id": run_id})
+                severity_order = {"critical": 0, "warning": 1}
+                alerts.sort(key=lambda item: (severity_order[item["severity"]], item["code"], item["run_id"]))
+                summary = {
+                    "total_runs": len(runs),
+                    "status_counts": counts,
+                    "failed_by_error_type": dict(sorted(failures.items())),
+                    "interrupted_run_ids": interrupted,
+                    "reviewed_no_retry_count": reviewed_count,
+                    "result_integrity_failure_run_ids": integrity_failures,
+                    "alerts": alerts,
+                    "healthy": not interrupted and not integrity_failures,
+                }
+                self._db.execute("COMMIT")
+                return summary
+            except Exception:
+                self._db.execute("ROLLBACK")
+                raise
 
     @staticmethod
     def _canonical_json(value: Any) -> str:
