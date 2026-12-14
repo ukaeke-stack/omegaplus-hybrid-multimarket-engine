@@ -80,9 +80,12 @@ def test_guarded_executor_rechecks_registry_approval_and_exact_snapshot(tmp_path
     )
     seen = []
     guarded = bind_approved_hypothesis_executor(
-        registry, lambda payload: seen.append(payload["hypothesis_id"]) or {"ok": True}
+        registry,
+        lambda payload: seen.append(payload["hypothesis_id"]) or {
+            "ok": True, "hypothesis_id": payload["hypothesis_id"]
+        },
     )
-    assert guarded(job["payload"]) == {"ok": True}
+    assert guarded(job["payload"]) == {"ok": True, "hypothesis_id": hypothesis_id}
     assert seen == [hypothesis_id]
 
     forged = {**job["payload"], "proposal": {**proposal, "candidate_id": "forged"}}
@@ -108,3 +111,4 @@ def test_guarded_executor_rejects_wrong_job_type_and_unsafe_flags(tmp_path):
             "production_model_changed": False,
         })
     registry.close()
+}
