@@ -28,3 +28,21 @@ $("run-command").addEventListener("click",()=>runCommand($("command-input").valu
 $("command-input").addEventListener("keydown",e=>{if(e.key==="Enter")runCommand(e.target.value);});
 $("menu-toggle").addEventListener("click",()=>{document.querySelector(".sidebar").classList.toggle("open");$("menu-toggle").setAttribute("aria-expanded",String(document.querySelector(".sidebar").classList.contains("open")));});
 loadSelection();renderOverview();renderFixtures();renderSelected();
+
+
+// APP-3 Prediction Centre: request configuration and honest offline state.
+function initPredictionCentre(){
+ const fixture=$("forecast-fixture"),status=$("forecast-request-status");
+ if(!fixture||!status)return;
+ fixture.innerHTML=fixtures.map(f=>`<option value="${f.id}">${f.home} vs ${f.away} — ${f.date} (${f.country}) · SAMPLE</option>`).join("");
+ $("check-forecast-readiness").addEventListener("click",()=>{
+  const f=fixtures.find(item=>item.id===fixture.value),market=$("forecast-market").value;
+  status.className="request-status blocked";
+  status.innerHTML=`<b>Blocked — no forecast service configured</b><span>Selected fixture: ${f?f.home+" vs "+f.away:"Not selected"}</span><span>Market key: ${market}</span><span>No request was sent. No forecast, probability or confidence value was generated.</span>`;
+ });
+ $("reset-forecast").addEventListener("click",()=>{
+  fixture.selectedIndex=0;$("forecast-market").selectedIndex=0;
+  status.className="request-status";status.textContent="No request has been submitted.";
+ });
+}
+initPredictionCentre();
