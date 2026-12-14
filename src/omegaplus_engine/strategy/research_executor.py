@@ -286,17 +286,26 @@ class ResearchExecutionLedger:
         return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
     def export_audit_snapshot(self) -> dict[str, Any]:
-        """Export a deterministic, content-addressed snapshot for independent retention."""
+        """Export one transactionally consistent snapshot for independent retention."""
         with self._lock:
-            reviews = self._db.execute(
-                """SELECT review_id, run_id, decision, actor, reason, reviewed_at_utc
-                   FROM research_run_reviews ORDER BY reviewed_at_utc, review_id"""
-            ).fetchall()
-        snapshot = {
-            "schema_version": 1,
-            "runs": self.list_runs(),
-            "reviews": [dict(row) for row in reviews],
-        }
+            self._db.execute("BEGIN")
+            try:
+                reviews = self._db.execute(
+                    """SELECT review_id, run_id, decision, actor, reason, reviewed_at_utc
+                       FROM research_run_reviews ORDER BY reviewed_at_utc, review_id"""
+                ).fetchall()
+                # Keep all run, event, result, and review reads in the same SQLite
+                # read transaction so concurrent writers cannot produce a mixed-time export.
+                runs = self.list_runs()
+                snapshot = {
+                    "schema_version": 1,
+                    "runs": runs,
+                    "reviews": [dict(row) for row in reviews],
+                }
+                self._db.execute("COMMIT")
+            except Exception:
+                self._db.execute("ROLLBACK")
+                raise
         fingerprint = "sha256:" + hashlib.sha256(
             self._canonical_json(snapshot).encode("utf-8")
         ).hexdigest()
