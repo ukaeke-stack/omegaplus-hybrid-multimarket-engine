@@ -414,6 +414,8 @@ def test_unresolved_execution_blocks_expired_lease_until_human_safe_retry_review
         reviewed_at_utc=review_time,
     )
     assert registry.list_recovery_reviews(execution_id)[0]["review_id"] == review_id
+    with pytest.raises(ValueError, match="explicitly cleared for retry"):
+        registry.finish_execution(execution_id, "completed")
 
     guarded = bind_approved_hypothesis_executor(
         registry,
