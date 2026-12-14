@@ -160,3 +160,43 @@ def test_fixture_state_blocks_market_availability(fixture_overrides, expected_re
     )
     assert result["data"][0]["availability"] == "unavailable"
     assert result["data"][0]["reason"] == expected_reason
+
+
+def test_market_availability_rejects_duplicate_requested_markets():
+    with pytest.raises(ValueError, match="market_ids must not contain duplicates"):
+        market_availability_response(
+            ["over_2_5", "over_2_5"],
+            fixture=_fixture(),
+            supported_market_ids=["over_2_5"],
+            research_opt_in=True,
+        )
+
+
+def test_market_availability_rejects_duplicate_model_registrations():
+    with pytest.raises(ValueError, match="supported_market_ids must not contain duplicates"):
+        market_availability_response(
+            ["over_2_5"],
+            fixture=_fixture(),
+            supported_market_ids=["over_2_5", "over_2_5"],
+            research_opt_in=True,
+        )
+
+
+def test_market_availability_rejects_unknown_model_registration():
+    with pytest.raises(KeyError, match="Unknown market_id"):
+        market_availability_response(
+            ["over_2_5"],
+            fixture=_fixture(),
+            supported_market_ids=["over_2_5_typo"],
+            research_opt_in=True,
+        )
+
+
+def test_market_availability_requires_explicit_boolean_opt_in():
+    with pytest.raises(ValueError, match="research_opt_in must be an explicit boolean"):
+        market_availability_response(
+            ["over_2_5"],
+            fixture=_fixture(),
+            supported_market_ids=["over_2_5"],
+            research_opt_in=1,
+        )
