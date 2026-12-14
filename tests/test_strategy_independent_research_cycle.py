@@ -9,7 +9,8 @@ from omegaplus_engine.strategy.registry import ExperimentRegistry
 from omegaplus_engine.strategy import independent_research_cycle as cycle
 
 UTC = timezone.utc
-BASE = datetime(2025, 1, 1, tzinfo=UTC)
+# Keep synthetic evaluation timestamps after real-time registry creation timestamps.
+BASE = datetime(2035, 1, 1, tzinfo=UTC)
 
 
 def candidate(half_life: int, parent: str | None = None) -> StrategyCandidate:
