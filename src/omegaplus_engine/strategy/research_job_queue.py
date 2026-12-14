@@ -180,6 +180,35 @@ class ResearchJobQueue:
             db.commit()
         return self.get_job(job_id)
 
+    def renew_lease(self, job_id: str, worker_id: str, *, now_utc: datetime,
+                    lease_seconds: int = 300) -> dict:
+        """Extend a live lease for its current owner and append an audit event."""
+        now = _utc(now_utc, "now_utc")
+        if not isinstance(worker_id, str) or not worker_id.strip():
+            raise ValueError("worker_id must be non-empty")
+        if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or not 1 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be an integer from 1 to 3600")
+        expiry = (now + timedelta(seconds=lease_seconds)).isoformat()
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM research_jobs WHERE job_id=?", (job_id,)).fetchone()
+            if row is None:
+                raise KeyError(job_id)
+            self._assert_live_owner(row, worker_id, now)
+            previous_expiry = row["lease_expires_utc"]
+            db.execute(
+                """UPDATE research_jobs SET lease_expires_utc=?,updated_at_utc=?
+                   WHERE job_id=?""",
+                (expiry, now.isoformat(), job_id),
+            )
+            self._event(
+                db, job_id, "lease_renewed", worker_id,
+                {"previous_lease_expires_utc": previous_expiry,
+                 "lease_expires_utc": expiry}, now.isoformat(),
+            )
+            db.commit()
+        return self.get_job(job_id)
+
     def fail(self, job_id: str, worker_id: str, error: str, *, now_utc: datetime,
              retry_delay_seconds: int = 60) -> dict:
         now = _utc(now_utc, "now_utc")
