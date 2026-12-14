@@ -468,3 +468,32 @@ def test_unknown_recovery_review_blocks_retry_and_duplicate_review_is_rejected(t
     assert queue.get_job(job["job_id"])["status"] == "running"
     assert queue.get_job(job["job_id"])["attempts"] == 1
     registry.close()
+
+def test_bound_approved_executor_automatically_guards_expired_job_claims(tmp_path):
+    from datetime import timedelta
+
+    registry, queue, job = approved_job(tmp_path)
+    queue.claim_next("worker-a", now_utc=NOW, lease_seconds=10)
+    execution_id = registry.authorize_execution(
+        job["payload"]["hypothesis_id"], job["payload"]["approval"]["event_id"]
+    )
+    registry.link_execution_job(execution_id, job["job_id"])
+
+    guarded = bind_approved_hypothesis_executor(
+        registry,
+        lambda payload: {
+            "hypothesis_id": payload["hypothesis_id"],
+            "research_only": True, "candidate_modified": False,
+            "experiment_created": False, "promotion_eligible": False,
+            "deployment_authorized": False, "production_model_changed": False,
+        },
+    )
+    result = run_research_job_batch(
+        queue, "worker-b", guarded, now_utc=NOW + timedelta(seconds=11),
+        max_jobs=1,
+    )
+    assert result["jobs_claimed"] == 0
+    assert queue.get_job(job["job_id"])["status"] == "running"
+    assert queue.get_job(job["job_id"])["attempts"] == 1
+    registry.close()
+
