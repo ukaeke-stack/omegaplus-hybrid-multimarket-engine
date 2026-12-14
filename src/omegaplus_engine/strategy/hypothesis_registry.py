@@ -58,6 +58,24 @@ class ResearchHypothesisRegistry:
             );
             CREATE INDEX IF NOT EXISTS idx_research_hypothesis_events_order
                 ON research_hypothesis_events(hypothesis_id, occurred_at_utc, event_id);
+            CREATE TRIGGER IF NOT EXISTS research_hypotheses_no_update
+                BEFORE UPDATE ON research_hypotheses
+                BEGIN SELECT RAISE(ABORT, 'hypothesis proposals are immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS research_hypotheses_no_delete
+                BEFORE DELETE ON research_hypotheses
+                BEGIN SELECT RAISE(ABORT, 'hypothesis proposals are append-only'); END;
+            CREATE TRIGGER IF NOT EXISTS research_hypothesis_events_no_update
+                BEFORE UPDATE ON research_hypothesis_events
+                BEGIN SELECT RAISE(ABORT, 'hypothesis events are append-only'); END;
+            CREATE TRIGGER IF NOT EXISTS research_hypothesis_events_no_delete
+                BEFORE DELETE ON research_hypothesis_events
+                BEGIN SELECT RAISE(ABORT, 'hypothesis events are append-only'); END;
+        """)
+        self._migrate_revocation_status()
+        # Create the dependent policy table only after any legacy event-table
+        # rebuild, so SQLite never leaves its foreign key pointing at the
+        # temporary legacy table during migration.
+        self._connection.executescript("""
             CREATE TABLE IF NOT EXISTS research_approval_expiry_policies (
                 approval_event_id TEXT PRIMARY KEY REFERENCES research_hypothesis_events(event_id),
                 policy_type TEXT NOT NULL CHECK(policy_type IN ('no_expiry','expires_at')),
@@ -74,20 +92,7 @@ class ResearchHypothesisRegistry:
             CREATE TRIGGER IF NOT EXISTS research_approval_expiry_policies_no_delete
                 BEFORE DELETE ON research_approval_expiry_policies
                 BEGIN SELECT RAISE(ABORT, 'approval expiry policies are append-only'); END;
-            CREATE TRIGGER IF NOT EXISTS research_hypotheses_no_update
-                BEFORE UPDATE ON research_hypotheses
-                BEGIN SELECT RAISE(ABORT, 'hypothesis proposals are immutable'); END;
-            CREATE TRIGGER IF NOT EXISTS research_hypotheses_no_delete
-                BEFORE DELETE ON research_hypotheses
-                BEGIN SELECT RAISE(ABORT, 'hypothesis proposals are append-only'); END;
-            CREATE TRIGGER IF NOT EXISTS research_hypothesis_events_no_update
-                BEFORE UPDATE ON research_hypothesis_events
-                BEGIN SELECT RAISE(ABORT, 'hypothesis events are append-only'); END;
-            CREATE TRIGGER IF NOT EXISTS research_hypothesis_events_no_delete
-                BEFORE DELETE ON research_hypothesis_events
-                BEGIN SELECT RAISE(ABORT, 'hypothesis events are append-only'); END;
         """)
-        self._migrate_revocation_status()
 
     def _migrate_revocation_status(self) -> None:
         row = self._connection.execute(
