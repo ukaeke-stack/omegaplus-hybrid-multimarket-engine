@@ -114,7 +114,9 @@ class ShadowForecastLedger:
                 candidate_id TEXT NOT NULL,
                 match_id TEXT NOT NULL,
                 outcome INTEGER NOT NULL CHECK(outcome IN (0, 1)),
+                source_provenance TEXT NOT NULL,
                 settled_at_utc TEXT NOT NULL,
+                retrieved_at_utc TEXT NOT NULL,
                 payload_json TEXT NOT NULL,
                 settlement_fingerprint TEXT NOT NULL,
                 PRIMARY KEY(market_id, candidate_id, match_id),
@@ -263,7 +265,9 @@ class ShadowForecastLedger:
         match_id: str,
         *,
         outcome: bool | int,
+        source_provenance: str,
         settled_at_utc: datetime,
+        retrieved_at_utc: datetime,
     ) -> dict:
         for name, value in (("market_id", market_id), ("candidate_id", candidate_id), ("match_id", match_id)):
             if not isinstance(value, str) or not value.strip():
@@ -274,7 +278,12 @@ class ShadowForecastLedger:
             normalized_outcome = outcome
         else:
             raise ValueError("outcome must be a boolean or binary integer")
+        if not isinstance(source_provenance, str) or not source_provenance.strip():
+            raise ValueError("source_provenance must be non-empty")
         settled = _utc(settled_at_utc, "settled_at_utc")
+        retrieved = _utc(retrieved_at_utc, "retrieved_at_utc")
+        if retrieved < settled:
+            raise ValueError("result retrieval cannot precede settlement time")
         with self._lock:
             self._connection.execute("BEGIN IMMEDIATE")
             try:
@@ -293,7 +302,9 @@ class ShadowForecastLedger:
                     "candidate_id": candidate_id.strip(),
                     "match_id": match_id.strip(),
                     "outcome": normalized_outcome,
+                    "source_provenance": source_provenance.strip(),
                     "settled_at_utc": settled.isoformat().replace("+00:00", "Z"),
+                    "retrieved_at_utc": retrieved.isoformat().replace("+00:00", "Z"),
                 }
                 encoded = _json(payload)
                 fingerprint = _sha(payload)
@@ -308,10 +319,11 @@ class ShadowForecastLedger:
                     self._connection.execute("COMMIT")
                     return {"settlement_fingerprint": existing["settlement_fingerprint"], "status": "existing_settlement_reused"}
                 self._connection.execute(
-                    "INSERT INTO shadow_settlements VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO shadow_settlements VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         payload["market_id"], payload["candidate_id"], payload["match_id"],
-                        payload["outcome"], payload["settled_at_utc"], encoded, fingerprint,
+                        payload["outcome"], payload["source_provenance"], payload["settled_at_utc"],
+                        payload["retrieved_at_utc"], encoded, fingerprint,
                     ),
                 )
                 self._connection.execute("COMMIT")
@@ -381,7 +393,7 @@ class ShadowForecastLedger:
         evidence_payload = {
             "forecast_dataset_fingerprint": forecast_dataset_fingerprint,
             "settlements": [
-                {key: row[key] for key in ("match_id", "outcome", "settled_at_utc", "settlement_fingerprint")}
+                {key: row[key] for key in ("match_id", "outcome", "source_provenance", "settled_at_utc", "retrieved_at_utc", "settlement_fingerprint")}
                 for row in settlement_rows
             ],
             "expected_calibration_error": ece,
