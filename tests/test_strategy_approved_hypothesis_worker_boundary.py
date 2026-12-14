@@ -566,7 +566,8 @@ def test_result_acceptance_and_revocation_serialize_across_connections(tmp_path,
     )
 
     def accept():
-        return first_registry.accept_result(
+        acceptance_registry = first_registry if first_writer == "acceptance" else second_writer_registry
+        return acceptance_registry.accept_result(
             hypothesis_id, approval_event_id, accepted_result, accepted_at_utc=NOW
         )
 
