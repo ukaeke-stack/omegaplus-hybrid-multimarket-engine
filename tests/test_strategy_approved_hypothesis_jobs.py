@@ -590,3 +590,140 @@ def test_worker_replays_durable_result_after_restart_and_later_revocation(tmp_pa
     assert reopened.get(hypothesis_id)["current_status"] == "approval_revoked"
     reopened.close()
 
+
+def _race_result_acceptance(registries, hypothesis_id, approval_id, results):
+    barrier = threading.Barrier(len(registries))
+    outcomes = [None] * len(registries)
+
+    def accept(index):
+        try:
+            barrier.wait(timeout=3)
+            outcomes[index] = registries[index].accept_result(
+                hypothesis_id, approval_id, results[index]
+            )
+        except Exception as exc:
+            outcomes[index] = exc
+
+    workers = [
+        threading.Thread(target=accept, args=(index,))
+        for index in range(len(registries))
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(timeout=5)
+    assert all(not worker.is_alive() for worker in workers)
+    return outcomes
+
+
+def test_concurrent_identical_result_acceptance_is_idempotent_across_connections(tmp_path):
+    database = tmp_path / "concurrent-identical-acceptance.sqlite"
+    approved_at = datetime.now(timezone.utc) - timedelta(seconds=2)
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=5)
+    first, hypothesis_id, approval_id = _approved_registry_with_expiry(
+        database, approved_at=approved_at, expires_at=expires_at
+    )
+    second = ResearchHypothesisRegistry(database)
+    result = _safe_research_result(hypothesis_id)
+
+    outcomes = _race_result_acceptance(
+        [first, second], hypothesis_id, approval_id, [result, result]
+    )
+
+    assert all(isinstance(item, dict) for item in outcomes)
+    assert outcomes[0]["result_id"] == outcomes[1]["result_id"]
+    assert first.get_accepted_result(hypothesis_id, approval_id)["result"] == result
+    second.close()
+    first.close()
+
+
+def test_concurrent_conflicting_result_acceptance_has_one_canonical_winner(tmp_path):
+    database = tmp_path / "concurrent-conflicting-acceptance.sqlite"
+    approved_at = datetime.now(timezone.utc) - timedelta(seconds=2)
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=5)
+    first, hypothesis_id, approval_id = _approved_registry_with_expiry(
+        database, approved_at=approved_at, expires_at=expires_at
+    )
+    second = ResearchHypothesisRegistry(database)
+    first_result = _safe_research_result(hypothesis_id)
+    second_result = {**first_result, "summary": "different competing result"}
+
+    outcomes = _race_result_acceptance(
+        [first, second], hypothesis_id, approval_id,
+        [first_result, second_result],
+    )
+
+    accepted = [item for item in outcomes if isinstance(item, dict)]
+    rejected = [item for item in outcomes if isinstance(item, ValueError)]
+    assert len(accepted) == 1
+    assert len(rejected) == 1
+    assert "different accepted result" in str(rejected[0])
+    persisted = first.get_accepted_result(hypothesis_id, approval_id)
+    assert persisted["result"] in [first_result, second_result]
+    assert persisted["result_id"] == accepted[0]["result_id"]
+    second.close()
+    first.close()
+
+
+
+def test_concurrent_revocation_and_result_acceptance_have_serializable_outcome(tmp_path):
+    database = tmp_path / "concurrent-revocation-acceptance.sqlite"
+    approved_at = datetime.now(timezone.utc) - timedelta(seconds=2)
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=5)
+    accepter, hypothesis_id, approval_id = _approved_registry_with_expiry(
+        database, approved_at=approved_at, expires_at=expires_at
+    )
+    revoker = ResearchHypothesisRegistry(database)
+    result = _safe_research_result(hypothesis_id)
+    barrier = threading.Barrier(2)
+    outcomes = {}
+
+    def accept():
+        try:
+            barrier.wait(timeout=3)
+            outcomes["accept"] = accepter.accept_result(
+                hypothesis_id, approval_id, result
+            )
+        except Exception as exc:
+            outcomes["accept"] = exc
+
+    def revoke():
+        try:
+            barrier.wait(timeout=3)
+            outcomes["revoke"] = revoker.revoke_approval(
+                hypothesis_id, actor="reviewer-race",
+                note="Concurrent withdrawal test.",
+            )
+        except Exception as exc:
+            outcomes["revoke"] = exc
+
+    workers = [threading.Thread(target=accept), threading.Thread(target=revoke)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(timeout=5)
+
+    assert all(not worker.is_alive() for worker in workers)
+    assert set(outcomes) == {"accept", "revoke"}
+    accepted = outcomes["accept"]
+    revoked = outcomes["revoke"]
+    persisted = accepter.get_accepted_result(hypothesis_id, approval_id)
+    current = accepter.get(hypothesis_id)["current_status"]
+
+    if isinstance(accepted, dict):
+        # Acceptance acquired the SQLite write lock first. Revocation may then
+        # append, but cannot erase or replace the already committed result.
+        assert isinstance(revoked, str)
+        assert persisted["result_id"] == accepted["result_id"]
+        assert persisted["result"] == result
+        assert current == "approval_revoked"
+    else:
+        # Revocation acquired the write lock first. Acceptance must fail closed.
+        assert isinstance(accepted, (ValueError, RuntimeError))
+        assert isinstance(revoked, str)
+        assert persisted is None
+        assert current == "approval_revoked"
+
+    revoker.close()
+    accepter.close()
+
