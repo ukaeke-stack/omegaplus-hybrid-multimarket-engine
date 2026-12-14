@@ -27,7 +27,7 @@ def authorization(**overrides):
     values = dict(
         authorization_id="auto-promotion-v1",
         actor="accountable-operator",
-        policy_version="bounded-auto-promotion-v1",
+        policy_version="research-policy-v1",
         allowed_market_ids=("over_2_5",),
         max_promotions_per_30_days=3,
         minimum_hours_between_promotions=24,
@@ -62,6 +62,7 @@ def assessment(item, experiment_id="experiment_verified_test"):
         "research_artifact_id": "evaluation_" + "c" * 24,
         "research_artifact_fingerprint": "sha256:" + "d" * 64,
         "research_evidence_fingerprint": "sha256:" + "e" * 64,
+        "policy_version": "research-policy-v1",
         "reasons": [],
     })
 
@@ -257,3 +258,36 @@ def test_authorization_market_allowlist_rejects_invalid_and_duplicate_values():
         authorization(allowed_market_ids=("over_2_5", "over_2_5"))
     with pytest.raises(ValueError, match="iterable of market IDs"):
         authorization(allowed_market_ids=None)
+
+
+
+def test_auto_promotion_authorization_is_disabled_by_default():
+    item = AutoPromotionAuthorization(
+        authorization_id="default-disabled",
+        actor="accountable-operator",
+        policy_version="research-policy-v1",
+        allowed_market_ids=("over_2_5",),
+        max_promotions_per_30_days=3,
+        minimum_hours_between_promotions=24,
+        valid_from_utc=NOW - timedelta(days=1),
+        expires_at_utc=NOW + timedelta(days=90),
+    )
+    assert item.enabled is False
+    registry = ChampionRegistry()
+    with pytest.raises(ValueError, match="disabled authorization"):
+        registry.register_authorization(item, registered_at_utc=NOW)
+    registry.close()
+
+
+def test_authorization_policy_version_must_match_registered_evidence(monkeypatch):
+    registry = ChampionRegistry()
+    auth = authorization(policy_version="different-policy")
+    registry.register_authorization(auth, registered_at_utc=NOW)
+    item = candidate()
+    weak = assessment(item)
+    weak["policy_version"] = "research-policy-v1"
+    weak = seal(weak)
+    with pytest.raises(PermissionError, match="policy version does not match"):
+        promote(registry, item, auth, NOW, monkeypatch, weak)
+    assert registry.get_champion("over_2_5") is None
+    registry.close()
