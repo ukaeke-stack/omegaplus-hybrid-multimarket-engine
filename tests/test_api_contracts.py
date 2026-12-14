@@ -3,6 +3,7 @@
 These tests validate consumer requests and provider response fixtures against OpenAPI.
 They do not call a server: no provider endpoint exists yet.
 """
+import math
 from pathlib import Path
 
 import pytest
@@ -38,10 +39,14 @@ def assert_probability_semantics(distribution: dict, tolerance: float = 1e-6) ->
     outcomes = distribution["outcomes"]
     names = [item["outcome"] for item in outcomes]
     assert len(names) == len(set(names)), "Probability outcome names must be unique"
+    for item in outcomes:
+        value = item["value"]
+        assert math.isfinite(value), "Probability values must be finite numbers"
     if kind == "binary":
         assert len(outcomes) == 2, "Binary distributions require exactly two outcomes"
     if kind in {"binary", "categorical"}:
         total = sum(item["value"] for item in outcomes)
+        assert math.isfinite(total), "Probability total must be finite"
         assert abs(total - 1.0) <= tolerance, f"Probability total {total} is outside tolerance"
     if kind == "event_set":
         assert distribution.get("event_set_definition"), "Event sets require an explicit definition"
@@ -156,7 +161,6 @@ def test_probability_bounds_are_enforced() -> None:
     assert_invalid("ProbabilityOutcome", {"outcome": "over", "value": -0.01})
 
 
-
 def test_binary_and_categorical_probability_totals_are_checked() -> None:
     assert_probability_semantics({
         "kind": "binary",
@@ -179,6 +183,15 @@ def test_binary_and_categorical_probability_totals_are_checked() -> None:
         assert_probability_semantics({
             "kind": "binary",
             "outcomes": [{"outcome": "over", "value": 0.5}],
+        })
+
+
+@pytest.mark.parametrize("non_finite", [float("nan"), float("inf"), float("-inf")])
+def test_non_finite_probability_values_are_rejected(non_finite: float) -> None:
+    with pytest.raises(AssertionError, match="finite numbers"):
+        assert_probability_semantics({
+            "kind": "binary",
+            "outcomes": [{"outcome": "over", "value": non_finite}, {"outcome": "under", "value": 0.4}],
         })
 
 
