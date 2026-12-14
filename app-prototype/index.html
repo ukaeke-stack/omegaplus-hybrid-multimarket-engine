@@ -104,6 +104,9 @@
           <div id="request-history-list" class="history-list" aria-live="polite"><div class="empty-state">Loading request history…</div></div>
           <div id="request-history-feedback" class="request-status" role="status" aria-live="polite">Select Inspect to review a request. Prepared exports can be downloaded again without creating duplicates.</div>
           <section id="request-history-detail" class="history-detail" hidden aria-live="polite"></section>
+          <div class="section-heading forecast-history-heading"><div><h2>Forecast Result History</h2><p>Browse completed, validated results stored in this browser session.</p></div></div>
+          <div class="notice"><span class="notice-icon">i</span><div><b>Historical results only</b><p>Read-only archive, separate from prepared requests. No forecasts are generated or submitted here.</p></div></div>
+          <div id="forecast-result-history" aria-live="polite"><div class="empty-state">Loading saved forecast results…</div></div>
         </section>
 
         <section class="view" id="view-command">
@@ -124,6 +127,7 @@
   <script src="./forecast-result-contract.js"></script>
   <script src="./forecast-result-view.js"></script>
   <script src="./forecast-result-repository.js"></script>
+  <script src="./forecast-history-view.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>
