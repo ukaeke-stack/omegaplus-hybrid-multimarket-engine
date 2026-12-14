@@ -145,14 +145,14 @@ def run_approved_hypothesis_validation(
         raise ValueError("hypothesis_registry must be a ResearchHypothesisRegistry")
     if not isinstance(experiment_registry, ExperimentRegistry):
         raise ValueError("experiment_registry must be an ExperimentRegistry")
-    if not isinstance(manifest, ExperimentManifest):
-        raise ValueError("manifest must be an ExperimentManifest")
     if not isinstance(evaluated_at_utc, datetime) or evaluated_at_utc.tzinfo is None or evaluated_at_utc.utcoffset() is None:
         raise ValueError("evaluated_at_utc must be timezone-aware")
 
     hypothesis = hypothesis_registry.get(hypothesis_id)
     if hypothesis["current_status"] != "approved_for_validation":
         raise ValueError("hypothesis is not currently approved for validation")
+    if not isinstance(manifest, ExperimentManifest):
+        raise ValueError("manifest must be an ExperimentManifest")
     approval = hypothesis["events"][-1]
     if approval["status"] != "approved_for_validation" or approval["actor"].strip().casefold() == "system":
         raise ValueError("latest hypothesis event is not an explicit human approval")
@@ -161,7 +161,10 @@ def run_approved_hypothesis_validation(
     if manifest.candidate.market_id != hypothesis["proposal"]["market_id"]:
         raise ValueError("manifest market does not match the approved hypothesis")
 
-    stored = experiment_registry.get(manifest.experiment_id)
+    try:
+        stored = experiment_registry.get(manifest.experiment_id)
+    except KeyError as exc:
+        raise ValueError("supplied manifest is not the immutable registered manifest") from exc
     if stored["manifest"] != manifest.to_dict():
         raise ValueError("supplied manifest differs from the immutable registered manifest")
     if stored["status"] != "proposed":
