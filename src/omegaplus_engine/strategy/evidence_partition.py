@@ -221,8 +221,10 @@ def assess_registered_promotion_eligibility_with_partitions(
     candidate_artifact_fingerprint = "sha256:" + hashlib.sha256(
         candidate_payload.encode("utf-8")
     ).hexdigest()
+    shadow_per_metric_confidence = 1 - (1 - policy.minimum_familywise_confidence_level) / 2
     shadow_bundle = shadow_ledger.build_evidence(
         market_id, candidate_id, benchmark_id=holdout.benchmark_id,
+        confidence_level=shadow_per_metric_confidence,
     )
     shadow = shadow_bundle["evidence"]
     if shadow.research_dataset_fingerprint != manifest.get("dataset_fingerprint"):
