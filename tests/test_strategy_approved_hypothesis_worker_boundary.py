@@ -96,6 +96,7 @@ def test_worker_executes_only_through_current_human_approval_guard(tmp_path):
 def test_approved_executor_accepts_read_only_mapping_results(tmp_path):
     registry, queue, job = approved_job(tmp_path)
     result_payload = MappingProxyType({
+        "hypothesis_id": job["payload"]["hypothesis_id"],
         "research_only": True,
         "candidate_modified": False,
         "experiment_created": False,
@@ -145,6 +146,17 @@ def test_result_acceptance_is_durable_idempotent_and_ordered_before_revocation(t
             hypothesis_id, approval_event_id,
             {**accepted_result, "hypothesis_id": "another-hypothesis"},
             accepted_at_utc=NOW,
+        )
+    missing_identity = dict(accepted_result)
+    missing_identity.pop("hypothesis_id")
+    with pytest.raises(ValueError, match="must include the matching approved hypothesis identity"):
+        registry.accept_result(
+            hypothesis_id, approval_event_id, missing_identity, accepted_at_utc=NOW
+        )
+    with pytest.raises(ValueError, match="must include the matching approved hypothesis identity"):
+        registry.accept_result(
+            hypothesis_id, approval_event_id,
+            {**accepted_result, "hypothesis_id": " "}, accepted_at_utc=NOW,
         )
 
     first = registry.accept_result(
@@ -208,6 +220,7 @@ def test_worker_recovers_durable_acceptance_after_crash_and_later_revocation(tmp
     def compute(payload):
         executions.append(payload["hypothesis_id"])
         return {
+            "hypothesis_id": payload["hypothesis_id"],
             "research_only": True,
             "candidate_modified": False,
             "experiment_created": False,
