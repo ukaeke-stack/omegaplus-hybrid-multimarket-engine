@@ -9,6 +9,7 @@ import pytest
 
 from omegaplus_engine.strategy.approved_hypothesis_jobs import (
     bind_approved_hypothesis_executor,
+    bind_approved_hypothesis_expired_lease_guard,
     enqueue_approved_hypothesis_job,
 )
 from omegaplus_engine.strategy.hypothesis_registry import (
@@ -626,4 +627,53 @@ def test_result_acceptance_and_revocation_serialize_across_connections(tmp_path,
         assert registry.get(hypothesis_id)["current_status"] == "approval_revoked"
 
     second_registry.close()
+    registry.close()
+
+
+
+def test_expired_approved_job_reclaims_only_after_durable_result_acceptance(tmp_path):
+    registry, queue, job = approved_job(tmp_path)
+    hypothesis_id = job["payload"]["hypothesis_id"]
+    approval_event_id = job["payload"]["approval"]["event_id"]
+    guard = bind_approved_hypothesis_expired_lease_guard(registry)
+
+    claimed = queue.claim_next(
+        "original-worker", now_utc=NOW, lease_seconds=1
+    )
+    assert claimed is not None
+    expired_at = NOW.replace(second=2)
+
+    # An expired lease without a durable accepted result is ambiguous and stays
+    # running; it must not be handed to a second executor.
+    assert queue.claim_next(
+        "replacement-worker", now_utc=expired_at, lease_seconds=30,
+        expired_lease_guard=guard,
+    ) is None
+    assert queue.get_job(job["job_id"])["status"] == "running"
+
+    accepted_result = {
+        "hypothesis_id": hypothesis_id,
+        "research_only": True,
+        "candidate_modified": False,
+        "experiment_created": False,
+        "promotion_eligible": False,
+        "deployment_authorized": False,
+        "production_model_changed": False,
+        "evaluation_fingerprint": "sha256:" + "9" * 64,
+    }
+    registry.accept_result(
+        hypothesis_id, approval_event_id, accepted_result,
+        accepted_at_utc=NOW.replace(second=1),
+    )
+
+    # Once the canonical result exists, reclaiming is safe: the guarded
+    # executor replays this exact result and does not invoke research again.
+    recovered = queue.claim_next(
+        "replacement-worker", now_utc=expired_at, lease_seconds=30,
+        expired_lease_guard=guard,
+    )
+    assert recovered is not None
+    assert recovered["job_id"] == job["job_id"]
+    assert recovered["attempts"] == 2
+    assert recovered["status"] == "running"
     registry.close()
