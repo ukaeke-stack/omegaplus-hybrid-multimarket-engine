@@ -10,7 +10,6 @@ import sqlite3
 import threading
 from typing import Mapping
 
-from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.promotion import ProspectiveShadowEvidence
 
@@ -333,60 +332,6 @@ class ShadowForecastLedger:
                 self._connection.execute("ROLLBACK")
                 raise
 
-    def settle_from_match_record(
-        self,
-        market_id: str,
-        candidate_id: str,
-        match: MatchRecord,
-    ) -> dict:
-        """Settle from a canonical full-time MatchRecord matching the frozen fixture.
-
-        This validates record structure and fixture identity, then derives the
-        Over 2.5 outcome from the score. The record's retrieval timestamp is
-        used as the settlement-observation time. It does not authenticate the
-        provider or prove that the source is official; that trust decision
-        belongs to the upstream ingestion/provenance layer.
-        """
-        if not isinstance(match, MatchRecord):
-            raise ValueError("match must be a canonical MatchRecord")
-        for name in ("match_id", "competition", "home_team", "away_team", "source"):
-            value = getattr(match, name)
-            if not isinstance(value, str) or not value.strip():
-                raise ValueError(f"match.{name} must be non-empty")
-        for name in ("home_goals", "away_goals"):
-            value = getattr(match, name)
-            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-                raise ValueError(f"match.{name} must be a non-negative integer")
-        kickoff = _utc(match.kickoff_utc, "match.kickoff_utc")
-        retrieved = _utc(match.retrieved_at_utc, "match.retrieved_at_utc")
-        if retrieved < kickoff:
-            raise ValueError("result record cannot be retrieved before fixture kickoff")
-        with self._lock:
-            forecast = self._connection.execute(
-                "SELECT competition, home_team, away_team, kickoff_utc FROM shadow_forecasts "
-                "WHERE market_id = ? AND candidate_id = ? AND match_id = ?",
-                (market_id.strip(), candidate_id.strip(), match.match_id.strip()),
-            ).fetchone()
-        if forecast is None:
-            raise KeyError("no prospective shadow forecast exists for this fixture")
-        expected_kickoff = datetime.fromisoformat(forecast["kickoff_utc"].replace("Z", "+00:00"))
-        if (
-            forecast["competition"] != match.competition.strip()
-            or forecast["home_team"] != match.home_team.strip()
-            or forecast["away_team"] != match.away_team.strip()
-            or expected_kickoff != kickoff
-        ):
-            raise ValueError("result record fixture identity does not match the frozen shadow forecast")
-        return self.settle_fixture(
-            market_id,
-            candidate_id,
-            match.match_id,
-            outcome=match.over_2_5,
-            source_provenance=match.source,
-            settled_at_utc=retrieved,
-            retrieved_at_utc=retrieved,
-        )
-
     def build_evidence(
         self,
         market_id: str,
@@ -496,6 +441,155 @@ class ShadowForecastLedger:
             "forecast_dataset_fingerprint": forecast_dataset_fingerprint,
             "evidence_fingerprint": evidence_fingerprint,
         }
+
+    def build_health_window(
+        self,
+        market_id: str,
+        candidate_id: str,
+        *,
+        benchmark_id: str,
+        window_start_utc: datetime,
+        window_end_utc: datetime,
+        window_id: str | None = None,
+        minimum_samples: int = 100,
+        bootstrap_replicates: int = 2000,
+        block_size: int = 5,
+        confidence_level: float = 0.95,
+    ):
+        """Build paired, chronological block-bootstrap evidence for the health monitor.
+
+        Positive score differences mean the candidate is worse than its benchmark.
+        The bootstrap resamples contiguous chronological blocks, not iid fixtures.
+        """
+        import random
+        from omegaplus_engine.strategy.health import ChampionHealthWindow
+
+        for name, value in (("minimum_samples", minimum_samples),
+                            ("bootstrap_replicates", bootstrap_replicates),
+                            ("block_size", block_size)):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(f"{name} must be a positive integer")
+        if not isinstance(confidence_level, (int, float)) or isinstance(confidence_level, bool) or not 0 < confidence_level < 1:
+            raise ValueError("confidence_level must be within (0, 1)")
+        start_bound = _utc(window_start_utc, "window_start_utc")
+        end_bound = _utc(window_end_utc, "window_end_utc")
+        if end_bound <= start_bound:
+            raise ValueError("health window must have positive duration")
+        with self._lock:
+            rows = self._connection.execute(
+                """SELECT f.match_id, f.kickoff_utc, f.candidate_probability,
+                          f.benchmark_probability, f.benchmark_id, s.outcome,
+                          s.settlement_fingerprint, s.source_provenance
+                   FROM shadow_forecasts f
+                   JOIN shadow_settlements s
+                     ON s.market_id=f.market_id AND s.candidate_id=f.candidate_id
+                    AND s.match_id=f.match_id
+                   WHERE f.market_id=? AND f.candidate_id=?
+                     AND f.kickoff_utc>=? AND f.kickoff_utc<?
+                   ORDER BY f.kickoff_utc, f.match_id""",
+                (market_id.strip(), candidate_id.strip(),
+                 start_bound.isoformat().replace("+00:00", "Z"),
+                 end_bound.isoformat().replace("+00:00", "Z")),
+            ).fetchall()
+        if len(rows) < minimum_samples:
+            raise ValueError(
+                f"health window requires at least {minimum_samples} settled paired fixtures; found {len(rows)}"
+            )
+        if len({row["match_id"] for row in rows}) != len(rows):
+            raise ValueError("health window contains duplicate fixture identities")
+        if block_size > len(rows):
+            raise ValueError("block_size cannot exceed settled sample size")
+
+        if {row["benchmark_id"] for row in rows} != {benchmark_id}:
+            raise ValueError("health window rows do not share the requested benchmark identity")
+        outcomes = [int(row["outcome"]) for row in rows]
+        candidate_probs = [float(row["candidate_probability"]) for row in rows]
+        benchmark_probs = [float(row["benchmark_probability"]) for row in rows]
+        epsilon = 1e-15
+        def losses(probability: float, outcome: int) -> tuple[float, float]:
+            brier = (probability - outcome) ** 2
+            logloss = -(outcome * math.log(max(probability, epsilon))
+                        + (1 - outcome) * math.log(max(1 - probability, epsilon)))
+            return brier, logloss
+
+        differences = [
+            tuple(a - b for a, b in zip(losses(cp, outcome), losses(bp, outcome)))
+            for cp, bp, outcome in zip(candidate_probs, benchmark_probs, outcomes)
+        ]
+        n = len(differences)
+        window_dataset_fingerprint = _sha([
+            {
+                "match_id": row["match_id"], "kickoff_utc": row["kickoff_utc"],
+                "candidate_probability": row["candidate_probability"],
+                "benchmark_probability": row["benchmark_probability"],
+                "outcome": row["outcome"],
+                "benchmark_id": row["benchmark_id"],
+                "settlement_fingerprint": row["settlement_fingerprint"],
+                "source_provenance": row["source_provenance"],
+            }
+            for row in rows
+        ])
+        seed_payload = {
+            "market_id": market_id, "candidate_id": candidate_id,
+            "benchmark_id": benchmark_id, "window_dataset_fingerprint": window_dataset_fingerprint,
+            "window_start_utc": start_bound.isoformat().replace("+00:00", "Z"),
+            "window_end_utc": end_bound.isoformat().replace("+00:00", "Z"),
+            "block_size": block_size, "replicates": bootstrap_replicates,
+            "confidence_level": float(confidence_level),
+        }
+        seed = int(_sha(seed_payload)[7:23], 16)
+        rng = random.Random(seed)
+        block_starts = list(range(n))
+        bootstrap_brier = []
+        bootstrap_logloss = []
+        blocks_needed = math.ceil(n / block_size)
+        for _ in range(bootstrap_replicates):
+            sample = []
+            for _block in range(blocks_needed):
+                start = rng.choice(block_starts)
+                sample.extend(differences[start:start + block_size])
+                if start + block_size > n:
+                    sample.extend(differences[:start + block_size - n])
+            sample = sample[:n]
+            bootstrap_brier.append(sum(item[0] for item in sample) / n)
+            bootstrap_logloss.append(sum(item[1] for item in sample) / n)
+
+        alpha = (1.0 - float(confidence_level)) / 2.0
+        def percentile(values: list[float], probability: float) -> float:
+            ordered = sorted(values)
+            position = (len(ordered) - 1) * probability
+            lower = math.floor(position)
+            upper = math.ceil(position)
+            if lower == upper:
+                return ordered[lower]
+            return ordered[lower] + (ordered[upper] - ordered[lower]) * (position - lower)
+
+        ece, mce = _calibration(candidate_probs, outcomes)
+        start = start_bound
+        end = end_bound
+        evidence_payload = {
+            "window_dataset_fingerprint": window_dataset_fingerprint,
+            "fixture_ids": [row["match_id"] for row in rows],
+            "bootstrap": seed_payload,
+            "brier_ci_lower": percentile(bootstrap_brier, alpha),
+            "log_loss_ci_lower": percentile(bootstrap_logloss, alpha),
+            "ece": ece, "mce": mce,
+        }
+        fingerprint = _sha(evidence_payload)
+        return ChampionHealthWindow(
+            market_id=market_id.strip(),
+            candidate_id=candidate_id.strip(),
+            benchmark_candidate_id=benchmark_id.strip(),
+            window_id=window_id or fingerprint[7:31],
+            window_start_utc=start,
+            window_end_utc=end,
+            sample_size=n,
+            brier_degradation_ci_lower=evidence_payload["brier_ci_lower"],
+            log_loss_degradation_ci_lower=evidence_payload["log_loss_ci_lower"],
+            expected_calibration_error=ece,
+            maximum_calibration_error=mce,
+            evidence_fingerprint=fingerprint,
+        )
 
     def list_forecasts(self, market_id: str, candidate_id: str) -> list[dict]:
         with self._lock:
