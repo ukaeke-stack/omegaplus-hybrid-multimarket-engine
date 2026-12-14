@@ -304,3 +304,28 @@ def test_subsecond_approval_and_revocation_events_preserve_chronological_order(t
     ]
     assert record["current_status"] == "approval_revoked"
     registry.close()
+
+
+def test_expired_approval_cannot_be_enqueued_even_when_status_remains_approved(tmp_path):
+    registry = ResearchHypothesisRegistry(tmp_path / "hypotheses.sqlite")
+    queue = ResearchJobQueue(tmp_path / "jobs.sqlite")
+    hypothesis_id = registry.enqueue(make_proposal(), created_at_utc=NOW)
+    expiry = NOW + timedelta(minutes=5)
+    registry.record_review(
+        hypothesis_id, "approved_for_validation", actor="reviewer-expiry",
+        note="Approval expires before the attempted queue operation.",
+        occurred_at_utc=NOW, expires_at_utc=expiry,
+    )
+
+    # The lifecycle status remains approved, but the time-bounded authorization
+    # is no longer valid at the point the job is requested.
+    with pytest.raises(ValueError, match="expired"):
+        enqueue_approved_hypothesis_job(
+            queue, registry, hypothesis_id,
+            scheduled_at_utc=expiry, now_utc=expiry,
+        )
+
+    with pytest.raises(KeyError):
+        queue.get_job("validation:" + hypothesis_id)
+    assert registry.get(hypothesis_id)["current_status"] == "approved_for_validation"
+    registry.close()
