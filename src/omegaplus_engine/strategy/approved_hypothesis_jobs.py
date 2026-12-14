@@ -123,7 +123,7 @@ def bind_approved_hypothesis_executor(
                 or approval_event["status"] != "approved_for_validation"
                 or approval_event["actor"].strip().casefold() == "system"
                 or dict(approval) != expected_approval):
-            raise ValueError("queued approval does not match an immutable human approval event")
+            raise ValueError("queued approval does not match the current human approval event snapshot")
 
         # A worker may crash after the registry's durable acceptance commit but
         # before the separate queue-completion transaction. Recover that exact
