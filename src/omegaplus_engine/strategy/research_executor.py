@@ -229,40 +229,40 @@ class ResearchExecutionLedger:
         return [self.get(row["run_id"]) for row in rows]
 
     def monitoring_summary(self) -> dict[str, Any]:
-        """Summarize execution health without invoking runners or changing ledger state."""
-        runs = self.list_runs()
-        counts = {"running": 0, "completed": 0, "failed": 0}
-        failures: dict[str, int] = {}
-        integrity_failures: list[str] = []
-        interrupted: list[str] = []
-        for run in runs:
-            status = run["status"]
-            counts[status] += 1
-            if status == "running":
-                interrupted.append(run["run_id"])
-            elif status == "failed":
-                failure_type = "UnknownError"
-                for event in reversed(run["events"]):
-                    if event["status"] == "failed":
-                        failure_type = event["payload"].get("error_type", failure_type)
-                        break
-                failures[failure_type] = failures.get(failure_type, 0) + 1
-            elif status == "completed":
-                if not self.verify_result(run["run_id"])["valid"]:
-                    integrity_failures.append(run["run_id"])
+        """Summarize one consistent ledger snapshot without invoking runners or mutating state."""
+        # Hold the re-entrant lock across every read so status, reviews, and result
+        # fingerprints cannot come from different concurrent ledger moments.
         with self._lock:
+            runs = self.list_runs()
+            counts = {"running": 0, "completed": 0, "failed": 0}
+            failures: dict[str, int] = {}
+            integrity_failures: list[str] = []
+            for run in runs:
+                status = run["status"]
+                counts[status] += 1
+                if status == "failed":
+                    failure_type = "UnknownError"
+                    for event in reversed(run["events"]):
+                        if event["status"] == "failed":
+                            failure_type = event["payload"].get("error_type", failure_type)
+                            break
+                    failures[failure_type] = failures.get(failure_type, 0) + 1
+                elif status == "completed":
+                    if not self.verify_result(run["run_id"])["valid"]:
+                        integrity_failures.append(run["run_id"])
+            interrupted = [run["run_id"] for run in self.list_interrupted()]
             reviewed_count = self._db.execute(
                 "SELECT COUNT(*) AS total FROM research_run_reviews"
             ).fetchone()["total"]
-        return {
-            "total_runs": len(runs),
-            "status_counts": counts,
-            "failed_by_error_type": dict(sorted(failures.items())),
-            "interrupted_run_ids": interrupted,
-            "reviewed_no_retry_count": reviewed_count,
-            "result_integrity_failure_run_ids": integrity_failures,
-            "healthy": not interrupted and not integrity_failures,
-        }
+            return {
+                "total_runs": len(runs),
+                "status_counts": counts,
+                "failed_by_error_type": dict(sorted(failures.items())),
+                "interrupted_run_ids": interrupted,
+                "reviewed_no_retry_count": reviewed_count,
+                "result_integrity_failure_run_ids": integrity_failures,
+                "healthy": not interrupted and not integrity_failures,
+            }
     def get(self, run_id: str) -> dict[str, Any]:
         with self._lock:
             run = self._db.execute("SELECT * FROM research_runs WHERE run_id=?", (run_id,)).fetchone()

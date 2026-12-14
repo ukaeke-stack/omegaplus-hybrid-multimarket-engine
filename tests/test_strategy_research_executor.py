@@ -210,3 +210,26 @@ def test_monitoring_summary_reports_result_integrity_failure():
     assert summary["healthy"] is False
     ledger.close()
     registry.close()
+
+
+def test_monitoring_summary_treats_reviewed_running_run_as_resolved_not_healthy_failure():
+    from omegaplus_engine.strategy.research_executor import review_interrupted_research_run
+
+    registry, manifest, permit = _approved()
+    ledger = ResearchExecutionLedger()
+    run_id = ledger.reserve(permit, "monitor-reviewed", started_at_utc=STAMP)
+
+    review_interrupted_research_run(
+        registry, manifest, permit, ledger, run_id,
+        actor="reviewer-2", reason="Explicitly reviewed; do not retry uncertain work.",
+        reviewed_at_utc=STAMP,
+    )
+
+    summary = ledger.monitoring_summary()
+    assert summary["total_runs"] == 1
+    assert summary["status_counts"] == {"running": 1, "completed": 0, "failed": 0}
+    assert summary["interrupted_run_ids"] == []
+    assert summary["reviewed_no_retry_count"] == 1
+    assert summary["healthy"] is True
+    ledger.close()
+    registry.close()
