@@ -210,3 +210,47 @@ def test_checkpoint_lookup_rejects_unknown_job(tmp_path):
         queue.get_latest_checkpoint("missing")
     with pytest.raises(KeyError):
         queue.list_checkpoints("missing")
+
+
+def test_checkpoints_reject_direct_update_and_delete(tmp_path):
+    queue = make_queue(tmp_path)
+    queue.enqueue("job-1", "key-1", {}, scheduled_at_utc=NOW, now_utc=NOW)
+    queue.claim_next("worker-a", now_utc=NOW)
+    checkpoint = queue.save_checkpoint(
+        "job-1", "worker-a", "fold-1", {"score": 0.2}, now_utc=NOW
+    )
+
+    import sqlite3
+    with sqlite3.connect(queue.database) as db:
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute(
+                "UPDATE research_job_checkpoints SET payload_json=? WHERE checkpoint_id=?",
+                ('{"score":0.9}', checkpoint["checkpoint_id"]),
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute(
+                "DELETE FROM research_job_checkpoints WHERE checkpoint_id=?",
+                (checkpoint["checkpoint_id"],),
+            )
+
+
+def test_checkpoint_reads_detect_out_of_band_payload_tampering(tmp_path):
+    queue = make_queue(tmp_path)
+    queue.enqueue("job-1", "key-1", {}, scheduled_at_utc=NOW, now_utc=NOW)
+    queue.claim_next("worker-a", now_utc=NOW)
+    queue.save_checkpoint(
+        "job-1", "worker-a", "fold-1", {"score": 0.2}, now_utc=NOW
+    )
+
+    import sqlite3
+    with sqlite3.connect(queue.database) as db:
+        db.execute("DROP TRIGGER research_job_checkpoints_no_update")
+        db.execute(
+            "UPDATE research_job_checkpoints SET payload_json=? WHERE job_id=?",
+            ('{"score":0.9}', "job-1"),
+        )
+
+    with pytest.raises(ValueError, match="fingerprint verification failed"):
+        queue.get_latest_checkpoint("job-1")
+    with pytest.raises(ValueError, match="fingerprint verification failed"):
+        queue.list_checkpoints("job-1")
