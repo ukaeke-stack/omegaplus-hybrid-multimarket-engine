@@ -43,6 +43,7 @@ def run_research_job_batch(
         job = queue.claim_next(worker_id, now_utc=claimed_at, lease_seconds=lease_seconds)
         if job is None:
             break
+        finished_at = None
         try:
             result = executor(job["payload"])
             if not isinstance(result, Mapping):
@@ -55,7 +56,8 @@ def run_research_job_batch(
             stored = queue.complete(job["job_id"], worker_id, now_utc=finished_at, result=dict(result))
             completed.append({"job_id": job["job_id"], "status": stored["status"]})
         except Exception as exc:
-            finished_at = current_time()
+            if finished_at is None:
+                finished_at = current_time()
             try:
                 stored = queue.fail(
                     job["job_id"], worker_id, str(exc) or exc.__class__.__name__,
