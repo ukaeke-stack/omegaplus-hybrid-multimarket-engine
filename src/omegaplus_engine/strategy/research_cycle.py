@@ -82,6 +82,7 @@ def _restore_checkpoint_candidates(
     if (
         not isinstance(experiment_ids, list) or not experiment_ids
         or any(not isinstance(item, str) or not item.strip() for item in experiment_ids)
+        or len(set(experiment_ids)) != len(experiment_ids)
     ):
         raise ValueError("research cycle checkpoint experiment identities are invalid")
     fingerprint = result.get("evidence_fingerprint")
@@ -99,11 +100,16 @@ def _restore_checkpoint_candidates(
         if not isinstance(row, dict):
             raise ValueError("research cycle checkpoint ranking rows must be mappings")
         candidate_id = row.get("candidate_id")
-        if candidate_id not in expected_candidate_ids or candidate_id in ranked_candidates:
+        if (
+            not isinstance(candidate_id, str) or not candidate_id.strip()
+            or candidate_id not in expected_candidate_ids or candidate_id in ranked_candidates
+        ):
             raise ValueError("research cycle checkpoint ranking contains an unknown or duplicate candidate")
-        if isinstance(row.get("rank"), bool) or row.get("rank") != expected_rank:
+        rank = row.get("rank")
+        if isinstance(rank, bool) or not isinstance(rank, int) or rank != expected_rank:
             raise ValueError("research cycle checkpoint ranking positions are not sequential")
-        if row.get("experiment_id") not in experiment_ids:
+        experiment_id = row.get("experiment_id")
+        if not isinstance(experiment_id, str) or experiment_id not in experiment_ids:
             raise ValueError("research cycle checkpoint ranking references an unknown experiment")
         if row.get("research_status") != "candidate_research_rank_only":
             raise ValueError("research cycle checkpoint ranking is not marked research-only")
