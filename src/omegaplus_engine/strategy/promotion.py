@@ -52,8 +52,11 @@ class PromotionPolicy:
     maximum_shadow_mce: float
     maximum_competition_brier_degradation: float
     minimum_familywise_confidence_level: float
+    policy_version: str = "unversioned"
 
     def __post_init__(self) -> None:
+        if not isinstance(self.policy_version, str) or not self.policy_version.strip():
+            raise ValueError("policy_version must be non-empty")
         for name in (
             "minimum_holdout_samples", "minimum_shadow_settled_samples",
             "minimum_shadow_duration_days", "minimum_competitions",
