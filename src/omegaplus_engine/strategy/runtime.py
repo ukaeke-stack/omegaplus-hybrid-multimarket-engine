@@ -176,6 +176,8 @@ def run_candidate_shadow_forecast(
         candidate, benchmark,
         match_id=match_id,
         competition=competition,
+        home_team=home_team,
+        away_team=away_team,
         kickoff_utc=kickoff,
         forecast_at_utc=forecast_at,
         candidate_frozen_at_utc=frozen,
