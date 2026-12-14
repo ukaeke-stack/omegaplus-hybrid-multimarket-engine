@@ -173,7 +173,7 @@ def _verify_checkpoint_registry_evidence(
         expected_manifest = {
             "dataset_fingerprint": cycle_inputs["dataset_fingerprint"],
             "feature_version": cycle_inputs["feature_version"],
-            "fit_cutoff_utc": cycle_inputs["fit_cutoff_utc"],
+            "fit_cutoff_utc": cycle_inputs["fit_cutoff_utc"].replace("+00:00", "Z"),
             "holdout_id": cycle_inputs["holdout_id"],
             "policy_version": cycle_inputs["policy_version"],
         }
