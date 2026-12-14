@@ -1,0 +1,479 @@
+openapi: 3.0.3
+info:
+  title: OMEGAPLUS Serving API
+  version: 1.0.0-draft
+  description: |
+    Machine-readable translation of API_CONTRACT_V1_DRAFT.md.
+    DRAFT ONLY: this document is not approved for production. It describes a proposed
+    interface; no production routes, authentication provider, persistence, workers,
+    or live prediction service are implemented.
+  contact:
+    name: OMEGAPLUS Engineering
+servers:
+  - url: /api/v1
+    description: Proposed relative API base path; no server is currently deployed.
+tags:
+  - name: Fixtures
+  - name: Markets
+  - name: Forecasts
+security:
+  - bearerAuth: []
+paths:
+  /fixtures:
+    get:
+      tags: [Fixtures]
+      operationId: listFixtures
+      summary: Search canonical fixtures
+      parameters:
+        - $ref: '#/components/parameters/DateFrom'
+        - $ref: '#/components/parameters/DateTo'
+        - name: competition_id
+          in: query
+          schema: { type: string, minLength: 1 }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/FixtureStatus' }
+        - name: team_query
+          in: query
+          schema: { type: string, minLength: 1 }
+        - name: cursor
+          in: query
+          description: Opaque pagination cursor.
+          schema: { type: string, minLength: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        '200':
+          description: Fixture page.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FixturePage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+  /fixtures/{fixture_id}:
+    get:
+      tags: [Fixtures]
+      operationId: getFixture
+      summary: Retrieve one canonical fixture
+      parameters:
+        - $ref: '#/components/parameters/FixtureId'
+      responses:
+        '200':
+          description: Canonical fixture.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Fixture' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+  /markets:
+    get:
+      tags: [Markets]
+      operationId: listMarkets
+      summary: Retrieve market catalogue and lifecycle metadata
+      parameters:
+        - name: lifecycle
+          in: query
+          schema: { $ref: '#/components/schemas/MarketLifecycle' }
+        - name: cursor
+          in: query
+          schema: { type: string, minLength: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        '200':
+          description: Market catalogue page.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MarketPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+  /fixtures/{fixture_id}/markets:
+    get:
+      tags: [Markets]
+      operationId: listFixtureMarkets
+      summary: Retrieve market lifecycle and fixture-level availability
+      parameters:
+        - $ref: '#/components/parameters/FixtureId'
+        - name: cursor
+          in: query
+          schema: { type: string, minLength: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        '200':
+          description: Fixture market availability page.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AvailabilityPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+  /forecasts:
+    post:
+      tags: [Forecasts]
+      operationId: createForecast
+      summary: Submit an asynchronous forecast request
+      description: |
+        This operation is proposed only. The server must enforce fixture identity/status,
+        future kickoff, market lifecycle, fixture availability and authorization. Clients
+        cannot submit probabilities, confidence, odds, model versions or settlement data.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Opaque idempotency key scoped to the authenticated user.
+          schema: { type: string, minLength: 8, maxLength: 200 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ForecastRequest' }
+      responses:
+        '202':
+          description: Forecast job accepted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ForecastJob' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+  /forecast-jobs/{job_id}:
+    get:
+      tags: [Forecasts]
+      operationId: getForecastJob
+      summary: Poll asynchronous forecast job
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/OpaqueId' }
+      responses:
+        '200':
+          description: Current job state and optional terminal resource reference.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ForecastJob' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+  /forecasts/{forecast_id}:
+    get:
+      tags: [Forecasts]
+      operationId: getForecast
+      summary: Retrieve immutable forecast result or abstention
+      parameters:
+        - name: forecast_id
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/OpaqueId' }
+      responses:
+        '200':
+          description: Forecast result or an explicit abstention.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ForecastResult'
+                  - $ref: '#/components/schemas/Abstention'
+                discriminator:
+                  propertyName: state
+                  mapping:
+                    succeeded: '#/components/schemas/ForecastResult'
+                    abstained: '#/components/schemas/Abstention'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: OpaqueToken
+      description: Proposed bearer-token boundary. Identity provider and token format remain undecided.
+  parameters:
+    FixtureId:
+      name: fixture_id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/OpaqueId' }
+    DateFrom:
+      name: date_from
+      in: query
+      description: Inclusive RFC 3339 kickoff instant with explicit UTC offset.
+      schema: { type: string, format: date-time }
+    DateTo:
+      name: date_to
+      in: query
+      description: Exclusive RFC 3339 kickoff instant with explicit UTC offset.
+      schema: { type: string, format: date-time }
+  responses:
+    BadRequest:
+      description: Invalid request syntax or timestamp.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    Unauthorized:
+      description: Authentication required.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    Forbidden:
+      description: Authorization or lifecycle restriction.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    NotFound:
+      description: Resource not found.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    Conflict:
+      description: Idempotency conflict or fixture state conflict.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    Unprocessable:
+      description: Semantically invalid request.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    RateLimited:
+      description: Rate limit exceeded.
+      headers:
+        Retry-After:
+          schema: { type: integer, minimum: 0 }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    Unavailable:
+      description: Temporary service unavailability.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    UnexpectedError:
+      description: Unexpected error; response must not expose stack traces.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+  schemas:
+    OpaqueId:
+      type: string
+      minLength: 1
+      maxLength: 200
+      description: Opaque identifier; clients must not parse its structure.
+    Timestamp:
+      type: string
+      format: date-time
+      description: RFC 3339 timestamp with explicit offset; server emits UTC Z.
+    FixtureStatus:
+      type: string
+      enum: [scheduled, live, completed, postponed, cancelled, abandoned, unknown]
+    MarketLifecycle:
+      type: string
+      enum: [planned, research_only, prospective_tracking, approved]
+    FixtureAvailability:
+      type: string
+      enum: [available, unavailable, insufficient_data, stale_data, not_evaluated, not_supported]
+    Fixture:
+      type: object
+      additionalProperties: true
+      required: [fixture_id, status, kickoff_utc, competition, home_team, away_team, identity_status, source_freshness]
+      properties:
+        fixture_id: { $ref: '#/components/schemas/OpaqueId' }
+        status: { $ref: '#/components/schemas/FixtureStatus' }
+        kickoff_utc: { $ref: '#/components/schemas/Timestamp' }
+        competition: { $ref: '#/components/schemas/NamedEntity' }
+        home_team: { $ref: '#/components/schemas/NamedEntity' }
+        away_team: { $ref: '#/components/schemas/NamedEntity' }
+        identity_status: { type: string, enum: [verified, unverified, unknown] }
+        source_freshness:
+          type: object
+          additionalProperties: true
+          required: [state, last_verified_at]
+          properties:
+            state: { type: string, enum: [current, stale, unknown] }
+            last_verified_at: { $ref: '#/components/schemas/Timestamp' }
+    NamedEntity:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id: { $ref: '#/components/schemas/OpaqueId' }
+        name: { type: string, minLength: 1 }
+    FixturePage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Fixture' }
+        next_cursor: { type: string, minLength: 1, nullable: true }
+    Market:
+      type: object
+      additionalProperties: true
+      required: [market_id, lifecycle]
+      properties:
+        market_id: { $ref: '#/components/schemas/OpaqueId' }
+        lifecycle: { $ref: '#/components/schemas/MarketLifecycle' }
+        definition_version: { type: string, minLength: 1 }
+        settlement_definition: { type: string, minLength: 1 }
+    MarketPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Market' }
+        next_cursor: { type: string, minLength: 1, nullable: true }
+    MarketAvailability:
+      type: object
+      additionalProperties: true
+      required: [market_id, lifecycle, fixture_availability, reason_codes, evaluated_at]
+      properties:
+        market_id: { $ref: '#/components/schemas/OpaqueId' }
+        lifecycle: { $ref: '#/components/schemas/MarketLifecycle' }
+        fixture_availability: { $ref: '#/components/schemas/FixtureAvailability' }
+        settlement_definition: { type: string, minLength: 1 }
+        reason_codes:
+          type: array
+          items: { type: string, minLength: 1 }
+        evaluated_at: { $ref: '#/components/schemas/Timestamp' }
+    AvailabilityPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/MarketAvailability' }
+        next_cursor: { type: string, minLength: 1, nullable: true }
+    ForecastRequest:
+      type: object
+      additionalProperties: false
+      required: [fixture_id, market_id, requested_at, forecast_cutoff_utc, purpose]
+      properties:
+        fixture_id: { $ref: '#/components/schemas/OpaqueId' }
+        market_id: { $ref: '#/components/schemas/OpaqueId' }
+        requested_at: { $ref: '#/components/schemas/Timestamp' }
+        forecast_cutoff_utc: { $ref: '#/components/schemas/Timestamp' }
+        purpose: { type: string, enum: [research, serving] }
+    ForecastJob:
+      type: object
+      additionalProperties: false
+      required: [job_id, state, submitted_at, poll_after_seconds]
+      properties:
+        job_id: { $ref: '#/components/schemas/OpaqueId' }
+        state: { type: string, enum: [queued, running, succeeded, abstained, failed, expired] }
+        submitted_at: { $ref: '#/components/schemas/Timestamp' }
+        poll_after_seconds: { type: integer, minimum: 1, maximum: 300 }
+        forecast_id: { $ref: '#/components/schemas/OpaqueId' }
+        error:
+          $ref: '#/components/schemas/Error'
+    ProbabilityOutcome:
+      type: object
+      additionalProperties: false
+      required: [outcome, value]
+      properties:
+        outcome: { type: string, minLength: 1 }
+        value: { type: number, minimum: 0, maximum: 1 }
+    ProbabilityDistribution:
+      type: object
+      additionalProperties: false
+      required: [kind, outcomes]
+      properties:
+        kind: { type: string, enum: [binary, categorical, event_set] }
+        event_set_definition: { type: string, minLength: 1 }
+        outcomes:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/ProbabilityOutcome' }
+      description: |
+        Binary and categorical outcomes must be complete, mutually exclusive, and sum to
+        1 within a documented numerical tolerance. Event-set events may overlap and do
+        not have a sum-to-one constraint. Market-specific outcome completeness is enforced
+        by provider contract tests against the market catalogue.
+    ForecastResult:
+      type: object
+      additionalProperties: true
+      required: [forecast_id, state, fixture_id, market_id, lifecycle, generated_at, forecast_cutoff_utc, model, data, probability, uncertainty, warnings, settlement_definition, market_definition_version, settlement_definition_version]
+      properties:
+        forecast_id: { $ref: '#/components/schemas/OpaqueId' }
+        state: { type: string, enum: [succeeded] }
+        fixture_id: { $ref: '#/components/schemas/OpaqueId' }
+        market_id: { $ref: '#/components/schemas/OpaqueId' }
+        lifecycle: { $ref: '#/components/schemas/MarketLifecycle' }
+        generated_at: { $ref: '#/components/schemas/Timestamp' }
+        forecast_cutoff_utc: { $ref: '#/components/schemas/Timestamp' }
+        model:
+          type: object
+          additionalProperties: false
+          required: [model_id, version]
+          properties:
+            model_id: { $ref: '#/components/schemas/OpaqueId' }
+            version: { type: string, minLength: 1 }
+        data:
+          type: object
+          additionalProperties: true
+          required: [dataset_fingerprint, feature_version, coverage]
+          properties:
+            dataset_fingerprint: { type: string, minLength: 1 }
+            feature_version: { type: string, minLength: 1 }
+            coverage: { type: string, minLength: 1 }
+        probability: { $ref: '#/components/schemas/ProbabilityDistribution' }
+        uncertainty:
+          type: object
+          additionalProperties: false
+          required: [method, summary]
+          properties:
+            method: { type: string, minLength: 1 }
+            summary: { type: string, minLength: 1 }
+        warnings:
+          type: array
+          items: { type: string }
+        settlement_definition: { type: string, minLength: 1 }
+        market_definition_version: { type: string, minLength: 1 }
+        settlement_definition_version: { type: string, minLength: 1 }
+        supersedes_forecast_id: { $ref: '#/components/schemas/OpaqueId' }
+    Abstention:
+      type: object
+      additionalProperties: false
+      required: [forecast_id, state, reason_code, message, generated_at]
+      properties:
+        forecast_id: { $ref: '#/components/schemas/OpaqueId' }
+        state: { type: string, enum: [abstained] }
+        reason_code: { type: string, minLength: 1 }
+        message: { type: string, minLength: 1 }
+        generated_at: { $ref: '#/components/schemas/Timestamp' }
+    Error:
+      type: object
+      additionalProperties: true
+      required: [code, message, retryable, request_id, details]
+      properties:
+        code:
+          type: string
+          enum: [INVALID_REQUEST, NOT_FOUND, FIXTURE_NOT_ELIGIBLE, MARKET_NOT_FOUND, MARKET_NOT_APPROVED, MARKET_UNAVAILABLE, INSUFFICIENT_DATA, STALE_DATA, IDEMPOTENCY_CONFLICT, RATE_LIMITED, SERVICE_UNAVAILABLE, INTERNAL_ERROR]
+        message: { type: string, minLength: 1 }
+        retryable: { type: boolean }
+        request_id: { $ref: '#/components/schemas/OpaqueId' }
+        details: { type: object }
+    ErrorEnvelope:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error: { $ref: '#/components/schemas/Error' }
