@@ -43,6 +43,10 @@ def enqueue_approved_hypothesis_job(
             or approval["actor"].strip().casefold() == "system"):
         raise ValueError("a named human approval event is required")
 
+    registry.assert_current_approval(
+        hypothesis_id, approval["event_id"], now_utc=now_utc
+    )
+
     proposal = record["proposal"]
     payload = {
         "schema_version": SCHEMA_VERSION,
@@ -145,10 +149,21 @@ def bind_approved_hypothesis_executor(
                 "hypothesis is no longer approved; this queued job is permanently invalid"
             )
 
+        # Recheck expiry at execution time, not only when the job was queued.
+        # The check uses the registry's current clock and occurs before expensive
+        # research computation begins.
+        try:
+            registry.assert_current_approval(
+                hypothesis_id, approval_event["event_id"]
+            )
+        except ApprovalAuthorizationError as exc:
+            raise PermanentResearchJobError(
+                "approval is expired or no longer current; research execution blocked"
+            ) from exc
+
         # Run research computation outside SQLite transactions. The executor
-        # must be side-effect-free: compute a result, but do not persist, publish,
-        # or otherwise act on it. Revalidate immediately before returning so a
-        # result computed under a revoked approval is discarded by the worker.
+        # must be side-effect-free; accept_result performs the final atomic
+        # authorization and expiry check before the result becomes canonical.
         result = executor(payload)
         if not isinstance(result, Mapping):
             raise ValueError("approved research executor must return a mapping")

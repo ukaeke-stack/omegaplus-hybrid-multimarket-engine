@@ -8,8 +8,14 @@ from omegaplus_engine.strategy.approved_hypothesis_jobs import (
     bind_approved_hypothesis_executor,
     enqueue_approved_hypothesis_job,
 )
-from omegaplus_engine.strategy.hypothesis_registry import ResearchHypothesisRegistry
-from omegaplus_engine.strategy.research_job_queue import ResearchJobQueue
+from omegaplus_engine.strategy.hypothesis_registry import (
+    ApprovalAuthorizationError,
+    ResearchHypothesisRegistry,
+)
+from omegaplus_engine.strategy.research_job_queue import (
+    PermanentResearchJobError,
+    ResearchJobQueue,
+)
 
 NOW = datetime(2026, 12, 14, tzinfo=timezone.utc)
 
@@ -116,4 +122,48 @@ def test_guarded_executor_rejects_wrong_job_type_and_unsafe_flags(tmp_path):
             "promotion_eligible": True, "deployment_authorized": False,
             "production_model_changed": False,
         })
+    registry.close()
+
+def test_expired_approval_cannot_be_enqueued(tmp_path):
+    registry = ResearchHypothesisRegistry(tmp_path / "hypotheses.sqlite")
+    queue = ResearchJobQueue(tmp_path / "jobs.sqlite")
+    hypothesis_id = registry.enqueue(make_proposal(), created_at_utc=NOW)
+    expiry = NOW.replace(minute=5)
+    registry.record_review(
+        hypothesis_id, "approved_for_validation", actor="reviewer-1",
+        note="Time-limited approval.", occurred_at_utc=NOW,
+        expires_at_utc=expiry,
+    )
+
+    with pytest.raises(ApprovalAuthorizationError, match="expired"):
+        enqueue_approved_hypothesis_job(
+            queue, registry, hypothesis_id,
+            scheduled_at_utc=expiry, now_utc=expiry,
+        )
+    assert queue.claim_next("expiry-check", now_utc=expiry) is None
+    registry.close()
+
+
+def test_guarded_executor_blocks_expired_approval_before_computation(tmp_path):
+    registry = ResearchHypothesisRegistry(tmp_path / "hypotheses.sqlite")
+    proposal = make_proposal()
+    hypothesis_id = registry.enqueue(proposal, created_at_utc=NOW)
+    expiry = NOW.replace(minute=5)
+    registry.record_review(
+        hypothesis_id, "approved_for_validation", actor="reviewer-1",
+        note="Time-limited approval.", occurred_at_utc=NOW,
+        expires_at_utc=expiry,
+    )
+    queue = ResearchJobQueue(tmp_path / "jobs.sqlite")
+    job = enqueue_approved_hypothesis_job(
+        queue, registry, hypothesis_id, scheduled_at_utc=NOW, now_utc=NOW
+    )
+    called = []
+    guarded = bind_approved_hypothesis_executor(
+        registry, lambda payload: called.append(payload) or {}
+    )
+
+    with pytest.raises(PermanentResearchJobError, match="expired"):
+        guarded(job["payload"])
+    assert called == []
     registry.close()
