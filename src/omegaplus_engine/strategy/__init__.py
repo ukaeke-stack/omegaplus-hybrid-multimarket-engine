@@ -15,6 +15,7 @@ from omegaplus_engine.strategy.runtime import (
 from omegaplus_engine.strategy.shadow import ShadowForecastLedger
 from omegaplus_engine.strategy.research_controller import run_settled_evidence_screening_cycle
 from omegaplus_engine.strategy.hypothesis_queue import build_research_hypothesis_queue
+from omegaplus_engine.strategy.hypothesis_registry import ResearchHypothesisRegistry
 from omegaplus_engine.strategy.champion import AutoPromotionAuthorization, ChampionRegistry
 from omegaplus_engine.strategy.experiment import evaluate_registered_cohort, evaluate_registered_experiment
 from omegaplus_engine.strategy.evidence_partition import (
@@ -41,7 +42,7 @@ __all__ = [
     "ProspectiveShadowEvidence", "assess_promotion_eligibility",
     "evaluate_candidate_cohort", "evaluate_rolling_origin",
     "fit_decayed_goal_rate_model", "generate_candidates", "generate_refined_candidates",
-    "run_strategy_candidate", "run_candidate_shadow_forecast", "run_active_champion_health_shadow_forecast", "ShadowForecastLedger", "run_settled_evidence_screening_cycle", "build_research_hypothesis_queue",
+    "run_strategy_candidate", "run_candidate_shadow_forecast", "run_active_champion_health_shadow_forecast", "ShadowForecastLedger", "run_settled_evidence_screening_cycle", "build_research_hypothesis_queue", "ResearchHypothesisRegistry",
 ]
 
 from omegaplus_engine.strategy.runner import (
