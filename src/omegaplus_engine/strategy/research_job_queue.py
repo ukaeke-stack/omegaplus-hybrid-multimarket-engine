@@ -136,6 +136,14 @@ class ResearchJobQueue:
                    AND lease_expires_utc IS NOT NULL AND lease_expires_utc<=?""", (now_s,)
             ).fetchall()
             for row in expired:
+                # Approved-hypothesis jobs must never be reclaimed through the
+                # generic queue API without consulting their registry recovery
+                # ledger. Enforce this here, not only in the worker wrapper, so
+                # direct claim_next callers cannot accidentally bypass review.
+                if expired_lease_guard is None:
+                    payload = json.loads(row["payload_json"])
+                    if payload.get("job_type") == "approved_hypothesis_validation":
+                        continue
                 # Lease expiry alone does not prove the previous executor stopped.
                 # A caller-supplied guard can keep uncertain work unavailable.
                 if expired_lease_guard is not None and not expired_lease_guard(dict(row)):
