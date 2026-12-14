@@ -19,3 +19,13 @@ All fixture rows are illustrative sample records, not verified real-world fixtur
 3. Implement authenticated API client and typed generated contracts.
 4. Replace sample fixture adapter with verified provider data.
 5. Add forecast job polling and result/abstention views only after provider deployment.
+
+
+## APP-2 fixture discovery increment
+- Added country filtering and fixture-date filtering (the date field is a sample-data selector, not a live schedule calendar).
+- Added fixture detail panel with explicit unverified/sample-data warning.
+- Added select-visible and clear-visible bulk actions.
+- Research-set selection now restores from browser sessionStorage for the current tab session; it is not account sync or server persistence.
+- Added country and venue attributes to the six illustrative records.
+
+All fixture attributes remain fictional sample data. No provider feed, API endpoint, authentication or prediction service is connected. Date filtering is ready for a future date-picker control but currently uses a date value supplied by the interface; no verified schedule is implied.
