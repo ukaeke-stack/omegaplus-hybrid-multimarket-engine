@@ -588,7 +588,10 @@ def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manif
         "promotion_eligible": False,
         "status": "registered_cohort_research_only",
     }
-    fingerprint = cycle.compute_evidence_fingerprint(evidence)
+    fingerprint = cycle.compute_evidence_fingerprint({
+        key: value for key, value in evidence.items()
+        if key not in {"status", "promotion_eligible"}
+    })
     evidence["evidence_fingerprint"] = fingerprint
     experiment_id = "experiment-recovery-1"
     artifact_id = "evaluation_" + hashlib.sha256(
@@ -829,7 +832,7 @@ def test_checkpoint_recovery_verifies_real_append_only_registry_records():
         holdout_id="sealed-v1",
         policy_version="research-v1",
     )
-    experiment_id = registry.register(manifest)
+    experiment_id = registry.register(manifest, created_at_utc=BASE)
     registry.record_fold_comparison(
         experiment_id,
         FoldComparison(
