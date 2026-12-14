@@ -13,7 +13,7 @@ from typing import Callable, Generic, TypeVar
 from omegaplus_engine.strategy.hypothesis_registry import ResearchHypothesisRegistry
 
 Credential = TypeVar("Credential")
-PrincipalResolver = Callable[[Credential], AuthenticatedResearchPrincipal | None]
+PrincipalResolver = Callable[[Credential], "AuthenticatedResearchPrincipal | None"]
 
 REVIEW_PERMISSION = "research_approval:review"
 REVOKE_PERMISSION = "research_approval:revoke"
