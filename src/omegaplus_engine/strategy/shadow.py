@@ -440,7 +440,7 @@ class ShadowForecastLedger:
         return [
             {key: row[key] for key in (
                 "market_id", "candidate_id", "match_id", "benchmark_id",
-                "competition", "kickoff_utc", "forecast_at_utc",
+                "competition", "home_team", "away_team", "kickoff_utc", "forecast_at_utc",
                 "candidate_frozen_at_utc", "research_dataset_fingerprint",
                 "candidate_artifact_fingerprint", "benchmark_artifact_fingerprint",
                 "candidate_probability", "benchmark_probability", "forecast_fingerprint",
