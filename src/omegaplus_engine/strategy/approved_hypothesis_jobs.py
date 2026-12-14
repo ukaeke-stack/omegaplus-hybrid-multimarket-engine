@@ -122,22 +122,16 @@ def bind_approved_hypothesis_executor(
                 or dict(approval) != expected_approval):
             raise ValueError("queued approval does not match the current human approval event")
 
-        result = executor(payload)
-
-        # Revalidate before the worker may persist a successful completion. This
-        # closes the stale-result window when approval changes during execution;
-        # it cannot roll back side effects performed inside an executor.
-        after_execution = registry.get(hypothesis_id)
-        after_events = after_execution["events"]
-        after_latest = after_events[-1] if after_events else None
-        if (after_execution["current_status"] != "approved_for_validation"
-                or after_latest is None
-                or after_latest["status"] != "approved_for_validation"
-                or after_latest["event_id"] != approval["event_id"]):
-            raise PermanentResearchJobError(
-                "hypothesis approval changed during execution; result cannot be accepted"
+        # Hold a SQLite write transaction across the bounded callback. This
+        # serializes execution authorization against revocation from other
+        # registry connections/processes; revocation linearizes before or after.
+        try:
+            return registry.execute_if_current_approval(
+                hypothesis_id, approval["event_id"], lambda: executor(payload)
             )
-
-        return result
+        except ValueError as exc:
+            raise PermanentResearchJobError(
+                "hypothesis approval is no longer current; job cannot execute"
+            ) from exc
 
     return guarded
