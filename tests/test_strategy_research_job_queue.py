@@ -91,3 +91,43 @@ def test_events_are_append_only_audit_history(tmp_path):
 def test_memory_database_is_rejected_for_durable_queue():
     with pytest.raises(ValueError, match="file-backed"):
         ResearchJobQueue(":memory:")
+
+
+def test_live_owner_can_renew_lease_and_event_is_audited(tmp_path):
+    queue = make_queue(tmp_path)
+    queue.enqueue("job-1", "key-1", {}, scheduled_at_utc=NOW, now_utc=NOW)
+    queue.claim_next("worker-a", now_utc=NOW, lease_seconds=10)
+
+    renewed_at = NOW + timedelta(seconds=5)
+    renewed = queue.renew_lease(
+        "job-1", "worker-a", now_utc=renewed_at, lease_seconds=30
+    )
+    assert renewed["lease_expires_utc"] == (renewed_at + timedelta(seconds=30)).isoformat()
+    events = queue.list_events("job-1")
+    assert events[-1]["event_type"] == "lease_renewed"
+    assert events[-1]["worker_id"] == "worker-a"
+    assert events[-1]["details"]["previous_lease_expires_utc"] == (
+        NOW + timedelta(seconds=10)
+    ).isoformat()
+
+
+def test_wrong_or_expired_owner_cannot_renew_lease(tmp_path):
+    queue = make_queue(tmp_path)
+    queue.enqueue("job-1", "key-1", {}, scheduled_at_utc=NOW, now_utc=NOW)
+    queue.claim_next("worker-a", now_utc=NOW, lease_seconds=10)
+
+    with pytest.raises(RuntimeError, match="active job lease owner"):
+        queue.renew_lease("job-1", "worker-b", now_utc=NOW + timedelta(seconds=1))
+    with pytest.raises(RuntimeError, match="expired"):
+        queue.renew_lease("job-1", "worker-a", now_utc=NOW + timedelta(seconds=10))
+
+
+@pytest.mark.parametrize("lease_seconds", [0, 3601, True])
+def test_lease_renewal_rejects_invalid_duration(tmp_path, lease_seconds):
+    queue = make_queue(tmp_path)
+    queue.enqueue("job-1", "key-1", {}, scheduled_at_utc=NOW, now_utc=NOW)
+    queue.claim_next("worker-a", now_utc=NOW)
+    with pytest.raises(ValueError, match="lease_seconds"):
+        queue.renew_lease(
+            "job-1", "worker-a", now_utc=NOW, lease_seconds=lease_seconds
+        )
