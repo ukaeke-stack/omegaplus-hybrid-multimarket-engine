@@ -23,6 +23,16 @@ def _utc(value: datetime | None) -> str:
     return stamp.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def _parse_utc(value: str) -> datetime:
+    """Parse a persisted ISO-8601 instant for chronological comparisons."""
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("persisted event timestamp must be a non-empty string")
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError("persisted event timestamp must be timezone-aware")
+    return parsed.astimezone(timezone.utc)
+
+
 def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
@@ -200,7 +210,7 @@ class ResearchHypothesisRegistry:
                     raise ValueError("hypothesis has no lifecycle event")
                 if row["status"] != "awaiting_research_review":
                     raise ValueError("only hypotheses awaiting review can receive a decision")
-                if occurred < row["occurred_at_utc"]:
+                if _parse_utc(occurred) < _parse_utc(row["occurred_at_utc"]):
                     raise ValueError("event timestamps must be non-decreasing")
                 event_id = self._append_event(hypothesis_id, decision, actor.strip(), note.strip(), occurred)
                 self._connection.execute("COMMIT")
@@ -233,7 +243,7 @@ class ResearchHypothesisRegistry:
                     raise ValueError("hypothesis has no lifecycle event")
                 if row["status"] != "approved_for_validation":
                     raise ValueError("only currently approved hypotheses can be revoked")
-                if occurred < row["occurred_at_utc"]:
+                if _parse_utc(occurred) < _parse_utc(row["occurred_at_utc"]):
                     raise ValueError("event timestamps must be non-decreasing")
                 event_id = self._append_event(
                     hypothesis_id, "approval_revoked", actor.strip(), note.strip(), occurred
