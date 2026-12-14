@@ -37,8 +37,11 @@ This prototype is a standalone HTML/CSS/JavaScript demonstration. It has no back
 
 These are code-level corrections only. They have not yet been validated in a running browser or on a physical Android device.
 
+4. **Automated regression guard added.** `scripts/qa/check-app-ux-prototype.mjs` checks required destinations, mobile navigation reachability, status-filter wiring, and the no-network/demo boundary. `.github/workflows/app-ux-prototype-qa.yml` runs those checks and checks inline JavaScript syntax on relevant pull-request changes. This is structural CI coverage, not browser interaction testing.
+
 ### Validation still required
 
+- Confirm the new GitHub Actions workflow completes successfully.
 - Run the prototype in a real browser at narrow mobile, tablet, and desktop widths.
 - Verify no horizontal overflow at 320 px viewport width.
 - Verify keyboard-only navigation and visible focus.
