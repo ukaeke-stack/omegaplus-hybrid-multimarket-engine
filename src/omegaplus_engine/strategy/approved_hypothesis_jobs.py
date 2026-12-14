@@ -102,10 +102,6 @@ def bind_approved_hypothesis_executor(
             raise ValueError("approved research job lacks its approval or proposal snapshot")
 
         current = registry.get(hypothesis_id)
-        if current["current_status"] != "approved_for_validation":
-            raise PermanentResearchJobError(
-                "hypothesis is no longer approved; this queued job is permanently invalid"
-            )
         current_proposal = current["proposal"]
         if dict(proposal) != current_proposal:
             raise ValueError("queued proposal does not match the immutable registry record")
@@ -113,17 +109,36 @@ def bind_approved_hypothesis_executor(
             raise ValueError("queued hypothesis fingerprint does not match the registry record")
 
         events = current["events"]
-        latest = events[-1] if events else None
+        approval_event = next(
+            (event for event in events if event["event_id"] == approval.get("event_id")),
+            None,
+        )
         expected_approval = {
-            "event_id": latest["event_id"],
-            "actor": latest["actor"],
-            "note": latest["note"],
-            "occurred_at_utc": latest["occurred_at_utc"],
-        } if latest else None
-        if (latest is None or latest["status"] != "approved_for_validation"
-                or latest["actor"].strip().casefold() == "system"
+            "event_id": approval_event["event_id"],
+            "actor": approval_event["actor"],
+            "note": approval_event["note"],
+            "occurred_at_utc": approval_event["occurred_at_utc"],
+        } if approval_event else None
+        if (approval_event is None
+                or approval_event["status"] != "approved_for_validation"
+                or approval_event["actor"].strip().casefold() == "system"
                 or dict(approval) != expected_approval):
-            raise ValueError("queued approval does not match the current human approval event")
+            raise ValueError("queued approval does not match an immutable human approval event")
+
+        # A worker may crash after the registry's durable acceptance commit but
+        # before the separate queue-completion transaction. Recover that exact
+        # accepted result before checking current approval status or recomputing.
+        accepted = registry.get_accepted_result(hypothesis_id, approval_event["event_id"])
+        if accepted is not None:
+            return accepted["result"]
+
+        latest = events[-1] if events else None
+        if (current["current_status"] != "approved_for_validation"
+                or latest is None
+                or latest["event_id"] != approval_event["event_id"]):
+            raise PermanentResearchJobError(
+                "hypothesis is no longer approved; this queued job is permanently invalid"
+            )
 
         # Run research computation outside SQLite transactions. The executor
         # must be side-effect-free: compute a result, but do not persist, publish,
