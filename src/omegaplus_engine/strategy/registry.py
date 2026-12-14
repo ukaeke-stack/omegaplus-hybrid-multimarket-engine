@@ -332,13 +332,6 @@ class ExperimentRegistry:
             claimed = evidence.get("evidence_fingerprint")
             if not isinstance(claimed, str) or not claimed.startswith("sha256:"):
                 raise ValueError("evaluation artifact has no valid evidence fingerprint")
-            payload = dict(evidence)
-            payload.pop("evidence_fingerprint", None)
-            actual = "sha256:" + hashlib.sha256(
-                json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
-            ).hexdigest()
-            if claimed != actual or artifact["evidence_fingerprint"] != claimed:
-                raise ValueError("evaluation artifact fingerprint verification failed")
             if evidence.get("candidate_id") != record["candidate_id"]:
                 raise ValueError("evaluation artifact candidate identity does not match its manifest")
             if evidence.get("market_id") != record["market_id"]:
@@ -349,16 +342,25 @@ class ExperimentRegistry:
                 "comparison_count", "cohort_evidence_fingerprint", "evidence_fingerprint",
             ):
                 evaluation.pop(key, None)
-            # Cohort persistence intentionally labels the enclosing artifact as
-            # research-only; restore the original rolling-origin evaluation status.
+            # The cohort runner overwrites the per-candidate fingerprint with an
+            # artifact fingerprint. Rebuild the original rolling-origin object
+            # and its inner fingerprint before verifying the enclosing artifact.
             evaluation["status"] = "research_evaluation_not_promotion_evidence"
             evaluation["promotion_eligible"] = False
             evaluation_payload = dict(evaluation)
             evaluation_payload.pop("status", None)
             evaluation_payload.pop("promotion_eligible", None)
-            evaluation["evidence_fingerprint"] = "sha256:" + hashlib.sha256(
+            inner_fingerprint = "sha256:" + hashlib.sha256(
                 json.dumps(evaluation_payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
             ).hexdigest()
+            evaluation["evidence_fingerprint"] = inner_fingerprint
+            payload = dict(evidence)
+            payload["evidence_fingerprint"] = inner_fingerprint
+            actual = "sha256:" + hashlib.sha256(
+                json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+            ).hexdigest()
+            if claimed != actual or artifact["evidence_fingerprint"] != claimed:
+                raise ValueError("evaluation artifact fingerprint verification failed")
             artifacts.append((evidence, evaluation))
 
         first = artifacts[0][0]
