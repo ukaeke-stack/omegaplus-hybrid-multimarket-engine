@@ -133,9 +133,15 @@ class ResearchCycleJournal:
                     or not row["lease_expires_utc"]
                     or datetime.fromisoformat(row["lease_expires_utc"]) <= now):
                 raise RuntimeError("a live research cycle lease owned by this worker is required to renew")
+            # A clock adjustment or delayed heartbeat must never shorten an
+            # already-active lease. Keep both persisted timestamps monotonic.
+            current_expiry = datetime.fromisoformat(row["lease_expires_utc"])
+            effective_expiry = max(current_expiry, now + timedelta(seconds=lease_seconds))
+            previous_updated = datetime.fromisoformat(row["updated_at_utc"])
+            effective_updated = max(previous_updated, now)
             db.execute(
                 "UPDATE research_cycles SET lease_expires_utc=?,updated_at_utc=? WHERE cycle_id=?",
-                (expiry, now.isoformat(), cycle_id),
+                (effective_expiry.isoformat(), effective_updated.isoformat(), cycle_id),
             )
             db.commit()
         return self.get_cycle(cycle_id)
