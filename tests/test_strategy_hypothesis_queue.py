@@ -1,13 +1,36 @@
 from datetime import datetime, timezone
+from types import SimpleNamespace
 import copy
 import hashlib
 import json
 
 import pytest
 
+from omegaplus_engine.strategy.shadow import ShadowForecastLedger
 from omegaplus_engine.strategy.research_controller import run_settled_evidence_screening_cycle
 from omegaplus_engine.strategy.hypothesis_queue import build_research_hypothesis_queue
-from tests.test_strategy_research_controller import make_ledger, AS_OF
+
+AS_OF = datetime(2026, 12, 1, tzinfo=timezone.utc)
+
+
+def make_ledger(monkeypatch):
+    ledger = ShadowForecastLedger()
+    evidence = SimpleNamespace(
+        settled_count=120,
+        last_settled_at_utc=datetime(2026, 11, 30, tzinfo=timezone.utc),
+        expected_calibration_error=0.15,
+        benchmark_id="baseline-v1",
+    )
+    def build(market_id, candidate_id):
+        return {
+            "evidence": evidence,
+            "brier_score_delta": 0.04,
+            "log_loss_delta": 0.05,
+            "forecast_dataset_fingerprint": "sha256:" + "a" * 64,
+            "evidence_fingerprint": "sha256:" + "b" * 64,
+        }
+    monkeypatch.setattr(ledger, "build_evidence", build)
+    return ledger
 
 
 def make_signal_cycle(monkeypatch):
