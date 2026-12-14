@@ -75,3 +75,57 @@ def test_only_lease_owner_can_finish_and_terminal_cycle_cannot_restart(tmp_path)
     assert finished["status"] == "completed"
     with pytest.raises(ValueError, match="terminal"):
         journal.acquire_lease("cycle-a", "worker-2", now_utc=NOW)
+
+
+
+def test_round_checkpoint_rejects_direct_update_and_delete(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "cycles.sqlite3"
+    journal = ResearchCycleJournal(path)
+    journal.create_or_get_cycle("cycle-a", {}, now_utc=NOW)
+    journal.acquire_lease("cycle-a", "worker-1", now_utc=NOW)
+    journal.append_round("cycle-a", 1, {"score": 0.2}, owner_id="worker-1", now_utc=NOW)
+
+    with sqlite3.connect(path) as db:
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute(
+                "UPDATE research_cycle_rounds SET checkpoint_json=? WHERE cycle_id=?",
+                ('{"score":0.9}', "cycle-a"),
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute("DELETE FROM research_cycle_rounds WHERE cycle_id=?", ("cycle-a",))
+
+
+def test_round_checkpoint_read_detects_out_of_band_tampering(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "cycles.sqlite3"
+    journal = ResearchCycleJournal(path)
+    journal.create_or_get_cycle("cycle-a", {}, now_utc=NOW)
+    journal.acquire_lease("cycle-a", "worker-1", now_utc=NOW)
+    journal.append_round("cycle-a", 1, {"score": 0.2}, owner_id="worker-1", now_utc=NOW)
+
+    with sqlite3.connect(path) as db:
+        db.execute("DROP TRIGGER research_cycle_rounds_no_update")
+        db.execute(
+            "UPDATE research_cycle_rounds SET checkpoint_json=? WHERE cycle_id=?",
+            ('{"score":0.9}', "cycle-a"),
+        )
+
+    with pytest.raises(ValueError, match="SHA-256 verification failed"):
+        journal.get_round("cycle-a", 1)
+    with pytest.raises(ValueError, match="SHA-256 verification failed"):
+        journal.list_rounds("cycle-a")
+
+
+def test_expired_cycle_lease_cannot_finish(tmp_path):
+    journal = ResearchCycleJournal(tmp_path / "cycles.sqlite3")
+    journal.create_or_get_cycle("cycle-a", {}, now_utc=NOW)
+    journal.acquire_lease("cycle-a", "worker-1", now_utc=NOW, lease_seconds=10)
+
+    with pytest.raises(RuntimeError, match="live research cycle lease"):
+        journal.finish(
+            "cycle-a", owner_id="worker-1", status="completed",
+            stop_reason="done", now_utc=NOW + timedelta(seconds=10),
+        )
