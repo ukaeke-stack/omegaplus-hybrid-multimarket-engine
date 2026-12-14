@@ -679,3 +679,25 @@ def test_expired_approved_job_reclaims_only_after_durable_result_acceptance(tmp_
     assert recovered["attempts"] == 2
     assert recovered["status"] == "running"
     registry.close()
+
+
+def test_approval_lease_guard_does_not_block_unrelated_job_types(tmp_path):
+    registry = ResearchHypothesisRegistry(tmp_path / "hypotheses.sqlite")
+    queue = ResearchJobQueue(tmp_path / "jobs.sqlite")
+    queue.enqueue(
+        "ordinary-research-job", "ordinary-job-key", {"job_type": "ordinary_research"},
+        scheduled_at_utc=NOW, now_utc=NOW,
+    )
+    guard = bind_approved_hypothesis_expired_lease_guard(registry)
+    first = queue.claim_next("worker-one", now_utc=NOW, lease_seconds=1)
+    assert first is not None
+
+    recovered = queue.claim_next(
+        "worker-two", now_utc=NOW.replace(second=2), lease_seconds=30,
+        expired_lease_guard=guard,
+    )
+
+    assert recovered is not None
+    assert recovered["job_id"] == "ordinary-research-job"
+    assert recovered["attempts"] == 2
+    registry.close()
