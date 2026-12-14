@@ -77,3 +77,10 @@ The export is a local research artifact, not a betting slip, odds accumulator, A
 - Validation statuses are `invalid`, `stale`, `freshness_unknown`, `valid_unverified` and `valid_verified`. Schema validity never changes a provider's verification flag.
 - Current sample records deliberately have no source timestamp and remain unverified/non-live. Their freshness is unknown. No real fixture verification or provider freshness is implied.
 - The Fixture Discovery panel reports contract counts. This increment does not add a live provider or connect forecast requests.
+
+
+## APP-8 Automated fixture-contract tests
+- The pure fixture contract validator is extracted to `fixture-contract.js`, shared by the browser prototype and Node's built-in test runner.
+- Run from the repository root: `node --test tests/app-prototype/fixture-contract.test.js`.
+- Tests cover valid and unverified records, required fields, identical teams, invalid calendar dates, kickoff formatting, IANA timezone validation, unsupported statuses, missing/stale/future source timestamps, explicit verification state and duplicate IDs.
+- These tests validate the frontend fixture contract only; they do not verify real-world fixture truth or provider authenticity.
