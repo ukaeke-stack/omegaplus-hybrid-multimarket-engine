@@ -337,11 +337,22 @@ def _verify_checkpoint_registry_evidence(
             raise ValueError("checkpoint evidence lacks candidate metrics or paired comparisons")
         if not isinstance(benchmark_key, str) or benchmark_key not in paired:
             raise ValueError("checkpoint ranking references an absent paired benchmark")
+        manifest_benchmarks = manifest.get("benchmark_ids", [])
+        expected_benchmark_id = (
+            cycle_inputs.get("champion_candidate_id")
+            if benchmark_key == "champion"
+            else "league_prevalence" if benchmark_key == "league_prevalence" else None
+        )
+        if expected_benchmark_id is None or expected_benchmark_id not in manifest_benchmarks:
+            raise ValueError("checkpoint ranking benchmark is not part of the frozen manifest")
         try:
             brier_upper = paired[benchmark_key]["brier_score_delta_confidence_interval"]["upper"]
             log_upper = paired[benchmark_key]["log_loss_delta_confidence_interval"]["upper"]
         except (KeyError, TypeError) as exc:
             raise ValueError("checkpoint evidence lacks ranking confidence bounds") from exc
+        for value in (brier_upper, log_upper):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError("checkpoint ranking confidence bounds must be numeric")
         expected_robust = brier_upper < 0 and log_upper < 0
         rank = row.get("rank")
         if (
