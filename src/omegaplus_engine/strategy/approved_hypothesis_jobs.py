@@ -120,6 +120,11 @@ def bind_approved_hypothesis_executor(
                 or dict(approval) != expected_approval):
             raise ValueError("queued approval does not match the current human approval event")
 
-        return executor(payload)
+        result = executor(payload)
+        if not isinstance(result, Mapping):
+            raise ValueError("approved hypothesis executor must return a mapping")
+        if result.get("hypothesis_id") != hypothesis_id:
+            raise ValueError("executor result does not match the approved hypothesis identity")
+        return result
 
     return guarded
