@@ -28,6 +28,15 @@ class AuthenticatedReviewer:
     subject: str
     permissions: FrozenSet[str]
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.subject, str) or not self.subject.strip():
+            raise ValueError("authenticated reviewer subject must be non-empty")
+        if not isinstance(self.permissions, frozenset) or any(
+            not isinstance(permission, str) or not permission.strip()
+            for permission in self.permissions
+        ):
+            raise ValueError("authenticated reviewer permissions must be an immutable frozenset")
+
 
 Authenticator = Callable[[str], AuthenticatedReviewer]
 
@@ -72,8 +81,8 @@ class HypothesisReviewService:
             raise ReviewerAuthenticationError("authenticator returned no verified reviewer principal")
         if not isinstance(principal.subject, str) or not principal.subject.strip():
             raise ReviewerAuthenticationError("authenticated reviewer subject must be non-empty")
-        if not isinstance(principal.permissions, (set, frozenset, tuple, list)):
-            raise ReviewerAuthenticationError("authenticated reviewer permissions are invalid")
+        if not isinstance(principal.permissions, frozenset):
+            raise ReviewerAuthenticationError("authenticated reviewer permissions must be immutable")
         if permission not in principal.permissions:
             raise ReviewerAuthorizationError(f"reviewer lacks required permission: {permission}")
         return principal
