@@ -4,7 +4,9 @@ Candidate discovery is deliberately separated from production model promotion.
 """
 
 from omegaplus_engine.strategy.contracts import ExperimentManifest, FoldComparison, StrategyCandidate
-from omegaplus_engine.strategy.generator import generate_candidates
+from omegaplus_engine.strategy.generator import (
+    generate_candidates, generate_refined_candidates, generate_refined_candidates_from_registry,
+)
 from omegaplus_engine.strategy.registry import ExperimentRegistry
 from omegaplus_engine.strategy.health import ChampionHealthMonitor, ChampionHealthPolicy, ChampionHealthWindow
 from omegaplus_engine.strategy.health_runtime import evaluate_active_champion_health_window
@@ -35,7 +37,7 @@ __all__ = [
     "FixturePartitionManifest", "assess_registered_promotion_eligibility_with_partitions",
     "ProspectiveShadowEvidence", "assess_promotion_eligibility",
     "evaluate_candidate_cohort", "evaluate_rolling_origin",
-    "fit_decayed_goal_rate_model", "generate_candidates",
+    "fit_decayed_goal_rate_model", "generate_candidates", "generate_refined_candidates", "generate_refined_candidates_from_registry",
     "run_strategy_candidate", "run_candidate_shadow_forecast", "run_active_champion_health_shadow_forecast", "ShadowForecastLedger", "evaluate_active_champion_health_window",
 ]
 
