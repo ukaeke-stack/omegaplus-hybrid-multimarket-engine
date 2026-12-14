@@ -70,7 +70,7 @@ def test_worker_reports_failure_when_expired_lease_prevents_retry_recording(tmp_
 
     result = run_research_job_batch(queue, "worker-a", broken, now_utc=NOW, max_jobs=1)
 
-    failure = result["jobs_failed_or_requeued"][0]
+    failure = result["jobs_lease_lost"][0]
     assert failure["status"] == "running"
     assert failure["failure_recorded"] is False
     assert failure["error"] == "research executor timed out"
@@ -163,8 +163,8 @@ def test_worker_does_not_complete_after_heartbeat_failure(tmp_path, monkeypatch)
         lease_seconds=2, heartbeat_interval_seconds=1,
     )
     assert result["jobs_completed"] == []
-    assert result["jobs_failed_or_requeued"][0]["failure_recorded"] is False
-    assert "heartbeat failed" in result["jobs_failed_or_requeued"][0]["error"]
+    assert result["jobs_lease_lost"][0]["failure_recorded"] is False
+    assert "heartbeat failed" in result["jobs_lease_lost"][0]["error"]
 
 
 @pytest.mark.parametrize("interval", [0, 2, True])
