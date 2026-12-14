@@ -217,7 +217,8 @@ def test_worker_recovers_durable_acceptance_after_crash_and_later_revocation(tmp
     approval_event_id = job["payload"]["approval"]["event_id"]
     executions = []
 
-    def compute(payload):        executions.append(payload["hypothesis_id"])
+    def compute(payload):
+        executions.append(payload["hypothesis_id"])
         return {
             "hypothesis_id": payload["hypothesis_id"],
             "research_only": True,
@@ -437,7 +438,8 @@ def test_existing_registry_database_migrates_without_losing_approval_history(tmp
                 'awaiting_research_review','approved_for_validation','rejected'
             )),
             actor TEXT NOT NULL,
-            note TEXT NOT NULL,            occurred_at_utc TEXT NOT NULL
+            note TEXT NOT NULL,
+            occurred_at_utc TEXT NOT NULL
         );
     """)
     connection.execute(
