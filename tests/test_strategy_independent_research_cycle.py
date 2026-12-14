@@ -138,7 +138,8 @@ def test_independent_cycle_resumes_after_interrupted_later_round(tmp_path, monke
 
     registry = ExperimentRegistry()
     journal = ResearchCycleJournal(tmp_path / "independent-cycles.sqlite3")
-    parent, child = candidate(90), candidate(120)
+    parent = candidate(90)
+    child = candidate(120, parent.candidate_id)
     first, second = dataset(1, "holdout-1"), dataset(10, "holdout-2")
     calls = []
 
