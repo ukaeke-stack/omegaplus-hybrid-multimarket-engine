@@ -12,3 +12,7 @@
 
 /* APP-5 guided command centre */
 .command-feedback{margin-top:13px;padding:11px 12px;border:1px solid var(--line);border-radius:7px;background:var(--panel);font-size:11px;line-height:1.55;color:var(--muted)}.command-feedback[data-kind="success"]{border-color:#315b4d;color:#b9e2ce}.command-feedback[data-kind="warning"]{border-color:#725c38;color:#e8c995}.command-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.command-grid button{min-height:78px}@media(max-width:520px){.command-grid{grid-template-columns:1fr}.command-input-row{align-items:stretch;flex-direction:column}.command-input-row .button{width:100%}}
+
+
+/* APP-6 provider provenance and availability */
+.provider-status{display:flex;flex-direction:column;gap:5px;margin:14px 0;padding:12px 14px;border:1px solid var(--line);border-left:3px solid var(--amber);border-radius:7px;background:var(--panel)}.provider-status b{font-size:11px;color:var(--text)}.provider-status span{font-size:10px;line-height:1.5;color:var(--muted)}.provider-offline{border-left-color:#a45a52}
