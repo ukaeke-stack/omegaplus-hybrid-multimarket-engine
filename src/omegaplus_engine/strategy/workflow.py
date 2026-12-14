@@ -276,11 +276,27 @@ def generate_refined_candidates_from_registered_cohort(
     if not isinstance(experiment_ids, (list, tuple)) or not experiment_ids:
         raise ValueError("cohort result must include registered experiment IDs")
     stored_by_candidate: dict[str, dict] = {}
+    cohort_manifest_signature = None
     for experiment_id in experiment_ids:
         if not isinstance(experiment_id, str) or not experiment_id:
             raise ValueError("cohort experiment IDs must be non-empty strings")
         stored = registry.get(experiment_id)
         candidate_id = stored.get("candidate_id")
+        manifest = stored.get("manifest")
+        if not isinstance(manifest, dict) or manifest.get("candidate", {}).get("candidate_id") != candidate_id:
+            raise ValueError("registered manifest candidate identity is inconsistent")
+        signature = {
+            key: manifest.get(key)
+            for key in (
+                "dataset_fingerprint", "feature_version", "fit_cutoff_utc",
+                "evaluation_windows", "fold_fit_cutoffs_utc", "benchmark_ids",
+                "metric_names", "holdout_id", "policy_version",
+            )
+        }
+        if cohort_manifest_signature is None:
+            cohort_manifest_signature = signature
+        elif signature != cohort_manifest_signature:
+            raise ValueError("registered experiments do not share one frozen cohort manifest")
         if candidate_id in stored_by_candidate:
             raise ValueError("registered cohort contains duplicate candidate experiments")
         if stored.get("market_id") not in market_ids or stored.get("status") != "evaluated":
@@ -290,13 +306,38 @@ def generate_refined_candidates_from_registered_cohort(
             raise ValueError("every cohort experiment must have a persisted evidence artifact")
         evidence = artifact["evidence"]
         fingerprint = evidence.get("evidence_fingerprint")
-        if artifact.get("evidence_fingerprint") != fingerprint or not isinstance(fingerprint, str):
-            raise ValueError("persisted artifact fingerprint is inconsistent")
+        if (
+            not isinstance(fingerprint, str)
+            or artifact.get("evidence_fingerprint") != fingerprint
+            or evidence.get("candidate_id") != candidate_id
+            or evidence.get("market_id") != stored.get("market_id")
+        ):
+            raise ValueError("persisted artifact identity or fingerprint metadata is inconsistent")
+        fingerprint_payload = {
+            key: value for key, value in evidence.items()
+            if key not in {"evidence_fingerprint", "status", "promotion_eligible"}
+        }
+        calculated_fingerprint = "sha256:" + hashlib.sha256(
+            json.dumps(
+                fingerprint_payload, sort_keys=True, separators=(",", ":"), allow_nan=False
+            ).encode("utf-8")
+        ).hexdigest()
+        if calculated_fingerprint != fingerprint:
+            raise ValueError("persisted evidence content does not match its SHA-256 fingerprint")
+        calculated_artifact_id = "evaluation_" + hashlib.sha256(
+            json.dumps(
+                {"experiment_id": experiment_id, "evidence": evidence},
+                sort_keys=True, separators=(",", ":"), allow_nan=False,
+            ).encode("utf-8")
+        ).hexdigest()[:24]
+        if artifact.get("artifact_id") != calculated_artifact_id:
+            raise ValueError("persisted evaluation artifact ID does not match its contents")
         stored_by_candidate[candidate_id] = {
             "experiment_id": experiment_id,
             "artifact_id": artifact.get("artifact_id"),
             "fingerprint": fingerprint,
             "evidence": evidence,
+            "manifest": manifest,
         }
 
     verified_rows = []
@@ -318,11 +359,21 @@ def generate_refined_candidates_from_registered_cohort(
         if row.get("evidence_fingerprint") != stored["fingerprint"]:
             raise ValueError("ranking fingerprint does not match registry")
         evidence = stored["evidence"]
+        if evidence.get("candidate_id") != candidate_id or evidence.get("market_id") != cohort_result.get("market_id"):
+            raise ValueError("ranking candidate does not match the registered evidence market")
         paired = evidence.get("paired_deltas")
         benchmark_key = row.get("comparison_benchmark")
         if not isinstance(paired, dict) or not isinstance(benchmark_key, str) or benchmark_key not in paired:
             raise ValueError("persisted evidence lacks the registered paired benchmark comparison")
         comparison = paired[benchmark_key]
+        manifest_benchmarks = stored["manifest"].get("benchmark_ids", [])
+        expected_benchmark_id = (
+            evidence.get("champion_candidate_id")
+            if benchmark_key == "champion"
+            else "league_prevalence" if benchmark_key == "league_prevalence" else None
+        )
+        if expected_benchmark_id is None or expected_benchmark_id not in manifest_benchmarks:
+            raise ValueError("ranking benchmark is not part of the pre-registered manifest")
         try:
             brier_upper = comparison["brier_score_delta_confidence_interval"]["upper"]
             log_upper = comparison["log_loss_delta_confidence_interval"]["upper"]
