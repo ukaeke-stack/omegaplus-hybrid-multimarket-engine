@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
+import hashlib
 import json
 import math
 import random
@@ -18,6 +19,12 @@ from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.runner import fit_decayed_goal_rate_model
 
+
+
+def compute_evidence_fingerprint(payload: dict) -> str:
+    """Return the canonical SHA-256 fingerprint used for persisted research evidence."""
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return "sha256:" + hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 @dataclass(frozen=True, slots=True)
 class EvaluationFold:
