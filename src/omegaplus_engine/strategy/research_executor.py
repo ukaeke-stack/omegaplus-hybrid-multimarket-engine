@@ -234,13 +234,10 @@ class ResearchExecutionLedger:
         counts = {"running": 0, "completed": 0, "failed": 0}
         failures: dict[str, int] = {}
         integrity_failures: list[str] = []
-        interrupted: list[str] = []
         for run in runs:
             status = run["status"]
             counts[status] += 1
-            if status == "running":
-                interrupted.append(run["run_id"])
-            elif status == "failed":
+            if status == "failed":
                 failure_type = "UnknownError"
                 for event in reversed(run["events"]):
                     if event["status"] == "failed":
@@ -250,10 +247,29 @@ class ResearchExecutionLedger:
             elif status == "completed":
                 if not self.verify_result(run["run_id"])["valid"]:
                     integrity_failures.append(run["run_id"])
+        # A reviewed do_not_retry record remains historically running, but is no
+        # longer an unresolved operational alert.
+        interrupted = [run["run_id"] for run in self.list_interrupted()]
         with self._lock:
             reviewed_count = self._db.execute(
                 "SELECT COUNT(*) AS total FROM research_run_reviews"
             ).fetchone()["total"]
+        alerts: list[dict[str, str]] = []
+        for run_id in interrupted:
+            alerts.append({"severity": "critical", "code": "interrupted_run", "run_id": run_id})
+        for run in runs:
+            if run["status"] == "failed":
+                error_type = next(
+                    (event["payload"].get("error_type", "UnknownError")
+                     for event in reversed(run["events"]) if event["status"] == "failed"),
+                    "UnknownError",
+                )
+                alerts.append({"severity": "warning", "code": "execution_failed",
+                               "run_id": run["run_id"], "error_type": error_type})
+        for run_id in integrity_failures:
+            alerts.append({"severity": "critical", "code": "result_integrity_failure", "run_id": run_id})
+        severity_order = {"critical": 0, "warning": 1}
+        alerts.sort(key=lambda item: (severity_order[item["severity"]], item["code"], item["run_id"]))
         return {
             "total_runs": len(runs),
             "status_counts": counts,
@@ -261,8 +277,10 @@ class ResearchExecutionLedger:
             "interrupted_run_ids": interrupted,
             "reviewed_no_retry_count": reviewed_count,
             "result_integrity_failure_run_ids": integrity_failures,
+            "alerts": alerts,
             "healthy": not interrupted and not integrity_failures,
         }
+
     def get(self, run_id: str) -> dict[str, Any]:
         with self._lock:
             run = self._db.execute("SELECT * FROM research_runs WHERE run_id=?", (run_id,)).fetchone()
