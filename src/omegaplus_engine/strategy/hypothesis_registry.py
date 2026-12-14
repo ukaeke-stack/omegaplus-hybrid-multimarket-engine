@@ -12,6 +12,10 @@ from typing import Any
 _ALLOWED_DECISIONS = {"approved_for_validation", "rejected"}
 
 
+class ApprovalAuthorizationError(ValueError):
+    """Execution was not authorized by the current approval event."""
+
+
 def _utc(value: datetime | None) -> str:
     stamp = value or datetime.now(timezone.utc)
     if not isinstance(stamp, datetime) or stamp.tzinfo is None or stamp.utcoffset() is None:
@@ -256,7 +260,7 @@ class ResearchHypothesisRegistry:
                 ).fetchone()
                 if (row is None or row["status"] != "approved_for_validation"
                         or row["event_id"] != approval_event_id):
-                    raise ValueError("current human approval is required for execution")
+                    raise ApprovalAuthorizationError("current human approval is required for execution")
                 result = callback()
                 latest = self._connection.execute(
                     "SELECT event_id, status FROM research_hypothesis_events "
@@ -265,7 +269,7 @@ class ResearchHypothesisRegistry:
                 ).fetchone()
                 if (latest is None or latest["status"] != "approved_for_validation"
                         or latest["event_id"] != approval_event_id):
-                    raise ValueError("approval changed during execution")
+                    raise ApprovalAuthorizationError("approval changed during execution")
                 self._connection.execute("COMMIT")
                 return result
             except Exception:
