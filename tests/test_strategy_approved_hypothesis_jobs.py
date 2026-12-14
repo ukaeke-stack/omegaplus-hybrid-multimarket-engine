@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import sqlite3
@@ -278,4 +278,29 @@ def test_approval_expiry_must_be_after_approval_timestamp(tmp_path):
             note="Invalid expiry.", occurred_at_utc=NOW, expires_at_utc=NOW,
         )
     assert registry.get(hypothesis_id)["current_status"] == "awaiting_research_review"
+    registry.close()
+
+
+def test_subsecond_approval_and_revocation_events_preserve_chronological_order(tmp_path):
+    registry = ResearchHypothesisRegistry(tmp_path / "hypotheses.sqlite")
+    hypothesis_id = registry.enqueue(make_proposal(), created_at_utc=NOW)
+
+    approved_at = NOW + timedelta(microseconds=1)
+    approval_id = registry.record_review(
+        hypothesis_id, "approved_for_validation", actor="reviewer-precision",
+        note="Approval follows proposal creation by one microsecond.",
+        occurred_at_utc=approved_at,
+    )
+    revoked_at = approved_at + timedelta(microseconds=1)
+    revocation_id = registry.revoke_approval(
+        hypothesis_id, actor="reviewer-revocation",
+        note="Revocation follows approval by one microsecond.",
+        occurred_at_utc=revoked_at,
+    )
+
+    record = registry.get(hypothesis_id)
+    assert [event["event_id"] for event in record["events"][-2:]] == [
+        approval_id, revocation_id
+    ]
+    assert record["current_status"] == "approval_revoked"
     registry.close()
