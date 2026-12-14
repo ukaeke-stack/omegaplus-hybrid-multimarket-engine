@@ -114,3 +114,14 @@ The export is a local research artifact, not a betting slip, odds accumulator, A
 - Corrected escaped newline artifacts in APP-10 script references/export code so browser scripts are valid source.
 - Run tests with `node --test tests/app-prototype/*.test.js`.
 - API-1 approval, live fixture provider and forecast service remain separate integration blockers.
+
+
+## APP-12 Research-set lifecycle and request-state management
+- Added a request lifecycle state manager with explicit `draft`, `validated`, `prepared`, `rejected` and `cancelled` states. Illegal transitions are rejected.
+- Each lifecycle record carries a request ID, stable correlation ID, content fingerprint, timestamps and an append-only event history. Identity remains stable when the same request is prepared again.
+- Duplicate preparation is idempotent. Repeated creation of identical, non-cancelled request content reuses its existing lifecycle record; changed content receives a new identity.
+- Added a repository boundary with browser `sessionStorage` support and an in-memory fallback. This is tab-session persistence, not account, cross-device or server persistence.
+- Export now passes through lifecycle validation and preparation before the JSON file is created. Submission is explicitly disabled and cannot be triggered by the lifecycle manager.
+- Automated tests cover transitions, duplicate handling, identity stability, invalid requests, cancellation, repository recovery and event history.
+- Run all app prototype tests with `node --test tests/app-prototype/*.test.js`.
+- API-1 approval, live fixture provider and forecast service remain separate blockers.
