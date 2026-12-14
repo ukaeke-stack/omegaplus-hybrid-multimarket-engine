@@ -91,3 +91,30 @@ def test_events_are_append_only_audit_history(tmp_path):
 def test_memory_database_is_rejected_for_durable_queue():
     with pytest.raises(ValueError, match="file-backed"):
         ResearchJobQueue(":memory:")
+
+
+def test_concurrent_duplicate_enqueues_create_one_job_and_one_event(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    queue = make_queue(tmp_path)
+    workers = 8
+    start = Barrier(workers)
+
+    def submit(_):
+        start.wait()
+        return queue.enqueue(
+            "job-concurrent",
+            "cycle:concurrent",
+            {"cycle": "concurrent", "manifest": "frozen"},
+            scheduled_at_utc=NOW,
+            now_utc=NOW,
+        )
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(submit, range(workers)))
+
+    assert {result["job_id"] for result in results} == {"job-concurrent"}
+    assert {result["status"] for result in results} == {"queued"}
+    assert len(queue.list_events("job-concurrent")) == 1
+    assert queue.list_events("job-concurrent")[0]["event_type"] == "enqueued"
