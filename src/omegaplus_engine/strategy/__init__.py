@@ -5,6 +5,7 @@ Candidate discovery is deliberately separated from production model promotion.
 
 from omegaplus_engine.strategy.contracts import ExperimentManifest, FoldComparison, StrategyCandidate
 from omegaplus_engine.strategy.approved_evidence import ApprovedEvidenceManifest, build_approved_evidence_manifest
+from omegaplus_engine.strategy.execution_gateway import ResearchExecutionPermit, authorize_approved_research_execution
 from omegaplus_engine.strategy.generator import generate_candidates
 from omegaplus_engine.strategy.registry import ExperimentRegistry
 from omegaplus_engine.strategy.health import ChampionHealthMonitor, ChampionHealthPolicy, ChampionHealthWindow
@@ -30,7 +31,7 @@ from omegaplus_engine.strategy.evaluation import (
 )
 
 __all__ = [
-    "ApprovedEvidenceManifest", "build_approved_evidence_manifest", "AutoPromotionAuthorization", "ChampionHealthMonitor", "ChampionHealthPolicy", "ChampionHealthWindow", "ChampionRegistry", "DecayedGoalRateModel", "EvaluationFold", "ExperimentManifest", "ExperimentRegistry", "FoldComparison",
+    "ApprovedEvidenceManifest", "build_approved_evidence_manifest", "ResearchExecutionPermit", "authorize_approved_research_execution", "AutoPromotionAuthorization", "ChampionHealthMonitor", "ChampionHealthPolicy", "ChampionHealthWindow", "ChampionRegistry", "DecayedGoalRateModel", "EvaluationFold", "ExperimentManifest", "ExperimentRegistry", "FoldComparison",
     "StrategyCandidate", "IndependentValidationEvidence", "PromotionPolicy",
     "evaluate_registered_cohort", "evaluate_registered_experiment", "run_champion_shadow_forecast", "generate_and_evaluate_registered_cohort", "run_registered_candidate_cohort",
     "FixturePartitionManifest", "assess_registered_promotion_eligibility_with_partitions",
