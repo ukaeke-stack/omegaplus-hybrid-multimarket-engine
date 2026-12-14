@@ -11,6 +11,7 @@ from omegaplus_engine.strategy.runtime import (
     run_active_champion_health_shadow_forecast,
     run_candidate_shadow_forecast,
     run_champion_shadow_forecast,
+    settle_shadow_forecast_from_consensus_sources,
 )
 from omegaplus_engine.strategy.shadow import ShadowForecastLedger
 from omegaplus_engine.strategy.champion import AutoPromotionAuthorization, ChampionRegistry
