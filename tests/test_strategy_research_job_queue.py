@@ -165,3 +165,42 @@ def test_expired_lease_guard_can_allow_reclaim_after_external_review(tmp_path):
     assert reclaimed["lease_owner"] == "worker-b"
     assert reclaimed["attempts"] == 2
     assert reviewed_job_ids == ["job-reviewed"]
+
+
+def test_approved_hypothesis_expired_lease_requires_registry_guard_even_for_direct_claim(tmp_path):
+    queue = make_queue(tmp_path)
+    queue.enqueue(
+        "job-approved", "key-approved",
+        {"job_type": "approved_hypothesis_validation", "hypothesis_id": "hyp-1"},
+        scheduled_at_utc=NOW, now_utc=NOW, max_attempts=3,
+    )
+    queue.claim_next("worker-a", now_utc=NOW, lease_seconds=10)
+
+    # A direct queue caller that omits the registry guard must fail closed.
+    reclaimed = queue.claim_next(
+        "worker-b", now_utc=NOW + timedelta(seconds=11), lease_seconds=10,
+    )
+
+    assert reclaimed is None
+    stored = queue.get_job("job-approved")
+    assert stored["status"] == "running"
+    assert stored["lease_owner"] == "worker-a"
+    assert stored["attempts"] == 1
+
+
+def test_approved_hypothesis_expired_lease_can_reclaim_with_registry_guard(tmp_path):
+    queue = make_queue(tmp_path)
+    queue.enqueue(
+        "job-approved", "key-approved",
+        {"job_type": "approved_hypothesis_validation", "hypothesis_id": "hyp-1"},
+        scheduled_at_utc=NOW, now_utc=NOW, max_attempts=2,
+    )
+    queue.claim_next("worker-a", now_utc=NOW, lease_seconds=10)
+
+    reclaimed = queue.claim_next(
+        "worker-b", now_utc=NOW + timedelta(seconds=11), lease_seconds=10,
+        expired_lease_guard=lambda expired_job: expired_job["job_id"] == "job-approved",
+    )
+
+    assert reclaimed["lease_owner"] == "worker-b"
+    assert reclaimed["attempts"] == 2
