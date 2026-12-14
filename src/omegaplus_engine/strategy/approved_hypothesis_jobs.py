@@ -10,7 +10,10 @@ from omegaplus_engine.strategy.hypothesis_registry import (
     ResearchHypothesisRegistry,
 )
 from omegaplus_engine.strategy.research_job_queue import ResearchJobQueue
-from omegaplus_engine.strategy.research_job_worker import PermanentResearchJobError
+from omegaplus_engine.strategy.research_job_worker import (
+    PermanentResearchJobError,
+    run_research_job_batch,
+)
 
 JOB_TYPE = "approved_hypothesis_validation"
 SCHEMA_VERSION = 1
@@ -208,3 +211,37 @@ def bind_approved_hypothesis_expired_lease_guard(
         return accepted is not None
 
     return may_reclaim
+
+
+
+def run_approved_hypothesis_job_batch(
+    queue: ResearchJobQueue,
+    registry: ResearchHypothesisRegistry,
+    worker_id: str,
+    executor: ResearchExecutor,
+    *,
+    now_utc: datetime,
+    max_jobs: int = 1,
+    lease_seconds: int = 3600,
+    retry_delay_seconds: int = 60,
+    clock: Callable[[], datetime] | None = None,
+) -> dict:
+    """Run approved-hypothesis jobs with both authorization and recovery guards wired.
+
+    Callers should use this boundary rather than the generic worker directly:
+    it binds current human approval checks and the registry-backed expired-lease
+    guard together, preventing accidental omission of the recovery policy.
+    """
+    guarded_executor = bind_approved_hypothesis_executor(registry, executor)
+    lease_guard = bind_approved_hypothesis_expired_lease_guard(registry)
+    return run_research_job_batch(
+        queue,
+        worker_id,
+        guarded_executor,
+        now_utc=now_utc,
+        max_jobs=max_jobs,
+        lease_seconds=lease_seconds,
+        retry_delay_seconds=retry_delay_seconds,
+        clock=clock,
+        expired_lease_guard=lease_guard,
+    )
