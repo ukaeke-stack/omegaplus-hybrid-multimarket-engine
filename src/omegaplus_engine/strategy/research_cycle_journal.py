@@ -5,6 +5,7 @@ This module persists checkpoints; it does not start a scheduler or execute work.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import sqlite3
 from pathlib import Path
@@ -111,7 +112,6 @@ class ResearchCycleJournal:
         if isinstance(round_index, bool) or not isinstance(round_index, int) or round_index < 1:
             raise ValueError("round_index must be a positive integer")
         encoded = _json(dict(checkpoint))
-        import hashlib
         digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -195,7 +195,11 @@ class ResearchCycleJournal:
         if row is None:
             raise KeyError((cycle_id, round_index))
         result = dict(row)
-        result["checkpoint"] = json.loads(result.pop("checkpoint_json"))
+        encoded = result.pop("checkpoint_json")
+        actual_digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+        if actual_digest != result["checkpoint_sha256"]:
+            raise ValueError("stored research-cycle checkpoint failed SHA-256 integrity verification")
+        result["checkpoint"] = json.loads(encoded)
         return result
 
     def list_rounds(self, cycle_id: str) -> list[dict]:
