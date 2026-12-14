@@ -39,10 +39,10 @@ function renderProviderStatus(){
 const selected=new Set(),$=id=>document.getElementById(id);
 function fixtureAssessment(id){return validateFixtureCatalogue(DataProviders.fixture.list()).find(r=>r.fixture.id===id)||null;}
 function forecastGate(ids,assignments,providerAvailable){return assessForecastReadiness(DataProviders.fixture.list(),ids,assignments,providerAvailable);}
-const names={overview:"Overview",fixtures:"Fixtures",predictions:"Prediction Centre",builder:"Multi-Match Builder",command:"Command Centre"},storeKey="omegaplus.research-set.v1";
+const names={overview:"Overview",fixtures:"Fixtures",predictions:"Prediction Centre",builder:"Multi-Match Builder",history:"Request History",command:"Command Centre"},storeKey="omegaplus.research-set.v1";
 function loadSelection(){try{const saved=JSON.parse(sessionStorage.getItem(storeKey)||"[]");saved.filter(id=>fixtures.some(f=>f.id===id)).forEach(id=>selected.add(id));}catch(_){try{sessionStorage.removeItem(storeKey);}catch(__){}}}
 function saveSelection(){try{sessionStorage.setItem(storeKey,JSON.stringify([...selected]));}catch(_){}}
-function go(view){if(!names[view])return;document.querySelectorAll(".view").forEach(x=>x.classList.toggle("active",x.id==="view-"+view));document.querySelectorAll(".nav-item").forEach(x=>x.classList.toggle("active",x.dataset.view===view));$("page-name").textContent=names[view];$("menu-toggle").setAttribute("aria-expanded","false");document.querySelector(".sidebar").classList.remove("open");if(view==="builder")renderSelected();window.scrollTo({top:0,behavior:"smooth"});}
+function go(view){if(!names[view])return;document.querySelectorAll(".view").forEach(x=>x.classList.toggle("active",x.id==="view-"+view));document.querySelectorAll(".nav-item").forEach(x=>x.classList.toggle("active",x.dataset.view===view));$("page-name").textContent=names[view];$("menu-toggle").setAttribute("aria-expanded","false");document.querySelector(".sidebar").classList.remove("open");if(view==="builder")renderSelected();if(view==="history")renderRequestHistory();window.scrollTo({top:0,behavior:"smooth"});}
 function row(f){const on=selected.has(f.id);return `<article class="fixture-row"><button class="fixture-open" data-detail="${f.id}" aria-label="View details for ${f.home} versus ${f.away}"><div class="fixture-main"><b>${f.home} <span style="color:#8294aa">vs</span> ${f.away}</b><small>${f.competition} · ${f.country} · ${f.date}</small></div></button><div class="fixture-meta">${f.kickoff} WAT<small>Kick-off</small></div><div class="fixture-status">${f.status}</div><button class="select-fixture ${on?"selected":""}" data-select="${f.id}">${on?"✓ Added":"+ Add to set"}</button></article>`;}
 function filteredFixtures(){const q=$("fixture-search").value.trim().toLowerCase(),comp=$("competition-filter").value,country=$("country-filter").value,status=$("status-filter").value,date=$("date-filter").value;return DataProviders.fixture.list().filter(f=>(!q||[f.home,f.away,f.competition,f.country].join(" ").toLowerCase().includes(q))&&(!comp||f.competition===comp)&&(!country||f.country===country)&&(!status||f.status===status)&&(!date||f.date===date));}
 function renderFixtures(){const list=filteredFixtures();$("all-fixtures").innerHTML=list.length?list.map(row).join(""):'<div class="empty-state">No sample fixtures match these filters.</div>';$("result-count").textContent=list.length+" sample fixtures";const detail=$("fixture-detail");if(!detail.hidden&&!list.some(f=>f.id===detail.dataset.fixtureId))detail.hidden=true;}
@@ -69,7 +69,7 @@ function runCommand(raw){
  const nav=[["fixtures",["show fixtures","open fixtures","find fixtures"]],["predictions",["open prediction centre","open predictions","prediction centre"]],["builder",["open builder","open research builder","show research set"]],["overview",["show overview","open overview","dashboard"]]];
  const route=nav.find(([,terms])=>terms.includes(v));
  if(route){go(route[0]);commandFeedback("Opened "+names[route[0]]+".","success");return;}
- if(v==="validate research set"||v==="validate set"){go("builder");validateResearchSet();commandFeedback($("builder-validation").textContent,"warning");return;}
+ if(v==="open request history"||v==="show request history"||v==="request history"){go("history");commandFeedback("Opened local request history. Records are stored only in this browser tab session.","success");return;}\n if(v==="validate research set"||v==="validate set"){go("builder");validateResearchSet();commandFeedback($("builder-validation").textContent,"warning");return;}
  if(v==="clear research set"||v==="clear selections"){
   selected.clear();manualOrder=[];marketAssignments={};persistBuilderState();renderSelected();renderFixtures();renderOverview();go("builder");commandFeedback("Research set cleared for this browser session. No external data was changed.","success");return;
  }
@@ -192,15 +192,54 @@ function moveFixture(id,direction){
  [manualOrder[index],manualOrder[next]]=[manualOrder[next],manualOrder[index]];
  persistBuilderState();$("builder-sort").value="manual";renderSelected();
 }
-function exportResearchSet(){
+
+function downloadPreparedRequest(record){
+ if(!record||record.status!=="prepared"||!record.prepared||record.prepared.submitted!==false)return false;
+ const blob=new Blob([record.prepared.body],{type:record.prepared.content_type}),url=URL.createObjectURL(blob),link=document.createElement("a");
+ link.href=url;link.download="omegaplus-research-set-"+record.request_id+".json";document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);return true;
+}
+function renderRequestHistory(){
+ const list=requestLifecycle.list().sort((a,b)=>b.created_at.localeCompare(a.created_at)),host=$("request-history-list"),count=$("request-history-count");
+ if(!host)return;
+ if(count)count.textContent=String(list.length);
+ host.innerHTML=list.length?list.map(record=>{
+  const summary=record.request?.fixtures?.map(f=>f.home_team+" vs "+f.away_team).join(" · ")||"No fixture details";
+  const actions=record.status==="prepared"?'<button class="text-button" data-request-download="'+record.request_id+'">Download again</button>':"";
+  const cancel=["draft","validated","prepared","rejected"].includes(record.status)?'<button class="text-button" data-request-cancel="'+record.request_id+'">Cancel</button>':"";
+  return '<article class="history-card"><div class="history-top"><div><b>'+escapeHistoryText(record.request_id)+'</b><small>'+escapeHistoryText(record.created_at)+' · '+escapeHistoryText(record.correlation_id)+'</small></div><span class="history-status status-'+record.status+'">'+record.status.replaceAll("_"," ")+'</span></div><p>'+escapeHistoryText(summary)+'</p><div class="history-actions"><button class="text-button" data-request-inspect="'+record.request_id+'">Inspect</button>'+actions+cancel+'</div></article>';
+ }).join(""):'<div class="empty-state">No research requests have been prepared in this browser session.</div>';
+}
+function escapeHistoryText(value){
+ return String(value??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
+}
+function inspectResearchRequest(id){
+ const record=requestLifecycle.get(id),panel=$("request-history-detail");if(!panel)return;
+ if(!record){panel.hidden=false;panel.textContent="Request not found in this session.";return;}
+ const fixtures=record.request?.fixtures||[],errors=record.errors||[];
+ panel.hidden=false;
+ panel.innerHTML='<div class="history-detail-heading"><div><span class="eyebrow">REQUEST DETAILS</span><h2>'+escapeHistoryText(record.request_id)+'</h2></div><span class="history-status status-'+record.status+'">'+record.status+'</span></div>'+
+ '<div class="history-detail-grid"><div><small>Correlation ID</small><b>'+escapeHistoryText(record.correlation_id)+'</b></div><div><small>Created</small><b>'+escapeHistoryText(record.created_at)+'</b></div><div><small>Updated</small><b>'+escapeHistoryText(record.updated_at)+'</b></div><div><small>Submission</small><b>Disabled · not submitted</b></div></div>'+
+ '<h3>Fixtures ('+fixtures.length+')</h3><ul>'+fixtures.map(f=>'<li>'+escapeHistoryText(f.home_team)+' vs '+escapeHistoryText(f.away_team)+' · '+escapeHistoryText(f.market_key)+'</li>').join("")+'</ul>'+
+ (errors.length?'<h3>Validation errors</h3><ul>'+errors.map(e=>'<li>'+escapeHistoryText(e.code)+' · '+escapeHistoryText(e.path)+' · '+escapeHistoryText(e.message)+'</li>').join("")+'</ul>':'')+
+ '<h3>Lifecycle events</h3><ol>'+record.events.map(e=>'<li>'+escapeHistoryText(e.type)+' · '+escapeHistoryText(e.at)+'</li>').join("")+'</ol>'+
+ (record.status==="prepared"?'<button class="button button-primary" data-request-download="'+record.request_id+'">Recover prepared export</button>':'');
+}
+document.addEventListener("click",e=>{
+ const inspect=e.target.closest("[data-request-inspect]");if(inspect){inspectResearchRequest(inspect.dataset.requestInspect);return;}
+ const download=e.target.closest("[data-request-download]");if(download){const record=requestLifecycle.get(download.dataset.requestDownload);if(downloadPreparedRequest(record)){const status=$("request-history-feedback");if(status)status.textContent="Prepared export downloaded again. No request was submitted.";}return;}
+ const cancel=e.target.closest("[data-request-cancel]");if(cancel){const result=requestLifecycle.cancel(cancel.dataset.requestCancel);const status=$("request-history-feedback");if(status)status.textContent=result.ok?"Request cancelled locally.":"Unable to cancel: "+(result.error?.code||"invalid_transition");renderRequestHistory();return;}
+});
+\nfunction exportResearchSet(){
  const list=orderedSelection(),missing=list.filter(f=>!marketAssignments[f.id]),gate=forecastGate(list.map(f=>f.id),marketAssignments,DataProviders.forecast.isAvailable());
  if(!list.length||missing.length){$("export-status").textContent=!list.length?"Export blocked: add at least one fixture.":"Export blocked: assign a market to every selected fixture.";return;}
  const payload={schema_version:"omegaplus.research-set.v1",record_type:"research_only_not_betting_slip",created_at:new Date().toISOString(),source:"static_app_prototype_sample_data",submission_enabled:false,fixtures:list.map(f=>{const assessment=fixtureAssessment(f.id);return {fixture_id:f.id,home_team:f.home,away_team:f.away,competition:f.competition,country:f.country,kickoff_date:f.date,kickoff_time:f.kickoff,time_zone:"Africa/Lagos",fixture_status:f.status,market_key:marketAssignments[f.id],data_verified:Boolean(f.verified),contract_status:assessment.status,contract_issues:assessment.issues};}),validation:{unique_fixture_count:new Set(list.map(f=>f.id)).size,market_assignments_complete:true,fixture_contract_blockers:gate.blockers,forecast_ready:gate.ready,fixtures_verified:list.every(f=>fixtureAssessment(f.id)?.status==="valid_verified"),forecast_api_connected:false},forecast_readiness:{ready:false,blockers:gate.blockers}};
- const serialized=serializeResearchRequest(payload);
- if(!serialized.ok){$("export-status").textContent="Export blocked: "+serialized.errors.map(e=>e.code+" ("+e.path+")").join(" · ");return;}
- const blob=new Blob([serialized.json],{type:serialized.contentType}),url=URL.createObjectURL(blob),link=document.createElement("a");
- link.href=url;link.download="omegaplus-research-set.json";document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);
- $("export-status").textContent="JSON research export created. It contains unverified sample data and cannot be submitted as a live forecast request.";
+ const created=requestLifecycle.create(payload);
+ if(!created.ok){$("export-status").textContent="Export blocked: "+(created.error?.code||"request_lifecycle_error");return;}
+ const prepared=requestLifecycle.prepare(created.record.request_id);
+ if(!prepared.ok||prepared.record.status!=="prepared"){$("export-status").textContent="Export blocked: "+(prepared.errors||[prepared.error||{code:"request_not_prepared"}]).map(e=>e.code).join(" · ");renderRequestHistory();return;}
+ downloadPreparedRequest(prepared.record);
+ $("export-status").textContent="Prepared JSON export created. Request "+prepared.record.request_id+" · not submitted. History is available in Request History.";
+ renderRequestHistory();
 }
 document.addEventListener("change",e=>{
  if(e.target.matches("[data-market-fixture]")){marketAssignments[e.target.dataset.marketFixture]=e.target.value;persistBuilderState();renderSelected();return;}
