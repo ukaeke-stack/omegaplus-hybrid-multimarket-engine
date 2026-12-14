@@ -345,7 +345,7 @@ def test_atomic_result_acceptance_rejects_expired_approval_and_replays_prior_acc
 def test_atomic_acceptance_uses_time_after_sqlite_write_lock_wait(tmp_path):
     database = tmp_path / "atomic-expiry-lock.sqlite"
     approved_at = datetime.now(timezone.utc) - timedelta(seconds=5)
-    expires_at = datetime.now(timezone.utc) + __import__("datetime").timedelta(milliseconds=350)
+    expires_at = datetime.now(timezone.utc) + timedelta(milliseconds=350)
     registry, hypothesis_id, approval_id = _approved_registry_with_expiry(
         database, approved_at=approved_at, expires_at=expires_at
     )
