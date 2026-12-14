@@ -314,15 +314,29 @@ def _verify_checkpoint_registry_evidence(
 
         row = ranked_by_candidate[candidate_id]
         candidate_metrics = evidence.get("metrics", {}).get("candidate", {})
-        if not isinstance(candidate_metrics, dict):
-            raise ValueError("checkpoint evidence lacks candidate ranking metrics")
+        paired = evidence.get("paired_deltas")
+        benchmark_key = row.get("comparison_benchmark")
+        if not isinstance(candidate_metrics, dict) or not isinstance(paired, dict):
+            raise ValueError("checkpoint evidence lacks candidate metrics or paired comparisons")
+        if not isinstance(benchmark_key, str) or benchmark_key not in paired:
+            raise ValueError("checkpoint ranking references an absent paired benchmark")
+        try:
+            brier_upper = paired[benchmark_key]["brier_score_delta_confidence_interval"]["upper"]
+            log_upper = paired[benchmark_key]["log_loss_delta_confidence_interval"]["upper"]
+        except (KeyError, TypeError) as exc:
+            raise ValueError("checkpoint evidence lacks ranking confidence bounds") from exc
+        expected_robust = brier_upper < 0 and log_upper < 0
+        rank = row.get("rank")
         if (
-            row.get("experiment_id") != experiment_id
+            isinstance(rank, bool) or not isinstance(rank, int)
+            or rank < 1 or rank > len(expected_candidate_ids)
+            or row.get("experiment_id") != experiment_id
             or row.get("evaluation_artifact_id") != calculated_artifact_id
             or row.get("evidence_fingerprint") != fingerprint
             or row.get("market_id") != evidence.get("market_id")
             or row.get("brier_score") != candidate_metrics.get("brier_score")
             or row.get("log_loss") != candidate_metrics.get("log_loss")
+            or row.get("beats_benchmark_on_both_metrics_with_adjusted_intervals") is not expected_robust
         ):
             raise ValueError("checkpoint ranking does not match its immutable registry evidence")
 
