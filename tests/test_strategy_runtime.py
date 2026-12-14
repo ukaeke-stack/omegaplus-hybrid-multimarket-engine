@@ -84,7 +84,7 @@ def register_champion(monkeypatch):
         experiment_registry=object(),
         experiment_id="experiment_runtime_verified",
         holdout=object(),
-        shadow=object(),
+        shadow_ledger=object(),
         policy=object(),
         partitions=object(),
         authorization_id=authorization.authorization_id,
