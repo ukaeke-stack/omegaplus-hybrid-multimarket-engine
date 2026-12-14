@@ -3,7 +3,8 @@
 Candidate discovery is deliberately separated from production model promotion.
 """
 
-from omegaplus_engine.strategy.contracts import ExperimentManifest, FoldComparison, StrategyCandidate\nfrom omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
+from omegaplus_engine.strategy.contracts import ExperimentManifest, FoldComparison, StrategyCandidate
+from omegaplus_engine.strategy.research_cycle_journal import ResearchCycleJournal
 from omegaplus_engine.strategy.generator import generate_candidates, generate_refined_candidates
 from omegaplus_engine.strategy.registry import ExperimentRegistry
 from omegaplus_engine.strategy.health import ChampionHealthMonitor, ChampionHealthPolicy, ChampionHealthWindow
