@@ -867,7 +867,10 @@ def test_checkpoint_recovery_verifies_real_append_only_registry_records():
         "promotion_eligible": False,
         "status": "registered_cohort_research_only",
     }
-    evidence["evidence_fingerprint"] = cycle.compute_evidence_fingerprint(evidence)
+    evidence["evidence_fingerprint"] = cycle.compute_evidence_fingerprint({
+        key: value for key, value in evidence.items()
+        if key not in {"status", "promotion_eligible"}
+    })
     artifact_id = registry.record_evaluation_artifact(
         experiment_id, evidence, recorded_at_utc=evaluated_at
     )
@@ -876,7 +879,7 @@ def test_checkpoint_recovery_verifies_real_append_only_registry_records():
         "evaluated",
         actor="research-runner",
         note="complete research evaluation persisted",
-        occurred_at_utc=evaluated_at,
+        occurred_at_utc=datetime.now(timezone.utc) + timedelta(seconds=1),
     )
     round_result = {
         "experiment_ids": [experiment_id],
