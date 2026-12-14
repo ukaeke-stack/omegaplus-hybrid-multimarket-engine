@@ -124,6 +124,16 @@ class ResearchJobQueue:
                     BEGIN
                         SELECT RAISE(ABORT, 'research job checkpoints are immutable');
                     END;
+                    CREATE TRIGGER IF NOT EXISTS research_job_events_no_update
+                    BEFORE UPDATE ON research_job_events
+                    BEGIN
+                        SELECT RAISE(ABORT, 'research job audit events are immutable');
+                    END;
+                    CREATE TRIGGER IF NOT EXISTS research_job_events_no_delete
+                    BEFORE DELETE ON research_job_events
+                    BEGIN
+                        SELECT RAISE(ABORT, 'research job audit events are immutable');
+                    END;
                 """)
                 db.commit()
             except Exception:
