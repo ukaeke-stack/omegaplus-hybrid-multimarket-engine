@@ -367,6 +367,15 @@ def test_registry_verifies_each_artifact_and_reconstructs_complete_cohort_finger
 
     verified = registry.get_verified_cohort_ranking([item.experiment_id for item in manifests])
     assert verified == ranking
+    from omegaplus_engine.strategy.generator import generate_refined_candidates_from_registry
+    refined = generate_refined_candidates_from_registry(
+        registry,
+        [item.experiment_id for item in manifests],
+        models,
+        "git:refined",
+    )
+    assert len(refined) == 6
+    assert all(item.parent_strategy_id == models[0].candidate_id for item in refined)
     with pytest.raises(ValueError, match="cohort experiment order"):
         registry.get_verified_cohort_ranking([manifests[1].experiment_id, manifests[0].experiment_id])
     with pytest.raises(ValueError, match="cohort experiment order"):
