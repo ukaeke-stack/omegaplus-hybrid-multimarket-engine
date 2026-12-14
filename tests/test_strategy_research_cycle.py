@@ -309,6 +309,8 @@ def test_checkpoint_recovery_binds_ranking_to_registry_artifact_and_frozen_manif
         "candidate_id": seed.candidate_id,
         "market_id": seed.market_id,
         "metrics": {"brier_score": 0.21, "log_loss": 0.61},
+        "promotion_eligible": False,
+        "status": "registered_cohort_research_only",
     }
     fingerprint = "sha256:" + hashlib.sha256(
         json.dumps(evidence, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
