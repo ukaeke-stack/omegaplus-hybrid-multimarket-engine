@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from omegaplus_engine.data.adapters import HistoricalMatchAdapter
+from omegaplus_engine.data.conflict_resolution import FixtureIdentity
 from omegaplus_engine.data.conflict_resolution_registry import ConflictDecisionRegistry
 from omegaplus_engine.data.manifest import (
     build_import_manifest,
@@ -127,6 +128,22 @@ def import_reconciled_registered_source(
     reconciled_records = list(result.records)
     if not reconciled_records:
         raise ValueError("reconciliation produced no canonical records")
+
+    applied_ids = set(result.applied_decision_ids)
+    applied_decisions = {
+        decision.decision_id: decision
+        for fixture in {
+            FixtureIdentity.from_record(record) for record in records
+        }
+        for decision in decision_registry.list_for_fixture(fixture)
+        if decision.decision_id in applied_ids
+    }
+    if set(applied_decisions) != applied_ids:
+        raise ValueError("could not reconstruct complete persisted decision provenance")
+    approval_time = approval.approved_at_utc.astimezone(timezone.utc)
+    if any(decision.decided_at_utc > approval_time for decision in applied_decisions.values()):
+        raise ValueError("dataset approval must occur after every applied conflict decision")
+
     reconciled_report = audit_dataset(reconciled_records)
     if reconciled_report.duplicate_fixture_groups or reconciled_report.conflicting_fixture_groups:
         raise ValueError("reconciled dataset still contains duplicate or conflicting fixtures")
@@ -152,6 +169,20 @@ def import_reconciled_registered_source(
         ),
         "conflicting_fixture_groups_resolved": len(result.applied_decision_ids),
         "applied_decision_ids": list(result.applied_decision_ids),
+        "applied_decisions": [
+            {
+                "decision_id": decision.decision_id,
+                "kickoff_utc": decision.fixture.kickoff_utc.isoformat().replace("+00:00", "Z"),
+                "competition": decision.fixture.competition,
+                "home_team": decision.fixture.home_team,
+                "away_team": decision.fixture.away_team,
+                "selected_match_id": decision.selected_match_id,
+                "reviewer_subject": decision.reviewer_subject,
+                "decided_at_utc": decision.decided_at_utc.isoformat().replace("+00:00", "Z"),
+                "rationale": decision.rationale,
+            }
+            for decision in sorted(applied_decisions.values(), key=lambda item: item.decision_id)
+        ],
     }
     return _write_import_artifacts(
         source.source_id, reconciled_records, input_path, output_dir,
