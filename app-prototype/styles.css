@@ -24,3 +24,29 @@
 
 /* APP-13 request history and recovery */
 .history-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:18px 0 10px;padding:12px 14px;background:var(--panel);border:1px solid var(--line);border-radius:8px}.history-toolbar b{font-size:15px}.history-toolbar span{font-size:10px;color:var(--muted)}.history-list{display:grid;gap:9px}.history-card,.history-detail{padding:15px;background:var(--panel);border:1px solid var(--line);border-radius:9px;margin-bottom:9px}.history-top,.history-detail-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}.history-top b,.history-top small{display:block;overflow-wrap:anywhere}.history-top b{font-size:11px}.history-top small{font-size:9px;color:var(--muted);margin-top:4px}.history-card p{font-size:10px;color:var(--muted);line-height:1.5;margin:11px 0}.history-status{flex:none;padding:4px 7px;border-radius:5px;border:1px solid var(--line);font-size:8px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}.history-status.status-prepared{color:#b9e2ce;border-color:#315b4d}.history-status.status-rejected{color:#e8c995;border-color:#725c38}.history-status.status-cancelled{color:#aab5c4}.history-actions{display:flex;flex-wrap:wrap;gap:14px;border-top:1px solid var(--line);padding-top:9px}.history-detail{margin-top:16px}.history-detail h2{font-size:16px;overflow-wrap:anywhere}.history-detail h3{font-size:11px;margin:17px 0 7px}.history-detail ul,.history-detail ol{padding-left:19px;color:var(--muted);font-size:10px;line-height:1.8;overflow-wrap:anywhere}.history-detail-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:13px}.history-detail-grid div{padding:10px;background:#111c2b;border:1px solid var(--line);border-radius:6px;min-width:0}.history-detail-grid small,.history-detail-grid b{display:block;overflow-wrap:anywhere}.history-detail-grid small{font-size:9px;color:var(--muted);margin-bottom:5px}.history-detail-grid b{font-size:10px}.history-detail .button{margin-top:12px}@media(max-width:520px){.history-top{flex-direction:column}.history-detail-grid{grid-template-columns:1fr}}
+
+/* APP-20 validated forecast result presentation */
+.forecast-observation{margin:16px 0;padding:20px;border:1px solid var(--line,#dbe3ee);border-radius:16px;background:var(--panel,#fff);color:var(--text,#182235)}
+.forecast-observation-header h3{margin:6px 0 14px;font-size:1.2rem}
+.forecast-meta,.forecast-columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+.forecast-meta>span,.forecast-metric{display:block;padding:12px;border:1px solid var(--line,#dbe3ee);border-radius:10px}
+.forecast-meta small,.forecast-metric small{display:block;color:var(--muted,#64748b);font-size:.78rem;margin-bottom:5px}
+.forecast-meta b,.forecast-metric>b{display:block;overflow-wrap:anywhere}
+.forecast-calibration-note,.forecast-metric p,.forecast-uncertainty p,.forecast-provenance p{color:var(--muted,#64748b);font-size:.88rem;line-height:1.5}
+.forecast-fixture-card{margin-top:16px;padding:16px;border:1px solid var(--line,#dbe3ee);border-radius:12px}
+.forecast-fixture-card h4,.forecast-provenance h4,.forecast-warnings h4{margin:0 0 12px}
+.forecast-market-card{margin-top:12px;padding:14px;background:var(--surface,#f7f9fc);border-radius:10px}
+.forecast-market-card h5{margin:0 0 12px;text-transform:capitalize}
+.forecast-outcomes{list-style:none;padding:0;margin:8px 0 0}
+.forecast-outcome{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--line,#dbe3ee)}
+.forecast-outcome.is-selected{font-weight:700}
+.forecast-selected-label{font-size:.72rem;color:var(--accent,#3566c8)}
+.forecast-metric small span{font-weight:400}
+.forecast-uncertainty{margin-top:12px;padding:12px;border-left:3px solid var(--accent,#3566c8);background:var(--panel,#fff);border-radius:6px}
+.forecast-uncertainty p{margin:6px 0}
+.forecast-interval{font-size:.84rem;font-weight:600}
+.forecast-provenance,.forecast-warnings{margin-top:16px;padding-top:12px;border-top:1px solid var(--line,#dbe3ee)}
+.forecast-provenance ul,.forecast-warnings ul{padding-left:20px;overflow-wrap:anywhere}
+.forecast-observation.forecast-failed,.forecast-observation.forecast-abstained,.forecast-observation.forecast-invalid{border-color:#d97757}
+.forecast-failed .forecast-observation-header h3,.forecast-abstained .forecast-observation-header h3,.forecast-invalid .forecast-observation-header h3{color:#a43f2c}
+@media(max-width:640px){.forecast-observation{padding:14px}.forecast-fixture-card{padding:12px}.forecast-columns{grid-template-columns:1fr}}
