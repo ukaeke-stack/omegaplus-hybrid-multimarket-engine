@@ -80,7 +80,16 @@ def test_guarded_executor_rechecks_registry_approval_and_exact_snapshot(tmp_path
     )
     seen = []
     guarded = bind_approved_hypothesis_executor(
-        registry, lambda payload: seen.append(payload["hypothesis_id"]) or {"ok": True}
+        registry, lambda payload: seen.append(payload["hypothesis_id"]) or {
+            "hypothesis_id": payload["hypothesis_id"],
+            "research_only": True,
+            "candidate_modified": False,
+            "experiment_created": False,
+            "promotion_eligible": False,
+            "deployment_authorized": False,
+            "production_model_changed": False,
+            "ok": True,
+        }
     )
     assert guarded(job["payload"]) == {"ok": True}
     assert seen == [hypothesis_id]

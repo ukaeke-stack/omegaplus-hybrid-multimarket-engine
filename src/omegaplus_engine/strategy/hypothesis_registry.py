@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import sqlite3
 import threading
-from typing import Any
+from typing import Any, Mapping
 
 _ALLOWED_DECISIONS = {"approved_for_validation", "rejected"}
 
@@ -112,6 +112,21 @@ class ResearchHypothesisRegistry:
             );
             CREATE INDEX IF NOT EXISTS idx_research_hypothesis_events_order
                 ON research_hypothesis_events(hypothesis_id, occurred_at_utc, event_id);
+            CREATE TABLE IF NOT EXISTS research_hypothesis_results (
+                result_id TEXT PRIMARY KEY,
+                hypothesis_id TEXT NOT NULL REFERENCES research_hypotheses(hypothesis_id),
+                approval_event_id TEXT NOT NULL REFERENCES research_hypothesis_events(event_id),
+                result_fingerprint TEXT NOT NULL,
+                result_json TEXT NOT NULL,
+                accepted_at_utc TEXT NOT NULL,
+                UNIQUE(hypothesis_id, approval_event_id)
+            );
+            CREATE TRIGGER IF NOT EXISTS research_hypothesis_results_no_update
+                BEFORE UPDATE ON research_hypothesis_results
+                BEGIN SELECT RAISE(ABORT, 'accepted research results are append-only'); END;
+            CREATE TRIGGER IF NOT EXISTS research_hypothesis_results_no_delete
+                BEFORE DELETE ON research_hypothesis_results
+                BEGIN SELECT RAISE(ABORT, 'accepted research results are append-only'); END;
             CREATE TRIGGER IF NOT EXISTS research_hypotheses_no_update
                 BEFORE UPDATE ON research_hypotheses
                 BEGIN SELECT RAISE(ABORT, 'hypothesis proposals are immutable'); END;
@@ -249,6 +264,115 @@ class ResearchHypothesisRegistry:
             except Exception:
                 self._connection.execute("ROLLBACK")
                 raise
+
+    def accept_result(
+        self,
+        hypothesis_id: str,
+        approval_event_id: str,
+        result: Any,
+        *,
+        accepted_at_utc: datetime | None = None,
+    ) -> dict:
+        """Atomically accept one immutable result while its exact approval is current.
+
+        The acceptance row is the canonical commit point. A later revocation does
+        not erase a result accepted before it, while a revocation that commits
+        first prevents acceptance. Replays for the same approval are idempotent
+        only when the complete result is byte-for-byte canonical-equivalent.
+        """
+        if not isinstance(hypothesis_id, str) or not hypothesis_id.strip():
+            raise ValueError("hypothesis_id must be non-empty")
+        if not isinstance(approval_event_id, str) or not approval_event_id.strip():
+            raise ValueError("approval_event_id must be non-empty")
+        if not isinstance(result, Mapping):
+            raise ValueError("accepted research result must be a mapping")
+        result_data = dict(result)
+        result_hypothesis_id = result_data.get("hypothesis_id")
+        if (not isinstance(result_hypothesis_id, str)
+                or not result_hypothesis_id.strip()
+                or result_hypothesis_id != hypothesis_id):
+            raise ValueError(
+                "accepted result must include the matching approved hypothesis identity"
+            )
+        if (result_data.get("research_only") is not True
+                or result_data.get("candidate_modified") is not False
+                or result_data.get("experiment_created") is not False
+                or result_data.get("promotion_eligible") is not False
+                or result_data.get("deployment_authorized") is not False
+                or result_data.get("production_model_changed") is not False):
+            raise ValueError("accepted research result violates the research-only boundary")
+        encoded = _canonical(result_data)
+        fingerprint = _hash(result_data)
+        accepted = _utc(accepted_at_utc)
+        result_id = "accepted_" + _hash({
+            "hypothesis_id": hypothesis_id,
+            "approval_event_id": approval_event_id,
+            "result_fingerprint": fingerprint,
+        })[:24]
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                existing = self._connection.execute(
+                    "SELECT * FROM research_hypothesis_results "
+                    "WHERE hypothesis_id = ? AND approval_event_id = ?",
+                    (hypothesis_id, approval_event_id),
+                ).fetchone()
+                if existing is not None:
+                    if (existing["result_fingerprint"] != fingerprint
+                            or existing["result_json"] != encoded):
+                        raise ValueError("approval already has a different accepted result")
+                    self._connection.execute("COMMIT")
+                    return {
+                        **dict(existing),
+                        "result": json.loads(existing["result_json"]),
+                    }
+
+                current = self._connection.execute(
+                    "SELECT event_id, status, actor, occurred_at_utc FROM research_hypothesis_events "
+                    "WHERE hypothesis_id = ? ORDER BY rowid DESC LIMIT 1",
+                    (hypothesis_id,),
+                ).fetchone()
+                if (current is None
+                        or current["status"] != "approved_for_validation"
+                        or current["event_id"] != approval_event_id
+                        or not current["actor"].strip()
+                        or current["actor"].strip().casefold() == "system"):
+                    raise ApprovalAuthorizationError(
+                        "approval is no longer current; result cannot be accepted"
+                    )
+                if _parse_utc(accepted) < _parse_utc(current["occurred_at_utc"]):
+                    raise ValueError("result acceptance timestamp cannot precede its approval")
+                self._connection.execute(
+                    "INSERT INTO research_hypothesis_results "
+                    "(result_id, hypothesis_id, approval_event_id, result_fingerprint, result_json, accepted_at_utc) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (result_id, hypothesis_id, approval_event_id, fingerprint, encoded, accepted),
+                )
+                self._connection.execute("COMMIT")
+                return {
+                    "result_id": result_id,
+                    "hypothesis_id": hypothesis_id,
+                    "approval_event_id": approval_event_id,
+                    "result_fingerprint": fingerprint,
+                    "result_json": encoded,
+                    "accepted_at_utc": accepted,
+                    "result": json.loads(encoded),
+                }
+            except Exception:
+                self._connection.execute("ROLLBACK")
+                raise
+
+    def get_accepted_result(self, hypothesis_id: str, approval_event_id: str) -> dict | None:
+        """Return the durable canonical result accepted for an exact approval."""
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT * FROM research_hypothesis_results "
+                "WHERE hypothesis_id = ? AND approval_event_id = ?",
+                (hypothesis_id, approval_event_id),
+            ).fetchone()
+        if row is None:
+            return None
+        return {**dict(row), "result": json.loads(row["result_json"])}
 
     def assert_current_approval(self, hypothesis_id: str, approval_event_id: str) -> None:
         """Short final approval check; no lock is held during research computation."""
