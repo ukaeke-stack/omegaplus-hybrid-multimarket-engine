@@ -304,7 +304,7 @@ def test_prospective_validation_rejects_reused_dataset_fingerprint():
 
     registry = ExperimentRegistry()
     parent = candidate()
-    parent_result = run(registry, models=(parent, candidate("dixon_coles_decay")))
+    parent_result = run(registry)
     child = StrategyCandidate(
         "over_2_5", "poisson_decay",
         {"half_life_days": 120, "prior_strength": 8},
@@ -328,7 +328,7 @@ def test_prospective_validation_rejects_parent_evaluation_fixture_reuse():
 
     registry = ExperimentRegistry()
     parent = candidate()
-    parent_result = run(registry, models=(parent, candidate("dixon_coles_decay")))
+    parent_result = run(registry)
     child = StrategyCandidate(
         "over_2_5", "poisson_decay",
         {"half_life_days": 120, "prior_strength": 8},
