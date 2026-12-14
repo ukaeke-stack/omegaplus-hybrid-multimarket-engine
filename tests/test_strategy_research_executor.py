@@ -152,6 +152,8 @@ def test_completed_result_fingerprint_is_recomputed_and_tampering_detected():
         run_key="integrity-check", started_at_utc=STAMP, finished_at_utc=STAMP,
     )
     assert ledger.verify_result(receipt.run_id)["valid"] is True
+    # Simulate out-of-band database tampering by an actor able to alter schema.
+    ledger._db.execute("DROP TRIGGER research_run_results_no_update")
     ledger._db.execute(
         "UPDATE research_run_results SET result_json=? WHERE run_id=?",
         ('{"score":0.99}', receipt.run_id),
