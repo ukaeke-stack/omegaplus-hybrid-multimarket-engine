@@ -11,6 +11,7 @@ from omegaplus_engine.strategy.approved_hypothesis_jobs import (
     bind_approved_hypothesis_executor,
     bind_approved_hypothesis_expired_lease_guard,
     enqueue_approved_hypothesis_job,
+    run_approved_hypothesis_job_batch,
 )
 from omegaplus_engine.strategy.hypothesis_registry import (
     ApprovalAuthorizationError,
@@ -566,12 +567,14 @@ def test_result_acceptance_and_revocation_serialize_across_connections(tmp_path,
     )
 
     def accept():
-        return first_registry.accept_result(
+        acceptance_registry = first_registry if first_writer == "acceptance" else second_writer_registry
+        return acceptance_registry.accept_result(
             hypothesis_id, approval_event_id, accepted_result, accepted_at_utc=NOW
         )
 
     def revoke():
-        return second_writer_registry.revoke_approval(
+        revocation_registry = second_writer_registry if first_writer == "acceptance" else first_registry
+        return revocation_registry.revoke_approval(
             hypothesis_id,
             actor="independent-reviewer",
             note="Concurrent revocation serialization test.",
@@ -676,4 +679,64 @@ def test_expired_approved_job_reclaims_only_after_durable_result_acceptance(tmp_
     assert recovered["job_id"] == job["job_id"]
     assert recovered["attempts"] == 2
     assert recovered["status"] == "running"
+    registry.close()
+
+
+def test_approval_lease_guard_does_not_block_unrelated_job_types(tmp_path):
+    registry = ResearchHypothesisRegistry(tmp_path / "hypotheses.sqlite")
+    queue = ResearchJobQueue(tmp_path / "jobs.sqlite")
+    queue.enqueue(
+        "ordinary-research-job", "ordinary-job-key", {"job_type": "ordinary_research"},
+        scheduled_at_utc=NOW, now_utc=NOW,
+    )
+    guard = bind_approved_hypothesis_expired_lease_guard(registry)
+    first = queue.claim_next("worker-one", now_utc=NOW, lease_seconds=1)
+    assert first is not None
+
+    recovered = queue.claim_next(
+        "worker-two", now_utc=NOW.replace(second=2), lease_seconds=30,
+        expired_lease_guard=guard,
+    )
+
+    assert recovered is not None
+    assert recovered["job_id"] == "ordinary-research-job"
+    assert recovered["attempts"] == 2
+    registry.close()
+
+
+def test_claim_next_rejects_non_callable_expired_lease_guard(tmp_path):
+    queue = ResearchJobQueue(tmp_path / "jobs.sqlite")
+    with pytest.raises(ValueError, match="expired_lease_guard must be callable"):
+        queue.claim_next("worker", now_utc=NOW, expired_lease_guard=True)
+
+
+
+def test_approved_worker_entrypoint_wires_fail_closed_expired_lease_guard(tmp_path):
+    registry, queue, job = approved_job(tmp_path)
+    first_claim = queue.claim_next(
+        "original-worker", now_utc=NOW, lease_seconds=1
+    )
+    assert first_claim["job_id"] == job["job_id"]
+
+    executed = []
+    result = run_approved_hypothesis_job_batch(
+        queue,
+        registry,
+        "replacement-worker",
+        lambda payload: executed.append(payload["hypothesis_id"]) or {
+            "research_only": True,
+            "candidate_modified": False,
+            "experiment_created": False,
+            "promotion_eligible": False,
+            "deployment_authorized": False,
+            "production_model_changed": False,
+        },
+        now_utc=NOW.replace(second=2),
+        max_jobs=1,
+    )
+
+    assert result["jobs_claimed"] == 0
+    assert executed == []
+    assert queue.get_job(job["job_id"])["status"] == "running"
+    assert queue.get_job(job["job_id"])["lease_owner"] == "original-worker"
     registry.close()
