@@ -474,3 +474,21 @@ def test_existing_registry_database_migrates_without_losing_approval_history(tmp
             "WHERE event_id = 'legacy-approved'"
         )
     registry.close()
+
+
+def test_registry_orders_second_precision_and_fractional_utc_timestamps(tmp_path):
+    registry, _queue, job = approved_job(tmp_path)
+    hypothesis_id = job["payload"]["hypothesis_id"]
+
+    # The approval is stored without a fractional component; a later event
+    # within the same second must still compare as later than that approval.
+    revoked_at = NOW.replace(microsecond=1)
+    registry.revoke_approval(
+        hypothesis_id,
+        actor="independent-reviewer",
+        note="Timestamp ordering regression test.",
+        occurred_at_utc=revoked_at,
+    )
+
+    assert registry.get(hypothesis_id)["current_status"] == "approval_revoked"
+    registry.close()
