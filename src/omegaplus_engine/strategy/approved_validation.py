@@ -7,6 +7,9 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Sequence
+import re
+
+from omegaplus_engine.data.ingest import fingerprint_match_records
 
 from omegaplus_engine.strategy.contracts import ExperimentManifest, StrategyCandidate
 from omegaplus_engine.strategy.hypothesis_registry import ResearchHypothesisRegistry
@@ -72,6 +75,9 @@ def prepare_approved_hypothesis_validation(
     if registered_at.astimezone(timezone.utc) < approved_at:
         raise ValueError("experiment registration cannot precede human approval")
 
+    if not isinstance(dataset_fingerprint, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", dataset_fingerprint):
+        raise ValueError("dataset_fingerprint must be a canonical sha256 digest")
+    
     metrics = tuple(metric_names)
     if not {"brier_score", "log_loss"}.issubset(set(metrics)):
         raise ValueError("validation protocol must pre-register brier_score and log_loss")
@@ -132,11 +138,11 @@ def run_approved_hypothesis_validation(
     """Execute the existing leakage-aware evaluator behind the human approval gate.
 
     The registry's immutable manifest and current approval are rechecked at
-    execution time. Evaluation remains research-only and cannot promote or
-    deploy a candidate. Dataset fingerprint provenance is the caller's
-    responsibility: this function verifies the frozen manifest identity, but
-    does not independently attest how the supplied MatchRecord collection was
-    assembled or fingerprinted.
+    execution time. A canonical digest of the exact supplied MatchRecord values
+    is compared with the frozen manifest before any evaluation evidence is
+    written. This binds the supplied records and their declared source metadata;
+    it does not independently authenticate the upstream provider or prove that
+    the source itself was truthful. Evaluation remains research-only.
     """
     from omegaplus_engine.strategy.evaluation import EvaluationFold
     from omegaplus_engine.strategy.experiment import evaluate_registered_experiment
@@ -186,8 +192,13 @@ def run_approved_hypothesis_validation(
                 or fold.fit_cutoff_utc != manifest.fold_fit_cutoffs_utc[index]):
             raise ValueError("evaluation folds differ from the frozen manifest")
 
+    match_records = tuple(matches)
+    actual_fingerprint = fingerprint_match_records(match_records)
+    if actual_fingerprint != manifest.dataset_fingerprint:
+        raise ValueError("supplied MatchRecord dataset fingerprint differs from the frozen manifest")
+
     result = evaluate_registered_experiment(
-        experiment_registry, manifest, tuple(matches), normalized_folds,
+        experiment_registry, manifest, match_records, normalized_folds,
         benchmark_id_map=benchmark_id_map,
         evaluated_at_utc=evaluated_at,
         champion=champion,
