@@ -16,7 +16,7 @@
       <button class="nav-item" data-view="fixtures"><span>◷</span> Fixtures <b class="nav-count" id="fixture-count">6</b></button>
       <button class="nav-item" data-view="predictions"><span>⌁</span> Prediction Centre</button>
       <button class="nav-item" data-view="builder"><span>▤</span> Multi-Match Builder <b class="nav-count" id="slip-count">0</b></button>
-      <button class="nav-item" data-view="history"><span>◫</span> Request History</button>
+      <button class="nav-item" data-view="history"><span>◫</span> Request History</button>\n      <button class="nav-item" data-view="forecast-history"><span>◴</span> Forecast History</button>
       <button class="nav-item" data-view="command"><span>⌘</span> Command Centre</button>
       <div class="sidebar-bottom"><div class="system-state"><i></i><span><b>Research mode</b><small>No live prediction service</small></span></div><span class="version">APP SHELL · CONCEPT 0.1</span></div>
     </aside>
@@ -95,7 +95,17 @@
           </div>
         </section>
 
-        <section class="view" id="view-builder">
+
+        <section class="view" id="view-forecast-history">
+          <div class="page-heading"><div><div class="eyebrow">VALIDATED OBSERVATION LEDGER</div><h1>Forecast History</h1><p>Review recorded forecast-job outcomes and compare successive completed snapshots.</p></div><span class="tag">TAB SESSION ONLY</span></div>
+          <div class="notice"><span class="notice-icon">i</span><div><b>History is not a live feed</b><p>Only validated observations explicitly handed to this browser are recorded. No service polling, prediction generation, account sync or server archive is connected.</p></div></div>
+          <div class="history-toolbar"><div><b id="forecast-history-count">0</b><span> observation(s) · <span id="forecast-history-storage">memory only</span></span></div><button class="text-button" id="refresh-forecast-history" type="button">Refresh history</button></div>
+          <div id="forecast-history-summary" class="forecast-history-summary"></div>
+          <div id="forecast-history-list" class="history-list" aria-live="polite"><div class="empty-state">No validated forecast observations have been recorded in this tab.</div></div>
+          <section class="forecast-comparison-panel" id="forecast-comparison" hidden aria-live="polite"></section>
+          <div id="forecast-history-feedback" class="request-status" role="status" aria-live="polite">History accepts only validated job observations.</div>
+        </section>
+\n        <section class="view" id="view-builder">
           <div class="page-heading"><div><div class="eyebrow">SELECTION WORKSPACE</div><h1>Multi-Match Builder</h1><p>Build and inspect a fixture research set. No odds or accumulator calculations.</p></div><button class="button button-secondary" data-go="fixtures">Add fixtures +</button></div>
           <div class="notice"><span class="notice-icon">i</span><div><b>Research set only</b><p>Selections are stored in this browser session only. This is not a betting slip and does not calculate combined odds.</p></div></div>
           <div class="builder-toolbar"><div><label class="field-label" for="builder-sort">Order fixtures</label><select id="builder-sort" class="wide-select"><option value="manual">Manual order</option><option value="date">Kick-off date and time</option><option value="country">Country, then date</option><option value="competition">Competition, then date</option></select></div><div class="builder-toolbar-actions"><button class="text-button" id="validate-research-set">Validate set</button><button class="text-button" id="clear-selections">Clear all</button></div></div>
@@ -124,7 +134,7 @@
   <script src="./fixture-contract.js"></script>
   <script src="./research-request-contract.js"></script>
   <script src="./research-request-serializer.js"></script>
-  <script src="./research-request-lifecycle.js"></script>\n  <script src="./research-job-response.js"></script>\n  <script src="./forecast-result-contract.js"></script>\n  <script src="./forecast-result-view.js"></script>
+  <script src="./research-request-lifecycle.js"></script>\n  <script src="./research-job-response.js"></script>\n  <script src="./forecast-result-contract.js"></script>\n  <script src="./forecast-result-view.js"></script>\n  <script src="./forecast-history.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>
