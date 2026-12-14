@@ -22,6 +22,17 @@ def candidate(half_life: int, parent: str | None = None) -> StrategyCandidate:
     )
 
 
+
+
+def ranking_row(candidate_id: str, experiment_id: str) -> dict:
+    return {
+        "rank": 1,
+        "candidate_id": candidate_id,
+        "experiment_id": experiment_id,
+        "research_status": "candidate_research_rank_only",
+        "beats_benchmark_on_both_metrics_with_adjusted_intervals": False,
+    }
+
 def fold() -> EvaluationFold:
     return EvaluationFold(
         "fold-1",
@@ -59,7 +70,7 @@ def test_bounded_cycle_evaluates_then_refines_only_from_registry_verified_eviden
             "status": "research_cohort_only",
             "experiment_ids": [f"experiment-{len(calls)}"],
             "evidence_fingerprint": f"sha256:{len(calls):064d}",
-            "ranking": [],
+            "ranking": [ranking_row(current[0].candidate_id, f"experiment-{len(calls)}")],
             "promotion_eligible": False,
             "deployment_authorized": False,
         }
@@ -91,7 +102,7 @@ def test_cycle_stops_when_no_refinement_is_supported_by_evidence(monkeypatch):
         lambda *args, **kwargs: {
             "experiment_ids": ["experiment-1"],
             "evidence_fingerprint": "sha256:" + "b" * 64,
-            "ranking": [],
+            "ranking": [ranking_row(candidate(90).candidate_id, "experiment-1")],
             "promotion_eligible": False,
             "deployment_authorized": False,
         },
@@ -129,7 +140,7 @@ def test_cycle_fingerprint_is_stable_for_identical_frozen_inputs(monkeypatch):
         lambda *args, **kwargs: {
             "experiment_ids": ["experiment-1"],
             "evidence_fingerprint": "sha256:" + "c" * 64,
-            "ranking": [],
+            "ranking": [ranking_row(candidate(90).candidate_id, "experiment-1")],
             "promotion_eligible": False,
             "deployment_authorized": False,
         },
@@ -156,7 +167,7 @@ def test_durable_cycle_resumes_after_interruption_without_repeating_completed_ro
         return {
             "experiment_ids": ["experiment-round-1"],
             "evidence_fingerprint": "sha256:" + "d" * 64,
-            "ranking": [],
+            "ranking": [ranking_row(current[0].candidate_id, "experiment-round-1")],
             "promotion_eligible": False,
             "deployment_authorized": False,
         }
@@ -197,7 +208,7 @@ def test_durable_cycle_heartbeat_keeps_lease_alive_during_long_evaluation(monkey
         return {
             "experiment_ids": ["slow-experiment"],
             "evidence_fingerprint": "sha256:" + "e" * 64,
-            "ranking": [],
+            "ranking": [ranking_row(candidate(90).candidate_id, "slow-experiment")],
             "promotion_eligible": False,
             "deployment_authorized": False,
         }
@@ -210,3 +221,196 @@ def test_durable_cycle_heartbeat_keeps_lease_alive_during_long_evaluation(monkey
     assert result["rounds_completed"] == 1
     assert journal.get_cycle(result["research_cycle_fingerprint"])["status"] == "completed"
     registry.close()
+
+
+def test_checkpoint_restore_validates_candidate_lineage_and_evidence_identity():
+    seed = candidate(90)
+    child = candidate(120, seed.candidate_id)
+    checkpoint = {
+        "round_result": {
+            "round": 1,
+            "candidate_ids": [seed.candidate_id],
+            "experiment_ids": ["experiment-1"],
+            "evidence_fingerprint": "sha256:" + "a" * 64,
+            "ranking": [ranking_row(seed.candidate_id, "experiment-1")],
+        },
+        "next_candidates": [child.to_dict()],
+        "stop_reason": None,
+    }
+
+    restored, stop_reason = cycle._restore_checkpoint_candidates(
+        checkpoint,
+        expected_round=1,
+        expected_candidate_ids=[seed.candidate_id],
+        max_rounds=2,
+    )
+    assert tuple(item.candidate_id for item in restored) == (child.candidate_id,)
+    assert stop_reason is None
+
+    checkpoint["round_result"]["round"] = True
+    with pytest.raises(ValueError, match="round identity"):
+        cycle._restore_checkpoint_candidates(
+            checkpoint,
+            expected_round=1,
+            expected_candidate_ids=[seed.candidate_id],
+            max_rounds=2,
+        )
+    checkpoint["round_result"]["round"] = 1
+
+    checkpoint["round_result"]["candidate_ids"] = ["strategy_wrong"]
+    with pytest.raises(ValueError, match="candidate lineage"):
+        cycle._restore_checkpoint_candidates(
+            checkpoint,
+            expected_round=1,
+            expected_candidate_ids=[seed.candidate_id],
+            max_rounds=2,
+        )
+
+
+def test_checkpoint_restore_rejects_candidate_manifest_identity_and_unknown_parent():
+    seed = candidate(90)
+    child = candidate(120, "strategy_unknown")
+    checkpoint = {
+        "round_result": {
+            "round": 1,
+            "candidate_ids": [seed.candidate_id],
+            "experiment_ids": ["experiment-1"],
+            "evidence_fingerprint": "sha256:" + "b" * 64,
+            "ranking": [ranking_row(seed.candidate_id, "experiment-1")],
+        },
+        "next_candidates": [child.to_dict()],
+        "stop_reason": None,
+    }
+    with pytest.raises(ValueError, match="unknown parent"):
+        cycle._restore_checkpoint_candidates(
+            checkpoint,
+            expected_round=1,
+            expected_candidate_ids=[seed.candidate_id],
+            max_rounds=2,
+        )
+
+    checkpoint["next_candidates"][0]["candidate_id"] = "strategy_forged"
+    with pytest.raises(ValueError, match="identity does not match"):
+        cycle._restore_checkpoint_candidates(
+            checkpoint,
+            expected_round=1,
+            expected_candidate_ids=[seed.candidate_id],
+            max_rounds=2,
+        )
+
+
+def test_checkpoint_restore_rejects_refinement_stop_after_final_round():
+    seed = candidate(90)
+    checkpoint = {
+        "round_result": {
+            "round": 2,
+            "candidate_ids": [seed.candidate_id],
+            "experiment_ids": ["experiment-final"],
+            "evidence_fingerprint": "sha256:" + "c" * 64,
+            "ranking": [ranking_row(seed.candidate_id, "experiment-final")],
+        },
+        "next_candidates": None,
+        "stop_reason": "no_evidence_qualified_refinements",
+    }
+    with pytest.raises(ValueError, match="after its final round"):
+        cycle._restore_checkpoint_candidates(
+            checkpoint,
+            expected_round=2,
+            expected_candidate_ids=[seed.candidate_id],
+            max_rounds=2,
+        )
+
+
+def test_checkpoint_restore_rejects_forged_or_malformed_ranking_rows():
+    seed = candidate(90)
+    checkpoint = {
+        "round_result": {
+            "round": 1,
+            "candidate_ids": [seed.candidate_id],
+            "experiment_ids": ["experiment-1"],
+            "evidence_fingerprint": "sha256:" + "d" * 64,
+            "ranking": [{
+                "rank": 1,
+                "candidate_id": seed.candidate_id,
+                "experiment_id": "experiment-1",
+                "research_status": "candidate_research_rank_only",
+                "beats_benchmark_on_both_metrics_with_adjusted_intervals": False,
+            }],
+        },
+        "next_candidates": [candidate(120, seed.candidate_id).to_dict()],
+        "stop_reason": None,
+    }
+    restored, _ = cycle._restore_checkpoint_candidates(
+        checkpoint,
+        expected_round=1,
+        expected_candidate_ids=[seed.candidate_id],
+        max_rounds=2,
+    )
+    assert len(restored) == 1
+
+    checkpoint["round_result"]["ranking"] = []
+    with pytest.raises(ValueError, match="cover every candidate exactly once"):
+        cycle._restore_checkpoint_candidates(
+            checkpoint,
+            expected_round=1,
+            expected_candidate_ids=[seed.candidate_id],
+            max_rounds=2,
+        )
+    checkpoint["round_result"]["ranking"] = [ranking_row(seed.candidate_id, "experiment-1")]
+
+    checkpoint["round_result"]["ranking"][0]["candidate_id"] = "strategy_forged"
+    with pytest.raises(ValueError, match="unknown or duplicate candidate"):
+        cycle._restore_checkpoint_candidates(
+            checkpoint,
+            expected_round=1,
+            expected_candidate_ids=[seed.candidate_id],
+            max_rounds=2,
+        )
+
+    checkpoint["round_result"]["ranking"][0]["candidate_id"] = seed.candidate_id
+    checkpoint["round_result"]["ranking"][0]["rank"] = 2
+    with pytest.raises(ValueError, match="positions are not sequential"):
+        cycle._restore_checkpoint_candidates(
+            checkpoint,
+            expected_round=1,
+            expected_candidate_ids=[seed.candidate_id],
+            max_rounds=2,
+        )
+
+    checkpoint["round_result"]["ranking"][0]["rank"] = 1.0
+    with pytest.raises(ValueError, match="positions are not sequential"):
+        cycle._restore_checkpoint_candidates(
+            checkpoint,
+            expected_round=1,
+            expected_candidate_ids=[seed.candidate_id],
+            max_rounds=2,
+        )
+
+    checkpoint["round_result"]["ranking"][0]["rank"] = 1
+    checkpoint["round_result"]["ranking"][0]["candidate_id"] = []
+    with pytest.raises(ValueError, match="unknown or duplicate candidate"):
+        cycle._restore_checkpoint_candidates(
+            checkpoint,
+            expected_round=1,
+            expected_candidate_ids=[seed.candidate_id],
+            max_rounds=2,
+        )
+
+    checkpoint["round_result"]["ranking"][0]["candidate_id"] = seed.candidate_id
+    checkpoint["round_result"]["ranking"][0]["experiment_id"] = []
+    with pytest.raises(ValueError, match="does not match its candidate"):
+        cycle._restore_checkpoint_candidates(
+            checkpoint,
+            expected_round=1,
+            expected_candidate_ids=[seed.candidate_id],
+            max_rounds=2,
+        )
+
+    checkpoint["round_result"]["ranking"][0]["experiment_id"] = "experiment-other"
+    with pytest.raises(ValueError, match="does not match its candidate"):
+        cycle._restore_checkpoint_candidates(
+            checkpoint,
+            expected_round=1,
+            expected_candidate_ids=[seed.candidate_id],
+            max_rounds=2,
+        )
