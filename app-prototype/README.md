@@ -191,3 +191,12 @@ The export is a local research artifact, not a betting slip, odds accumulator, A
 - Added automated tests for valid/invalid establishment, token non-disclosure, expiry, logout, revocation, role-hint behavior and the offline/no-storage boundary.
 - Run all app prototype checks with `node --test tests/app-prototype/*.test.js`.
 - API-1 approval, identity-provider integration, server-side authorization policy, live fixture provider and forecast service remain blockers.
+
+
+## APP-18 Backend response contract and forecast-job lifecycle (provisional)
+- Added a versioned JSON Schema and pure JavaScript validator for the asynchronous research-job response envelope. Required identity fields are `request_id`, `job_id`, `schema_version`, `status`, `created_at` and `updated_at`.
+- Defined the six proposed states: `accepted`, `queued`, `processing`, `completed`, `failed` and `abstained`. Completed responses require a result object; failed responses require a stable error code; abstained responses require a reason code. Active states cannot carry terminal payloads.
+- Added transition validation that preserves request/job identity, prevents status regressions and makes terminal states immutable (same-state observations remain idempotent).
+- Added a pure polling-delay policy: honor a valid server hint within configured bounds, otherwise use bounded exponential backoff. This helper creates no timers and performs no polling/network calls.
+- Added automated tests for all states, malformed envelopes, terminal payload rules, transition legality, timestamp ordering, polling bounds and absence of direct network/timer APIs.
+- This contract is a draft for API-1 review, not an approved backend contract. It is not wired into the app or APP-17 API client. No endpoint, job queue, worker, forecast result service or live polling exists; submission remains disabled.
