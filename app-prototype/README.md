@@ -135,3 +135,12 @@ The export is a local research artifact, not a betting slip, odds accumulator, A
 - Added refresh support and explicit messaging that history is browser-session-only, not account/server sync.
 - The history view never exposes a submit action. All exports remain prepared, not submitted.
 - Run all app prototype tests with `node --test tests/app-prototype/*.test.js`.
+
+
+## APP-14 Application interaction and usability verification
+- Added automated application-shell interaction contract tests covering navigation-to-view consistency, fixture discovery controls, builder controls, command routing, request history actions, mobile navigation accessibility and disabled forecast submission.
+- Hardened the request-history repository fallback: if browser session storage writes fail, affected records remain readable from the in-memory fallback and are included in history listing.
+- Added direct Request History shortcuts and a command example so users can discover request recovery without knowing the route name.
+- Mobile navigation now declares its controlled sidebar and initial expanded state for assistive technology.
+- These checks are Node-based integration-contract tests, not a full real-device/browser automation run. Visual QA across Android browsers and screen sizes remains outstanding.
+- Run all prototype checks with `node --test tests/app-prototype/*.test.js`.
