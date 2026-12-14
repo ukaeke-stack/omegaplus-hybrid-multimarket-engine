@@ -513,3 +513,80 @@ def test_atomic_acceptance_rejects_result_without_exact_hypothesis_identity(tmp_
         registry.accept_result(hypothesis_id, approval_id, result)
     assert registry.get_accepted_result(hypothesis_id, approval_id) is None
     registry.close()
+
+def test_atomic_acceptance_rejects_approval_event_from_another_hypothesis(tmp_path):
+    database = tmp_path / "cross-hypothesis-approval.sqlite"
+    approved_at = datetime.now(timezone.utc) - timedelta(seconds=2)
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=5)
+    registry, hypothesis_id, _approval_id = _approved_registry_with_expiry(
+        database, approved_at=approved_at, expires_at=expires_at
+    )
+
+    other_proposal = make_proposal()
+    other_proposal["candidate_id"] = "candidate-b"
+    identity = {
+        key: other_proposal[key]
+        for key in ("market_id", "candidate_id", "benchmark_id", "evidence_fingerprint")
+    }
+    fingerprint = hashlib.sha256(
+        json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    other_proposal["hypothesis_fingerprint"] = fingerprint
+    other_proposal["hypothesis_id"] = "hypothesis_" + fingerprint[:24]
+    other_hypothesis_id = registry.enqueue(
+        other_proposal, created_at_utc=approved_at
+    )
+    other_approval_id = registry.record_review(
+        other_hypothesis_id, "approved_for_validation",
+        actor="reviewer-second", note="Separate hypothesis approval.",
+        occurred_at_utc=approved_at, expires_at_utc=expires_at,
+    )
+
+    with pytest.raises(ValueError, match="no longer current"):
+        registry.accept_result(
+            hypothesis_id, other_approval_id, _safe_research_result(hypothesis_id)
+        )
+    assert registry.get_accepted_result(hypothesis_id, other_approval_id) is None
+    registry.close()
+
+
+def test_worker_replays_durable_result_after_restart_and_later_revocation(tmp_path):
+    database = tmp_path / "worker-restart-replay.sqlite"
+    approved_at = datetime.now(timezone.utc) - timedelta(seconds=2)
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=5)
+    registry, hypothesis_id, _approval_id = _approved_registry_with_expiry(
+        database, approved_at=approved_at, expires_at=expires_at
+    )
+    queue = ResearchJobQueue(tmp_path / "worker-restart-jobs.sqlite")
+    job = enqueue_approved_hypothesis_job(
+        queue, registry, hypothesis_id,
+        scheduled_at_utc=approved_at, now_utc=approved_at,
+    )
+    calls = []
+    first_worker = bind_approved_hypothesis_executor(
+        registry,
+        lambda payload: calls.append(payload["hypothesis_id"])
+        or _safe_research_result(payload["hypothesis_id"]),
+    )
+    accepted = first_worker(job["payload"])
+    assert calls == [hypothesis_id]
+    registry.close()
+
+    reopened = ResearchHypothesisRegistry(database)
+    reopened.revoke_approval(
+        hypothesis_id, actor="reviewer-after-restart",
+        note="Approval withdrawn after result was durably accepted.",
+    )
+    replay_calls = []
+    restarted_worker = bind_approved_hypothesis_executor(
+        reopened,
+        lambda payload: replay_calls.append(payload["hypothesis_id"])
+        or pytest.fail("executor must not run when a durable result already exists"),
+    )
+
+    replayed = restarted_worker(job["payload"])
+    assert replayed == accepted
+    assert replay_calls == []
+    assert reopened.get(hypothesis_id)["current_status"] == "approval_revoked"
+    reopened.close()
+
