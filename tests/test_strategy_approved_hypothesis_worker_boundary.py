@@ -208,12 +208,13 @@ def test_execution_authorization_is_audited_and_revocation_blocks_later_start(tm
 
     execution_id = registry.authorize_execution(hypothesis_id, approval_id)
     assert execution_id.startswith("hyp_exec_")
-    audit_rows = registry._connection.execute(
-        "SELECT execution_id, approval_event_id FROM research_hypothesis_executions"
-    ).fetchall()
-    assert [(row["execution_id"], row["approval_event_id"]) for row in audit_rows] == [
-        (execution_id, approval_id)
-    ]
+    audit_rows = registry.list_executions(hypothesis_id)
+    assert audit_rows == [{
+        "execution_id": execution_id,
+        "hypothesis_id": hypothesis_id,
+        "approval_event_id": approval_id,
+        "started_at_utc": audit_rows[0]["started_at_utc"],
+    }]
 
     registry.revoke_approval(
         hypothesis_id,
@@ -225,8 +226,5 @@ def test_execution_authorization_is_audited_and_revocation_blocks_later_start(tm
     with pytest.raises(ValueError, match="approval has been revoked"):
         registry.authorize_execution(hypothesis_id, approval_id)
 
-    audit_count = registry._connection.execute(
-        "SELECT COUNT(*) FROM research_hypothesis_executions"
-    ).fetchone()[0]
-    assert audit_count == 1
+    assert len(registry.list_executions(hypothesis_id)) == 1
     registry.close()
