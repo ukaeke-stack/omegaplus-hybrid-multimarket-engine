@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import sqlite3
@@ -85,7 +85,10 @@ def test_guarded_executor_rechecks_registry_approval_and_exact_snapshot(tmp_path
     guarded = bind_approved_hypothesis_executor(
         registry,
         lambda payload: seen.append(payload["hypothesis_id"]) or {
-            "ok": True, "hypothesis_id": payload["hypothesis_id"]
+            "ok": True, "hypothesis_id": payload["hypothesis_id"],
+            "research_only": True, "candidate_modified": False,
+            "experiment_created": False, "promotion_eligible": False,
+            "deployment_authorized": False, "production_model_changed": False,
         },
     )
     assert guarded(job["payload"]) == {"ok": True, "hypothesis_id": hypothesis_id}
@@ -341,7 +344,7 @@ def test_atomic_result_acceptance_rejects_expired_approval_and_replays_prior_acc
 
 def test_atomic_acceptance_uses_time_after_sqlite_write_lock_wait(tmp_path):
     database = tmp_path / "atomic-expiry-lock.sqlite"
-    approved_at = datetime.now(timezone.utc) - __import__("datetime").timedelta(seconds=5)
+    approved_at = datetime.now(timezone.utc) - timedelta(seconds=5)
     expires_at = datetime.now(timezone.utc) + __import__("datetime").timedelta(milliseconds=350)
     registry, hypothesis_id, approval_id = _approved_registry_with_expiry(
         database, approved_at=approved_at, expires_at=expires_at
