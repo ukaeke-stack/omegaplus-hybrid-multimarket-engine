@@ -77,7 +77,7 @@ class ResearchHypothesisRegistry:
         with self._lock:
             self._connection.close()
 
-    def enqueue(self, proposal: dict, *, created_at_utc: datetime | None = None) -> str:
+    def enqueue_with_status(self, proposal: dict, *, created_at_utc: datetime | None = None) -> tuple[str, bool]:
         if not isinstance(proposal, dict):
             raise ValueError("proposal must be a dictionary")
         required = ("hypothesis_id", "hypothesis_fingerprint", "market_id", "candidate_id",
@@ -111,7 +111,7 @@ class ResearchHypothesisRegistry:
                     if row["proposal_json"] != encoded:
                         raise ValueError("hypothesis fingerprint collision with different proposal")
                     self._connection.execute("COMMIT")
-                    return row["hypothesis_id"]
+                    return row["hypothesis_id"], False
                 self._connection.execute(
                     "INSERT INTO research_hypotheses VALUES (?, ?, ?, ?)",
                     (proposal["hypothesis_id"], expected, encoded, created),
@@ -119,10 +119,15 @@ class ResearchHypothesisRegistry:
                 self._append_event(proposal["hypothesis_id"], "awaiting_research_review",
                                    "system", "proposal persisted", created)
                 self._connection.execute("COMMIT")
-                return proposal["hypothesis_id"]
+                return proposal["hypothesis_id"], True
             except Exception:
                 self._connection.execute("ROLLBACK")
                 raise
+
+    def enqueue(self, proposal: dict, *, created_at_utc: datetime | None = None) -> str:
+        """Persist a proposal and return its stable ID (legacy convenience API)."""
+        hypothesis_id, _inserted = self.enqueue_with_status(proposal, created_at_utc=created_at_utc)
+        return hypothesis_id
 
     def record_review(
         self, hypothesis_id: str, decision: str, *, actor: str, note: str,
