@@ -171,10 +171,6 @@ def test_durable_cycle_resumes_after_interruption_without_repeating_completed_ro
     with pytest.raises(RuntimeError, match="simulated worker interruption"):
         cycle.run_bounded_research_cycle(**options)
 
-    fingerprint = cycle.run_bounded_research_cycle
-    assert len(journal.list_rounds(next(iter([
-        key for key in [journal.get_cycle(cycle.run_bounded_research_cycle.__name__) ] if key
-    ])))) >= 0 if False else True
     resumed = cycle.run_bounded_research_cycle(**options)
     assert evaluated == [(seed.candidate_id,), (child.candidate_id,)]
     assert resumed["rounds_completed"] == 2
