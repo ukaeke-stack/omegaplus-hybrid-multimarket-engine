@@ -93,6 +93,8 @@ class ShadowForecastLedger:
                 match_id TEXT NOT NULL,
                 benchmark_id TEXT NOT NULL,
                 competition TEXT NOT NULL,
+                home_team TEXT NOT NULL,
+                away_team TEXT NOT NULL,
                 kickoff_utc TEXT NOT NULL,
                 forecast_at_utc TEXT NOT NULL,
                 candidate_frozen_at_utc TEXT NOT NULL,
@@ -146,6 +148,8 @@ class ShadowForecastLedger:
         *,
         match_id: str,
         competition: str,
+        home_team: str,
+        away_team: str,
         kickoff_utc: datetime,
         forecast_at_utc: datetime,
         candidate_frozen_at_utc: datetime,
@@ -159,7 +163,7 @@ class ShadowForecastLedger:
             raise ValueError("candidate and benchmark must use the same market")
         if candidate.candidate_id == benchmark.candidate_id:
             raise ValueError("candidate and benchmark must be distinct strategies")
-        for name, value in (("match_id", match_id), ("competition", competition)):
+        for name, value in (("match_id", match_id), ("competition", competition), ("home_team", home_team), ("away_team", away_team)):
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{name} must be non-empty")
         kickoff = _utc(kickoff_utc, "kickoff_utc")
@@ -182,6 +186,8 @@ class ShadowForecastLedger:
             "match_id": match_id.strip(),
             "benchmark_id": benchmark.candidate_id,
             "competition": competition.strip(),
+            "home_team": home_team.strip(),
+            "away_team": away_team.strip(),
             "kickoff_utc": kickoff.isoformat().replace("+00:00", "Z"),
             "forecast_at_utc": forecast_at.isoformat().replace("+00:00", "Z"),
             "candidate_frozen_at_utc": frozen.isoformat().replace("+00:00", "Z"),
@@ -230,10 +236,10 @@ class ShadowForecastLedger:
                     if actual != expected:
                         raise ValueError("candidate shadow cohort cannot mix benchmark, artifact, freeze time or research dataset")
                 self._connection.execute(
-                    "INSERT INTO shadow_forecasts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO shadow_forecasts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         payload["market_id"], payload["candidate_id"], payload["match_id"],
-                        payload["benchmark_id"], payload["competition"], payload["kickoff_utc"],
+                        payload["benchmark_id"], payload["competition"], payload["home_team"], payload["away_team"], payload["kickoff_utc"],
                         payload["forecast_at_utc"], payload["candidate_frozen_at_utc"],
                         payload["research_dataset_fingerprint"], payload["candidate_artifact_fingerprint"],
                         payload["benchmark_artifact_fingerprint"], payload["candidate_probability"],
@@ -363,7 +369,7 @@ class ShadowForecastLedger:
             {
                 key: row[key] for key in (
                     "market_id", "candidate_id", "match_id", "benchmark_id",
-                    "competition", "kickoff_utc", "forecast_at_utc",
+                    "competition", "home_team", "away_team", "kickoff_utc", "forecast_at_utc",
                     "candidate_frozen_at_utc", "research_dataset_fingerprint",
                     "candidate_artifact_fingerprint", "benchmark_artifact_fingerprint",
                     "candidate_probability", "benchmark_probability",
