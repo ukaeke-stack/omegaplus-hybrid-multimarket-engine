@@ -28,9 +28,9 @@ def _row(match_id, day, feature):
 
 def _dataset():
     return {"dataset_fingerprint": "b" * 64, "splits": {
-        "train": [_row("t1", 1, 1.0), _row("t2", 2, 2.0)],
-        "validation": [_row("v1", 3, 3.0)],
-        "test": [_row("x1", 4, 4.0)],
+        "train": [_row("t1", 5, 1.0), _row("t2", 6, 2.0)],
+        "validation": [_row("v1", 7, 3.0)],
+        "test": [_row("x1", 8, 4.0)],
     }}
 
 def test_valid_dataset_passes_temporal_and_provenance_audit():
@@ -48,8 +48,8 @@ def test_target_reused_across_splits_is_rejected():
 
 def test_feature_and_label_timing_leaks_are_rejected():
     data = _dataset()
-    data["splits"]["train"][0]["feature_provenance"]["home_team_overall"][0]["available_at_utc"] = "2024-08-01T15:00:00Z"
-    data["splits"]["train"][1]["label_provenance"]["available_at_utc"] = "2024-08-02T14:00:00Z"
+    data["splits"]["train"][0]["feature_provenance"]["home_team_overall"][0]["available_at_utc"] = "2024-08-05T15:00:00Z"
+    data["splits"]["train"][1]["label_provenance"]["available_at_utc"] = "2024-08-06T14:00:00Z"
     result = audit_training_dataset_integrity(data)
     assert any(v.startswith("feature_source_not_available_before_kickoff") for v in result["violations"])
     assert "label_available_before_target_kickoff:train:t2" in result["violations"]
