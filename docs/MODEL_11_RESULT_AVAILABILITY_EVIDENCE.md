@@ -90,7 +90,7 @@ Before benchmark execution:
 7. Remove every fallback from result availability to retrieval time.
 8. Report counts for observed timestamps, validated upper-bound observations, proxy-derived values, unknown values, conflicts and exclusions by competition/season/source.
 9. Test that changing `retrieved_at_utc` alone cannot change training eligibility.
-10. Test exact-cutoff exclusion, missing availability exclusion, timezone normalization, conflicting evidence quarantine, and no-proxy default.
+10. Test exact-cutoff exclusion, missing availability exclusion, timezone normalization, conflicting evidence quarantine, and no-proxy default. **Exact-cutoff exclusion and missing-availability/retrieval-time separation are covered by benchmark regression tests; broader timezone, conflict and no-proxy behavior are covered by evidence and benchmark tests.**
 11. Keep proxy sensitivity outputs distinct from strict observed-timestamp results.
 12. Freeze fold cutoffs and validation/holdout boundaries before inspecting final holdout outcomes.
 
