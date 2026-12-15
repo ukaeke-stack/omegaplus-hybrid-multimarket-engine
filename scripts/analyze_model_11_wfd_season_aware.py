@@ -126,6 +126,7 @@ def analyze(
         by_competition[record.competition_id].append(record)
 
     fitted = []
+    pooled_competitions = []
     skipped = []
     started = time.perf_counter()
     for competition_id, competition_rows in sorted(
@@ -151,6 +152,7 @@ def analyze(
             continue
 
         pooled = model.pooled_model
+        pooled_competitions.append(competition_id)
         for season, effects in sorted(model.season_effects.items()):
             fitted.append({
                 "competition_id": competition_id,
@@ -198,7 +200,7 @@ def analyze(
             "rank_correlation_reference": "shrunk season effects compared with pooled competition effects",
         },
         "summary": {
-            "competitions_with_pooled_fit": len({item["competition_id"] for item in successful}),
+            "competitions_with_pooled_fit": len(pooled_competitions),
             "competitions_skipped": len(skipped),
             "season_groups_seen": len(fitted),
             "season_groups_fitted": len(successful),
