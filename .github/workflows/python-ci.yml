@@ -12,6 +12,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -21,7 +22,7 @@ jobs:
       - name: Install package and test dependencies
         run: python -m pip install -e ".[dev]"
       - name: Download independently acquired WFD import artifact for MODEL-11 integration checks
-        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 372 }}
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 377 }}
         uses: actions/download-artifact@v4
         with:
           name: wfd-v1.0.0-acquisition-audit
@@ -30,17 +31,125 @@ jobs:
           repository: ${{ github.repository }}
           run-id: 49539539047
       - name: Configure actual imported WFD snapshot paths
-        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 372 }}
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 377 }}
         shell: bash
         run: |
           set -euo pipefail
           canonical="$(find artifacts/wfd-v1.0.0 -type f -name 'canonical-v2.csv' -print -quit)"
-          research="$(find artifacts/wfd-v1.0.0 -type f -name 'research-corrected-v2.csv' -print -quit)"
+          archive="$(find artifacts/wfd-v1.0.0 -type f -name 'wfd-match-results-v1.0.0.zip' -print -quit)"
           test -n "$canonical"
-          test -n "$research"
+          test -n "$archive"
           echo "OMEGAPLUS_WFD_CANONICAL_V2=$canonical" >> "$GITHUB_ENV"
-          echo "OMEGAPLUS_WFD_RESEARCH_V2=$research" >> "$GITHUB_ENV"
-      # MODEL-11 strict WFD chronological eligibility is not a CI prerequisite
-      # for unordered research. Keep CI focused on code and test correctness.
+          echo "OMEGAPLUS_WFD_ARCHIVE=$archive" >> "$GITHUB_ENV"
+      - name: Execute random and team-venue stratified MODEL-11 CLI runs on acquired WFD snapshot
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 377 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          common=(
+            --input "$OMEGAPLUS_WFD_CANONICAL_V2"
+            --source-archive "$OMEGAPLUS_WFD_ARCHIVE"
+            --source-release-sha256 cdaa881c3e5816bc729d7e0f2050644899f4092f007099f55aa418ec11eaddb8
+            --expected-canonical-sha256 d513eca971ddf7bd48ebd9a4f3a48de5a5dd3e833bd4123cc30da4ed2ece2c3a
+            --approved-training-license CC0-1.0
+            --split-sample-diagnostics
+          )
+          python scripts/analyze_model_11_wfd_season_aware.py "${common[@]}" \
+            --output artifacts/model-11-random-split-report.json
+          python scripts/analyze_model_11_wfd_stratified_split.py "${common[@]}" \
+            --output artifacts/model-11-stratified-split-report.json
+      - name: Independently compare unchanged season fits and split stability
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 377 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json
+          import math
+          from pathlib import Path
+          random = json.loads(Path("artifacts/model-11-random-split-report.json").read_text())
+          stratified = json.loads(Path("artifacts/model-11-stratified-split-report.json").read_text())
+          assert random["source"]["canonical_snapshot_sha256"] == stratified["source"]["canonical_snapshot_sha256"]
+          assert random["source"]["canonical_snapshot_rows"] == stratified["source"]["canonical_snapshot_rows"]
+          assert random["summary"]["season_groups_seen"] == stratified["summary"]["season_groups_seen"]
+          fields = (
+              "training_rows", "distinct_teams", "shrinkage_weight",
+              "fallback_to_competition_baseline", "attack_rank_correlation_vs_pooled",
+              "defence_rank_correlation_vs_pooled", "team_effect_delta_diagnostics",
+              "source_model_fingerprint",
+          )
+          random_groups = {(x["competition_id"], x["season"]): x for x in random["season_groups"]}
+          stratified_groups = {(x["competition_id"], x["season"]): x for x in stratified["season_groups"]}
+          assert random_groups.keys() == stratified_groups.keys()
+          for key in random_groups:
+              for field in fields:
+                  assert random_groups[key][field] == stratified_groups[key][field], (key, field)
+          def fitted(report):
+              return [x for group in report["season_groups"] for x in group["split_sample_stability"] if x.get("status") == "fitted"]
+          r = fitted(random)
+          s = fitted(stratified)
+          assert r and s, "both split methods must produce fitted comparisons"
+          def median(values):
+              values = sorted(values)
+              n = len(values)
+              return (values[(n-1)//2] + values[n//2]) / 2
+          metrics = {}
+          for label, rows in (("random", r), ("stratified", s)):
+              for metric in ("attack_rank_correlation_between_halves", "defence_rank_correlation_between_halves", "attack_log_effect_mae_between_halves", "defence_log_effect_mae_between_halves"):
+                  values = [x[metric] for x in rows if x.get(metric) is not None and math.isfinite(x[metric])]
+                  metrics[f"{label}_{metric}_median"] = median(values) if values else None
+          unstable = []
+          for group in stratified["season_groups"]:
+              fitted_rows = [x for x in group["split_sample_stability"] if x.get("status") == "fitted"]
+              if not fitted_rows:
+                  continue
+              corr = [x[k] for x in fitted_rows for k in ("attack_rank_correlation_between_halves", "defence_rank_correlation_between_halves") if x.get(k) is not None]
+              mae = [x[k] for x in fitted_rows for k in ("attack_log_effect_mae_between_halves", "defence_log_effect_mae_between_halves") if x.get(k) is not None]
+              unstable.append({
+                  "competition_id": group["competition_id"], "season": group["season"],
+                  "fitted_split_seeds": len(fitted_rows),
+                  "median_parameter_rank_correlation": median(corr) if corr else None,
+                  "median_parameter_log_effect_mae": median(mae) if mae else None,
+                  "minimum_teams_in_both_halves": min(x["teams_in_both_halves"] for x in fitted_rows),
+                  "total_teams": max(x["total_teams"] for x in fitted_rows),
+                  "missing_team_venue_strata_across_seeds": sorted({v for x in fitted_rows for v in x["missing_team_venue_strata"]}),
+              })
+          unstable.sort(key=lambda x: (
+              x["median_parameter_rank_correlation"] if x["median_parameter_rank_correlation"] is not None else 2,
+              -(x["median_parameter_log_effect_mae"] or 0),
+          ))
+          result = {
+              "comparison_schema": "model-11-random-vs-team-venue-stratified-v1",
+              "source_snapshot_sha256": stratified["source"]["canonical_snapshot_sha256"],
+              "canonical_rows": stratified["source"]["canonical_snapshot_rows"],
+              "season_group_count": len(stratified_groups),
+              "random_fitted_split_comparisons": len(r),
+              "stratified_fitted_split_comparisons": len(s),
+              "season_fit_parameters_identical_between_methods": True,
+              "split_method_medians": metrics,
+              "weakest_stratified_competition_seasons": unstable[:30],
+              "scientific_status": {
+                  "strict_wfd_benchmark_eligible_records": 0,
+                  "chronological_validation_performed": False,
+                  "predictive_accuracy_established": False,
+                  "forecasting_authorized": False,
+                  "production_authorized": False,
+              },
+          }
+          Path("artifacts/model-11-split-method-comparison.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
+          print(json.dumps(result, indent=2, sort_keys=True))
+          PY
+      # Strict chronological benchmark eligibility remains separate from these
+      # unordered snapshot diagnostics and is not a CI prerequisite.
       - name: Run tests
         run: pytest
+      - name: Upload MODEL-11 WFD split diagnostic reports
+        if: ${{ always() && github.event_name == 'pull_request' && github.event.pull_request.number == 377 }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: model-11-wfd-stratified-split-analysis
+          path: |
+            artifacts/model-11-random-split-report.json
+            artifacts/model-11-stratified-split-report.json
+            artifacts/model-11-split-method-comparison.json
+          if-no-files-found: warn
