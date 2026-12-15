@@ -147,6 +147,7 @@ def train_snapshot(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", required=True, type=Path)
+    parser.add_argument("--source-archive", required=True, type=Path)
     parser.add_argument("--source-release-sha256", required=True)
     parser.add_argument("--expected-canonical-sha256", required=True)
     parser.add_argument("--approved-training-license", action="append", default=[])
@@ -159,6 +160,9 @@ def main() -> None:
     if not args.approved_training_license:
         parser.error("at least one --approved-training-license is required")
 
+    archive_sha256 = hashlib.sha256(args.source_archive.read_bytes()).hexdigest()
+    if archive_sha256 != args.source_release_sha256.lower():
+        raise ValueError("source archive SHA-256 does not match the expected release digest")
     records, canonical_sha256, licence_counts = load_snapshot(
         args.input, expected_sha256=args.expected_canonical_sha256
     )
@@ -182,7 +186,8 @@ def main() -> None:
         "source_dataset_license": "CC BY 4.0",
         "row_level_training_licence_allowlist": sorted(args.approved_training_license),
         "row_level_licence_counts": licence_counts,
-        "source_archive_sha256": args.source_release_sha256.lower(),
+        "source_archive_file": args.source_archive.name,
+        "source_archive_sha256": archive_sha256,
         "canonical_snapshot_sha256": canonical_sha256,
         "canonical_snapshot_rows": len(records),
         "training_rows": fitted["training_rows"],
