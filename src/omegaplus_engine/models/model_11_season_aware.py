@@ -174,7 +174,7 @@ def fit_model_11_season_aware(
             source_release_sha256=source_release_sha256,
             canonical_snapshot_sha256=canonical_snapshot_sha256,
             competition_id=competition_id,
-            approved_training_licences=approved_training_licences,
+            approved_training_licences=approved,
             regularization=regularization,
             max_iterations=max_iterations,
             tolerance=tolerance,
