@@ -96,6 +96,15 @@ def build_import_manifest(
         raise ValueError("ingested_at_utc must include a timezone")
     ingested = ingested.astimezone(timezone.utc)
     report = audit_dataset(records)
+    records_have_lineage = any(
+        record.result_available_at_utc is not None
+        or bool(record.result_availability_evidence_ids)
+        for record in records
+    )
+    if records_have_lineage and availability_evidence is None:
+        raise ValueError(
+            "availability evidence ledger is required when records contain availability lineage"
+        )
     ledger_summary = {"provided": availability_evidence is not None}
     if availability_evidence is not None:
         _validate_availability_lineage(records, availability_evidence)
