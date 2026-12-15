@@ -57,3 +57,19 @@ The tool:
 ## No-budget data boundary
 
 These public-domain result repositories provide a starting results/fixtures corpus. They do not automatically supply historical odds, xG, injuries, lineups or all advanced statistics. No synthetic values may be added to fill those gaps. No model-performance claim is justified until real records are imported, audited and evaluated chronologically.
+
+
+## Source-to-competition coverage and rights registry
+
+The machine-readable source list is `config/data_sources.example.json`. It records OpenFootball World as a candidate public dataset and retains Football-Data.co.uk and Open-matchday as research-only candidates. The WFD candidate remains disabled pending provenance and commercial-use review. No source is enabled by default.
+
+The companion `config/source_competition_coverage.example.json` records each source's coverage evidence state separately from its rights state. All entries currently use `not_assessed`, have no competition IDs or seasons asserted, and therefore do not claim that any competition is covered. The inventory must be updated only after inspecting a pinned archive or authoritative provider documentation and recording evidence references.
+
+Coverage states:
+- `not_assessed`: no competition/season coverage has been established.
+- `candidate_unverified`: a competition is a plausible source candidate, but its contents have not been verified.
+- `verified`: source files or authoritative documentation establish the competition mapping; an evidence reference is mandatory.
+
+Rights states are independent of coverage. In particular, Football-Data.co.uk and Open-matchday remain `research_only_permission_required`; a verified competition mapping does not grant commercial model-training or paid-product rights. A source cannot enter the commercial corpus until its rights status is reviewed and explicitly approved.
+
+The source coverage loader rejects unknown source IDs, unknown competition IDs, duplicate source entries, and verified mappings without evidence references. It does not infer season coverage from a provider name or from the global competition inventory.

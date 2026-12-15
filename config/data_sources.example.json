@@ -1,11 +1,38 @@
 [
   {
+    "source_id": "openfootball_world",
+    "provider_name": "OpenFootball World",
+    "source_type": "public_dataset",
+    "terms_url": "https://github.com/openfootball/world",
+    "documentation_url": "https://github.com/openfootball/world",
+    "notes": "Candidate global results/fixtures archive. Repository-level licence and exact competition/season coverage must be rechecked at the pinned commit before use.",
+    "enabled": false
+  },
+  {
+    "source_id": "football_data_co_uk",
+    "provider_name": "Football-Data.co.uk",
+    "source_type": "public_dataset",
+    "terms_url": "https://www.football-data.co.uk/",
+    "documentation_url": "https://www.football-data.co.uk/data.php",
+    "notes": "Retain in research inventory. Historical results/odds coverage has not been audited in this repository. Treat as research-only and permission-required for commercial model training or paid product use unless written permission is obtained.",
+    "enabled": false
+  },
+  {
+    "source_id": "open_matchday",
+    "provider_name": "Open-matchday",
+    "source_type": "public_dataset",
+    "terms_url": "",
+    "documentation_url": "",
+    "notes": "Retain in research inventory. Exact provider identity, archive coverage and applicable terms must be verified before acquisition. Treat as research-only and permission-required for commercial model training or paid product use unless written permission is obtained.",
+    "enabled": false
+  },
+  {
     "source_id": "world_football_database_v1",
     "provider_name": "World Football Database",
     "source_type": "public_dataset",
     "terms_url": "https://creativecommons.org/licenses/by/4.0/",
     "documentation_url": "https://huggingface.co/datasets/mattcrawford/world-football-match-results",
-    "notes": "Candidate historical baseline only. Dataset v1.0.0, DOI 10.5281/zenodo.24420784. Preserve CC BY 4.0 attribution and row-level upstream_source, upstream_source_url, upstream_licence. Do not enable until date precision and row-level provenance are supported by the importer and the downloaded release checksum is verified.",
+    "notes": "Candidate historical baseline. Preserve CC BY 4.0 attribution and upstream provenance. Bulk/commercial reuse and importer provenance requirements remain under review; do not enable pending approval.",
     "enabled": false
   }
 ]

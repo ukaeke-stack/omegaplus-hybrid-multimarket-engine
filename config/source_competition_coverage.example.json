@@ -1,0 +1,38 @@
+[
+  {
+    "source_id": "openfootball_world",
+    "coverage_state": "not_assessed",
+    "rights_state": "unknown",
+    "competition_ids": [],
+    "seasons_observed": [],
+    "evidence_refs": [],
+    "notes": "Global candidate source. No competition or season coverage has been verified from an acquired, pinned archive."
+  },
+  {
+    "source_id": "football_data_co_uk",
+    "coverage_state": "not_assessed",
+    "rights_state": "research_only_permission_required",
+    "competition_ids": [],
+    "seasons_observed": [],
+    "evidence_refs": [],
+    "notes": "Requested research source. Coverage not audited; exclude from commercial training and product operation absent explicit written permission."
+  },
+  {
+    "source_id": "open_matchday",
+    "coverage_state": "not_assessed",
+    "rights_state": "research_only_permission_required",
+    "competition_ids": [],
+    "seasons_observed": [],
+    "evidence_refs": [],
+    "notes": "Requested research source. Provider coverage and exact terms still require verification; exclude from commercial training absent explicit written permission."
+  },
+  {
+    "source_id": "world_football_database_v1",
+    "coverage_state": "not_assessed",
+    "rights_state": "permission_pending",
+    "competition_ids": [],
+    "seasons_observed": [],
+    "evidence_refs": [],
+    "notes": "CC BY 4.0 attribution required; commercial/bulk-use permission and provenance gates not yet approved."
+  }
+]

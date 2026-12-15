@@ -22,7 +22,14 @@ def make_zip_bytes(*, corrupt: bool = False) -> bytes:
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("world/2025/league.txt", b"2025-01-01,Home,Away,2,1\\n")
     payload = output.getvalue()
-    return payload[:-8] if corrupt else payload
+    if corrupt:
+        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+            info = archive.infolist()[0]
+            data_offset = info.header_offset + 30 + len(info.filename.encode()) + len(info.extra)
+        damaged = bytearray(payload)
+        damaged[data_offset] ^= 0xFF
+        return bytes(damaged)
+    return payload
 
 
 ZIP_BYTES = make_zip_bytes()
@@ -61,7 +68,7 @@ def test_acquire_archive_rejects_non_zip_payload(tmp_path: Path):
     response = io.BytesIO(b"not a zip")
     response.headers = {"Content-Length": "9"}  # type: ignore[attr-defined]
     with patch("omegaplus_engine.data.free_sources.urllib.request.urlopen", return_value=response):
-        with pytest.raises(ValueError, match="valid ZIP"):
+        with pytest.raises(ValueError, match="ZIP archive"):
             acquire_archive("openfootball/world", COMMIT, tmp_path / "world.zip")
 
 
@@ -70,7 +77,7 @@ def test_acquire_archive_rejects_truncated_zip(tmp_path: Path):
     response = io.BytesIO(payload)
     response.headers = {"Content-Length": str(len(payload))}  # type: ignore[attr-defined]
     with patch("omegaplus_engine.data.free_sources.urllib.request.urlopen", return_value=response):
-        with pytest.raises(ValueError, match="valid ZIP"):
+        with pytest.raises(ValueError, match="corrupt member"):
             acquire_archive("openfootball/world", COMMIT, tmp_path / "world.zip")
 
 
