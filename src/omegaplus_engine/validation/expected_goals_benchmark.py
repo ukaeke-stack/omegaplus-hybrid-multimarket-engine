@@ -69,8 +69,8 @@ def benchmark_expected_goals_models(
     *,
     competition: str,
     fold_cutoffs_utc: Sequence[datetime],
-    decayed_half_life_days: float = 180.0,
-    decayed_prior_strength: float = 8.0,
+    decayed_half_life_days: float,
+    decayed_prior_strength: float,
 ) -> dict:
     """Evaluate three rate estimators and a competition-average baseline.
 
@@ -84,6 +84,24 @@ def benchmark_expected_goals_models(
     rows = list(history)
     if any(not isinstance(row, MatchRecord) for row in rows):
         raise ValueError("history must contain MatchRecord values")
+    for row in rows:
+        if (not isinstance(row.kickoff_utc, datetime)
+                or row.kickoff_utc.tzinfo is None or row.kickoff_utc.utcoffset() is None
+                or not isinstance(row.retrieved_at_utc, datetime)
+                or row.retrieved_at_utc.tzinfo is None or row.retrieved_at_utc.utcoffset() is None):
+            raise ValueError("all match timestamps must be timezone-aware datetimes")
+        if row.home_goals < 0 or row.away_goals < 0:
+            raise ValueError("historical goal counts cannot be negative")
+    if (isinstance(decayed_half_life_days, bool)
+            or not isinstance(decayed_half_life_days, (int, float))
+            or not math.isfinite(decayed_half_life_days)
+            or not 0.01 <= decayed_half_life_days <= 3650):
+        raise ValueError("decayed_half_life_days must be finite and within [0.01, 3650]")
+    if (isinstance(decayed_prior_strength, bool)
+            or not isinstance(decayed_prior_strength, (int, float))
+            or not math.isfinite(decayed_prior_strength)
+            or not 0.000001 <= decayed_prior_strength <= 1_000_000):
+        raise ValueError("decayed_prior_strength must be finite and within [0.000001, 1000000]")
     cutoffs = [_utc(value) for value in fold_cutoffs_utc]
     if not cutoffs or cutoffs != sorted(set(cutoffs)):
         raise ValueError("fold_cutoffs_utc must be non-empty, unique, and ascending")
@@ -167,7 +185,8 @@ def benchmark_expected_goals_models(
             "training_requires_kickoff_and_result_availability_before_cutoff": True,
             "test_fixtures_are_strictly_after_fold_cutoff": True,
             "time_decay_half_life_days": decayed_half_life_days,
-            "half_life_tuning": "must be selected on separate validation data",
+            "time_decay_prior_strength": decayed_prior_strength,
+            "hyperparameter_selection": "half-life and prior strength must be selected on separate validation data",
             "market_scope": "over_2_5_only",
             "promotion_authorized": False,
         },
