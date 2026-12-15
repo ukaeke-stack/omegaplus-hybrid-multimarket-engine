@@ -15,7 +15,10 @@ Define a reproducible, licence-aware import boundary for historical match result
 - Declared scope: 114,654 completed matches, 57 competitions, 1888-89 through 2025-26.
 - The release intentionally includes only rows from CC0 upstream sources and records upstream provenance/licence.
 - Scope limitations include selected European competitions and major international competitions; it is not a global league census and is not a sufficient Africa/NPFL source.
-- Required attribution: Matt Crawford, World Football Database, with the archive DOI.\n- Pinned Hugging Face revision: `4ad335e69bb3b8abe2e01a563486a5c399f9e1dd`.\n- Archive: `wfd-match-results-v1.0.0.zip` (1,394,931 bytes); published SHA-256: `cdaa881c3e5816bc729d7e0f2050644899f4092f007099f55aa418ec11eaddb8`.\n- Acquisition command: `omegaplus-acquire-wfd --output raw/wfd-match-results-v1.0.0.zip`. It stores the immutable archive and a provenance manifest; parsing remains a separate step.
+- Required attribution: Matt Crawford, World Football Database, with the archive DOI.
+- Pinned Hugging Face revision: `4ad335e69bb3b8abe2e01a563486a5c399f9e1dd`.
+- Archive: `wfd-match-results-v1.0.0.zip` (1,394,931 bytes); published SHA-256: `cdaa881c3e5816bc729d7e0f2050644899f4092f007099f55aa418ec11eaddb8`.
+- Acquisition command: `omegaplus-acquire-wfd --output raw/wfd-match-results-v1.0.0.zip`. It stores the immutable archive and a provenance manifest; parsing remains a separate step.
 
 ### OpenFootball world and competition repositories
 
@@ -123,16 +126,6 @@ No source is accepted into the benchmark corpus until:
 
 No historical dataset import is performed by this contract. No data provider is enabled. No model is trained or promoted. The only research-enabled market remains Over 2.5 goals. The expected-goals model remains research-only pending independently verified data and leakage-safe real-world evaluation.
 
-
 ## WFD date quarantine behavior
 
-The canonical v2 importer quarantines WFD rows whose date field is blank or is
-not a valid ISO date / timezone-aware ISO-8601 timestamp. It does not invent a
-date, substitute midnight UTC, or silently discard the source row. Each excluded
-row is written to a separate JSONL quarantine sidecar with its physical CSV line
-number, validation reason, and parsed source fields; the sidecar SHA-256 and
-accepted/excluded row counts are recorded in the import manifest. Other row
-validation failures remain fatal. Date-only rows remain date precision and
-cannot enter kickoff-ordered features; timestamp rows require an explicit
-timezone. Quarantined rows are not canonical match records and are not eligible
-for training or forecasting.
+The canonical v2 importer quarantines WFD rows whose date field is blank or is not a valid ISO date / timezone-aware ISO-8601 timestamp. It does not invent a date, substitute midnight UTC, or silently discard the source row. Each excluded row is written to a separate JSONL quarantine sidecar with its physical CSV line number, validation reason, and parsed source fields; the sidecar SHA-256 and accepted/excluded row counts are recorded in the import manifest. Other row validation failures remain fatal. Date-only rows remain date precision and cannot enter kickoff-ordered features; timestamp rows require an explicit timezone. Quarantined rows are not canonical match records and are not eligible for training or forecasting.
