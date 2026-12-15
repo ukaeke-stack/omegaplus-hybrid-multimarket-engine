@@ -8,6 +8,8 @@ from pathlib import Path
 
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.data.quality import audit_dataset
+from omegaplus_engine.data.result_availability_evidence import ResultAvailabilityEvidence
+from omegaplus_engine.data.result_availability_ledger import canonical_evidence_ledger_sha256
 
 SCHEMA_VERSION = "canonical-match-v1"
 
@@ -51,6 +53,7 @@ def build_import_manifest(
     *,
     source_id: str,
     ingested_at_utc: datetime | None = None,
+    availability_evidence: list[ResultAvailabilityEvidence] | tuple[ResultAvailabilityEvidence, ...] | None = None,
 ) -> dict:
     """Build provenance metadata; no credentials or licensing claims are recorded."""
     if not source_id or not source_id.strip():
@@ -60,6 +63,26 @@ def build_import_manifest(
         raise ValueError("ingested_at_utc must include a timezone")
     ingested = ingested.astimezone(timezone.utc)
     report = audit_dataset(records)
+    ledger_summary = {"provided": availability_evidence is not None}
+    if availability_evidence is not None:
+        evidence_by_id = {}
+        for item in availability_evidence:
+            if not isinstance(item, ResultAvailabilityEvidence):
+                raise ValueError("availability_evidence must contain ResultAvailabilityEvidence records")
+            if item.evidence_id in evidence_by_id:
+                raise ValueError(f"duplicate evidence_id in availability ledger: {item.evidence_id}")
+            evidence_by_id[item.evidence_id] = item
+        for record in records:
+            for evidence_id in record.result_availability_evidence_ids:
+                item = evidence_by_id.get(evidence_id)
+                if item is None:
+                    raise ValueError(f"record references missing availability evidence: {evidence_id}")
+                if item.match_id != record.match_id:
+                    raise ValueError(f"availability evidence {evidence_id} belongs to a different match")
+        ledger_summary.update({
+            "record_count": len(availability_evidence),
+            "sha256": canonical_evidence_ledger_sha256(availability_evidence),
+        })
     return {
         "manifest_version": 1,
         "schema_version": SCHEMA_VERSION,
@@ -69,7 +92,7 @@ def build_import_manifest(
         "canonical_records_sha256": canonical_records_sha256(records),
         "ingested_at_utc": ingested.isoformat().replace("+00:00", "Z"),
         "row_count": report.row_count,
-        "result_availability": {
+        "result_availability_evidence_ledger": ledger_summary,\n        "result_availability": {
             "records_with_observed_availability": sum(
                 record.result_available_at_utc is not None for record in records
             ),
@@ -108,6 +131,7 @@ def verify_import_manifest(
     records: list[MatchRecord],
     *,
     expected_source_id: str | None = None,
+    availability_evidence: list[ResultAvailabilityEvidence] | tuple[ResultAvailabilityEvidence, ...] | None = None,
 ) -> None:
     """Raise ValueError if source bytes, normalized rows, or identity have changed."""
     if manifest.get("manifest_version") != 1:
@@ -122,6 +146,16 @@ def verify_import_manifest(
         raise ValueError("record row_count does not match manifest")
     if manifest.get("canonical_records_sha256") != canonical_records_sha256(records):
         raise ValueError("canonical record SHA-256 does not match manifest")
+    ledger_summary = manifest.get("result_availability_evidence_ledger", {"provided": False})
+    if ledger_summary.get("provided"):
+        if availability_evidence is None:
+            raise ValueError("manifest requires the result-availability evidence ledger")
+        if ledger_summary.get("record_count") != len(availability_evidence):
+            raise ValueError("availability evidence ledger record_count does not match manifest")
+        if ledger_summary.get("sha256") != canonical_evidence_ledger_sha256(availability_evidence):
+            raise ValueError("availability evidence ledger SHA-256 does not match manifest")
+    elif availability_evidence is not None:
+        raise ValueError("unexpected availability evidence ledger supplied for manifest")
 
 
 def write_import_manifest(manifest: dict, path: str | Path) -> Path:
