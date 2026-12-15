@@ -35,6 +35,11 @@ def canonical_records_sha256(records: list[MatchRecord]) -> str:
             "away_goals": record.away_goals,
             "source": record.source,
             "retrieved_at_utc": record.retrieved_at_utc.isoformat(),
+            "result_available_at_utc": (
+                record.result_available_at_utc.isoformat()
+                if record.result_available_at_utc else None
+            ),
+            "result_availability_evidence_ids": list(record.result_availability_evidence_ids),
         })
     payload = json.dumps(rows, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
@@ -64,6 +69,17 @@ def build_import_manifest(
         "canonical_records_sha256": canonical_records_sha256(records),
         "ingested_at_utc": ingested.isoformat().replace("+00:00", "Z"),
         "row_count": report.row_count,
+        "result_availability": {
+            "records_with_observed_availability": sum(
+                record.result_available_at_utc is not None for record in records
+            ),
+            "records_with_evidence_references": sum(
+                bool(record.result_availability_evidence_ids) for record in records
+            ),
+            "records_without_availability": sum(
+                record.result_available_at_utc is None for record in records
+            ),
+        },
         "unique_match_ids": report.unique_match_ids,
         "earliest_kickoff_utc": (
             report.earliest_kickoff.isoformat().replace("+00:00", "Z")
