@@ -13,8 +13,9 @@ Example:
 from __future__ import annotations
 
 import argparse
-from collections import defaultdict
-from datetime import datetime, timezone
+from collections import Counter, defaultdict
+from datetime import date, datetime, timezone
+import csv
 import hashlib
 import json
 from pathlib import Path
@@ -23,8 +24,62 @@ import time
 
 from scipy.stats import spearmanr
 
+from omegaplus_engine.data.adapters_wfd import WorldFootballDatabaseRecord
 from omegaplus_engine.models.model_11_season_aware import fit_model_11_season_aware
-from scripts.train_model_11_wfd_snapshot import load_snapshot
+
+
+def _parse_datetime(value: str) -> datetime | None:
+    if not value:
+        return None
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError("canonical kickoff_utc values must be timezone-aware")
+    return parsed
+
+
+def load_snapshot(path: Path, *, expected_sha256: str):
+    actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    if actual != expected_sha256.lower():
+        raise ValueError("canonical snapshot SHA-256 does not match the expected digest")
+    records = []
+    licence_counts: Counter[str] = Counter()
+    with path.open("r", encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        required = {
+            "match_id", "competition_id", "competition_name", "country", "season",
+            "match_date", "kickoff_utc", "date_precision", "home_team", "away_team",
+            "home_goals", "away_goals", "upstream_source", "upstream_source_url",
+            "upstream_licence",
+        }
+        if reader.fieldnames is None or not required.issubset(reader.fieldnames):
+            missing = sorted(required - set(reader.fieldnames or []))
+            raise ValueError(f"canonical snapshot is missing required columns: {missing}")
+        for line, row in enumerate(reader, start=2):
+            raw_date = (row.get("match_date") or "").strip()
+            record = WorldFootballDatabaseRecord(
+                match_id=(row.get("match_id") or "").strip(),
+                competition_id=(row.get("competition_id") or "").strip(),
+                competition_name=(row.get("competition_name") or "").strip(),
+                country=(row.get("country") or "").strip(),
+                season=(row.get("season") or "").strip(),
+                round=(row.get("round") or "").strip() or None,
+                match_date=date.fromisoformat(raw_date) if raw_date else None,
+                kickoff_utc=_parse_datetime((row.get("kickoff_utc") or "").strip()),
+                date_precision=(row.get("date_precision") or "unknown").strip(),
+                home_team=(row.get("home_team") or "").strip(),
+                away_team=(row.get("away_team") or "").strip(),
+                home_goals=int(row["home_goals"]),
+                away_goals=int(row["away_goals"]),
+                upstream_source=(row.get("upstream_source") or "").strip(),
+                upstream_source_url=(row.get("upstream_source_url") or "").strip(),
+                upstream_licence=(row.get("upstream_licence") or "").strip(),
+                source_row_number=line,
+            )
+            records.append(record)
+            licence_counts[record.upstream_licence] += 1
+    if not records:
+        raise ValueError("canonical snapshot contains no records")
+    return records, actual, dict(sorted(licence_counts.items()))
 
 
 def _correlation(left: dict[str, float], right: dict[str, float]) -> float | None:
