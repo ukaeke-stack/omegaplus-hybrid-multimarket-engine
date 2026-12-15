@@ -1,0 +1,70 @@
+from datetime import datetime, timedelta, timezone
+
+from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.validation.expected_goals_benchmark import benchmark_expected_goals_models
+
+UTC = timezone.utc
+START = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+def synthetic_history(count=48):
+    teams = ["A", "B", "C", "D"]
+    rows = []
+    for index in range(count):
+        kickoff = START + timedelta(days=index)
+        home = teams[index % 4]
+        away = teams[(index + 1) % 4]
+        rows.append(MatchRecord(
+            f"m{index}", kickoff, "League", home, away,
+            2 if home in {"A", "B"} else 1,
+            1 if away in {"A", "B"} else 0,
+            "synthetic-benchmark-test", kickoff + timedelta(hours=3),
+        ))
+    return rows
+
+
+def test_rolling_origin_benchmark_scores_only_future_fixtures():
+    history = synthetic_history()
+    result = benchmark_expected_goals_models(
+        history,
+        competition="League",
+        fold_cutoffs_utc=[
+            START + timedelta(days=24),
+            START + timedelta(days=36),
+        ],
+    )
+    assert result["fold_count"] == 2
+    assert [fold["training_rows"] for fold in result["folds"]] == [24, 36]
+    assert [fold["test_rows"] for fold in result["folds"]] == [12, 12]
+    assert set(result["overall"]) == {
+        "model_11_attack_defence",
+        "venue_split_shrinkage",
+        "time_decayed_venue_split",
+        "competition_average",
+    }
+    for metrics in result["overall"].values():
+        assert metrics["sample_size"] == 24
+        assert metrics["home_goals"]["mae"] >= 0
+        assert metrics["away_goals"]["rmse"] >= 0
+        assert 0 <= metrics["over_2_5"]["brier_score"] <= 1
+        assert metrics["over_2_5"]["log_loss"] >= 0
+    assert result["protocol"]["promotion_authorized"] is False
+
+
+def test_benchmark_rejects_missing_or_non_chronological_folds():
+    history = synthetic_history()
+    try:
+        benchmark_expected_goals_models(history, competition="League", fold_cutoffs_utc=[])
+    except ValueError as error:
+        assert "non-empty" in str(error)
+    else:
+        raise AssertionError("empty folds should be rejected")
+    try:
+        benchmark_expected_goals_models(
+            history, competition="League",
+            fold_cutoffs_utc=[START + timedelta(days=30), START + timedelta(days=20)],
+        )
+    except ValueError as error:
+        assert "ascending" in str(error)
+    else:
+        raise AssertionError("unordered folds should be rejected")
