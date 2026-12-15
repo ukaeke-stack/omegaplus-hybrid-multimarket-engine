@@ -1,3 +1,4 @@
+import pytest
 import importlib.util
 from pathlib import Path
 
@@ -62,5 +63,5 @@ def test_within_season_centering_removes_season_level_offsets():
             })
     result = _MODULE._within_season_centered(rows, "total_fixtures", "sensitivity")
     assert result["included_seasons"] == 2
-    assert result["pearson"]["coefficient"] == 1.0
+    assert result["pearson"]["coefficient"] == pytest.approx(1.0)
     assert result["pearson"]["n"] == 8
