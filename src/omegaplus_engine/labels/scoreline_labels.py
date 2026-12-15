@@ -26,7 +26,7 @@ def _utc(value: datetime, field: str) -> datetime:
 
 def _fingerprint(payload: Mapping[str, object]) -> str:
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    return hashlib.sha256(encoded).hexdigest()
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 def build_dixon_coles_scoreline_labels(
