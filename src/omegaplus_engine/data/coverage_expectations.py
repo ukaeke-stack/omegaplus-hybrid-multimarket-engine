@@ -14,10 +14,16 @@ class CoverageExpectation:
     minimum_matches: int
 
     def __post_init__(self) -> None:
-        if not self.competition.strip() or not self.season.strip():
-            raise ValueError("competition and season are required")
-        if self.minimum_matches < 1:
-            raise ValueError("minimum_matches must be at least 1")
+        if not isinstance(self.competition, str) or not self.competition.strip():
+            raise ValueError("competition must be a non-empty string")
+        if not isinstance(self.season, str) or not self.season.strip():
+            raise ValueError("season must be a non-empty string")
+        if (
+            isinstance(self.minimum_matches, bool)
+            or not isinstance(self.minimum_matches, int)
+            or self.minimum_matches < 1
+        ):
+            raise ValueError("minimum_matches must be a positive integer")
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,15 +41,30 @@ def evaluate_coverage_expectations(
 ) -> tuple[CoverageCheck, ...]:
     """Compare observed counts with explicit thresholds supplied by maintainers.
 
-    A passing result means only that the configured count threshold was met.
-    It does not prove that all fixtures, dates, or providers are represented.
+    Duplicate observed strata are rejected rather than silently overwritten.
+    A passing result means only that the configured count threshold was met;
+    it does not prove that all fixtures, dates, or providers are represented.
     """
-    observed_by_key = {
-        (item.competition, item.season): item.match_count for item in observed
-    }
+    observed_by_key: dict[tuple[str, str], int] = {}
+    for index, item in enumerate(observed):
+        if not isinstance(item, SeasonCoverage):
+            raise ValueError(f"observed[{index}] must be a SeasonCoverage")
+        key = (item.competition, item.season)
+        if key in observed_by_key:
+            raise ValueError(f"duplicate observed coverage stratum: {key}")
+        if (
+            isinstance(item.match_count, bool)
+            or not isinstance(item.match_count, int)
+            or item.match_count < 0
+        ):
+            raise ValueError(f"observed[{index}].match_count must be a non-negative integer")
+        observed_by_key[key] = item.match_count
+
     checks = []
-    seen = set()
-    for expected in expectations:
+    seen: set[tuple[str, str]] = set()
+    for index, expected in enumerate(expectations):
+        if not isinstance(expected, CoverageExpectation):
+            raise ValueError(f"expectations[{index}] must be a CoverageExpectation")
         key = (expected.competition, expected.season)
         if key in seen:
             raise ValueError(f"duplicate coverage expectation: {key}")
