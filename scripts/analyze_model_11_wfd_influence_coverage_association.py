@@ -1,17 +1,26 @@
 """Join team-omission sensitivity with observed fixture exposure.
 
-Associations are descriptive and do not establish causation, uncertainty, or
-predictive validity. All inputs are checksum-pinned upstream artifacts.
+Associations are descriptive, not causal or predictive. Inputs are the
+checksum-pinned WFD influence and fixture-coverage reports.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import math
+from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
 from scipy.stats import pearsonr, spearmanr
+
+
+SENSITIVITY_METRICS = (
+    "attack_log_effect_mae_vs_full",
+    "defence_log_effect_mae_vs_full",
+    "attack_rank_correlation_vs_full",
+    "defence_rank_correlation_vs_full",
+)
 
 
 def _correlation(x, y, method):
@@ -25,6 +34,32 @@ def _correlation(x, y, method):
                 "status": "non_finite_result"}
     return {"coefficient": coefficient, "p_value": p_value, "n": len(x),
             "status": "descriptive_only"}
+
+
+def _within_season_centered(rows, exposure_key, outcome_key):
+    groups = defaultdict(list)
+    for row in rows:
+        groups[(row["competition_id"], row["season"])].append(row)
+    x_residuals, y_residuals = [], []
+    included_seasons = 0
+    for group in groups.values():
+        valid = [r for r in group if r.get(exposure_key) is not None
+                 and r.get(outcome_key) is not None]
+        if len(valid) < 3:
+            continue
+        xs = [float(r[exposure_key]) for r in valid]
+        ys = [float(r[outcome_key]) for r in valid]
+        if len(set(xs)) < 2 or len(set(ys)) < 2:
+            continue
+        x_mean, y_mean = sum(xs) / len(xs), sum(ys) / len(ys)
+        x_residuals.extend(v - x_mean for v in xs)
+        y_residuals.extend(v - y_mean for v in ys)
+        included_seasons += 1
+    return {
+        "pearson": _correlation(x_residuals, y_residuals, "pearson"),
+        "included_seasons": included_seasons,
+        "method": "pooled_within_season_demeaned_pearson",
+    }
 
 
 def build_report(influence, coverage):
@@ -45,35 +80,42 @@ def build_report(influence, coverage):
                 exposure = teams.get(omission["omitted_team"].strip().casefold())
                 if exposure is None:
                     continue
+                total = int(exposure["total_fixtures"])
+                gap = abs(int(exposure["home_away_count_gap"]))
                 joined.append({
                     "competition_id": season["competition_id"],
                     "season": season["season"],
                     "regularization": fit["regularization"],
                     "omitted_team": omission["omitted_team"],
-                    "total_fixtures": exposure["total_fixtures"],
+                    "total_fixtures": total,
                     "home_fixtures": exposure["home_fixtures"],
                     "away_fixtures": exposure["away_fixtures"],
-                    "home_away_count_gap": exposure["home_away_count_gap"],
-                    "attack_log_effect_mae_vs_full": omission.get("attack_log_effect_mae_vs_full"),
-                    "defence_log_effect_mae_vs_full": omission.get("defence_log_effect_mae_vs_full"),
-                    "attack_rank_correlation_vs_full": omission.get("attack_rank_correlation_vs_full"),
-                    "defence_rank_correlation_vs_full": omission.get("defence_rank_correlation_vs_full"),
+                    "home_away_count_gap": gap,
+                    "home_away_imbalance_fraction": gap / total if total else None,
+                    **{metric: omission.get(metric) for metric in SENSITIVITY_METRICS},
                 })
     associations = {}
     for reg in sorted({r["regularization"] for r in joined}):
         subset = [r for r in joined if r["regularization"] == reg]
         associations[str(reg)] = {}
-        for metric in ("attack_log_effect_mae_vs_full", "defence_log_effect_mae_vs_full",
-                       "attack_rank_correlation_vs_full", "defence_rank_correlation_vs_full"):
+        for metric in SENSITIVITY_METRICS:
             valid = [r for r in subset if r[metric] is not None]
-            x = [float(r["total_fixtures"]) for r in valid]
-            y = [float(r[metric]) for r in valid]
             associations[str(reg)][metric] = {
-                "pearson_vs_total_fixtures": _correlation(x, y, "pearson"),
-                "spearman_vs_total_fixtures": _correlation(x, y, "spearman"),
+                "pooled_total_fixture_exposure": {
+                    "pearson": _correlation(
+                        [float(r["total_fixtures"]) for r in valid],
+                        [float(r[metric]) for r in valid], "pearson"),
+                    "spearman": _correlation(
+                        [float(r["total_fixtures"]) for r in valid],
+                        [float(r[metric]) for r in valid], "spearman"),
+                },
+                "within_season_total_fixture_exposure": _within_season_centered(
+                    valid, "total_fixtures", metric),
+                "within_season_home_away_imbalance": _within_season_centered(
+                    valid, "home_away_imbalance_fraction", metric),
             }
     return {
-        "analysis_schema": "model-11-wfd-influence-coverage-association-v1",
+        "analysis_schema": "model-11-wfd-influence-coverage-association-v2",
         "created_at_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "source": {
             "influence_analysis_schema": influence.get("analysis_schema"),
@@ -83,10 +125,12 @@ def build_report(influence, coverage):
         "joined_omission_count": len(joined),
         "associations_by_regularization": associations,
         "interpretation": (
-            "Correlations describe association between observed team fixture exposure "
-            "and leave-one-team-out parameter sensitivity in selected unordered snapshots. "
-            "They are not causal effects, inferential evidence, temporal validation, or "
-            "predictive accuracy. Omitted-team exposure is not an independent sample."
+            "Pooled associations may be confounded by season size and competition. "
+            "Within-season demeaned associations remove each season's mean exposure "
+            "and sensitivity but remain descriptive, dependent observations. Home/away "
+            "imbalance is measured as the absolute home-away fixture-count gap divided "
+            "by total fixtures. No result establishes causation, uncertainty, temporal "
+            "validation, predictive accuracy, or forecasting validity."
         ),
         "scientific_status": {
             "strict_wfd_benchmark_eligible_records": 0,
@@ -108,7 +152,7 @@ def main():
     coverage = json.loads(args.coverage_report.read_text(encoding="utf-8"))
     report = build_report(influence, coverage)
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\\n", encoding="utf-8")
+    args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps({"output": str(args.output),
                       "joined_omission_count": report["joined_omission_count"]}, indent=2))
 
