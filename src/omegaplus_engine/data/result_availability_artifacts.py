@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import os
 from pathlib import Path
 import stat
 
@@ -49,21 +50,27 @@ def verify_raw_evidence_file(
     if isinstance(chunk_size, bool) or not isinstance(chunk_size, int) or chunk_size <= 0:
         raise ValueError("chunk_size must be a positive integer")
     artifact = Path(path)
+    nofollow = getattr(os, "O_NOFOLLOW", None)
+    if nofollow is None:
+        raise ValueError("platform does not support race-safe no-follow artifact opening")
+    flags = os.O_RDONLY | nofollow | getattr(os, "O_CLOEXEC", 0)
     try:
-        metadata = artifact.lstat()
+        descriptor = os.open(artifact, flags)
     except OSError as exc:
-        raise ValueError("raw evidence artifact cannot be accessed") from exc
-    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
-        raise ValueError("raw evidence artifact must be a regular non-symlink file")
-    if metadata.st_size <= 0:
-        raise ValueError("raw evidence artifact must be non-empty")
-    if metadata.st_size > max_bytes:
-        raise ValueError("raw evidence artifact exceeds max_bytes")
+        raise ValueError("raw evidence artifact cannot be opened safely") from exc
 
     digest = hashlib.sha256()
     bytes_read = 0
     try:
-        with artifact.open("rb") as stream:
+        metadata = os.fstat(descriptor)
+        if not stat.S_ISREG(metadata.st_mode):
+            raise ValueError("raw evidence artifact must be a regular non-symlink file")
+        if metadata.st_size <= 0:
+            raise ValueError("raw evidence artifact must be non-empty")
+        if metadata.st_size > max_bytes:
+            raise ValueError("raw evidence artifact exceeds max_bytes")
+        with os.fdopen(descriptor, "rb") as stream:
+            descriptor = -1  # fdopen now owns the descriptor
             while True:
                 block = stream.read(chunk_size)
                 if not block:
@@ -72,8 +79,18 @@ def verify_raw_evidence_file(
                 if bytes_read > max_bytes:
                     raise ValueError("raw evidence artifact exceeds max_bytes")
                 digest.update(block)
+            final_metadata = os.fstat(stream.fileno())
+            if (
+                final_metadata.st_dev != metadata.st_dev
+                or final_metadata.st_ino != metadata.st_ino
+                or bytes_read != metadata.st_size
+            ):
+                raise ValueError("raw evidence artifact changed while being verified")
     except OSError as exc:
         raise ValueError("raw evidence artifact could not be read") from exc
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
 
     actual = digest.hexdigest()
     if bytes_read != metadata.st_size:
