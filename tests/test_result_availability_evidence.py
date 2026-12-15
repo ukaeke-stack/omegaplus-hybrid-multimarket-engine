@@ -61,7 +61,7 @@ def test_upper_bound_evidence_never_counts_as_exact_observed_time(kind):
     ({"adjudication_status": "accepted"}, "requires adjudicated_by"),
     ({"adjudication_status": []}, "unsupported adjudication_status"),
     ({"timestamp_kind": []}, "unsupported timestamp_kind"),
-    ({"adjudicated_by": 123}, "adjudicated_by must be a non-empty string"),
+    ({"adjudicated_by": 123}, "adjudicated_by must be a non-empty string"),\n    ({"licence_status": "approved"}, "approved licence requires licence_reference"),\n    ({"licence_status": "unknown"}, "unsupported licence_status"),
 ])
 def test_invalid_evidence_is_rejected(overrides, message):
     with pytest.raises(ValueError, match=message):
