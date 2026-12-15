@@ -41,6 +41,8 @@ def test_pipeline_connects_aggregation_to_market_contract():
     assert result["valid"] is True
     assert result["production_ready"] is False
     assert result["market_id"] == "over_2_5"
+    assert result["historical_eligibility_manifest"]["training_eligible"] is False
+    assert result["historical_eligibility_manifest"]["eligible_for_point_in_time_feature_history"] == 3
     assert result["aggregation"]["valid"] is True
     validation = result["market_input_validation"]
     assert validation["valid"] is True
