@@ -15,9 +15,9 @@ Current decision: **no historical availability source or conservative proxy is a
 
 The legacy `MatchRecord.retrieved_at_utc` field and canonical v2 `retrieved_at_utc` field describe snapshot retrieval/import time. They do not establish when a result first became publicly available.
 
-The current MODEL-11 implementation and benchmark use `retrieved_at_utc` as though it were historical result availability. That is not valid for WFD v1.0.0: its importer stamps the 2026 acquisition time onto historical rows. This can incorrectly make old results appear unavailable before 2026, and it cannot reconstruct their actual historical availability.
+The current MODEL-11 fitting and rolling-origin benchmark paths have been corrected to require an explicit `result_available_at_utc` value and do not fall back to `retrieved_at_utc`. The field is populated by the canonical CSV ingestion path only when supplied adjudicated exact-publication evidence resolves for the same immutable `match_id`; a bare CSV timestamp is rejected. Missing evidence remains unknown and is excluded.
 
-Before any real-world benchmark is run, MODEL-11 must consume a distinct, explicit `result_available_at_utc` value (or an equivalent separately versioned evidence ledger keyed by immutable `match_id`). It must never silently fall back to `retrieved_at_utc`.
+The evidence dataclass and resolver validate metadata shape, adjudication state and timestamp consistency. They do **not** independently authenticate the source, fetch or verify the preserved response bytes, establish licence rights, or prove that an adjudicator's decision is correct. Those remain external evidence-review obligations. Lower-level direct construction of `MatchRecord` is possible for internal/test code, so benchmark entry points must continue to enforce eligibility and must not treat arbitrary object construction as source verification.
 
 ## Acceptable evidence hierarchy
 
