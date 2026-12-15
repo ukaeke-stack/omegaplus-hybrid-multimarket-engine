@@ -4,6 +4,20 @@
 
 This runbook begins the no-subscription historical-data phase. It deliberately separates obtaining immutable source bytes from parsing, normalization, quality approval and training eligibility.
 
+## Competition coverage priority
+
+The engine is global-first, not Africa-first. Acquisition, historical coverage reports, validation samples and model-evaluation cohorts must follow this order:
+
+1. **Global and international national-team competitions:** FIFA World Cup, continental championships, qualification campaigns and major international tournaments.
+2. **Major international club competitions outside Africa:** UEFA Champions League, Europa League and Conference League; CONMEBOL Libertadores and Sudamericana; AFC Champions League Elite and other major cross-border competitions where reliable data is available.
+3. **Leading European domestic competitions:** the major first divisions and domestic cups across England, Spain, Germany, Italy, France, Portugal, Netherlands and other established European football markets.
+4. **Other major football countries and leagues worldwide:** leading first divisions in South America, North/Central America, Asia and the Middle East, including Brazil, Argentina, Mexico, United States/Canada, Japan, South Korea and Saudi Arabia where source coverage is verified.
+5. **Other well-documented first divisions worldwide:** expand by actual historical depth, field completeness and source reliability, not by geography or an arbitrary match-count target.
+6. **African competitions:** CAF club and national-team competitions, followed by the best-documented African first divisions.
+7. **Nigeria:** NPFL and other Nigerian competitions are included when scheduled and when evidence is available, but Nigeria is one component of global coverage, not the engine's primary dataset focus.
+
+This is a prioritization order, not permission to accept poor data from a higher tier or exclude reliable data from a lower tier. Within each tier, rank sources by licensing clarity, season depth, match completeness, provenance, identity quality and field coverage. Do not pad the dataset with weak competitions to meet a target count. Maintain separate coverage and quality metrics by competition, country, season and source.
+
 ## Approved first source set
 
 - `openfootball/world` — CC0, includes African competition directories such as Nigeria, Egypt, Morocco and Algeria.
