@@ -190,7 +190,7 @@ def benchmark_expected_goals_models(
         ]
         test_candidates = [
             row for row in competition_rows
-            if row.kickoff_utc.astimezone(timezone.utc) >= cutoff
+            if row.kickoff_utc.astimezone(timezone.utc) > cutoff
             and (next_cutoff is None or row.kickoff_utc.astimezone(timezone.utc) < next_cutoff)
         ]
         test = [
