@@ -6,6 +6,7 @@ checksum-pinned WFD influence and fixture-coverage reports.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 from collections import defaultdict
@@ -148,7 +149,23 @@ def _season_diagnostics(influence, coverage):
     return output
 
 
-def build_report(influence, coverage):
+def sha256_file(path: Path) -> str:
+    """Return the SHA-256 digest of the exact input file bytes."""
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def verify_expected_sha256(actual: str, expected: str | None, label: str) -> None:
+    """Reject an input whose digest differs from an explicitly pinned value."""
+    if expected is not None and actual.casefold() != expected.casefold():
+        raise ValueError(f"{label} SHA256 mismatch: expected {expected}, got {actual}")
+
+
+def build_report(influence, coverage, influence_report_sha256=None,
+                 fixture_coverage_report_sha256=None):
     coverage_by_season = {
         (r["competition_id"], r["season"]): {
             t["team"].strip().casefold(): t for t in r.get("teams", [])
@@ -210,6 +227,9 @@ def build_report(influence, coverage):
         "source": {
             "influence_analysis_schema": influence.get("analysis_schema"),
             "fixture_coverage_analysis_schema": coverage.get("analysis_schema"),
+            "influence_report_sha256": influence_report_sha256,
+            "fixture_coverage_report_sha256": fixture_coverage_report_sha256,
+            "digest_algorithm": "sha256",
         },
         "joined_omissions": joined,
         "season_diagnostics": _season_diagnostics(influence, coverage),
@@ -239,10 +259,18 @@ def main():
     parser.add_argument("--influence-report", required=True, type=Path)
     parser.add_argument("--coverage-report", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--expected-influence-sha256")
+    parser.add_argument("--expected-coverage-sha256")
     args = parser.parse_args()
+    influence_digest = sha256_file(args.influence_report)
+    coverage_digest = sha256_file(args.coverage_report)
+    verify_expected_sha256(influence_digest, args.expected_influence_sha256,
+                            "influence report")
+    verify_expected_sha256(coverage_digest, args.expected_coverage_sha256,
+                            "fixture coverage report")
     influence = json.loads(args.influence_report.read_text(encoding="utf-8"))
     coverage = json.loads(args.coverage_report.read_text(encoding="utf-8"))
-    report = build_report(influence, coverage)
+    report = build_report(influence, coverage, influence_digest, coverage_digest)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
     print(json.dumps({"output": str(args.output),
