@@ -120,6 +120,9 @@ def _availability_evidence():
         parser_version="1", licence_basis="review required",
         adjudication_status="accepted", adjudicated_by="reviewer",
         adjudicated_at_utc=retrieved.replace(minute=6),
+        licence_status="approved", licence_reference="licence-review:case-1",
+        licence_reviewed_by="licence-reviewer",
+        licence_reviewed_at_utc=retrieved.replace(minute=7),
     )
 
 
