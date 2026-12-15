@@ -25,6 +25,7 @@ class UnorderedHistoricalModel11:
     """Experimental parameter fit with no chronology or downstream authority."""
 
     source_release_sha256: str
+    canonical_snapshot_sha256: str
     dataset_fingerprint: str
     competition_id: str
     competition_name: str
@@ -74,6 +75,7 @@ def fit_model_11_unordered_historical_snapshot(
     records: Iterable[WorldFootballDatabaseRecord],
     *,
     source_release_sha256: str,
+    canonical_snapshot_sha256: str,
     competition_id: str,
     approved_training_licences: Iterable[str],
     regularization: float = 0.05,
@@ -89,6 +91,8 @@ def fit_model_11_unordered_historical_snapshot(
     """
     if not isinstance(source_release_sha256, str) or _SHA256.fullmatch(source_release_sha256.lower()) is None:
         raise ValueError("source_release_sha256 must be a 64-character SHA-256 digest")
+    if not isinstance(canonical_snapshot_sha256, str) or _SHA256.fullmatch(canonical_snapshot_sha256.lower()) is None:
+        raise ValueError("canonical_snapshot_sha256 must be a 64-character SHA-256 digest")
     if not isinstance(competition_id, str) or not competition_id.strip():
         raise ValueError("competition_id must be a non-empty string")
     if isinstance(regularization, bool) or not isinstance(regularization, (int, float)) or not math.isfinite(regularization) or regularization < 1e-8:
@@ -217,6 +221,7 @@ def fit_model_11_unordered_historical_snapshot(
     team_count = len(teams)
     fingerprint_payload = {
         "source_release_sha256": source_release_sha256.lower(),
+        "canonical_snapshot_sha256": canonical_snapshot_sha256.lower(),
         "competition_id": competition,
         "approved_licences": approved,
         "training_match_ids": [row.match_id for row in rows],
@@ -230,6 +235,7 @@ def fit_model_11_unordered_historical_snapshot(
     ).hexdigest()
     return UnorderedHistoricalModel11(
         source_release_sha256=source_release_sha256.lower(),
+        canonical_snapshot_sha256=canonical_snapshot_sha256.lower(),
         dataset_fingerprint=fingerprint,
         competition_id=competition,
         competition_name=rows[0].competition_name,
