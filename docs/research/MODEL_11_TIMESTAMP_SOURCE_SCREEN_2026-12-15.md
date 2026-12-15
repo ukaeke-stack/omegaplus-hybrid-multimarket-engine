@@ -7,7 +7,7 @@ No source screened here currently qualifies the existing WFD corpus for strict M
 1. A historical match-results dataset that advertises UTC kickoff timestamps, but no documented historical result-publication/first-seen timestamps.
 2. A timestamped live-observation/replay feed whose documented archive begins in November 2026, too late and too short to repair the multi-season historical gap.
 
-These are acquisition leads, not approved data sources. No download, purchase, licence acceptance, import, or model use is authorized by this screen.
+These are acquisition leads, not approved data sources. No download, purchase, licence acceptance, import, or model use is authorized by this screen. A fresh review of the provider's public product page on 2026-12-15 adds important detail to Candidate B below.
 
 ## Candidate A — Football Charts match results and goal timing
 
@@ -15,8 +15,9 @@ These are acquisition leads, not approved data sources. No download, purchase, l
 - DOI: https://doi.org/10.5281/zenodo.23348754
 - Catalog description reports 76,991 completed matches from 92 leagues in 42 countries, with match_date and `kickoff_utc`, spanning February 2023 to July 2026.
 - Catalog lists CC BY 4.0.
-- Potential value: independently supplement kickoff chronology for the covered competitions/seasons, after checking the original Zenodo record, schema, per-row completeness, corrections, identity matching and attribution.
-- Missing requirement: the published description does not identify per-match original result-publication timestamps or contemporaneous first-seen logs. It therefore cannot establish historical result availability by itself.
+- The dataset card exposes a 77k-row sample and documents `kickoff_utc` as an ISO-8601 UTC instant. It also reports 83 rows where the goal-minute count disagrees with the full-time score; those rows require quality handling if goal events are used.
+- Potential value: independently supplement kickoff chronology for covered competitions/seasons, after checking the original Zenodo record, full schema, per-row completeness, corrections, identity matching and attribution.
+- Missing requirement: neither the catalog record nor the dataset card documents per-match original result-publication timestamps or contemporaneous first-seen logs. It therefore cannot establish historical result availability by itself.
 - Decision: **kickoff-time candidate only; not sufficient for strict MODEL-11 eligibility.**
 
 Reference: NLM Dataset Catalog record for DOI 10.5281/zenodo.23348754.
@@ -24,12 +25,11 @@ Reference: NLM Dataset Catalog record for DOI 10.5281/zenodo.23348754.
 ## Candidate B — Sports Replay Lab point-in-time sports feed
 
 - API documentation: https://data.sporticker.com/docs/
-- The API documents UTC `scheduled_start_at`, live sports observations with `observed_at`, and a match state endpoint that returns only data received by a requested point-in-time `at`.
-- The history/replay documentation describes tick-by-tick match timelines.
-- The documented archive starts in November 2026; plan history windows are 24 hours, 30 days, 90 days, or since launch depending on plan.
-- Potential value: prospective collection of immutable, timestamped live observations and result-state transitions from now onward, if the provider can supply durable raw exports and contractual retention/derived-use rights.
-- Limitations: this does not reconstruct pre-November-2026 history. The docs' example distinguishes source update, observation and received timestamps; these semantics must be contractually confirmed for final-score availability. API access, terms, retention rights, coverage and independent source verification remain unreviewed.
-- Decision: **prospective evidence-capture candidate only; not a historical backfill source.**
+- The provider's public product page says every exchange message is stored unchanged before parsing, each quote has both exchange time and collector-received time, and point-in-time replay returns only data received by the requested cutoff.
+- It also says live score/minute data comes from a separate sports feed covering only part of matches (36 of about 100 on 2026-11-09); other matches receive a final result when the prediction market settles. The provider says stored prices and live scores begin 2026-11-08 20:07 UTC, with a known collector outage from 2026-11-13 20:05 to 2026-11-20 04:25 UTC.
+- Potential value: prospective capture of immutable, collector-timestamped score messages for the subset with live-score feed coverage. This can potentially establish when this provider received an observation, not necessarily when the result first became publicly available.
+- Critical distinction: a market settlement timestamp is not automatically the original publication/availability timestamp of the football result. Settlement-derived final results are delayed observations and must be stored as such (for example, `provider_result_observed_at`), not relabelled as exact first-publication time. Only raw score/result messages with documented event semantics and collector-received timestamps could support a provider-specific observed-availability bound. Provider feed coverage, raw export access, retention and derived-use rights, and independent source authenticity remain unverified.
+- Decision: **prospective provider-observation candidate only; no historical backfill, and no proof of global first-publication time.**
 
 ## Candidate C — Football Soccer API historical archive
 
@@ -55,7 +55,7 @@ Before any source is imported into the strict benchmark corpus:
 1. Obtain the original dataset/API schema and sample raw records, not only marketing/catalog descriptions.
 2. Confirm whether the timestamp is event kickoff, provider receipt, source update, first-seen, final-result publication, or archive capture. Keep each as a separate field.
 3. Confirm historical depth, per-competition/season coverage, corrections/version history, stable match IDs and raw export availability.
-4. Review the exact licence, attribution, retention, redistribution and derived-model rights. A public API or downloadable file is not automatically licensed for the intended use.
+4. Review the exact licence, attribution, retention, redistribution and derived-model rights. A public API or downloadable file is not automatically licensed for the intended use. For Sports Replay Lab, its public page says raw-data redistribution/resale is prohibited; obtain written confirmation that the intended internal research, retained evidence artifacts and derived-model use are permitted.
 5. Preserve raw source bytes/response, capture time, URL/revision, hashes and parser version.
 6. Independently reconcile match identities and kickoff times. For availability, require a contemporaneous timestamped record that proves the final result was visible by that time; archive captures are upper bounds, not exact publication timestamps.
 7. Run a small, separately reviewed pilot before considering a full import.
