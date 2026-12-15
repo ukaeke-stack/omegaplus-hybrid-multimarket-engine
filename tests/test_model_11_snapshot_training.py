@@ -132,3 +132,30 @@ def test_other_competitions_do_not_enter_the_fit():
 def test_invalid_canonical_snapshot_digest_is_rejected():
     with pytest.raises(ValueError, match="canonical_snapshot_sha256"):
         fit(canonical_snapshot_sha256="invalid")
+
+
+def test_experimental_inference_returns_normalized_market_probabilities():
+    model = fit()
+    result = model.infer_fixture_markets(home_team="A", away_team="D")
+    markets = result["markets"]
+    assert sum(markets[key] for key in ("home_win", "draw", "away_win")) == pytest.approx(1.0, abs=1e-10)
+    assert 0.0 <= markets["both_teams_to_score_yes"] <= 1.0
+    assert 0.0 <= markets["over_2_5_goals"] <= 1.0
+    assert result["benchmark_eligible"] is False
+    assert result["forecasting_authorized"] is False
+    assert result["production_authorized"] is False
+    assert result["probability_method"] == "independent_poisson"
+    assert len(result["top_scorelines"]) == 5
+    assert "not a real-world match forecast" in result["warning"]
+
+
+def test_experimental_inference_rejects_unseen_teams():
+    model = fit()
+    with pytest.raises(ValueError, match="unknown teams"):
+        model.infer_fixture_markets(home_team="A", away_team="Unseen FC")
+
+
+def test_experimental_inference_rejects_same_team():
+    model = fit()
+    with pytest.raises(ValueError, match="unknown teams|distinct"):
+        model.infer_fixture_markets(home_team="A", away_team="A")
