@@ -133,7 +133,7 @@ def audit_dixon_coles_dataset_readiness(
                 score = target.get(field)
                 if isinstance(score, bool) or not isinstance(score, int) or score < 0:
                     raise ValueError(f"{split}[{mid}] has invalid {field}")
-            vector = _flatten_numeric(row.get("features"), f"{split}[{mid}].features")
+            vector = _flatten_numeric(row.get("features"))
             all_feature_rows[mid] = vector
             vectors.append(vector)
             feature_names.update(vector)
