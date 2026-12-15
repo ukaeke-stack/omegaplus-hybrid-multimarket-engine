@@ -272,6 +272,8 @@ def validate_feature_label_alignment(
                 raise ValueError(f"{split} label key and target ID differ")
             if label.get("market_id") != market_id or label.get("label_schema") != "historical-outcome-label-v1":
                 raise ValueError(f"{split} label has unsupported market/schema")
+            if label.get("result_status") != "final":
+                raise ValueError(f"{split} label {mid} is not confirmed final")
             if label.get("outcome") not in {"over", "under"}:
                 raise ValueError(f"{split} label has an invalid Over 2.5 outcome")
             available = _timestamp(label.get("available_at_utc"), f"label availability[{mid}]")
