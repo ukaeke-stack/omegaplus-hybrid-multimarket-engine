@@ -81,6 +81,77 @@ def _season_stratified(rows, exposure_key, outcome_key):
     return results
 
 
+def _median(values):
+    clean = sorted(float(v) for v in values if v is not None)
+    if not clean:
+        return None
+    middle = len(clean) // 2
+    return clean[middle] if len(clean) % 2 else (clean[middle - 1] + clean[middle]) / 2
+
+
+def _percentile_90(values):
+    clean = sorted(float(v) for v in values if v is not None)
+    if not clean:
+        return None
+    index = max(0, math.ceil(0.9 * len(clean)) - 1)
+    return clean[index]
+
+
+def _season_diagnostics(influence, coverage):
+    coverage_by_key = {
+        (row["competition_id"], row["season"]): row.get("teams", [])
+        for row in coverage.get("season_results", [])
+    }
+    output = []
+    for season in influence.get("season_results", []):
+        key = (season["competition_id"], season["season"])
+        teams = coverage_by_key.get(key, [])
+        exposure = [int(t["total_fixtures"]) for t in teams]
+        imbalance = [
+            abs(int(t["home_away_count_gap"])) / int(t["total_fixtures"])
+            for t in teams if int(t["total_fixtures"]) > 0
+        ]
+        fits = []
+        for fit in season.get("regularization_results", []):
+            if fit.get("status") != "fitted":
+                continue
+            omissions = [o for o in fit.get("team_omissions", [])
+                         if o.get("status") == "fitted"]
+            metric_summary = {}
+            for metric in SENSITIVITY_METRICS:
+                values = [o.get(metric) for o in omissions if o.get(metric) is not None]
+                metric_summary[metric] = {
+                    "median": _median(values),
+                    "p90": _percentile_90(values),
+                    "n": len(values),
+                }
+            fits.append({
+                "regularization": fit["regularization"],
+                "omission_count": len(omissions),
+                "metrics": metric_summary,
+            })
+        output.append({
+            "competition_id": season["competition_id"],
+            "season": season["season"],
+            "team_count": len(teams),
+            "fixture_exposure": {
+                "minimum": min(exposure) if exposure else None,
+                "maximum": max(exposure) if exposure else None,
+                "unique_team_counts": len(set(exposure)),
+                "teams_with_nonmodal_exposure": (
+                    sum(v != max(set(exposure), key=exposure.count) for v in exposure)
+                    if exposure else 0
+                ),
+            },
+            "home_away_imbalance_fraction": {
+                "median": _median(imbalance),
+                "p90": _percentile_90(imbalance),
+            },
+            "regularization_results": fits,
+        })
+    return output
+
+
 def build_report(influence, coverage):
     coverage_by_season = {
         (r["competition_id"], r["season"]): {
@@ -138,13 +209,14 @@ def build_report(influence, coverage):
                     valid, "home_away_imbalance_fraction", metric),
             }
     return {
-        "analysis_schema": "model-11-wfd-influence-coverage-association-v3",
+        "analysis_schema": "model-11-wfd-influence-coverage-association-v4",
         "created_at_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "source": {
             "influence_analysis_schema": influence.get("analysis_schema"),
             "fixture_coverage_analysis_schema": coverage.get("analysis_schema"),
         },
         "joined_omissions": joined,
+        "season_diagnostics": _season_diagnostics(influence, coverage),
         "joined_omission_count": len(joined),
         "associations_by_regularization": associations,
         "interpretation": (
