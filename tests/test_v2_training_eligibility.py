@@ -16,7 +16,7 @@ def _record(match_id, *, precision="timestamp", licence="CC0", kickoff=None):
     return CanonicalMatchV2(
         match_id=match_id, competition_id="eng1",
         competition_name="Example League", country="England", season="2024-25",
-        round=None, match_date=date(2024, 8, 1), kickoff_utc=kickoff,
+        round=None, match_date=(kickoff.astimezone(timezone.utc).date() if kickoff else date(2024, 8, 1)), kickoff_utc=kickoff,
         date_precision=precision, home_team="Home FC", away_team="Away FC",
         home_goals=2, away_goals=1, source="wfd",
         retrieved_at_utc=datetime(2026, 12, 13, tzinfo=timezone.utc),
