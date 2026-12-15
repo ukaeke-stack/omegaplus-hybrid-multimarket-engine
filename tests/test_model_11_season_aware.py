@@ -28,6 +28,16 @@ def records():
     return result
 
 
+def test_generator_allowlist_is_reused_for_pooled_and_seasonal_fits():
+    model = fit_model_11_season_aware(
+        records(), source_release_sha256=SHA, canonical_snapshot_sha256="b" * 64,
+        competition_id="league-1",
+        approved_training_licences=(value for value in [LICENCE]),
+    )
+    assert model.pooled_model.training_rows == 40
+    assert model.effects_for_season("2020/21").fallback_to_competition_baseline is False
+
+
 def test_season_aware_fit_shrinks_season_effects_to_pooled_baseline():
     rows = records()
     rows += [
