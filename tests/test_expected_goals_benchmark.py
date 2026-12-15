@@ -311,3 +311,43 @@ def test_benchmark_rejects_unknown_pending_mismatched_and_timestamp_mismatched_e
             decayed_half_life_days=180.0, decayed_prior_strength=8.0,
             availability_evidence=timestamp_mismatch,
         )
+
+
+def test_benchmark_excludes_result_available_exactly_at_fold_cutoff():
+    history = synthetic_history()
+    cutoff = START + timedelta(days=24)
+    row = history[23]
+    exact_cutoff_evidence = ResultAvailabilityEvidence(
+        evidence_id="evidence-23",
+        match_id=row.match_id,
+        source_name="Synthetic adjudicated benchmark fixture",
+        canonical_url=f"https://example.org/matches/{row.match_id}",
+        observed_at_utc=cutoff,
+        timestamp_kind="exact_publication",
+        retrieved_at_utc=cutoff + timedelta(minutes=5),
+        raw_evidence_ref="archive://evidence-23",
+        raw_sha256="a" * 64,
+        parser_version="test-parser-1",
+        licence_basis="synthetic test evidence",
+        adjudication_status="accepted",
+        adjudicated_by="test-reviewer",
+        adjudicated_at_utc=cutoff + timedelta(minutes=6),
+    )
+    history[23] = MatchRecord(
+        row.match_id, row.kickoff_utc, row.competition, row.home_team,
+        row.away_team, row.home_goals, row.away_goals, row.source,
+        row.retrieved_at_utc, cutoff, row.result_availability_evidence_ids,
+    )
+    evidence = synthetic_evidence(history)
+    evidence = [item for item in evidence if item.match_id != row.match_id]
+    evidence.append(exact_cutoff_evidence)
+
+    result = benchmark_expected_goals_models(
+        history, competition="League",
+        fold_cutoffs_utc=[cutoff],
+        decayed_half_life_days=180.0, decayed_prior_strength=8.0,
+        availability_evidence=evidence,
+    )
+    fold = result["folds"][0]
+    assert fold["training_rows"] == 23
+    assert fold["data_quality"]["training_rows_excluded_result_unavailable_at_cutoff"] == 1
