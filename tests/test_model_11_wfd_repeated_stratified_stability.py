@@ -94,3 +94,30 @@ def test_repeated_report_labels_split_variation_as_non_inferential():
     assert report["scientific_status"]["strict_wfd_benchmark_eligible_records"] == 0
     assert report["scientific_status"]["chronological_validation_performed"] is False
     assert report["scientific_status"]["predictive_accuracy_established"] is False
+
+
+def test_block_split_keeps_competition_rounds_intact_and_is_reproducible():
+    rows = _rows()
+    left, right, score, unit = _MODULE.stratified_block_split(rows, seed=410)
+    left_again, right_again, score_again, unit_again = _MODULE.stratified_block_split(rows, seed=410)
+    assert unit == unit_again == "competition_round"
+    assert score == score_again
+    assert [r.match_id for r in left] == [r.match_id for r in left_again]
+    assert [r.match_id for r in right] == [r.match_id for r in right_again]
+    left_rounds = {r.round for r in left}
+    right_rounds = {r.round for r in right}
+    assert left_rounds.isdisjoint(right_rounds)
+    assert left_rounds | right_rounds == {r.round for r in rows}
+    all_teams = set(_MODULE._team_role_counts(rows))
+    assert set(_MODULE._team_role_counts(left)) == all_teams
+    assert set(_MODULE._team_role_counts(right)) == all_teams
+
+
+def test_block_split_falls_back_to_dates_when_round_labels_are_missing():
+    rows = _rows()
+    for row in rows:
+        row.round = None
+        row.match_date = date(2020, 8, 1 + int(row.match_id.split("-")[1]))
+    left, right, _, unit = _MODULE.stratified_block_split(rows, seed=88)
+    assert unit == "match_date"
+    assert {r.match_date for r in left}.isdisjoint({r.match_date for r in right})
