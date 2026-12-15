@@ -94,6 +94,8 @@ def build_historical_eligibility_manifest(
     if any(not isinstance(row, CanonicalMatchV2) for row in rows):
         raise ValueError("records must contain only CanonicalMatchV2 rows")
     ids = [row.match_id for row in rows]
+    if not rows:
+        raise ValueError("records must not be empty")
     if len(ids) != len(set(ids)):
         raise ValueError("records contain duplicate match_id values")
 
@@ -116,11 +118,13 @@ def build_historical_eligibility_manifest(
 
         available_value = available_at_by_match_id.get(row.match_id)
         evidence = availability_evidence_by_match_id.get(row.match_id)
-        available = None
-        if available_value is None or not isinstance(evidence, str) or not evidence.strip():
+        available = (
+            _utc(available_value, f"available_at[{row.match_id}]")
+            if available_value is not None else None
+        )
+        if available is None or not isinstance(evidence, str) or not evidence.strip():
             reasons.append("availability_evidence_missing")
-        else:
-            available = _utc(available_value, f"available_at[{row.match_id}]")
+        if available is not None:
             if kickoff is not None and available < kickoff:
                 reasons.append("availability_precedes_kickoff")
             if available >= cutoff:
@@ -151,11 +155,18 @@ def build_historical_eligibility_manifest(
         "canonical_records": canonical_rows,
         "commercially_approved_match_ids": sorted(commercially_approved_match_ids),
         "availability": {
-            match_id: {
-                "available_at_utc": _utc(value, f"available_at[{match_id}]").isoformat().replace("+00:00", "Z"),
-                "evidence_ref": availability_evidence_by_match_id.get(match_id),
+            row.match_id: {
+                "available_at_utc": (
+                    _utc(available_at_by_match_id[row.match_id], f"available_at[{row.match_id}]")
+                    .isoformat().replace("+00:00", "Z")
+                    if available_at_by_match_id.get(row.match_id) is not None else None
+                ),
+                "evidence_ref": (
+                    availability_evidence_by_match_id.get(row.match_id)
+                    if isinstance(availability_evidence_by_match_id.get(row.match_id), str) else None
+                ),
             }
-            for match_id, value in sorted(available_at_by_match_id.items())
+            for row in sorted(rows, key=lambda item: item.match_id)
         },
         "team_id_by_name": dict(sorted(identities.items())),
     }
