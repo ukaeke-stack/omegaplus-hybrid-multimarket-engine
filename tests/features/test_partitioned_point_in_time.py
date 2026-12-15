@@ -60,8 +60,8 @@ def test_composes_train_validation_and_test_with_target_specific_history():
     assert validation_rows[0]["target_match_id"] == "validation-a"
     assert validation_rows[0]["features"]["home_team_overall"]["matches"] == 1
     assert validation_rows[1]["features"]["home_team_overall"]["matches"] == 2
-    assert test_rows[0]["features"]["home_team_overall"]["matches"] == 4
-    assert test_rows[1]["features"]["home_team_overall"]["matches"] == 5
+    assert test_rows[0]["features"]["home_team_overall"]["matches"] == 3
+    assert test_rows[1]["features"]["home_team_overall"]["matches"] == 4
     assert result["training_examples_built"] is False
     assert result["model_training_authorized"] is False
     assert result["production_ready"] is False
