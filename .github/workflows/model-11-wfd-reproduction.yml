@@ -1,0 +1,62 @@
+name: MODEL-11 WFD season-aware reproduction
+
+on:
+  pull_request:
+    branches: [fix/wfd-adapter-missing-date]
+    paths:
+      - ".github/workflows/model-11-wfd-reproduction.yml"
+      - "scripts/analyze_model_11_wfd_season_aware.py"
+      - "src/omegaplus_engine/data/adapters_wfd.py"
+      - "src/omegaplus_engine/models/model_11_season_aware.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  reproduce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install package and dependencies
+        run: python -m pip install -e ".[dev]"
+      - name: Download pinned WFD acquisition artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: wfd-v1.0.0-acquisition-audit
+          path: artifacts/wfd-v1.0.0
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: 49539539047
+      - name: Locate canonical snapshot and source archive
+        id: inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          canonical="$(find artifacts/wfd-v1.0.0 -type f -name 'canonical-v2.csv' -print -quit)"
+          archive="$(find artifacts/wfd-v1.0.0 -type f -name 'wfd-match-results-v1.0.0.zip' -print -quit)"
+          test -n "$canonical"
+          test -n "$archive"
+          echo "canonical=$canonical" >> "$GITHUB_OUTPUT"
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+      - name: Execute committed MODEL-11 analysis CLI
+        run: |
+          python scripts/analyze_model_11_wfd_season_aware.py \
+            --input "${{ steps.inputs.outputs.canonical }}" \
+            --source-archive "${{ steps.inputs.outputs.archive }}" \
+            --source-release-sha256 cdaa881c3e5816bc729d7e0f2050644899f4092f007099f55aa418ec11eaddb8 \
+            --expected-canonical-sha256 d513eca971ddf7bd48ebd9a4f3a48de5a5dd3e833bd4123cc30da4ed2ece2c3a \
+            --approved-training-license CC0-1.0 \
+            --output artifacts/model-11-wfd-season-aware-analysis.json
+      - name: Upload direct CLI report
+        uses: actions/upload-artifact@v4
+        with:
+          name: model-11-wfd-season-aware-cli-report
+          path: artifacts/model-11-wfd-season-aware-analysis.json
+          if-no-files-found: error
