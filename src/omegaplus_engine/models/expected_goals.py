@@ -84,7 +84,14 @@ def fit_expected_goals_model(history: Iterable[MatchRecord], *, fit_cutoff_utc: 
     if not math.isfinite(strength) or strength <= 0:
         raise ValueError("prior_strength must be finite and positive")
     cutoff = fit_cutoff_utc.astimezone(timezone.utc)
-    rows = [r for r in history if r.kickoff_utc < cutoff]
+    rows = [
+        r for r in history
+        if r.kickoff_utc.astimezone(timezone.utc) < cutoff
+        and r.result_available_at_utc is not None
+        and r.result_available_at_utc.tzinfo is not None
+        and r.result_available_at_utc.utcoffset() is not None
+        and r.result_available_at_utc.astimezone(timezone.utc) < cutoff
+    ]
     if not rows:
         raise ValueError("no historical fixtures exist before fit_cutoff_utc")
     global_home = sum(r.home_goals for r in rows) / len(rows)
