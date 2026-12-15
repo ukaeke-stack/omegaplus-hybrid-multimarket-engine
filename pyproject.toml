@@ -23,6 +23,7 @@ omegaplus-import-openfootball-archive = "omegaplus_engine.data.openfootball_arch
 omegaplus-canonicalize-openfootball = "omegaplus_engine.data.adapters_openfootball:main"
 omegaplus-acquire-wfd = "omegaplus_engine.data.wfd_acquire:main"
 omegaplus-import-wfd-v2 = "omegaplus_engine.data.wfd_v2_import:main"
+omegaplus-adjudicate-wfd-v2 = "omegaplus_engine.data.wfd_adjudications:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
