@@ -29,8 +29,8 @@ def test_v2_quality_report_counts_coverage_dimensions_and_targets():
     rows = [
         _row("one", precision="date"),
         _row("two", competition="esp1", country="Spain", season="2023-24",
-             match_date=date(2023, 9, 1), precision="timestamp", home_goals=0, away_goals=0,
-             licence="CC0"),
+             match_date=date(2023, 9, 1), precision="timestamp", home="Barcelona",
+             away="Real Madrid", home_goals=0, away_goals=0, licence="CC0"),
     ]
     report = audit_v2_dataset(rows)
     assert report.row_count == 2
