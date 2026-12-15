@@ -32,6 +32,8 @@ class MatchRecord:
     away_goals: int
     source: str
     retrieved_at_utc: datetime
+    # Earliest defensible public result-availability time; never infer from retrieval.
+    result_available_at_utc: datetime | None = None
 
     @property
     def over_2_5(self) -> bool:
@@ -83,6 +85,15 @@ def parse_match_rows(rows: Iterable[dict[str, str]]) -> list[MatchRecord]:
         retrieved = _parse_timestamp(
             values["retrieved_at_utc"], "retrieved_at_utc", line_number
         )
+        availability_raw = (row.get("result_available_at_utc") or "").strip()
+        availability = (
+            _parse_timestamp(availability_raw, "result_available_at_utc", line_number)
+            if availability_raw else None
+        )
+        if availability is not None and availability < kickoff:
+            raise ValueError(
+                f"line {line_number}: result_available_at_utc precedes kickoff_utc"
+            )
         if retrieved < kickoff:
             raise ValueError(
                 f"line {line_number}: retrieved_at_utc precedes kickoff_utc; "
@@ -100,6 +111,7 @@ def parse_match_rows(rows: Iterable[dict[str, str]]) -> list[MatchRecord]:
                 away_goals=_parse_score(values["away_goals"], "away_goals", line_number),
                 source=values["source"],
                 retrieved_at_utc=retrieved,
+                result_available_at_utc=availability,
             )
         )
     return records
