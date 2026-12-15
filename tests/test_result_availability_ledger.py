@@ -1,8 +1,9 @@
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import json
 
 import pytest
 
+from omegaplus_engine.data.result_availability_evidence import ResultAvailabilityEvidence
 from omegaplus_engine.data.result_availability_ledger import (
     LEDGER_SCHEMA_VERSION,
     canonical_evidence_ledger_sha256,
@@ -10,7 +11,31 @@ from omegaplus_engine.data.result_availability_ledger import (
     serialize_evidence_ledger,
     write_evidence_ledger,
 )
-from tests.test_result_availability_evidence import accepted_evidence, evidence
+
+UTC = timezone.utc
+OBSERVED = datetime(2025, 1, 1, 12, tzinfo=UTC)
+RETRIEVED = OBSERVED + timedelta(minutes=5)
+
+
+def evidence(**overrides):
+    values = dict(
+        evidence_id="ev-1", match_id="match-1", source_name="Official match centre",
+        canonical_url="https://example.org/matches/1", observed_at_utc=OBSERVED,
+        timestamp_kind="exact_publication", retrieved_at_utc=RETRIEVED,
+        raw_evidence_ref="archive://sha256/abc", raw_sha256="a" * 64,
+        parser_version="parser-1", licence_basis="public official record",
+    )
+    values.update(overrides)
+    return ResultAvailabilityEvidence(**values)
+
+
+def accepted_evidence(**overrides):
+    values = dict(
+        adjudication_status="accepted", adjudicated_by="reviewer-1",
+        adjudicated_at_utc=RETRIEVED + timedelta(minutes=1),
+    )
+    values.update(overrides)
+    return evidence(**values)
 
 
 def test_ledger_round_trip_preserves_all_adjudication_states(tmp_path):
@@ -49,7 +74,7 @@ def test_ledger_rejects_unsupported_schema_and_malformed_rows(tmp_path):
     with pytest.raises(ValueError, match="unsupported evidence ledger"):
         load_evidence_ledger(path)
     path.write_text(json.dumps({"schema_version": LEDGER_SCHEMA_VERSION, "records": [None]}), encoding="utf-8")
-    with pytest.raises(ValueError, match=r"records\[0\]"):
+    with pytest.raises(ValueError, match=r"records\\[0\\]"):
         load_evidence_ledger(path)
 
 
