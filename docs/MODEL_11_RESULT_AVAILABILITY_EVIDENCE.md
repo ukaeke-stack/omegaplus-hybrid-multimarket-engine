@@ -1,0 +1,95 @@
+# MODEL-11: Historical result-availability evidence contract
+
+## Decision
+
+MODEL-11 strict rolling-origin evaluation requires two independently evidenced event times for every training result:
+
+1. `kickoff_utc`: when the fixture began, normalized to UTC.
+2. `result_available_at_utc`: the earliest defensible time at which the final result was publicly available to the forecasting system's intended user.
+
+Both must be strictly earlier than the fold cutoff. A timestamp recording when OMEGAPLUS later downloaded or imported a historical dataset is not a substitute for either event.
+
+Current decision: **no historical availability source or conservative proxy is approved**. Rows without qualifying evidence remain availability-unknown and are excluded from strict MODEL-11 fitting and scoring. This is an eligibility decision, not a model-performance result.
+
+## Critical field-semantics correction
+
+The legacy `MatchRecord.retrieved_at_utc` field and canonical v2 `retrieved_at_utc` field describe snapshot retrieval/import time. They do not establish when a result first became publicly available.
+
+The current MODEL-11 implementation and benchmark use `retrieved_at_utc` as though it were historical result availability. That is not valid for WFD v1.0.0: its importer stamps the 2026 acquisition time onto historical rows. This can incorrectly make old results appear unavailable before 2026, and it cannot reconstruct their actual historical availability.
+
+Before any real-world benchmark is run, MODEL-11 must consume a distinct, explicit `result_available_at_utc` value (or an equivalent separately versioned evidence ledger keyed by immutable `match_id`). It must never silently fall back to `retrieved_at_utc`.
+
+## Acceptable evidence hierarchy
+
+Acceptable sources, subject to row-level provenance and licence review:
+
+1. **Contemporaneous official publication record** — an official league, federation, club or competition match-centre/API response with a trustworthy publication/update timestamp and a preserved response or archive.
+2. **Contemporaneous independent data-provider snapshot** — a licensed provider's timestamped event/result feed or immutable historical snapshot whose timestamp semantics are documented.
+3. **Trusted web archive capture** — a timestamped capture showing the final score already published, with capture time treated as an upper bound on availability (not the original publication time).
+4. **Auditable internal first-seen log** — immutable OMEGAPLUS ingestion logs recorded at the time, with synchronized UTC clock, source response hash, source URL/provider, and event identity.
+
+A current page's `dateModified`, current API retrieval time, dataset release date, file commit date, or current import timestamp is not evidence of the original result-publication time unless the provider explicitly documents that semantic and the timestamp is preserved historically.
+
+For every availability observation, retain:
+- immutable match ID and source fixture identity;
+- source/provider and canonical URL or endpoint;
+- observed timestamp, timezone, and timestamp meaning;
+- whether the value is exact publication time or only a first-seen upper bound;
+- retrieval/capture timestamp separately from the event timestamp;
+- raw response/archive reference and SHA-256;
+- parser/version, licence/retention basis, and adjudication status.
+
+Conflicting observations must be quarantined or conservatively resolved to the latest defensible upper bound. Do not average timestamps or infer them from match dates.
+
+## Conservative proxy policy
+
+A proxy is not automatically conservative merely because it adds a fixed delay after kickoff or the match date. Publication delays vary, and a fixed lag can still place a result before it was actually available.
+
+A proxy may be considered for a separately labelled sensitivity analysis only after all of the following are supplied and reviewed:
+
+- an independent, representative validation sample spanning competitions, seasons, providers, weekends, delayed/abandoned matches and correction cases;
+- paired contemporaneous publication/first-seen evidence establishing the distribution and worst observed delay;
+- a documented upper-bound rule with an additional safety margin;
+- measured false-early rate of zero on a held-out audit sample, with sample size and confidence bound reported;
+- an explicit owner approval naming the exact proxy rule, scope, validation evidence and permitted benchmark label.
+
+Even if approved, a proxy-based result must be reported separately from an observed-timestamp strict benchmark. It must not be described as fully leakage-safe real-world performance unless the evidence establishes that the proxy is a valid upper bound for the target population. If those conditions cannot be met, no proxy is used.
+
+## Fold eligibility rules
+
+For a training row at cutoff (C):
+- kickoff must be a timezone-aware timestamp and `kickoff_utc < C`;
+- result availability must be evidenced and `result_available_at_utc < C`;
+- the result must be final under the source's documented status semantics;
+- a date-only record is ineligible for kickoff-ordered evaluation;
+- unknown, ambiguous, post-corrected without historical version evidence, or conflicting availability is ineligible.
+
+For a test fixture:
+- kickoff must be strictly after the fold cutoff;
+- the final label must be observed for scoring;
+- scoring-label retrieval time is recorded separately and must not be represented as pre-match information;
+- fixture coverage and unscored/unavailable outcomes are reported explicitly.
+
+All cutoffs and event times are normalized to UTC. Equality with a cutoff is not eligible for training.
+
+## WFD v1.0.0 decision
+
+The acquired WFD v1.0.0 release contains 114,465 accepted rows in the corrected research overlay, all date-only, with no kickoff timestamps and no historical result-availability timestamps. Its `retrieved_at_utc` values describe the 2026 acquisition/import, not historical availability.
+
+Therefore WFD v1.0.0 contributes **zero eligible rows** to the current strict MODEL-11 benchmark. It remains useful for source-quality research and non-temporal descriptive analysis only. Do not impute kickoff times, use the 2026 retrieval time as availability, infer availability from the match date, or train MODEL-11 on it.
+
+## Required implementation and acceptance tests
+
+Before benchmark execution:
+1. Add a distinct optional/required-by-benchmark `result_available_at_utc` field or immutable match-ID evidence ledger; preserve `retrieved_at_utc` unchanged.
+2. Make MODEL-11 fitting and the rolling-origin harness require explicit availability evidence; missing values must fail closed or be excluded with a counted reason.
+3. Remove every fallback from result availability to retrieval time.
+4. Report counts for observed timestamps, validated upper-bound observations, proxy-derived values, unknown values, conflicts and exclusions by competition/season/source.
+5. Test that changing `retrieved_at_utc` alone cannot change training eligibility.
+6. Test exact-cutoff exclusion, missing availability exclusion, timezone normalization, conflicting evidence quarantine, and no-proxy default.
+7. Keep proxy sensitivity outputs distinct from strict observed-timestamp results.
+8. Freeze fold cutoffs and validation/holdout boundaries before inspecting final holdout outcomes.
+
+## Governance
+
+This document does not authorize a proxy, model fit, benchmark, forecast, production promotion or predictive-improvement claim. The existing owner authorization for WFD v1.0.0 acquisition and quality audit remains limited to that dataset and does not approve an availability-time proxy. A separate explicit owner decision is required before any proxy is used.
