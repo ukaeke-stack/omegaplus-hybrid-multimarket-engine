@@ -127,6 +127,8 @@ def test_availability_at_cutoff_is_not_pre_cutoff_evidence():
     assert "not_available_by_dataset_cutoff" in result["entries"][0]["exclusion_reasons"]
 
 
-def test_empty_manifest_is_rejected():
-    with pytest.raises(ValueError, match="must not be empty"):
-        build([])
+def test_empty_history_produces_empty_non_training_manifest():
+    result = build([])
+    assert result["record_count"] == 0
+    assert result["eligible_for_point_in_time_feature_history"] == 0
+    assert result["training_eligible"] is False
