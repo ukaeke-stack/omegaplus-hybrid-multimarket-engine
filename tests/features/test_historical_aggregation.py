@@ -7,6 +7,7 @@ from omegaplus_engine.features.historical_aggregation import aggregate_over_2_5_
 UTC = timezone.utc
 CUTOFF = datetime(2025, 1, 20, 15, tzinfo=UTC)
 
+
 def match(mid, days, home="Alpha", away="Beta", hg=2, ag=1, comp="league-a", precision="timestamp"):
     kickoff = CUTOFF - timedelta(days=days) if precision == "timestamp" else None
     return CanonicalMatchV2(
@@ -17,15 +18,21 @@ def match(mid, days, home="Alpha", away="Beta", hg=2, ag=1, comp="league-a", pre
         upstream_source="provider-a", upstream_source_url="https://provider.test/data",
         upstream_licence="commercial-contract-v1")
 
+
 def aggregate(rows, *, approved=None, available=None, evidence=None, **kwargs):
     ids = [row.match_id for row in rows]
     return aggregate_over_2_5_inputs(
         rows, target_match_id="target", competition_id="league-a",
         home_team_id="Alpha", away_team_id="Beta", prediction_at=CUTOFF,
-        available_at_by_match_id=available or {mid: CUTOFF-timedelta(hours=1) for mid in ids},
-        availability_evidence_by_match_id=evidence or {mid: f"evidence:{mid}" for mid in ids},
+        available_at_by_match_id=(
+            {mid: CUTOFF-timedelta(hours=1) for mid in ids} if available is None else available
+        ),
+        availability_evidence_by_match_id=(
+            {mid: f"evidence:{mid}" for mid in ids} if evidence is None else evidence
+        ),
         commercially_approved_match_ids=set(ids) if approved is None else approved,
         **kwargs)
+
 
 def test_calculates_five_market_inputs_with_provenance():
     rows = [
@@ -44,6 +51,7 @@ def test_calculates_five_market_inputs_with_provenance():
     assert features["competition_goals_per_match"]["value"] == 3
     assert features["home_goals_for_avg"]["availability_evidence_refs"] == ["evidence:h1"]
 
+
 def test_excludes_target_future_same_time_unapproved_and_wrong_competition():
     rows = [
         match("prior", 3, "Alpha", "Other", 2, 0),
@@ -57,11 +65,13 @@ def test_excludes_target_future_same_time_unapproved_and_wrong_competition():
     assert result["eligible_historical_match_count"] == 1
     assert result["features"][0]["value"] == 2
 
+
 def test_missing_availability_or_evidence_excludes_rows():
     row = match("m1", 2, "Alpha", "Other", 2, 0)
     result = aggregate([row], available={}, evidence={})
     assert result["valid"] is False
     assert result["features"][0]["value"] is None
+
 
 def test_date_only_rows_are_excluded_without_inventing_kickoff():
     row = match("date-only", 2, precision="date")
@@ -69,15 +79,18 @@ def test_date_only_rows_are_excluded_without_inventing_kickoff():
     assert result["eligible_historical_match_count"] == 0
     assert result["valid"] is False
 
+
 def test_empty_history_returns_null_not_zero():
     result = aggregate([])
     assert all(item["value"] is None for item in result["features"])
     assert result["eligible_historical_match_count"] == 0
 
+
 def test_stale_or_future_availability_is_excluded():
     row = match("m1", 2, "Alpha", "Other", 2, 0)
     result = aggregate([row], available={"m1": CUTOFF}, evidence={"m1": "evidence:m1"})
     assert result["features"][0]["value"] is None
+
 
 def test_availability_before_match_kickoff_is_invalid_evidence():
     row = match("m1", 2, "Alpha", "Other", 2, 0)
@@ -85,10 +98,12 @@ def test_availability_before_match_kickoff_is_invalid_evidence():
         aggregate([row], available={"m1": row.kickoff_utc-timedelta(minutes=1)},
                   evidence={"m1": "evidence:m1"})
 
+
 def test_duplicate_historical_match_ids_rejected():
     row = match("m1", 2)
     with pytest.raises(ValueError, match="duplicate match_id"):
         aggregate([row, row])
+
 
 def test_invalid_window_and_team_identity_rejected():
     with pytest.raises(ValueError, match="team_window"):
@@ -99,6 +114,7 @@ def test_invalid_window_and_team_identity_rejected():
             home_team_id="Alpha", away_team_id="alpha", prediction_at=CUTOFF,
             available_at_by_match_id={}, availability_evidence_by_match_id={},
             commercially_approved_match_ids=set())
+
 
 def test_missing_rights_set_is_not_implicitly_approved():
     row = match("m1", 2, "Alpha", "Other", 2, 0)
