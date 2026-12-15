@@ -109,3 +109,29 @@ def test_adjudication_refuses_to_overwrite_outputs(tmp_path):
     with pytest.raises(FileExistsError):
         apply_wfd_adjudications(source, ledger, output)
     assert output.read_text(encoding="utf-8") == "preserve"
+
+
+def test_adjudication_can_fail_closed_when_conflicting_groups_remain(tmp_path):
+    from dataclasses import replace
+
+    source = tmp_path / "canonical.csv"
+    output = tmp_path / "research-corrected.csv"
+    ledger = tmp_path / "adjudications.csv"
+    base = _record()
+    remaining_a = replace(
+        base, match_id="wfd-other-a", season="2016-17",
+        home_goals=0, away_goals=2,
+    )
+    remaining_b = replace(
+        base, match_id="wfd-other-b", season="2016-17",
+        home_goals=1, away_goals=1,
+    )
+    write_v2_snapshot([base, remaining_a, remaining_b], source)
+    _write_ledger(ledger)
+
+    with pytest.raises(ValueError, match="still contains score-conflicting"):
+        apply_wfd_adjudications(
+            source, ledger, output, require_no_score_conflicts=True
+        )
+    assert not output.exists()
+    assert not output.with_suffix(".csv.manifest.json").exists()
