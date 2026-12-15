@@ -30,8 +30,9 @@ _SPEC.loader.exec_module(_BASE)
 def information_matrix(rows, model):
     """Return data-only Fisher information and its L2-penalized counterpart.
 
-    The unpenalized design has an exact gauge symmetry: adding the same
-    constant to every attack and defence effect leaves all rates unchanged.
+    The unpenalized design has two exact gauge invariances: shifting all
+    attack and defence effects together, or shifting the intercept and all
+    defence effects together, leaves every fitted rate unchanged.
     """
     teams = sorted(model.attack)
     index = {team: i for i, team in enumerate(teams)}
@@ -91,8 +92,11 @@ def summarize_information(rows, model):
     gauge[0, 1] = 1.0
     gauge[2 + len(teams):, 1] = 1.0
     gauge, _ = np.linalg.qr(gauge)
-    null_vector = raw["weakest_eigenvector"]
-    gauge_alignment = float(np.linalg.norm(gauge.T @ null_vector))
+    null_mask = raw["eigenvalue_spectrum"]
+    null_vectors = np.linalg.eigh(data)[1][:, :raw["null_or_near_null_eigenvalue_count"]]
+    gauge_alignment = float(np.linalg.norm(gauge.T @ null_vectors, ord="fro") ** 2 / 2.0)
+    gauge_alignment = min(1.0, max(0.0, gauge_alignment))
+    excess_nullity = max(0, raw["null_or_near_null_eigenvalue_count"] - gauge.shape[1])
     # For a useful weak direction, use the weakest positive-curvature eigenvector
     # of the unpenalized likelihood rather than a structural gauge-null vector.
     _, vectors = np.linalg.eigh(data)
@@ -123,6 +127,9 @@ def summarize_information(rows, model):
         "gauge_symmetry": {
             "description": "two exact invariances: equal attack/defence shift, and equal intercept/defence shift",
             "null_direction_alignment_with_structural_gauge_subspace": gauge_alignment,
+            "null_subspace_alignment_with_structural_gauge_subspace": gauge_alignment,
+            "observed_unpenalized_nullity": raw["null_or_near_null_eigenvalue_count"],
+            "excess_nullity_beyond_structural_gauges": excess_nullity,
             "structural_gauge_directions": 2,
             "expected_unpenalized_nullity": 2,
         },
