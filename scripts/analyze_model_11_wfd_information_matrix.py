@@ -28,11 +28,15 @@ _SPEC.loader.exec_module(_BASE)
 
 
 def information_matrix(rows, model):
-    """Observed penalized Poisson Hessian divided by match count."""
+    """Return data-only Fisher information and its L2-penalized counterpart.
+
+    The unpenalized design has an exact gauge symmetry: adding the same
+    constant to every attack and defence effect leaves all rates unchanged.
+    """
     teams = sorted(model.attack)
     index = {team: i for i, team in enumerate(teams)}
     size = 2 + 2 * len(teams)
-    hessian = np.zeros((size, size), dtype=np.float64)
+    data = np.zeros((size, size), dtype=np.float64)
     for row in rows:
         home, away = index[_key(row.home_team)], index[_key(row.away_team)]
         eta_h = model.intercept + model.home_advantage + model.attack[teams[home]] - model.defence[teams[away]]
@@ -43,47 +47,82 @@ def information_matrix(rows, model):
         xh[2 + home] = 1.0; xh[2 + len(teams) + away] = -1.0
         xa[0] = 1.0
         xa[2 + away] = 1.0; xa[2 + len(teams) + home] = -1.0
-        hessian += rate_h * np.outer(xh, xh) + rate_a * np.outer(xa, xa)
-    hessian /= len(rows)
-    hessian[2:, 2:] += np.eye(2 * len(teams)) * model.regularization
-    return hessian
+        data += rate_h * np.outer(xh, xh) + rate_a * np.outer(xa, xa)
+    data /= len(rows)
+    penalty = np.zeros_like(data)
+    penalty[2:, 2:] = np.eye(2 * len(teams)) * model.regularization
+    return data, data + penalty
+
+
+def _spectrum_summary(matrix):
+    values, vectors = np.linalg.eigh(matrix)
+    maximum = float(values[-1])
+    tolerance = max(1e-12, abs(maximum) * 1e-10)
+    positive = values > tolerance
+    positive_values = values[positive]
+    minimum_positive = float(positive_values[0]) if len(positive_values) else None
+    condition_positive = maximum / minimum_positive if minimum_positive else None
+    return {
+        "minimum_eigenvalue": float(values[0]),
+        "maximum_eigenvalue": maximum,
+        "numerical_rank": int(np.sum(positive)),
+        "null_or_near_null_eigenvalue_count": int(np.sum(~positive)),
+        "smallest_positive_eigenvalue": minimum_positive,
+        "condition_number_on_positive_subspace": condition_positive,
+        "eigenvalue_spectrum": [float(x) for x in values],
+        "weakest_eigenvector": vectors[:, 0],
+        "rank_tolerance": tolerance,
+    }
 
 
 def summarize_information(rows, model):
-    hessian = information_matrix(rows, model)
-    eigenvalues = np.linalg.eigvalsh(hessian)
-    positive = eigenvalues[eigenvalues > 0]
-    min_eigen = float(eigenvalues[0])
-    max_eigen = float(eigenvalues[-1])
-    condition = max_eigen / min_eigen if min_eigen > 0 else None
-    # Eigenvector of the least-curved direction, normalized to unit length.
-    _, vectors = np.linalg.eigh(hessian)
-    weakest = vectors[:, 0]
+    data, penalized = information_matrix(rows, model)
+    raw = _spectrum_summary(data)
+    regularized = _spectrum_summary(penalized)
     teams = sorted(model.attack)
+    # The exact gauge direction is attack_i=+1 and defence_i=+1 for all teams.
+    gauge = np.zeros(2 + 2 * len(teams), dtype=np.float64)
+    gauge[2:] = 1.0 / math.sqrt(2 * len(teams))
+    null_vector = raw["weakest_eigenvector"]
+    gauge_alignment = abs(float(np.dot(null_vector, gauge)))
+    # For a useful weak direction, use the weakest positive-curvature eigenvector
+    # of the unpenalized likelihood rather than the gauge-null eigenvector.
+    _, vectors = np.linalg.eigh(data)
+    weak_index = raw["null_or_near_null_eigenvalue_count"]
+    weakest_identified = vectors[:, weak_index] if weak_index < len(teams) * 2 + 2 else vectors[:, -1]
     attack_load = sorted(
-        ((team, float(weakest[2 + i])) for i, team in enumerate(teams)),
+        ((team, float(weakest_identified[2 + i])) for i, team in enumerate(teams)),
         key=lambda x: abs(x[1]), reverse=True,
     )[:5]
     defence_load = sorted(
-        ((team, float(weakest[2 + len(teams) + i])) for i, team in enumerate(teams)),
+        ((team, float(weakest_identified[2 + len(teams) + i])) for i, team in enumerate(teams)),
         key=lambda x: abs(x[1]), reverse=True,
     )[:5]
     return {
-        "parameter_count": int(hessian.shape[0]),
-        "minimum_eigenvalue": min_eigen,
-        "maximum_eigenvalue": max_eigen,
-        "condition_number": condition,
-        "positive_eigenvalue_count": int(len(positive)),
-        "near_flat_eigenvalue_count_below_1e-6": int(np.sum(eigenvalues < 1e-6)),
-        "eigenvalue_spectrum": [float(x) for x in eigenvalues],
-        "weakest_direction": {
-            "intercept_loading": float(weakest[0]),
-            "home_advantage_loading": float(weakest[1]),
+        "parameter_count": int(data.shape[0]),
+        "unpenalized_likelihood_information": {
+            key: value for key, value in raw.items() if key != "weakest_eigenvector"
+        },
+        "penalized_objective_information": {
+            key: value for key, value in regularized.items() if key != "weakest_eigenvector"
+        },
+        "identified_subspace_weakest_direction": {
+            "intercept_loading": float(weakest_identified[0]),
+            "home_advantage_loading": float(weakest_identified[1]),
             "largest_attack_loadings": [{"team": t, "loading": v} for t, v in attack_load],
             "largest_defence_loadings": [{"team": t, "loading": v} for t, v in defence_load],
         },
-        "matrix_definition": "X_transpose_diag(fitted_poisson_rates)_X / match_count + L2_penalty_diagonal",
-        "interpretation": "local curvature of the penalized objective; not parameter uncertainty intervals",
+        "gauge_symmetry": {
+            "description": "adding the same constant to every attack and defence effect leaves all fitted goal rates unchanged",
+            "null_direction_alignment_with_equal_attack_defence_shift": gauge_alignment,
+            "expected_unpenalized_nullity": 1,
+        },
+        "regularization": {
+            "lambda": float(model.regularization),
+            "penalty_added_to_attack_and_defence_diagonal": True,
+        },
+        "interpretation": "Data-only curvature exposes structural non-identifiability; L2 makes the penalized matrix full rank but does not add information to the observations. Positive-subspace conditioning is a local numerical diagnostic, not parameter uncertainty or forecast validation.",
+        "matrix_definition": "data: X_transpose_diag(fitted_poisson_rates)_X / match_count; penalized: data + lambda*I on attack/defence coordinates",
     }
 
 
