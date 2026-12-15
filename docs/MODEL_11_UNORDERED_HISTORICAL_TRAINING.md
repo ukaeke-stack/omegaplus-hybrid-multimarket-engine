@@ -18,7 +18,7 @@ resolver or the existing chronological benchmark.
 - Competitions skipped: **6**, containing 66 rows in total because they did not meet the minimum of 20 rows and four teams.
 - All 42 optimizers reported successful convergence.
 - Optimizer: SciPy L-BFGS-B with analytic gradients, per-match Poisson negative log likelihood and L2 regularization (`0.05`).
-- Fit artifact SHA-256: `08a973a82b619632da6c1f78d35544026b61e4fb37c3b7891fb30757fdcd8aa5`.
+- Fit artifact SHA-256: `92018bfc68ef5843f1124811d0e4e77661f0ccc3014411ad1c6db199b10b4f02` (canonical payload digest excluding its own field).\n- Downloadable JSON file SHA-256: `23c884f928cc23f89ec451c4a4c27ba8483b29aa38445b46bb34674bdb449ec5`.
 
 The source release declares CC BY 4.0 and its attribution requirement is
 retained: Matt Crawford, World Football Database; DOI
