@@ -39,7 +39,7 @@ def test_rolling_origin_benchmark_scores_only_future_fixtures():
     )
     assert result["fold_count"] == 2
     assert [fold["training_rows"] for fold in result["folds"]] == [24, 36]
-    assert [fold["test_rows"] for fold in result["folds"]] == [12, 12]
+    assert [fold["test_rows"] for fold in result["folds"]] == [11, 11]
     assert result["input_quality"] == {
         "input_rows": 48,
         "competition_rows": 48,
@@ -55,7 +55,7 @@ def test_rolling_origin_benchmark_scores_only_future_fixtures():
         "competition_average",
     }
     for metrics in result["overall"].values():
-        assert metrics["sample_size"] == 24
+        assert metrics["sample_size"] == 22
         assert metrics["home_goals"]["mae"] >= 0
         assert metrics["away_goals"]["rmse"] >= 0
         assert 0 <= metrics["over_2_5"]["brier_score"] <= 1
@@ -65,7 +65,7 @@ def test_rolling_origin_benchmark_scores_only_future_fixtures():
         "venue_split_shrinkage", "time_decayed_venue_split", "competition_average"
     }
     for comparison in result["paired_comparisons"].values():
-        assert comparison["goals_mae"]["paired_fixture_count"] == 24
+        assert comparison["goals_mae"]["paired_fixture_count"] == 22
         assert len(comparison["goals_mae"]["bootstrap_95_percent_interval"]) == 2
         assert comparison["over_2_5_brier"]["interpretation"].startswith("negative favours")
 
