@@ -179,4 +179,3 @@ def build_dixon_coles_scoreline_labels(
             "Source rights and final-result confirmations are caller-supplied and not independently authenticated here.",
         ],
     }
-}
