@@ -154,6 +154,16 @@ def analyze(
         pooled = model.pooled_model
         pooled_competitions.append(competition_id)
         for season, effects in sorted(model.season_effects.items()):
+            common_attack = sorted(set(pooled.attack) & set(effects.attack))
+            common_defence = sorted(set(pooled.defence) & set(effects.defence))
+            attack_deltas = sorted(
+                ((team, effects.attack[team] - pooled.attack[team]) for team in common_attack),
+                key=lambda item: abs(item[1]), reverse=True,
+            )
+            defence_deltas = sorted(
+                ((team, effects.defence[team] - pooled.defence[team]) for team in common_defence),
+                key=lambda item: abs(item[1]), reverse=True,
+            )
             fitted.append({
                 "competition_id": competition_id,
                 "season": season,
@@ -163,6 +173,22 @@ def analyze(
                 "fallback_to_competition_baseline": effects.fallback_to_competition_baseline,
                 "attack_rank_correlation_vs_pooled": _correlation(pooled.attack, effects.attack),
                 "defence_rank_correlation_vs_pooled": _correlation(pooled.defence, effects.defence),
+                "team_effect_delta_diagnostics": {
+                    "shared_attack_teams": len(common_attack),
+                    "shared_defence_teams": len(common_defence),
+                    "mean_absolute_attack_log_effect_delta": (
+                        statistics.mean(abs(delta) for _, delta in attack_deltas) if attack_deltas else None
+                    ),
+                    "mean_absolute_defence_log_effect_delta": (
+                        statistics.mean(abs(delta) for _, delta in defence_deltas) if defence_deltas else None
+                    ),
+                    "largest_attack_log_effect_deltas": [
+                        {"team_key": team, "delta": delta} for team, delta in attack_deltas[:5]
+                    ],
+                    "largest_defence_log_effect_deltas": [
+                        {"team_key": team, "delta": delta} for team, delta in defence_deltas[:5]
+                    ],
+                },
                 "source_model_fingerprint": effects.source_model_fingerprint,
             })
 
@@ -176,7 +202,7 @@ def analyze(
         if item["defence_rank_correlation_vs_pooled"] is not None
     ]
     return {
-        "analysis_schema": "model-11-wfd-season-aware-analysis-v1",
+        "analysis_schema": "model-11-wfd-season-aware-analysis-v2",
         "model": "MODEL-11 experimental season-aware Poisson team effects",
         "created_at_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "source": {
