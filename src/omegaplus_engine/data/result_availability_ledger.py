@@ -92,6 +92,8 @@ def load_evidence_ledger(path: str | Path) -> list[ResultAvailabilityEvidence]:
         raise ValueError("could not read valid evidence ledger JSON") from exc
     if not isinstance(payload, dict) or payload.get("schema_version") != LEDGER_SCHEMA_VERSION:
         raise ValueError("unsupported evidence ledger schema_version")
+    if set(payload) != {"schema_version", "records"}:
+        raise ValueError("evidence ledger envelope contains missing or unknown fields")
     rows = payload.get("records")
     if not isinstance(rows, list):
         raise ValueError("evidence ledger records must be a list")
@@ -99,6 +101,16 @@ def load_evidence_ledger(path: str | Path) -> list[ResultAvailabilityEvidence]:
     for index, row in enumerate(rows):
         if not isinstance(row, dict):
             raise ValueError(f"records[{index}] must be an object")
+        required_fields = {
+            "evidence_id", "match_id", "source_name", "canonical_url",
+            "observed_at_utc", "timestamp_kind", "retrieved_at_utc",
+            "raw_evidence_ref", "raw_sha256", "parser_version", "licence_basis",
+        }
+        optional_fields = {"adjudication_status", "adjudicated_by", "adjudicated_at_utc"}
+        if not required_fields.issubset(row) or not set(row).issubset(required_fields | optional_fields):
+            raise ValueError(
+                f"records[{index}] contains missing required or unknown fields"
+            )
         try:
             record = ResultAvailabilityEvidence(
                 evidence_id=row["evidence_id"],
