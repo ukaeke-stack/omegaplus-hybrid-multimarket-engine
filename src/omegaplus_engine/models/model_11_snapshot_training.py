@@ -68,6 +68,88 @@ class UnorderedHistoricalModel11:
             "warning": "Experimental in-sample rate estimate; not a validated match forecast.",
         }
 
+    def infer_fixture_markets(self, *, home_team: str, away_team: str) -> dict[str, object]:
+        """Derive experimental score probabilities under an independent-Poisson assumption.
+
+        This is a research diagnostic only. It is not calibrated, chronologically
+        validated, benchmark-eligible, or authorized for real-world forecasting.
+        """
+        home, away = _key(home_team), _key(away_team)
+        if home not in self.attack or away not in self.attack:
+            missing = [name for name, key in ((home_team, home), (away_team, away)) if key not in self.attack]
+            raise ValueError(f"both teams must exist in this competition fit; unknown teams: {missing}")
+        rates = self.estimate_fixture_rates(home_team=home_team, away_team=away_team)
+        home_rate = float(rates["home_expected_goals"])
+        away_rate = float(rates["away_expected_goals"])
+        home_pmf, home_tail = _poisson_pmf_until_tail(home_rate)
+        away_pmf, away_tail = _poisson_pmf_until_tail(away_rate)
+        mass = sum(home_pmf) * sum(away_pmf)
+        if not math.isfinite(mass) or mass <= 0:
+            raise ArithmeticError("score probability grid has invalid total mass")
+        home_win = draw = away_win = btts = over_25 = 0.0
+        scorelines = []
+        for home_goals, p_home in enumerate(home_pmf):
+            for away_goals, p_away in enumerate(away_pmf):
+                probability = p_home * p_away
+                if home_goals > away_goals:
+                    home_win += probability
+                elif home_goals == away_goals:
+                    draw += probability
+                else:
+                    away_win += probability
+                if home_goals > 0 and away_goals > 0:
+                    btts += probability
+                if home_goals + away_goals >= 3:
+                    over_25 += probability
+                scorelines.append({
+                    "score": f"{home_goals}-{away_goals}",
+                    "probability": probability / mass,
+                })
+        scorelines.sort(key=lambda item: (-float(item["probability"]), str(item["score"])))
+        return {
+            "home_team": home_team,
+            "away_team": away_team,
+            "home_expected_goals": home_rate,
+            "away_expected_goals": away_rate,
+            "markets": {
+                "home_win": home_win / mass,
+                "draw": draw / mass,
+                "away_win": away_win / mass,
+                "both_teams_to_score_yes": btts / mass,
+                "over_2_5_goals": over_25 / mass,
+            },
+            "top_scorelines": scorelines[:5],
+            "probability_method": "independent_poisson",
+            "dataset_fingerprint": self.dataset_fingerprint,
+            "joint_tail_probability_upper_bound": min(1.0, home_tail + away_tail),
+            "benchmark_eligible": False,
+            "forecasting_authorized": False,
+            "production_authorized": False,
+            "warning": (
+                "Experimental in-sample probabilities only. Independence and parameter "
+                "calibration are unvalidated; not a real-world match forecast."
+            ),
+        }
+
+
+
+def _poisson_pmf_until_tail(rate: float, tail_tolerance: float = 1e-12) -> tuple[list[float], float]:
+    """Return a finite Poisson PMF and a conservative omitted-tail bound."""
+    if not math.isfinite(rate) or rate <= 0:
+        raise ValueError("Poisson rate must be finite and positive")
+    probability = math.exp(-rate)
+    values = [probability]
+    cumulative = probability
+    goals = 0
+    while 1.0 - cumulative > tail_tolerance and goals < 512:
+        goals += 1
+        probability *= rate / goals
+        values.append(probability)
+        cumulative += probability
+    if 1.0 - cumulative > tail_tolerance:
+        raise ArithmeticError("Poisson tail did not converge within 512 goals")
+    return values, max(0.0, 1.0 - cumulative)
+
 
 def _normalise_licence(value: str) -> str:
     return " ".join(value.strip().casefold().replace("_", " ").split())
