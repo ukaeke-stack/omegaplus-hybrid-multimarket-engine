@@ -35,7 +35,7 @@ class WorldFootballDatabaseRecord:
     country: str
     season: str
     round: str | None
-    match_date: date
+    match_date: date | None
     kickoff_utc: datetime | None
     date_precision: str
     home_team: str
@@ -66,8 +66,10 @@ def _score(row: dict[str, str], key: str, line: int) -> int:
     return parsed
 
 
-def _date_fields(value: str, line: int) -> tuple[date, datetime | None, str]:
+def _date_fields(value: str, line: int) -> tuple[date | None, datetime | None, str]:
     raw = value.strip()
+    if not raw:
+        return None, None, "unknown"
     try:
         if len(raw) == 10:
             parsed_date = date.fromisoformat(raw)
@@ -111,7 +113,7 @@ class WorldFootballDatabaseCsvAdapter:
                 away = _required(row, "away_team", line)
                 if home.casefold() == away.casefold():
                     raise ValueError(f"line {line}: home_team and away_team cannot be identical")
-                match_date, kickoff, precision = _date_fields(_required(row, "date", line), line)
+                match_date, kickoff, precision = _date_fields(row.get("date") or "", line)
                 upstream_source = _required(row, "upstream_source", line)
                 upstream_url = _required(row, "upstream_source_url", line)
                 parsed_url = urlparse(upstream_url)
@@ -123,7 +125,7 @@ class WorldFootballDatabaseCsvAdapter:
                 away_goals = _score(row, "away_goals", line)
                 identity = {
                     "competition_id": competition_id,
-                    "date": _required(row, "date", line),
+                    "date": (row.get("date") or "").strip(),
                     "home_team": home,
                     "away_team": away,
                     "home_goals": home_goals,
@@ -167,5 +169,5 @@ class WorldFootballDatabaseCsvAdapter:
             "source_file": self.path.name,
             "source_sha256": sha256_file(self.path),
             "match_id_derivation": "SHA-256 of selected source identity fields plus physical CSV row number",
-            "date_semantics": "date-only values remain dates; only explicit timezone-aware timestamps populate kickoff_utc",
+            "date_semantics": "blank dates remain unknown; date-only values remain dates; only explicit timezone-aware timestamps populate kickoff_utc",
         }
