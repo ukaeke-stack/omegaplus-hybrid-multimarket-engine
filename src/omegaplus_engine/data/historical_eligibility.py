@@ -94,8 +94,6 @@ def build_historical_eligibility_manifest(
     if any(not isinstance(row, CanonicalMatchV2) for row in rows):
         raise ValueError("records must contain only CanonicalMatchV2 rows")
     ids = [row.match_id for row in rows]
-    if not rows:
-        raise ValueError("records must not be empty")
     if len(ids) != len(set(ids)):
         raise ValueError("records contain duplicate match_id values")
 
