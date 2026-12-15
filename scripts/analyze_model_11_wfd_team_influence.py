@@ -1,5 +1,7 @@
 """Leave-one-team-out influence diagnostics for MODEL-11 WFD snapshot research.
 
+CI execution is wired through the parent analysis branch.
+
 This measures sensitivity of unordered historical-snapshot parameters to removing
 all fixtures involving one team. It is not causal analysis or forecast validation.
 """
