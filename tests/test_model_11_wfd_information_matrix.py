@@ -42,4 +42,7 @@ def test_information_summary_exposes_condition_and_weak_direction():
     assert penalized["condition_number_on_positive_subspace"] >= 1
     assert result["gauge_symmetry"]["expected_unpenalized_nullity"] == 2
     assert result["gauge_symmetry"]["null_direction_alignment_with_structural_gauge_subspace"] > 0.99
+    assert result["gauge_symmetry"]["null_subspace_alignment_with_structural_gauge_subspace"] > 0.99
+    assert result["gauge_symmetry"]["observed_unpenalized_nullity"] == 2
+    assert result["gauge_symmetry"]["excess_nullity_beyond_structural_gauges"] == 0
     assert len(result["identified_subspace_weakest_direction"]["largest_attack_loadings"]) == 4
