@@ -109,7 +109,7 @@ def import_wfd_v2(
                     "source_row_number": item.source_row_number,
                     "reason": item.reason,
                     "raw_row": item.raw_row,
-                }, sort_keys=True, ensure_ascii=False) + "\\n")
+                }, sort_keys=True, ensure_ascii=False) + "\n")
         payload["quarantine_sha256"] = hashlib.sha256(quarantine_path.read_bytes()).hexdigest()
         with manifest_path.open("x", encoding="utf-8") as handle:
             json.dump(payload, handle, indent=2, sort_keys=True, ensure_ascii=False)
