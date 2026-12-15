@@ -1,0 +1,70 @@
+name: WFD v1.0.0 controlled acquisition
+
+on:
+  push:
+    branches:
+      - feature/model-12-wfd-pinned-release-acquisition
+    paths:
+      - ".github/workflows/wfd-v1-acquisition.yml"
+      - "src/omegaplus_engine/data/wfd_acquire.py"
+      - "src/omegaplus_engine/data/adapters_wfd.py"
+      - "src/omegaplus_engine/data/wfd_v2_import.py"
+      - "src/omegaplus_engine/data/schema_v2.py"
+      - "src/omegaplus_engine/data/v2_quality.py"
+      - "pyproject.toml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  acquire-audit-import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out authorized WFD acquisition branch
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install project
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e .
+      - name: Acquire pinned WFD archive and verify checksum and ZIP integrity
+        run: |
+          mkdir -p artifacts/wfd-v1.0.0
+          omegaplus-acquire-wfd --output artifacts/wfd-v1.0.0/wfd-match-results-v1.0.0.zip
+      - name: Extract only the validated canonical CSV member
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          archive = Path("artifacts/wfd-v1.0.0/wfd-match-results-v1.0.0.zip")
+          destination = Path("artifacts/wfd-v1.0.0/matches.csv")
+          with ZipFile(archive) as zf:
+              info = zf.getinfo("data/matches.csv")
+              with zf.open(info) as source, destination.open("xb") as target:
+                  while chunk := source.read(1024 * 1024):
+                      target.write(chunk)
+          PY
+      - name: Import eligible rows and emit quarantine and quality audit
+        run: |
+          CSV_SHA256="$(sha256sum artifacts/wfd-v1.0.0/matches.csv | cut -d ' ' -f 1)"
+          RETRIEVED_AT="$(python -c 'from datetime import datetime, timezone; print(datetime.now(timezone.utc).isoformat())')"
+          omegaplus-import-wfd-v2 \
+            --input artifacts/wfd-v1.0.0/matches.csv \
+            --output artifacts/wfd-v1.0.0/canonical-v2.csv \
+            --expected-sha256 "$CSV_SHA256" \
+            --retrieved-at "$RETRIEVED_AT" \
+            --confirm-dataset-license "CC BY 4.0"
+      - name: Upload immutable acquisition and audit artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: wfd-v1.0.0-acquisition-audit
+          path: artifacts/wfd-v1.0.0/
+          if-no-files-found: error
+          retention-days: 90
