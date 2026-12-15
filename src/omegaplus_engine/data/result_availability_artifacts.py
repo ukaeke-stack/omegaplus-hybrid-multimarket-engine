@@ -57,7 +57,7 @@ def verify_raw_evidence_file(
     try:
         descriptor = os.open(artifact, flags)
     except OSError as exc:
-        raise ValueError("raw evidence artifact cannot be opened safely") from exc
+        raise ValueError("raw evidence artifact cannot be opened safely; a regular non-symlink file is required") from exc
 
     digest = hashlib.sha256()
     bytes_read = 0
