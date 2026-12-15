@@ -14,7 +14,9 @@ requires one-to-one target membership in every split.
 - Each feature and label target must match a supplied canonical match record.
 - Kickoff timestamps and final scores are checked against the canonical record.
 - Scoreline labels must be final, have evidenced availability no earlier than
-  kickoff, and retain source provenance.
+  kickoff and strictly before the upstream label cutoff, and match the
+  canonical record source ID, URL, and licence provenance.
+- Feature competition identity and source-match counts are type/value checked.
 - Missing or extra labels, duplicate targets, and cross-split membership are
   rejected rather than silently dropped.
 - The derived Over 2.5 indicator is descriptive only.
