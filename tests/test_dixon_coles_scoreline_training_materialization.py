@@ -142,7 +142,7 @@ def test_rejects_label_provenance_conflicting_with_canonical_record():
 
 def test_rejects_boolean_source_match_count():
     records, features, labels = inputs()
-    features["train"]["feature_rows"][0]["source_match_count"] = True
+    features["splits"]["train"]["feature_rows"][0]["source_match_count"] = True
     with pytest.raises(ValueError, match="source_match_count"):
         materialize_dixon_coles_scoreline_dataset(
             records, partitioned_features=features, scoreline_label_artifact=labels,
