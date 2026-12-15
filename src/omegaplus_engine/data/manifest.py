@@ -47,6 +47,39 @@ def canonical_records_sha256(records: list[MatchRecord]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+
+def _validate_availability_lineage(records, availability_evidence) -> None:
+    """Require every referenced availability timestamp to resolve to accepted evidence."""
+    evidence_by_id = {}
+    for item in availability_evidence:
+        if not isinstance(item, ResultAvailabilityEvidence):
+            raise ValueError("availability_evidence must contain ResultAvailabilityEvidence records")
+        if item.evidence_id in evidence_by_id:
+            raise ValueError(f"duplicate evidence_id in availability ledger: {item.evidence_id}")
+        evidence_by_id[item.evidence_id] = item
+
+    for record in records:
+        evidence_ids = tuple(record.result_availability_evidence_ids)
+        if len(evidence_ids) != len(set(evidence_ids)):
+            raise ValueError(f"duplicate availability evidence reference on match {record.match_id}")
+        if bool(evidence_ids) != (record.result_available_at_utc is not None):
+            raise ValueError(
+                f"availability timestamp/evidence references are inconsistent for match {record.match_id}"
+            )
+        for evidence_id in evidence_ids:
+            item = evidence_by_id.get(evidence_id)
+            if item is None:
+                raise ValueError(f"record references missing availability evidence: {evidence_id}")
+            if item.match_id != record.match_id:
+                raise ValueError(f"availability evidence {evidence_id} belongs to a different match")
+            if not item.strict_observed_eligibility:
+                raise ValueError(f"availability evidence {evidence_id} is not accepted exact-publication evidence")
+            if item.observed_at_utc != record.result_available_at_utc:
+                raise ValueError(
+                    f"availability evidence {evidence_id} timestamp does not match match {record.match_id}"
+                )
+
+
 def build_import_manifest(
     source_path: str | Path,
     records: list[MatchRecord],
@@ -65,20 +98,7 @@ def build_import_manifest(
     report = audit_dataset(records)
     ledger_summary = {"provided": availability_evidence is not None}
     if availability_evidence is not None:
-        evidence_by_id = {}
-        for item in availability_evidence:
-            if not isinstance(item, ResultAvailabilityEvidence):
-                raise ValueError("availability_evidence must contain ResultAvailabilityEvidence records")
-            if item.evidence_id in evidence_by_id:
-                raise ValueError(f"duplicate evidence_id in availability ledger: {item.evidence_id}")
-            evidence_by_id[item.evidence_id] = item
-        for record in records:
-            for evidence_id in record.result_availability_evidence_ids:
-                item = evidence_by_id.get(evidence_id)
-                if item is None:
-                    raise ValueError(f"record references missing availability evidence: {evidence_id}")
-                if item.match_id != record.match_id:
-                    raise ValueError(f"availability evidence {evidence_id} belongs to a different match")
+        _validate_availability_lineage(records, availability_evidence)
         ledger_summary.update({
             "record_count": len(availability_evidence),
             "sha256": canonical_evidence_ledger_sha256(availability_evidence),
@@ -155,6 +175,7 @@ def verify_import_manifest(
             raise ValueError("availability evidence ledger record_count does not match manifest")
         if ledger_summary.get("sha256") != canonical_evidence_ledger_sha256(availability_evidence):
             raise ValueError("availability evidence ledger SHA-256 does not match manifest")
+        _validate_availability_lineage(records, availability_evidence)
     elif availability_evidence is not None:
         raise ValueError("unexpected availability evidence ledger supplied for manifest")
 
