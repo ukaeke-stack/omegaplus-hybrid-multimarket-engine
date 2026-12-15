@@ -15,7 +15,17 @@ from omegaplus_engine.data.free_sources import (
 )
 
 COMMIT = "a" * 40
-ZIP_BYTES = b"PK\x03\x04test-archive"
+
+
+def make_zip_bytes(*, corrupt: bool = False) -> bytes:
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("world/2025/league.txt", b"2025-01-01,Home,Away,2,1\\n")
+    payload = output.getvalue()
+    return payload[:-8] if corrupt else payload
+
+
+ZIP_BYTES = make_zip_bytes()
 
 
 def test_build_archive_url_requires_allowlisted_repo_and_full_sha():
@@ -56,8 +66,9 @@ def test_acquire_archive_rejects_non_zip_payload(tmp_path: Path):
 
 
 def test_acquire_archive_rejects_truncated_zip(tmp_path: Path):
-    response = io.BytesIO(make_zip_bytes(corrupt=True))
-    response.headers = {"Content-Length": str(len(response.getvalue()))}  # type: ignore[attr-defined]
+    payload = make_zip_bytes(corrupt=True)
+    response = io.BytesIO(payload)
+    response.headers = {"Content-Length": str(len(payload))}  # type: ignore[attr-defined]
     with patch("omegaplus_engine.data.free_sources.urllib.request.urlopen", return_value=response):
         with pytest.raises(ValueError, match="valid ZIP"):
             acquire_archive("openfootball/world", COMMIT, tmp_path / "world.zip")
