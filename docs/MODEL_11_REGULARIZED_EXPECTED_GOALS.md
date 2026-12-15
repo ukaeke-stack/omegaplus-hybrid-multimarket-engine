@@ -32,13 +32,21 @@ The benchmark compares MODEL-11 against:
 Use rolling-origin chronological folds, refit every candidate inside each
 training fold, and score only later fixtures. Report rate MAE/RMSE for home and
 away goals, plus Over 2.5 Brier score and log loss after passing the rates
-through the existing independent-Poisson distribution. Publish fold-level
-sample sizes, coverage, uncertainty intervals, and calibration diagnostics.
-Do not tune on the final holdout. Market-implied comparisons require timestamped
+through the existing independent-Poisson distribution. The harness reports
+input row counts, ignored competitions, per-fold candidate counts, results
+excluded because they were not available by the cutoff, and test scoring
+coverage. Duplicate match IDs within the selected competition are rejected.
+It also computes deterministic fixture-level paired bootstrap intervals
+(2,000 resamples) for MODEL-11 minus each baseline on combined home/away goal
+MAE, Over 2.5 Brier score, and Over 2.5 log loss. Negative differences favour
+MODEL-11; intervals crossing zero are inconclusive. These intervals quantify
+resampling uncertainty, not proof of generalization. Do not tune on the final
+holdout. Market-implied comparisons require timestamped
 odds and are omitted when those data are unavailable.
 
 ## Status and limitations
-This PR implements the new estimator, a chronological benchmark harness, and
+This PR implements the new estimator, a chronological benchmark harness,
+paired uncertainty estimates, input-quality and coverage reporting, and
 synthetic contract tests. The harness has not yet been run on an independently
 verified real-world dataset; no performance gain
 is claimed. Synthetic fixtures verify code behavior, not predictive skill.
