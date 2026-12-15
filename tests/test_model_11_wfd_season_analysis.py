@@ -1,0 +1,37 @@
+from datetime import date
+
+from omegaplus_engine.data.adapters_wfd import WorldFootballDatabaseRecord
+from scripts_analyze_model_11_wfd_season_aware import analyze
+
+
+def _records():
+    teams = ["A", "B", "C", "D"]
+    result = []
+    for index in range(40):
+        home, away = teams[index % 4], teams[(index + 1) % 4]
+        result.append(WorldFootballDatabaseRecord(
+            match_id=f"analysis-{index}", competition_id="league-1",
+            competition_name="League One", country="Testland", season="2020/21",
+            round=None, match_date=date(2020, 8, 1), kickoff_utc=None,
+            date_precision="date", home_team=home, away_team=away,
+            home_goals=2 if home in {"A", "B"} else 1,
+            away_goals=1 if away in {"A", "B"} else 0,
+            upstream_source="source-x", upstream_source_url="https://example.test/source",
+            upstream_licence="CC0-1.0", source_row_number=index + 2,
+        ))
+    return result
+
+
+def test_analysis_reports_season_fit_without_authorizing_predictions():
+    report = analyze(
+        _records(), source_release_sha256="a" * 64,
+        canonical_snapshot_sha256="b" * 64,
+        approved_training_licences=["CC0-1.0"],
+    )
+    assert report["summary"]["competitions_with_pooled_fit"] == 1
+    assert report["summary"]["season_groups_fitted"] == 1
+    assert report["summary"]["season_training_rows"] == 40
+    assert report["scientific_status"]["strict_wfd_benchmark_eligible_records"] == 0
+    assert report["scientific_status"]["chronological_validation_performed"] is False
+    assert report["scientific_status"]["forecasting_authorized"] is False
+    assert report["scientific_status"]["production_authorized"] is False
