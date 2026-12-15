@@ -72,6 +72,7 @@ def test_ingestion_populates_availability_only_from_adjudicated_evidence():
     evidence = availability_evidence()
     match = parse_match_rows([row()], availability_evidence=[evidence])[0]
     assert match.result_available_at_utc == evidence.observed_at_utc
+    assert match.result_availability_evidence_ids == (evidence.evidence_id,)
 
 
 def test_ingestion_rejects_bare_csv_availability_timestamp():
