@@ -83,13 +83,14 @@ Therefore WFD v1.0.0 contributes **zero eligible rows** to the current strict MO
 Before benchmark execution:
 1. Add a distinct optional/required-by-benchmark `result_available_at_utc` field or immutable match-ID evidence ledger; preserve `retrieved_at_utc` unchanged. **Implemented as an optional `MatchRecord` field plus immutable evidence records and a fail-closed resolver.**
 2. Make ingestion populate availability only from adjudicated exact-publication evidence; reject bare CSV timestamps and exclude missing evidence. **Implemented in `parse_match_rows` and `load_matches_csv`; direct construction of `MatchRecord` remains a lower-level trusted-code boundary and must not be mistaken for provenance verification.**
-3. Make MODEL-11 fitting and the rolling-origin harness require explicit availability evidence; missing values must fail closed or be excluded with a counted reason.
-4. Remove every fallback from result availability to retrieval time.
-5. Report counts for observed timestamps, validated upper-bound observations, proxy-derived values, unknown values, conflicts and exclusions by competition/season/source.
-6. Test that changing `retrieved_at_utc` alone cannot change training eligibility.
-7. Test exact-cutoff exclusion, missing availability exclusion, timezone normalization, conflicting evidence quarantine, and no-proxy default.
-8. Keep proxy sensitivity outputs distinct from strict observed-timestamp results.
-9. Freeze fold cutoffs and validation/holdout boundaries before inspecting final holdout outcomes.
+3. Preserve evidence identifiers on each ingested `MatchRecord`, include availability and evidence references in the canonical-record integrity hash, and report availability-lineage counts in import manifests. **Implemented; this retains references and detects record-lineage changes but does not itself archive or authenticate the underlying evidence bytes.**
+4. Make MODEL-11 fitting and the rolling-origin harness require explicit availability evidence; missing values must fail closed or be excluded with a counted reason.
+5. Remove every fallback from result availability to retrieval time.
+6. Report counts for observed timestamps, validated upper-bound observations, proxy-derived values, unknown values, conflicts and exclusions by competition/season/source.
+7. Test that changing `retrieved_at_utc` alone cannot change training eligibility.
+8. Test exact-cutoff exclusion, missing availability exclusion, timezone normalization, conflicting evidence quarantine, and no-proxy default.
+9. Keep proxy sensitivity outputs distinct from strict observed-timestamp results.
+10. Freeze fold cutoffs and validation/holdout boundaries before inspecting final holdout outcomes.
 
 ## Governance
 
