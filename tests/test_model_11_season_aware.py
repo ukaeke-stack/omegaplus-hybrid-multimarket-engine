@@ -1,11 +1,31 @@
 from dataclasses import replace
+from datetime import date
 
 import pytest
 
-from omegaplus_engine.models.model_11_season_aware import (
-    fit_model_11_season_aware,
-)
-from tests.test_model_11_snapshot_training import LICENCE, SHA, records
+from omegaplus_engine.data.adapters_wfd import WorldFootballDatabaseRecord
+from omegaplus_engine.models.model_11_season_aware import fit_model_11_season_aware
+
+SHA = "a" * 64
+LICENCE = "CC BY 4.0"
+
+
+def records():
+    teams = ["A", "B", "C", "D"]
+    result = []
+    for index in range(40):
+        home, away = teams[index % 4], teams[(index + 1) % 4]
+        result.append(WorldFootballDatabaseRecord(
+            match_id=f"wfd-{index:03d}", competition_id="league-1",
+            competition_name="League One", country="Testland",
+            season="2020/21", round=None, match_date=date(2020, 8, 1),
+            kickoff_utc=None, date_precision="date", home_team=home,
+            away_team=away, home_goals=2 if home in {"A", "B"} else 1,
+            away_goals=1 if away in {"A", "B"} else 0,
+            upstream_source="source-x", upstream_source_url="https://example.test/source",
+            upstream_licence=LICENCE, source_row_number=index + 2,
+        ))
+    return result
 
 
 def test_season_aware_fit_shrinks_season_effects_to_pooled_baseline():
@@ -16,11 +36,8 @@ def test_season_aware_fit_shrinks_season_effects_to_pooled_baseline():
         for row in records()
     ]
     model = fit_model_11_season_aware(
-        rows,
-        source_release_sha256=SHA,
-        canonical_snapshot_sha256="b" * 64,
-        competition_id="league-1",
-        approved_training_licences=[LICENCE],
+        rows, source_release_sha256=SHA, canonical_snapshot_sha256="b" * 64,
+        competition_id="league-1", approved_training_licences=[LICENCE],
         prior_strength_rows=40,
     )
     season = model.effects_for_season("2020/21")
@@ -41,11 +58,8 @@ def test_sparse_season_uses_explicit_pooled_fallback():
         for row in records()[:10]
     ]
     model = fit_model_11_season_aware(
-        rows,
-        source_release_sha256=SHA,
-        canonical_snapshot_sha256="b" * 64,
-        competition_id="league-1",
-        approved_training_licences=[LICENCE],
+        rows, source_release_sha256=SHA, canonical_snapshot_sha256="b" * 64,
+        competition_id="league-1", approved_training_licences=[LICENCE],
     )
     season = model.effects_for_season("sparse-season")
     assert season.fallback_to_competition_baseline is True
@@ -56,11 +70,8 @@ def test_sparse_season_uses_explicit_pooled_fallback():
 
 def test_unseen_season_returns_explicit_pooled_fallback():
     model = fit_model_11_season_aware(
-        records(),
-        source_release_sha256=SHA,
-        canonical_snapshot_sha256="b" * 64,
-        competition_id="league-1",
-        approved_training_licences=[LICENCE],
+        records(), source_release_sha256=SHA, canonical_snapshot_sha256="b" * 64,
+        competition_id="league-1", approved_training_licences=[LICENCE],
     )
     season = model.effects_for_season("not-in-snapshot")
     assert season.fallback_to_competition_baseline is True
@@ -72,10 +83,7 @@ def test_unseen_season_returns_explicit_pooled_fallback():
 def test_invalid_prior_strength_is_rejected(value):
     with pytest.raises(ValueError, match="prior_strength_rows"):
         fit_model_11_season_aware(
-            records(),
-            source_release_sha256=SHA,
-            canonical_snapshot_sha256="b" * 64,
-            competition_id="league-1",
-            approved_training_licences=[LICENCE],
+            records(), source_release_sha256=SHA, canonical_snapshot_sha256="b" * 64,
+            competition_id="league-1", approved_training_licences=[LICENCE],
             prior_strength_rows=value,
         )
