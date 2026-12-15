@@ -24,8 +24,8 @@ def artifact(count=120):
     rows = []
     for i in range(count):
         outcome = i % 2
-        candidate_probability = 0.6 if outcome else 0.4
-        baseline_probability = 0.7 if outcome else 0.3
+        candidate_probability = 0.7 if outcome else 0.3
+        baseline_probability = 0.6 if outcome else 0.4
         rows.append({
             "match_id": f"m{i}",
             "outcome_over_2_5": outcome,
@@ -44,9 +44,9 @@ def artifact(count=120):
         "validation_dataset_fingerprint": "c" * 64,
         "fit_cutoff_utc": "2026-01-01T00:00:00+00:00",
         "sample_size": count,
-        "candidate": {"rho": -0.05, "brier_score": 0.16, "log_loss": 0.51},
-        "baseline": {"rho": 0.0, "brier_score": 0.20, "log_loss": 0.62},
-        "improvement": {"brier_score_reduction": 0.04, "log_loss_reduction": 0.11},
+        "candidate": {"rho": -0.05, "brier_score": 0.09, "log_loss": 0.35667494393873245},
+        "baseline": {"rho": 0.0, "brier_score": 0.16, "log_loss": 0.5108256237659907},
+        "improvement": {"brier_score_reduction": 0.07, "log_loss_reduction": 0.15415067982725825},
         "calibration_bins": [],
         "scored_rows": rows,
         "training_validation_overlap": False,
