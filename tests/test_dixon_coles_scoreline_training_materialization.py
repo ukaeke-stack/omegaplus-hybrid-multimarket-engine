@@ -86,6 +86,7 @@ def test_materializes_scoreline_targets_without_crossing_splits():
 def test_rejects_incomplete_feature_label_pairing():
     records, features, labels = inputs()
     del labels["labels_by_split"]["test"]["m3"]
+    labels["counts"]["test"] = 0
     with pytest.raises(ValueError, match="one-to-one"):
         materialize_dixon_coles_scoreline_dataset(
             records, partitioned_features=features, scoreline_label_artifact=labels,
