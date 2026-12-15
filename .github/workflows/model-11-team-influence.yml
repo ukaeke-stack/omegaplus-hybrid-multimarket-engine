@@ -1,4 +1,4 @@
-name: MODEL-11 WFD team influence diagnostics
+name: MODEL-11 WFD team influence and information diagnostics
 
 on:
   pull_request:
@@ -66,14 +66,25 @@ jobs:
             --expected-canonical-sha256 d513eca971ddf7bd48ebd9a4f3a48de5a5dd3e833bd4123cc30da4ed2ece2c3a \
             --approved-training-license CC0-1.0 \
             --output artifacts/model-11-fixture-coverage.json
+      - name: Run penalized information matrix analysis
+        run: |
+          python scripts/analyze_model_11_wfd_information_matrix.py \
+            --input "$WFD_CANONICAL" \
+            --baseline-report "$WFD_BASELINE" \
+            --source-release-sha256 cdaa881c3e5816bc729d7e0f2050644899f4092f007099f55aa418ec11eaddb8 \
+            --expected-canonical-sha256 d513eca971ddf7bd48ebd9a4f3a48de5a5dd3e833bd4123cc30da4ed2ece2c3a \
+            --approved-training-license CC0-1.0 \
+            --target-count 12 \
+            --output artifacts/model-11-information-matrix.json
       - name: Run repository tests
         run: pytest
-      - name: Upload team influence and fixture coverage reports
+      - name: Upload MODEL-11 diagnostic reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: model-11-wfd-team-influence-and-coverage
+          name: model-11-wfd-influence-coverage-information
           path: |
             artifacts/model-11-team-influence.json
             artifacts/model-11-fixture-coverage.json
+            artifacts/model-11-information-matrix.json
           if-no-files-found: warn
