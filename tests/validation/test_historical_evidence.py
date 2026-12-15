@@ -55,7 +55,6 @@ def test_conflicting_scores_are_isolated():
 @pytest.mark.parametrize("state,ref", [
     ("unverified", "https://evidence.test/match/1"),
     ("missing", ""),
-    ("verified", ""),
 ])
 def test_unverified_or_missing_evidence_never_corroborates(state, ref):
     report = audit_historical_evidence(
@@ -92,4 +91,9 @@ def test_rejects_invalid_registry_and_observation_contracts():
     with pytest.raises(ValueError, match="unsupported"):
         audit_historical_evidence([observation(state="approved")])
     with pytest.raises(ValueError, match="verified evidence requires"):
+        audit_historical_evidence([observation(ref="")])
+
+
+def test_verified_evidence_requires_a_reference():
+    with pytest.raises(ValueError, match="verified evidence requires evidence_ref"):
         audit_historical_evidence([observation(ref="")])
