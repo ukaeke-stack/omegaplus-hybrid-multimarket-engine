@@ -48,3 +48,20 @@ def test_analysis_reports_season_fit_without_authorizing_predictions():
     assert report["scientific_status"]["chronological_validation_performed"] is False
     assert report["scientific_status"]["forecasting_authorized"] is False
     assert report["scientific_status"]["production_authorized"] is False
+
+
+def test_summary_includes_active_team_rank_stability_distributions():
+    report = analyze(
+        _records(), source_release_sha256="a" * 64,
+        canonical_snapshot_sha256="b" * 64,
+        approved_training_licences=["CC0-1.0"],
+    )
+    summary = report["summary"]
+    for key in (
+        "active_team_attack_rank_correlation_vs_pooled",
+        "active_team_defence_rank_correlation_vs_pooled",
+    ):
+        assert summary[key]["min"] is not None
+        assert summary[key]["median"] is not None
+        assert summary[key]["max"] is not None
+    assert "active_team_rank_correlation_scope" in summary
