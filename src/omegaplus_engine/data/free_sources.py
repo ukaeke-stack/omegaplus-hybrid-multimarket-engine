@@ -102,6 +102,7 @@ def acquire_archive(
         raise ValueError("source archive exceeds configured maximum size")
     if not payload.startswith(b"PK\x03\x04"):
         raise ValueError("download did not return a ZIP archive")
+    validate_zip_archive(payload)
 
     digest = sha256_bytes(payload)
     metadata: dict[str, object] = {
