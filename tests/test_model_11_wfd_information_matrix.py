@@ -33,6 +33,10 @@ def test_information_summary_exposes_condition_and_weak_direction():
     )
     result = _MODULE.summarize_information(rows, model)
     assert result["parameter_count"] == 6
-    assert result["minimum_eigenvalue"] > 0
-    assert result["condition_number"] >= 1
-    assert len(result["weakest_direction"]["largest_attack_loadings"]) == 2
+    raw = result["unpenalized_likelihood_information"]
+    penalized = result["penalized_objective_information"]
+    assert raw["null_or_near_null_eigenvalue_count"] == 1
+    assert penalized["null_or_near_null_eigenvalue_count"] == 0
+    assert penalized["condition_number_on_positive_subspace"] >= 1
+    assert result["gauge_symmetry"]["null_direction_alignment_with_equal_attack_defence_shift"] > 0.99
+    assert len(result["identified_subspace_weakest_direction"]["largest_attack_loadings"]) == 2
