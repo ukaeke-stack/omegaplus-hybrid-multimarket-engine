@@ -116,3 +116,17 @@ def test_duplicate_match_ids_and_naive_cutoff_are_rejected():
             commercially_approved_match_ids=set(),
             team_id_by_name={"Alpha": "team:alpha", "Beta": "team:beta"},
         )
+
+
+def test_availability_at_cutoff_is_not_pre_cutoff_evidence():
+    row = match()
+    result = build(
+        [row],
+        available_at_by_match_id={row.match_id: CUTOFF},
+    )
+    assert "not_available_by_dataset_cutoff" in result["entries"][0]["exclusion_reasons"]
+
+
+def test_empty_manifest_is_rejected():
+    with pytest.raises(ValueError, match="must not be empty"):
+        build([])
