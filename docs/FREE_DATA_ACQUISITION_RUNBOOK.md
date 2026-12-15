@@ -11,6 +11,18 @@ This runbook begins the no-subscription historical-data phase. It deliberately s
 
 The downloader allowlist is intentionally narrow. Add a repository only after its own licence and source provenance are checked. WFD is handled by the existing checksum-gated WFD adapter and must retain CC BY 4.0 attribution and upstream metadata; its bulk/commercial reuse terms require separate review, so it is not silently included in this CC0 allowlist.
 
+
+## Restricted research sources (tracked, not commercially cleared)
+
+These two sources remain in the research inventory as requested, but they are **not** part of the commercial-training acquisition allowlist:
+
+- **Football-Data.co.uk** — free historical results/odds files are subject to the provider's stated personal/academic research restriction. Do not ingest these records into a model, commercial prediction product, paid-access service, or redistributed dataset unless the provider grants explicit written permission covering those uses.
+- **open-matchday** — its stated terms restrict use to non-commercial purposes and prohibit commercial resale/sublicensing or charging for access. Do not use its records to train or operate the paid OMEGAPLUS product unless the rights holder grants explicit written permission covering commercial model training and derived prediction services.
+
+They may be investigated for schema/coverage and tracked as candidate sources. Any permitted non-commercial evaluation must be isolated from the commercial corpus, carry source-level provenance and licence metadata, and never flow into commercial model training by default. A source being free to download does not mean it is free for commercial use.
+
+**Gate:** these sources become commercially eligible only after documented written permission is reviewed and recorded. Until then, their status is `research_only_permission_required`, not `training_approved`.
+
 ## Reproducible acquisition
 
 The command requires a full immutable Git commit SHA. Branch names such as `main` are rejected. Obtain the commit SHA from the repository's commit history, then run:
