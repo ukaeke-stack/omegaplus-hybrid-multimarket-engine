@@ -105,3 +105,42 @@ def test_historical_snapshot_is_stored_as_observation_not_publication_claim(tmp_
     assert row["provider_event_time"] is None
     assert row["retrieved_at_utc"] == "2026-12-15T15:00:00Z"
     assert "result_available_at_utc" not in row
+
+
+def test_existing_content_addressed_artifact_is_verified_before_reuse(tmp_path):
+    store = ProspectiveObservationStore(tmp_path / "capture.db", tmp_path / "raw")
+    first = store.append(observation())
+    artifact = __import__("pathlib").Path(first["raw_payload_ref"])
+    artifact.write_bytes(b"tampered")
+    with pytest.raises(ValueError, match="corruption"):
+        store.append(observation(observation_id="obs-2"))
+    assert len(store.observations()) == 1
+
+
+def test_identical_payloads_share_one_verified_content_address(tmp_path):
+    store = ProspectiveObservationStore(tmp_path / "capture.db", tmp_path / "raw")
+    first = store.append(observation())
+    second = store.append(observation(observation_id="obs-2"))
+    assert first["raw_payload_ref"] == second["raw_payload_ref"]
+    assert first["raw_sha256"] == second["raw_sha256"]
+
+
+def test_timestamp_order_uses_utc_instants_not_local_wall_clock():
+    received = datetime.fromisoformat("2026-12-15T16:00:00+01:00")
+    persisted = datetime.fromisoformat("2026-12-15T15:00:01+00:00")
+    item = observation(
+        collector_received_at_utc=received,
+        collector_persisted_at_utc=persisted,
+    )
+    assert item.collector_persisted_at_utc < item.collector_received_at_utc
+
+
+def test_coverage_events_are_append_only(tmp_path):
+    database = tmp_path / "capture.db"
+    store = ProspectiveObservationStore(database, tmp_path / "raw")
+    store.record_coverage_event("poll_failure", RECEIVED, {"reason": "timeout"})
+    with sqlite3.connect(database) as connection:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            connection.execute("UPDATE capture_events SET event_type='success'")
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            connection.execute("DELETE FROM capture_events")
