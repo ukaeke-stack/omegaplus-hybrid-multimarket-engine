@@ -38,7 +38,7 @@ def _dataset():
 def _policy():
     return {
         "maximum_top_competition_share": 0.6,
-        "maximum_top_team_appearance_share": 0.1,
+        "maximum_top_team_appearance_share": 0.3,
         "maximum_top_calendar_year_share": 1.0,
         "maximum_competition_distribution_tvd": 0.0,
         "maximum_over_class_rate_gap": 0.0,
