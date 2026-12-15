@@ -137,12 +137,24 @@ def _fit(rows, *, source_release_sha256, canonical_snapshot_sha256,
     )
 
 
-def _identified_subspace(rows, model):
+def _identified_subspace(rows, model, *, weak_direction_count=5):
     data, _ = _INFO.information_matrix(rows, model)
     values, vectors = np.linalg.eigh(data)
     tolerance = max(1e-12, abs(float(values[-1])) * 1e-10)
     positive = values > tolerance
-    return vectors[:, positive], int(np.sum(~positive)), float(tolerance)
+    identified_values = values[positive]
+    identified_vectors = vectors[:, positive]
+    weak_count = min(weak_direction_count, len(identified_values))
+    # The full quotient-space span can be identical whenever all teams remain
+    # connected. Track the least-informed identified directions, not that
+    # otherwise uninformative full-space complement of the gauge nulls.
+    weak_basis = identified_vectors[:, :weak_count]
+    smallest = float(identified_values[0]) if len(identified_values) else None
+    condition = (
+        float(identified_values[-1] / identified_values[0])
+        if len(identified_values) and identified_values[0] > 0 else None
+    )
+    return weak_basis, int(np.sum(~positive)), float(tolerance), int(np.sum(positive)), smallest, condition
 
 
 def _invariant_parameters(model):
@@ -232,8 +244,8 @@ def run_repeated_diagnostics(records, baseline_report, *, source_release_sha256,
                     left_teams, right_teams = set(left.attack), set(right.attack)
                     if left_teams != right_teams:
                         raise ValueError("split halves do not retain identical team participation")
-                    left_basis, left_nullity, left_tol = _identified_subspace(left_rows, left)
-                    right_basis, right_nullity, right_tol = _identified_subspace(right_rows, right)
+                    left_basis, left_nullity, left_tol, left_rank, left_min_eigen, left_condition = _identified_subspace(left_rows, left)
+                    right_basis, right_nullity, right_tol, right_rank, right_min_eigen, right_condition = _identified_subspace(right_rows, right)
                     angles = np.degrees(subspace_angles(left_basis, right_basis))
                     lp, rp = _invariant_parameters(left), _invariant_parameters(right)
                     common = sorted(set(lp["attack"]) & set(rp["attack"]))
@@ -246,8 +258,14 @@ def run_repeated_diagnostics(records, baseline_report, *, source_release_sha256,
                         "left_unpenalized_nullity": left_nullity,
                         "right_unpenalized_nullity": right_nullity,
                         "left_rank_tolerance": left_tol, "right_rank_tolerance": right_tol,
-                        "identified_subspace_dimension_left": int(left_basis.shape[1]),
-                        "identified_subspace_dimension_right": int(right_basis.shape[1]),
+                        "weak_identified_direction_count_left": int(left_basis.shape[1]),
+                        "weak_identified_direction_count_right": int(right_basis.shape[1]),
+                        "identified_information_rank_left": left_rank,
+                        "identified_information_rank_right": right_rank,
+                        "smallest_positive_information_eigenvalue_left": left_min_eigen,
+                        "smallest_positive_information_eigenvalue_right": right_min_eigen,
+                        "positive_subspace_condition_number_left": left_condition,
+                        "positive_subspace_condition_number_right": right_condition,
                         "principal_angle_degrees": [float(x) for x in angles],
                         "maximum_principal_angle_degrees": float(np.max(angles)) if len(angles) else 0.0,
                         "attack_centered_mae_between_halves": statistics.mean(
@@ -296,7 +314,7 @@ def run_repeated_diagnostics(records, baseline_report, *, source_release_sha256,
         "method": {
             "split": "repeated deterministic greedy fixture allocation balancing each team's home and away exposure separately",
             "parameter_comparison": "gauge-invariant centered team effects and intercept + mean attack - mean defence",
-            "subspace_comparison": "principal angles between positive-eigenvalue subspaces of data-only Fisher information",
+            "subspace_comparison": "principal angles between the five weakest positive-eigenvalue directions of data-only Fisher information",
             "uncertainty": "empirical repeated split-sample variation; not inferential confidence intervals",
             "chronology_used": False,
         },
