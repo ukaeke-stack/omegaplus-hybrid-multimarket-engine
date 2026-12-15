@@ -144,3 +144,49 @@ def test_coverage_events_are_append_only(tmp_path):
             connection.execute("UPDATE capture_events SET event_type='success'")
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
             connection.execute("DELETE FROM capture_events")
+
+
+from omegaplus_engine.data.prospective_observation_chain_audit import (
+    audit_observation_chains,
+)
+
+
+def test_chain_audit_reports_missing_predecessor_without_mutation(tmp_path):
+    store = ProspectiveObservationStore(tmp_path / "capture.db", tmp_path / "raw")
+    store.append(observation(previous_observation_id="not-captured"))
+    before = store.observations()
+    findings = audit_observation_chains(store)
+    assert findings == [{
+        "code": "missing_predecessor",
+        "observation_id": "obs-1",
+        "predecessor_observation_id": "not-captured",
+    }]
+    assert store.observations() == before
+
+
+def test_chain_audit_checks_identity_and_order(tmp_path):
+    store = ProspectiveObservationStore(tmp_path / "capture.db", tmp_path / "raw")
+    store.append(observation(observation_id="obs-parent"))
+    store.append(observation(
+        observation_id="obs-child",
+        provider_event_id="different-event",
+        previous_observation_id="obs-parent",
+    ))
+    codes = {item["code"] for item in audit_observation_chains(store)}
+    assert codes == {"predecessor_identity_mismatch", "predecessor_not_earlier"}
+
+
+def test_chain_audit_detects_cycles(tmp_path):
+    store = ProspectiveObservationStore(tmp_path / "capture.db", tmp_path / "raw")
+    store.append(observation(
+        observation_id="obs-a",
+        previous_observation_id="obs-b",
+    ))
+    store.append(observation(
+        observation_id="obs-b",
+        previous_observation_id="obs-a",
+        collector_received_at_utc=RECEIVED + timedelta(seconds=1),
+        collector_persisted_at_utc=PERSISTED + timedelta(seconds=1),
+    ))
+    findings = audit_observation_chains(store)
+    assert any(item["code"] == "predecessor_cycle" for item in findings)
