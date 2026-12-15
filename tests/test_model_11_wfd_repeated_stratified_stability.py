@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import date
 import importlib.util
 from pathlib import Path
@@ -114,10 +115,7 @@ def test_block_split_keeps_competition_rounds_intact_and_is_reproducible():
 
 
 def test_block_split_falls_back_to_dates_when_round_labels_are_missing():
-    rows = _rows()
-    for row in rows:
-        row.round = None
-        row.match_date = date(2020, 8, 1 + int(row.match_id.split("-")[1]))
+    rows = [replace(row, round=None, match_date=date(2020, 8, 1 + int(row.match_id.split("-")[1]))) for row in _rows()]
     left, right, _, unit = _MODULE.stratified_block_split(rows, seed=88)
     assert unit == "match_date"
     assert {r.match_date for r in left}.isdisjoint({r.match_date for r in right})
