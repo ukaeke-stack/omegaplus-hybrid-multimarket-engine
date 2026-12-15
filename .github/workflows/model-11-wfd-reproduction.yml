@@ -54,9 +54,25 @@ jobs:
             --expected-canonical-sha256 d513eca971ddf7bd48ebd9a4f3a48de5a5dd3e833bd4123cc30da4ed2ece2c3a \
             --approved-training-license CC0-1.0 \
             --output artifacts/model-11-wfd-season-aware-analysis.json
-      - name: Upload direct CLI report
+      - name: Run prior-strength sensitivity analysis
+        shell: bash
+        run: |
+          set -euo pipefail
+          for prior in 10 20 80 160; do
+            python scripts/analyze_model_11_wfd_season_aware.py \
+              --input "${{ steps.inputs.outputs.canonical }}" \
+              --source-archive "${{ steps.inputs.outputs.archive }}" \
+              --source-release-sha256 cdaa881c3e5816bc729d7e0f2050644899f4092f007099f55aa418ec11eaddb8 \
+              --expected-canonical-sha256 d513eca971ddf7bd48ebd9a4f3a48de5a5dd3e833bd4123cc30da4ed2ece2c3a \
+              --approved-training-license CC0-1.0 \
+              --prior-strength-rows "$prior" \
+              --output "artifacts/model-11-wfd-prior-${prior}.json"
+          done
+      - name: Upload direct CLI and sensitivity reports
         uses: actions/upload-artifact@v4
         with:
           name: model-11-wfd-season-aware-cli-report
-          path: artifacts/model-11-wfd-season-aware-analysis.json
+          path: |
+            artifacts/model-11-wfd-season-aware-analysis.json
+            artifacts/model-11-wfd-prior-*.json
           if-no-files-found: error
