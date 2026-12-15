@@ -156,6 +156,21 @@ def analyze(
         for season, effects in sorted(model.season_effects.items()):
             common_attack = sorted(set(pooled.attack) & set(effects.attack))
             common_defence = sorted(set(pooled.defence) & set(effects.defence))
+            active_teams = {
+                row.home_team.strip().casefold() for row in rows
+            } | {
+                row.away_team.strip().casefold() for row in rows
+            }
+            active_attack = sorted(set(pooled.attack) & set(effects.attack) & active_teams)
+            active_defence = sorted(set(pooled.defence) & set(effects.defence) & active_teams)
+            active_attack_correlation = _correlation(
+                {team: pooled.attack[team] for team in active_attack},
+                {team: effects.attack[team] for team in active_attack},
+            )
+            active_defence_correlation = _correlation(
+                {team: pooled.defence[team] for team in active_defence},
+                {team: effects.defence[team] for team in active_defence},
+            )
             attack_deltas = sorted(
                 ((team, effects.attack[team] - pooled.attack[team]) for team in common_attack),
                 key=lambda item: abs(item[1]), reverse=True,
@@ -176,6 +191,9 @@ def analyze(
                 "team_effect_delta_diagnostics": {
                     "shared_attack_teams": len(common_attack),
                     "shared_defence_teams": len(common_defence),
+                    "active_teams": len(active_teams),
+                    "active_team_attack_rank_correlation_vs_pooled": active_attack_correlation,
+                    "active_team_defence_rank_correlation_vs_pooled": active_defence_correlation,
                     "mean_absolute_attack_log_effect_delta": (
                         statistics.mean(abs(delta) for _, delta in attack_deltas) if attack_deltas else None
                     ),
@@ -202,7 +220,7 @@ def analyze(
         if item["defence_rank_correlation_vs_pooled"] is not None
     ]
     return {
-        "analysis_schema": "model-11-wfd-season-aware-analysis-v2",
+        "analysis_schema": "model-11-wfd-season-aware-analysis-v3",
         "model": "MODEL-11 experimental season-aware Poisson team effects",
         "created_at_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "source": {
