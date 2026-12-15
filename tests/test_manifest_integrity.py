@@ -93,7 +93,14 @@ def test_manifest_reports_availability_lineage_counts(tmp_path):
         result_available_at_utc=datetime(2025, 8, 1, 18, tzinfo=timezone.utc),
         result_availability_evidence_ids=("evidence-1", "evidence-2"),
     )
-    manifest = build_import_manifest(source, [evidenced, _record(score=0)], source_id="provider")
+    evidence = [
+        _availability_evidence(),
+        replace(_availability_evidence(), evidence_id="evidence-2"),
+    ]
+    manifest = build_import_manifest(
+        source, [evidenced, _record(score=0)], source_id="provider",
+        availability_evidence=evidence,
+    )
     assert manifest["result_availability"] == {
         "records_with_observed_availability": 1,
         "records_with_evidence_references": 1,
