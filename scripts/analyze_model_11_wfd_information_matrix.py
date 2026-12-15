@@ -92,7 +92,6 @@ def summarize_information(rows, model):
     gauge[0, 1] = 1.0
     gauge[2 + len(teams):, 1] = 1.0
     gauge, _ = np.linalg.qr(gauge)
-    null_mask = raw["eigenvalue_spectrum"]
     null_vectors = np.linalg.eigh(data)[1][:, :raw["null_or_near_null_eigenvalue_count"]]
     gauge_alignment = float(np.linalg.norm(gauge.T @ null_vectors, ord="fro") ** 2 / 2.0)
     gauge_alignment = min(1.0, max(0.0, gauge_alignment))
