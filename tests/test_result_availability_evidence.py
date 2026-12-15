@@ -29,6 +29,9 @@ def accepted_evidence(**overrides):
     values = dict(
         adjudication_status="accepted", adjudicated_by="reviewer-1",
         adjudicated_at_utc=RETRIEVED + timedelta(minutes=1),
+        licence_status="approved", licence_reference="licence-review:case-1",
+        licence_reviewed_by="licence-reviewer-1",
+        licence_reviewed_at_utc=RETRIEVED + timedelta(minutes=2),
     )
     values.update(overrides)
     return evidence(**values)
