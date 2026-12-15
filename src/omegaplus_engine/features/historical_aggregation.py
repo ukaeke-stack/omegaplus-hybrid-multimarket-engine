@@ -1,7 +1,6 @@
 """Historical market-feature aggregation with temporal and rights gates."""
 from __future__ import annotations
 
-from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from statistics import mean
@@ -15,6 +14,22 @@ def _utc(value: datetime, name: str) -> datetime:
     return value.astimezone(timezone.utc)
 
 
+def _team_identity_map(values: Mapping[str, str]) -> dict[str, str]:
+    if not isinstance(values, Mapping) or not values:
+        raise ValueError("team_id_by_name must be a non-empty mapping")
+    resolved: dict[str, str] = {}
+    for name, team_id in values.items():
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("team names in team_id_by_name must be non-empty strings")
+        if not isinstance(team_id, str) or not team_id.strip():
+            raise ValueError("team IDs in team_id_by_name must be non-empty strings")
+        key = name.strip().casefold()
+        if key in resolved and resolved[key] != team_id:
+            raise ValueError(f"ambiguous team-name mapping for {name!r}")
+        resolved[key] = team_id
+    return resolved
+
+
 def aggregate_over_2_5_inputs(
     records: Sequence[CanonicalMatchV2],
     *,
@@ -22,6 +37,7 @@ def aggregate_over_2_5_inputs(
     competition_id: str,
     home_team_id: str,
     away_team_id: str,
+    team_id_by_name: Mapping[str, str],
     prediction_at: datetime,
     available_at_by_match_id: Mapping[str, datetime],
     availability_evidence_by_match_id: Mapping[str, str],
@@ -31,9 +47,9 @@ def aggregate_over_2_5_inputs(
 ) -> dict[str, object]:
     """Calculate five inputs from same-competition results available pre-cutoff.
 
-    Rights approval is supplied explicitly by the caller from its governed
-    source registry. Missing approval or availability evidence excludes a row.
-    Retrieval timestamps are never substituted for availability timestamps.
+    Canonical v2 currently stores team names, not team IDs. The explicit
+    name-to-ID map resolves aliases to stable identities before team samples
+    are selected. Missing mappings cannot silently match a target team.
     """
     cutoff = _utc(prediction_at, "prediction_at")
     for name, value in (("target_match_id", target_match_id),
@@ -43,6 +59,9 @@ def aggregate_over_2_5_inputs(
             raise ValueError(f"{name} must be non-empty")
     if home_team_id.casefold() == away_team_id.casefold():
         raise ValueError("home_team_id and away_team_id must differ")
+    team_ids = _team_identity_map(team_id_by_name)
+    if home_team_id not in team_ids.values() or away_team_id not in team_ids.values():
+        raise ValueError("team_id_by_name must resolve both target teams")
     if not isinstance(team_window, int) or isinstance(team_window, bool) or team_window < 1:
         raise ValueError("team_window must be an integer of at least 1")
     if not isinstance(competition_window, int) or isinstance(competition_window, bool) or competition_window < 1:
@@ -74,15 +93,26 @@ def aggregate_over_2_5_inputs(
         eligible.append(row)
     eligible.sort(key=lambda row: (_utc(row.kickoff_utc, "kickoff_utc"), row.match_id))
 
-    home_key, away_key = home_team_id.casefold(), away_team_id.casefold()
-    home_rows = [row for row in eligible if row.home_team.casefold() == home_key or row.away_team.casefold() == home_key][-team_window:]
-    away_rows = [row for row in eligible if row.home_team.casefold() == away_key or row.away_team.casefold() == away_key][-team_window:]
+    def identity(name: str) -> str | None:
+        return team_ids.get(name.strip().casefold())
+
+    home_rows = [
+        row for row in eligible
+        if identity(row.home_team) == home_team_id or identity(row.away_team) == home_team_id
+    ][-team_window:]
+    away_rows = [
+        row for row in eligible
+        if identity(row.home_team) == away_team_id or identity(row.away_team) == away_team_id
+    ][-team_window:]
     competition_rows = eligible[-competition_window:]
 
-    def average(rows, team_key, scored):
+    def average(rows, team_id: str, scored: bool):
         values = []
         for row in rows:
-            is_home = row.home_team.casefold() == team_key
+            is_home = identity(row.home_team) == team_id
+            is_away = identity(row.away_team) == team_id
+            if not is_home and not is_away:
+                raise ValueError("team sample contains a row with unresolved target identity")
             values.append(float(
                 (row.home_goals if is_home else row.away_goals)
                 if scored else (row.away_goals if is_home else row.home_goals)
@@ -91,10 +121,10 @@ def aggregate_over_2_5_inputs(
 
     comp_goals = [float(row.home_goals + row.away_goals) for row in competition_rows]
     specs = (
-        ("home_goals_for_avg", "team", home_team_id, average(home_rows, home_key, True), home_rows),
-        ("home_goals_against_avg", "team", home_team_id, average(home_rows, home_key, False), home_rows),
-        ("away_goals_for_avg", "team", away_team_id, average(away_rows, away_key, True), away_rows),
-        ("away_goals_against_avg", "team", away_team_id, average(away_rows, away_key, False), away_rows),
+        ("home_goals_for_avg", "team", home_team_id, average(home_rows, home_team_id, True), home_rows),
+        ("home_goals_against_avg", "team", home_team_id, average(home_rows, home_team_id, False), home_rows),
+        ("away_goals_for_avg", "team", away_team_id, average(away_rows, away_team_id, True), away_rows),
+        ("away_goals_against_avg", "team", away_team_id, average(away_rows, away_team_id, False), away_rows),
         ("competition_goals_per_match", "competition", competition_id,
          round(mean(comp_goals), 4) if comp_goals else None, competition_rows),
     )
@@ -121,7 +151,7 @@ def aggregate_over_2_5_inputs(
             "available_at_cutoff_utc": cutoff.isoformat().replace("+00:00", "Z"),
         })
     return {
-        "feature_version": "historical-over-2-5-inputs-v1",
+        "feature_version": "historical-over-2-5-inputs-v2",
         "target_match_id": target_match_id,
         "competition_id": competition_id,
         "prediction_at_utc": cutoff.isoformat().replace("+00:00", "Z"),
