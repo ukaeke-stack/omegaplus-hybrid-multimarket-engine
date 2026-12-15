@@ -113,7 +113,7 @@ class WorldFootballDatabaseCsvAdapter:
                 away = _required(row, "away_team", line)
                 if home.casefold() == away.casefold():
                     raise ValueError(f"line {line}: home_team and away_team cannot be identical")
-                match_date, kickoff, precision = _date_fields(_required(row, "date", line), line)
+                match_date, kickoff, precision = _date_fields(row.get("date") or "", line)
                 upstream_source = _required(row, "upstream_source", line)
                 upstream_url = _required(row, "upstream_source_url", line)
                 parsed_url = urlparse(upstream_url)
