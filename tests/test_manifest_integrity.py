@@ -136,7 +136,11 @@ def test_manifest_binds_evidence_ledger_hash_and_references(tmp_path):
 def test_manifest_rejects_missing_or_mismatched_evidence_references(tmp_path):
     source = tmp_path / "matches.csv"
     source.write_text("sample,data\\n1,2\\n", encoding="utf-8")
-    record = replace(\n        _record(),\n        result_available_at_utc=datetime(2025, 8, 1, 18, tzinfo=timezone.utc),\n        result_availability_evidence_ids=("missing",),\n    )
+    record = replace(
+        _record(),
+        result_available_at_utc=datetime(2025, 8, 1, 18, tzinfo=timezone.utc),
+        result_availability_evidence_ids=("missing",),
+    )
     with pytest.raises(ValueError, match="missing availability evidence"):
         build_import_manifest(source, [record], source_id="provider", availability_evidence=[])
 
