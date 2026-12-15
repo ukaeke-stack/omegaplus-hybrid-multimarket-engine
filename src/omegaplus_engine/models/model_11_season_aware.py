@@ -125,6 +125,8 @@ def fit_model_11_season_aware(
     if not __import__("math").isfinite(float(prior_strength_rows)):
         raise ValueError("prior_strength_rows must be finite and positive")
 
+    if isinstance(approved_training_licences, (str, bytes)):
+        raise ValueError("approved_training_licences must be an iterable of exact licence strings")
     supplied = list(records)
     approved = tuple(approved_training_licences)
     approved_keys = {" ".join(x.strip().casefold().replace("_", " ").split()) for x in approved}
