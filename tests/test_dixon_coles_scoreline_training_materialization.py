@@ -85,7 +85,7 @@ def test_materializes_scoreline_targets_without_crossing_splits():
 
 def test_rejects_incomplete_feature_label_pairing():
     records, features, labels = inputs()
-    del labels["test"]["m3"]
+    del labels["labels_by_split"]["test"]["m3"]
     with pytest.raises(ValueError, match="one-to-one"):
         materialize_dixon_coles_scoreline_dataset(
             records, partitioned_features=features, scoreline_label_artifact=labels,
@@ -94,7 +94,7 @@ def test_rejects_incomplete_feature_label_pairing():
 
 def test_rejects_score_conflicting_with_canonical_record():
     records, features, labels = inputs()
-    labels["train"]["m1"]["home_goals"] = 3
+    labels["labels_by_split"]["train"]["m1"]["home_goals"] = 3
     with pytest.raises(ValueError, match="conflicts with canonical"):
         materialize_dixon_coles_scoreline_dataset(
             records, partitioned_features=features, scoreline_label_artifact=labels,
