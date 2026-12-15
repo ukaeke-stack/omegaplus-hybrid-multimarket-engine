@@ -162,8 +162,11 @@ def stratified_split_sample_stability(
 
 
 _BASE_MODULE._split_sample_stability = stratified_split_sample_stability
-_BASE_MODULE.main()
+
+
+def main():
+    _BASE_MODULE.main()
 
 
 if __name__ == "__main__":
-    pass
+    main()
