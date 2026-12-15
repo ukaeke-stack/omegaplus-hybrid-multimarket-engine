@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 
 TimestampKind = Literal["exact_publication", "first_seen_upper_bound", "archive_capture_upper_bound"]
 AdjudicationStatus = Literal["pending", "accepted", "rejected", "conflict"]
+LicenceStatus = Literal["pending", "approved", "rejected"]
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -37,6 +38,10 @@ class ResultAvailabilityEvidence:
     raw_sha256: str
     parser_version: str
     licence_basis: str
+    licence_status: LicenceStatus = "pending"
+    licence_reference: str | None = None
+    licence_reviewed_by: str | None = None
+    licence_reviewed_at_utc: datetime | None = None
     adjudication_status: AdjudicationStatus = "pending"
     adjudicated_by: str | None = None
     adjudicated_at_utc: datetime | None = None
@@ -64,6 +69,24 @@ class ResultAvailabilityEvidence:
             raise ValueError("unsupported timestamp_kind")
         if not isinstance(self.raw_sha256, str) or not _SHA256.fullmatch(self.raw_sha256):
             raise ValueError("raw_sha256 must be 64 lowercase hexadecimal characters")
+        if not isinstance(self.licence_status, str) or self.licence_status not in {"pending", "approved", "rejected"}:
+            raise ValueError("unsupported licence_status")
+        for name in ("licence_reference", "licence_reviewed_by"):
+            value = getattr(self, name)
+            if value is not None and (not isinstance(value, str) or not value.strip()):
+                raise ValueError(f"{name} must be a non-empty string when provided")
+        if self.licence_status == "approved":
+            if not self.licence_reference or not self.licence_reference.strip():
+                raise ValueError("approved licence requires licence_reference")
+            if not self.licence_reviewed_by or not self.licence_reviewed_by.strip():
+                raise ValueError("approved licence requires licence_reviewed_by")
+            if self.licence_reviewed_at_utc is None:
+                raise ValueError("approved licence requires licence_reviewed_at_utc")
+        if self.licence_reviewed_at_utc is not None:
+            reviewed = _aware_utc(self.licence_reviewed_at_utc, "licence_reviewed_at_utc")
+            if reviewed < retrieved:
+                raise ValueError("licence review cannot precede evidence retrieval")
+            object.__setattr__(self, "licence_reviewed_at_utc", reviewed)
         if not isinstance(self.adjudication_status, str) or self.adjudication_status not in {
             "pending", "accepted", "rejected", "conflict"
         }:
