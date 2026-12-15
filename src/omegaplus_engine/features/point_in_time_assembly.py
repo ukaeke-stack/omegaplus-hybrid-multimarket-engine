@@ -237,7 +237,6 @@ def build_point_in_time_feature_assembly(
 
     fingerprint_payload = {
         "assembly_schema": "omegaplus-point-in-time-feature-assembly-v1",
-        "eligibility_dataset_fingerprint": parent_fingerprint,
         "target_match_ids": list(target_match_ids),
         "team_window": team_window,
         "competition_window": competition_window,
