@@ -169,7 +169,7 @@ def test_benchmark_counts_missing_availability_and_excludes_unknown_rows():
         MatchRecord(
             row.match_id, row.kickoff_utc, row.competition, row.home_team,
             row.away_team, row.home_goals, row.away_goals, row.source,
-            row.retrieved_at_utc, None if index < 5 else row.result_available_at_utc,
+            row.retrieved_at_utc, None if index < 4 else row.result_available_at_utc,
         )
         for index, row in enumerate(history)
     ]
@@ -179,6 +179,5 @@ def test_benchmark_counts_missing_availability_and_excludes_unknown_rows():
         decayed_half_life_days=180.0, decayed_prior_strength=8.0,
     )
     quality = result["folds"][0]["data_quality"]
-    assert quality["training_rows"] if "training_rows" in quality else True
-    assert quality["training_rows_missing_result_availability_evidence"] == 5
-    assert result["folds"][0]["training_rows"] == 19
+    assert quality["training_rows_missing_result_availability_evidence"] == 4
+    assert result["folds"][0]["training_rows"] == 20
