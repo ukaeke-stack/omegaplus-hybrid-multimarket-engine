@@ -35,7 +35,7 @@ class WorldFootballDatabaseRecord:
     country: str
     season: str
     round: str | None
-    match_date: date
+    match_date: date | None
     kickoff_utc: datetime | None
     date_precision: str
     home_team: str
@@ -66,8 +66,10 @@ def _score(row: dict[str, str], key: str, line: int) -> int:
     return parsed
 
 
-def _date_fields(value: str, line: int) -> tuple[date, datetime | None, str]:
+def _date_fields(value: str, line: int) -> tuple[date | None, datetime | None, str]:
     raw = value.strip()
+    if not raw:
+        return None, None, "unknown"
     try:
         if len(raw) == 10:
             parsed_date = date.fromisoformat(raw)
@@ -167,5 +169,5 @@ class WorldFootballDatabaseCsvAdapter:
             "source_file": self.path.name,
             "source_sha256": sha256_file(self.path),
             "match_id_derivation": "SHA-256 of selected source identity fields plus physical CSV row number",
-            "date_semantics": "date-only values remain dates; only explicit timezone-aware timestamps populate kickoff_utc",
+            "date_semantics": "blank dates remain unknown; date-only values remain dates; only explicit timezone-aware timestamps populate kickoff_utc",
         }
