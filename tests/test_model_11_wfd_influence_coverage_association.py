@@ -50,3 +50,17 @@ def test_missing_coverage_is_not_fabricated():
         {"season_results": []},
     )
     assert report["joined_omission_count"] == 0
+
+
+def test_within_season_centering_removes_season_level_offsets():
+    rows = []
+    for season, offset in (("s1", 0.0), ("s2", 100.0)):
+        for exposure, sensitivity in ((10, 1.0), (20, 2.0), (30, 3.0), (40, 4.0)):
+            rows.append({
+                "competition_id": "league", "season": season,
+                "total_fixtures": exposure, "sensitivity": sensitivity + offset,
+            })
+    result = _MODULE._within_season_centered(rows, "total_fixtures", "sensitivity")
+    assert result["included_seasons"] == 2
+    assert result["pearson"]["coefficient"] == 1.0
+    assert result["pearson"]["n"] == 8
