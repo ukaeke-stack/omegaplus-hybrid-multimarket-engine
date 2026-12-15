@@ -156,10 +156,13 @@ def analyze(
         for season, effects in sorted(model.season_effects.items()):
             common_attack = sorted(set(pooled.attack) & set(effects.attack))
             common_defence = sorted(set(pooled.defence) & set(effects.defence))
+            season_rows = [
+                row for row in competition_rows if row.season.strip() == season
+            ]
             active_teams = {
-                row.home_team.strip().casefold() for row in rows
+                row.home_team.strip().casefold() for row in season_rows
             } | {
-                row.away_team.strip().casefold() for row in rows
+                row.away_team.strip().casefold() for row in season_rows
             }
             active_attack = sorted(set(pooled.attack) & set(effects.attack) & active_teams)
             active_defence = sorted(set(pooled.defence) & set(effects.defence) & active_teams)
