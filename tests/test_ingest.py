@@ -63,6 +63,9 @@ def availability_evidence(**overrides):
         licence_basis="documented public source",
         adjudication_status="accepted", adjudicated_by="reviewer",
         adjudicated_at_utc=retrieved + timedelta(minutes=1),
+        licence_status="approved", licence_reference="licence-review:case-1",
+        licence_reviewed_by="licence-reviewer",
+        licence_reviewed_at_utc=retrieved + timedelta(minutes=2),
     )
     values.update(overrides)
     return ResultAvailabilityEvidence(**values)
