@@ -87,3 +87,33 @@ def test_invalid_prior_strength_is_rejected(value):
             competition_id="league-1", approved_training_licences=[LICENCE],
             prior_strength_rows=value,
         )
+
+
+def test_season_conditioned_rates_report_shrinkage_and_keep_authorization_false():
+    model = fit_model_11_season_aware(
+        records(), source_release_sha256=SHA, canonical_snapshot_sha256="b" * 64,
+        competition_id="league-1", approved_training_licences=[LICENCE],
+    )
+    rates = model.estimate_fixture_rates(
+        season="2020/21", home_team="A", away_team="D"
+    )
+    assert rates["home_expected_goals"] > 0
+    assert rates["away_expected_goals"] > 0
+    assert rates["fallback_to_competition_baseline"] is False
+    assert rates["season_training_rows"] == 40
+    assert rates["benchmark_eligible"] is False
+    assert rates["forecasting_authorized"] is False
+    assert rates["production_authorized"] is False
+
+
+def test_season_conditioned_rates_identify_unseen_season_fallback():
+    model = fit_model_11_season_aware(
+        records(), source_release_sha256=SHA, canonical_snapshot_sha256="b" * 64,
+        competition_id="league-1", approved_training_licences=[LICENCE],
+    )
+    rates = model.estimate_fixture_rates(
+        season="future-season", home_team="A", away_team="D"
+    )
+    assert rates["fallback_to_competition_baseline"] is True
+    assert rates["season_training_rows"] == 0
+    assert rates["shrinkage_weight"] == 0
