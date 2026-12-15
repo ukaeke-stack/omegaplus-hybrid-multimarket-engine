@@ -111,8 +111,10 @@ def load_evidence_ledger(path: str | Path) -> list[ResultAvailabilityEvidence]:
             "evidence_id", "match_id", "source_name", "canonical_url",
             "observed_at_utc", "timestamp_kind", "retrieved_at_utc",
             "raw_evidence_ref", "raw_sha256", "parser_version", "licence_basis",
+            "licence_status",
         }
-        optional_fields = {"adjudication_status", "adjudicated_by", "adjudicated_at_utc"}
+        optional_fields = {"licence_reference", "licence_reviewed_by", "licence_reviewed_at_utc",
+                           "adjudication_status", "adjudicated_by", "adjudicated_at_utc"}
         if not required_fields.issubset(row) or not set(row).issubset(required_fields | optional_fields):
             raise ValueError(
                 f"records[{index}] contains missing required or unknown fields"
