@@ -125,7 +125,7 @@ class WorldFootballDatabaseCsvAdapter:
                 away_goals = _score(row, "away_goals", line)
                 identity = {
                     "competition_id": competition_id,
-                    "date": _required(row, "date", line),
+                    "date": (row.get("date") or "").strip(),
                     "home_team": home,
                     "away_team": away,
                     "home_goals": home_goals,
