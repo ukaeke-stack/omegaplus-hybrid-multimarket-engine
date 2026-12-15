@@ -3,6 +3,7 @@ import pytest
 from datetime import datetime, timedelta, timezone
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.result_availability_evidence import ResultAvailabilityEvidence
 from omegaplus_engine.validation.expected_goals_benchmark import benchmark_expected_goals_models
 
 UTC = timezone.utc
@@ -26,6 +27,31 @@ def synthetic_history(count=48):
     return rows
 
 
+def synthetic_evidence(rows):
+    records = []
+    for row in rows:
+        if row.result_available_at_utc is None:
+            continue
+        for evidence_id in row.result_availability_evidence_ids:
+            records.append(ResultAvailabilityEvidence(
+                evidence_id=evidence_id,
+                match_id=row.match_id,
+                source_name="Synthetic adjudicated benchmark fixture",
+                canonical_url=f"https://example.org/matches/{row.match_id}",
+                observed_at_utc=row.result_available_at_utc,
+                timestamp_kind="exact_publication",
+                retrieved_at_utc=row.result_available_at_utc,
+                raw_evidence_ref=f"archive://{evidence_id}",
+                raw_sha256="a" * 64,
+                parser_version="test-parser-1",
+                licence_basis="synthetic test evidence",
+                adjudication_status="accepted",
+                adjudicated_by="test-reviewer",
+                adjudicated_at_utc=row.result_available_at_utc + timedelta(minutes=1),
+            ))
+    return records
+
+
 def test_rolling_origin_benchmark_scores_only_future_fixtures():
     history = synthetic_history()
     result = benchmark_expected_goals_models(
@@ -37,6 +63,7 @@ def test_rolling_origin_benchmark_scores_only_future_fixtures():
         ],
         decayed_half_life_days=180.0,
         decayed_prior_strength=8.0,
+        availability_evidence=synthetic_evidence(history),
     )
     assert result["fold_count"] == 2
     assert [fold["training_rows"] for fold in result["folds"]] == [24, 36]
@@ -201,4 +228,77 @@ def test_benchmark_rejects_unsubstantiated_result_availability_timestamp():
             history, competition="League",
             fold_cutoffs_utc=[START + timedelta(days=24)],
             decayed_half_life_days=180.0, decayed_prior_strength=8.0,
+        )
+
+
+
+def test_benchmark_rejects_unknown_pending_mismatched_and_timestamp_mismatched_evidence():
+    history = synthetic_history()
+    cutoff = [START + timedelta(days=24)]
+
+    unknown = synthetic_history()
+    row = unknown[0]
+    unknown[0] = MatchRecord(
+        row.match_id, row.kickoff_utc, row.competition, row.home_team, row.away_team,
+        row.home_goals, row.away_goals, row.source, row.retrieved_at_utc,
+        row.result_available_at_utc, ("missing-evidence",),
+    )
+    with pytest.raises(ValueError, match="missing availability evidence"):
+        benchmark_expected_goals_models(
+            unknown, competition="League", fold_cutoffs_utc=cutoff,
+            decayed_half_life_days=180.0, decayed_prior_strength=8.0,
+            availability_evidence=synthetic_evidence(history),
+        )
+
+    pending = synthetic_evidence(history)
+    pending[0] = ResultAvailabilityEvidence(
+        evidence_id=pending[0].evidence_id, match_id=pending[0].match_id,
+        source_name=pending[0].source_name, canonical_url=pending[0].canonical_url,
+        observed_at_utc=pending[0].observed_at_utc, timestamp_kind="exact_publication",
+        retrieved_at_utc=pending[0].retrieved_at_utc, raw_evidence_ref=pending[0].raw_evidence_ref,
+        raw_sha256=pending[0].raw_sha256, parser_version=pending[0].parser_version,
+        licence_basis=pending[0].licence_basis,
+    )
+    with pytest.raises(ValueError, match="not accepted exact-publication"):
+        benchmark_expected_goals_models(
+            history, competition="League", fold_cutoffs_utc=cutoff,
+            decayed_half_life_days=180.0, decayed_prior_strength=8.0,
+            availability_evidence=pending,
+        )
+
+    mismatched = synthetic_evidence(history)
+    first = mismatched[0]
+    mismatched[0] = ResultAvailabilityEvidence(
+        evidence_id=first.evidence_id, match_id="different-match",
+        source_name=first.source_name, canonical_url=first.canonical_url,
+        observed_at_utc=first.observed_at_utc, timestamp_kind="exact_publication",
+        retrieved_at_utc=first.retrieved_at_utc, raw_evidence_ref=first.raw_evidence_ref,
+        raw_sha256=first.raw_sha256, parser_version=first.parser_version,
+        licence_basis=first.licence_basis, adjudication_status="accepted",
+        adjudicated_by="reviewer", adjudicated_at_utc=first.observed_at_utc + timedelta(minutes=1),
+    )
+    with pytest.raises(ValueError, match="different match"):
+        benchmark_expected_goals_models(
+            history, competition="League", fold_cutoffs_utc=cutoff,
+            decayed_half_life_days=180.0, decayed_prior_strength=8.0,
+            availability_evidence=mismatched,
+        )
+
+    timestamp_mismatch = synthetic_evidence(history)
+    first = timestamp_mismatch[0]
+    timestamp_mismatch[0] = ResultAvailabilityEvidence(
+        evidence_id=first.evidence_id, match_id=first.match_id,
+        source_name=first.source_name, canonical_url=first.canonical_url,
+        observed_at_utc=first.observed_at_utc + timedelta(minutes=2),
+        timestamp_kind="exact_publication", retrieved_at_utc=first.retrieved_at_utc + timedelta(minutes=2),
+        raw_evidence_ref=first.raw_evidence_ref, raw_sha256=first.raw_sha256,
+        parser_version=first.parser_version, licence_basis=first.licence_basis,
+        adjudication_status="accepted", adjudicated_by="reviewer",
+        adjudicated_at_utc=first.observed_at_utc + timedelta(minutes=3),
+    )
+    with pytest.raises(ValueError, match="timestamp does not match"):
+        benchmark_expected_goals_models(
+            history, competition="League", fold_cutoffs_utc=cutoff,
+            decayed_half_life_days=180.0, decayed_prior_strength=8.0,
+            availability_evidence=timestamp_mismatch,
         )
