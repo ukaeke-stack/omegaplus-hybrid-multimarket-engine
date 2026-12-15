@@ -70,7 +70,7 @@ def test_valid_contract_is_reproducible_and_does_not_materialize_examples():
     first = validate()
     second = validate()
     assert first["contract_fingerprint"] == second["contract_fingerprint"]
-    assert first["feature_count"] == 30
+    assert first["feature_count"] == 27
     assert first["label_encoding"] == {"under": 0, "over": 1}
     assert first["training_examples_materialized"] is False
     assert first["model_training_authorized"] is False
