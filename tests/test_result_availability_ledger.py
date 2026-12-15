@@ -85,3 +85,38 @@ def test_ledger_rejects_timezone_naive_timestamp_on_reload(tmp_path):
     path.write_text(json.dumps(payload), encoding="utf-8")
     with pytest.raises(ValueError, match="timezone"):
         load_evidence_ledger(path)
+
+
+def test_ledger_rejects_unknown_envelope_and_record_fields(tmp_path):
+    payload = json.loads(serialize_evidence_ledger([evidence()]))
+    path = tmp_path / "evidence.json"
+
+    payload["unexpected"] = "silently ignored before strict schema validation"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="envelope contains missing or unknown fields"):
+        load_evidence_ledger(path)
+
+    payload = json.loads(serialize_evidence_ledger([evidence()]))
+    payload["records"][0]["unexpected"] = "not covered by the ledger digest"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="missing required or unknown fields"):
+        load_evidence_ledger(path)
+
+
+def test_ledger_rejects_missing_required_record_field(tmp_path):
+    payload = json.loads(serialize_evidence_ledger([evidence()]))
+    del payload["records"][0]["raw_sha256"]
+    path = tmp_path / "evidence.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="missing required or unknown fields"):
+        load_evidence_ledger(path)
+
+
+def test_ledger_accepts_legacy_v1_record_without_optional_adjudication_fields(tmp_path):
+    payload = json.loads(serialize_evidence_ledger([evidence()]))
+    for field in ("adjudication_status", "adjudicated_by", "adjudicated_at_utc"):
+        del payload["records"][0][field]
+    path = tmp_path / "evidence.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    loaded = load_evidence_ledger(path)
+    assert loaded == [evidence()]
