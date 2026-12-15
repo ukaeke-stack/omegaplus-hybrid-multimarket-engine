@@ -75,3 +75,25 @@ def test_acquire_refuses_overwrite(tmp_path):
     with pytest.raises(FileExistsError):
         wfd_acquire.acquire_wfd_release(output)
     assert output.read_bytes() == b"keep"
+
+
+def test_acquire_rejects_duplicate_archive_member_names(tmp_path, monkeypatch):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("data/matches.csv", b"first")
+        archive.writestr("data/matches.csv", b"second")
+    payload = buffer.getvalue()
+    digest = hashlib.sha256(payload).hexdigest()
+    monkeypatch.setattr(wfd_acquire, "EXPECTED_ARCHIVE_SHA256", digest)
+    monkeypatch.setattr(wfd_acquire.urllib.request, "urlopen", lambda *a, **k: _Response(payload))
+    with pytest.raises(ValueError, match="duplicate WFD archive member"):
+        wfd_acquire.acquire_wfd_release(tmp_path / "wfd.zip")
+
+
+def test_acquire_rejects_windows_drive_member_paths(tmp_path, monkeypatch):
+    payload = _zip_bytes("C:/data/matches.csv")
+    digest = hashlib.sha256(payload).hexdigest()
+    monkeypatch.setattr(wfd_acquire, "EXPECTED_ARCHIVE_SHA256", digest)
+    monkeypatch.setattr(wfd_acquire.urllib.request, "urlopen", lambda *a, **k: _Response(payload))
+    with pytest.raises(ValueError, match="unsafe"):
+        wfd_acquire.acquire_wfd_release(tmp_path / "wfd.zip")
