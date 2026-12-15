@@ -62,6 +62,25 @@ def _within_season_centered(rows, exposure_key, outcome_key):
     }
 
 
+def _season_stratified(rows, exposure_key, outcome_key):
+    groups = defaultdict(list)
+    for row in rows:
+        groups[(row["competition_id"], row["season"])].append(row)
+    results = []
+    for (competition_id, season), group in sorted(groups.items()):
+        valid = [r for r in group if r.get(exposure_key) is not None
+                 and r.get(outcome_key) is not None]
+        xs = [float(r[exposure_key]) for r in valid]
+        ys = [float(r[outcome_key]) for r in valid]
+        results.append({
+            "competition_id": competition_id,
+            "season": season,
+            "pearson": _correlation(xs, ys, "pearson"),
+            "spearman": _correlation(xs, ys, "spearman"),
+        })
+    return results
+
+
 def build_report(influence, coverage):
     coverage_by_season = {
         (r["competition_id"], r["season"]): {
@@ -113,9 +132,13 @@ def build_report(influence, coverage):
                     valid, "total_fixtures", metric),
                 "within_season_home_away_imbalance": _within_season_centered(
                     valid, "home_away_imbalance_fraction", metric),
+                "season_stratified_total_fixture_exposure": _season_stratified(
+                    valid, "total_fixtures", metric),
+                "season_stratified_home_away_imbalance": _season_stratified(
+                    valid, "home_away_imbalance_fraction", metric),
             }
     return {
-        "analysis_schema": "model-11-wfd-influence-coverage-association-v2",
+        "analysis_schema": "model-11-wfd-influence-coverage-association-v3",
         "created_at_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "source": {
             "influence_analysis_schema": influence.get("analysis_schema"),
@@ -127,7 +150,8 @@ def build_report(influence, coverage):
         "interpretation": (
             "Pooled associations may be confounded by season size and competition. "
             "Within-season demeaned associations remove each season's mean exposure "
-            "and sensitivity but remain descriptive, dependent observations. Home/away "
+            "and sensitivity but remain descriptive, dependent observations. Season-stratified "
+            "associations are reported separately to expose between-season heterogeneity. Home/away "
             "imbalance is measured as the absolute home-away fixture-count gap divided "
             "by total fixtures. No result establishes causation, uncertainty, temporal "
             "validation, predictive accuracy, or forecasting validity."
