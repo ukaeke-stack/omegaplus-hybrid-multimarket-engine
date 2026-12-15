@@ -40,5 +40,7 @@ jobs:
           test -n "$research"
           echo "OMEGAPLUS_WFD_CANONICAL_V2=$canonical" >> "$GITHUB_ENV"
           echo "OMEGAPLUS_WFD_RESEARCH_V2=$research" >> "$GITHUB_ENV"
+      # MODEL-11 strict WFD chronological eligibility is not a CI prerequisite
+      # for unordered research. Keep CI focused on code and test correctness.
       - name: Run tests
         run: pytest
