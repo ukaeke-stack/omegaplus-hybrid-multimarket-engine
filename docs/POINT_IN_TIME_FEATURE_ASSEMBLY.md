@@ -17,7 +17,7 @@ Equal kickoff timestamps and availability exactly at kickoff are excluded. Retri
 
 The output contains recent overall and venue-specific team summaries, head-to-head results from the target home team's perspective, and a same-competition scoring baseline. Empty samples return null rates/averages rather than fabricated zeroes. Every feature family has a separate provenance list containing source match IDs, availability timestamps, evidence references, source IDs/URLs and licence references.
 
-The feature row includes target identity and kickoff but does not serialize target scores or target labels. Target outcomes are not used in feature calculations. The deterministic assembly fingerprint binds the upstream eligibility fingerprint, requested target order, window settings and assembled feature/provenance rows.
+The feature row includes target identity and kickoff but does not serialize target scores or target labels. Target outcomes are not used in feature calculations. The deterministic assembly fingerprint binds the requested target order, window settings and assembled feature/provenance rows. It deliberately does not hash target score fields: changing a target result without changing its pre-kickoff history leaves the feature rows and their fingerprint unchanged. The upstream eligibility-manifest fingerprint is returned separately as lineage metadata.
 
 ## Boundaries
 
