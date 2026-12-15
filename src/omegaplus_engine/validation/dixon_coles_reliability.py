@@ -64,7 +64,7 @@ def summarize_dixon_coles_reliability(
         probability = float(probability)
         if not math.isfinite(probability) or not 0.0 <= probability <= 1.0:
             raise ValueError(f"{match_id} candidate_probability must be finite and in [0, 1]")
-        if isinstance(outcome, bool) or outcome not in (0, 1):
+        if isinstance(outcome, bool) or not isinstance(outcome, int) or outcome not in (0, 1):
             raise ValueError(f"{match_id} outcome_over_2_5 must be binary 0 or 1")
         normalized.append((probability, int(outcome)))
 
