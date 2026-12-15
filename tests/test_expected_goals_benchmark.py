@@ -378,3 +378,50 @@ def test_benchmark_reports_availability_eligibility_by_competition_year_and_sour
         "upper_bound_only": 0, "proxy_derived": 0, "unknown": 1,
         "conflicts": 0, "strict_eligible": 47, "excluded": 1,
     }]
+
+
+def test_availability_report_distinguishes_upper_bounds_and_conflicts():
+    history = synthetic_history()
+    evidence = synthetic_evidence(history)
+
+    for index in (0, 1):
+        row = history[index]
+        history[index] = MatchRecord(
+            row.match_id, row.kickoff_utc, row.competition, row.home_team,
+            row.away_team, row.home_goals, row.away_goals, row.source,
+            row.retrieved_at_utc, None, (),
+        )
+
+    upper = evidence[0]
+    evidence[0] = ResultAvailabilityEvidence(
+        evidence_id=upper.evidence_id, match_id=upper.match_id,
+        source_name=upper.source_name, canonical_url=upper.canonical_url,
+        observed_at_utc=upper.observed_at_utc,
+        timestamp_kind="first_seen_upper_bound",
+        retrieved_at_utc=upper.retrieved_at_utc,
+        raw_evidence_ref=upper.raw_evidence_ref, raw_sha256=upper.raw_sha256,
+        parser_version=upper.parser_version, licence_basis=upper.licence_basis,
+    )
+    conflict = evidence[1]
+    evidence[1] = ResultAvailabilityEvidence(
+        evidence_id=conflict.evidence_id, match_id=conflict.match_id,
+        source_name=conflict.source_name, canonical_url=conflict.canonical_url,
+        observed_at_utc=conflict.observed_at_utc,
+        timestamp_kind="exact_publication",
+        retrieved_at_utc=conflict.retrieved_at_utc,
+        raw_evidence_ref=conflict.raw_evidence_ref, raw_sha256=conflict.raw_sha256,
+        parser_version=conflict.parser_version, licence_basis=conflict.licence_basis,
+        adjudication_status="conflict",
+    )
+
+    report = benchmark_expected_goals_models(
+        history, competition="League",
+        fold_cutoffs_utc=[START + timedelta(days=24)],
+        decayed_half_life_days=180.0, decayed_prior_strength=8.0,
+        availability_evidence=evidence,
+    )["availability_eligibility"]
+    assert report["totals"]["upper_bound_only"] == 1
+    assert report["totals"]["conflicts"] == 1
+    assert report["totals"]["strict_eligible"] == 46
+    assert report["totals"]["excluded"] == 2
+
