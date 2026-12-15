@@ -185,7 +185,8 @@ def benchmark_expected_goals_models(
         ]
         train = [
             row for row in train_candidates
-            if row.retrieved_at_utc.astimezone(timezone.utc) < cutoff
+            if row.result_available_at_utc is not None
+            and row.result_available_at_utc.astimezone(timezone.utc) < cutoff
         ]
         test_candidates = [
             row for row in competition_rows
@@ -194,7 +195,8 @@ def benchmark_expected_goals_models(
         ]
         test = [
             row for row in test_candidates
-            if row.retrieved_at_utc.astimezone(timezone.utc) >= row.kickoff_utc.astimezone(timezone.utc)
+            if row.result_available_at_utc is not None
+            and row.result_available_at_utc.astimezone(timezone.utc) >= row.kickoff_utc.astimezone(timezone.utc)
         ]
         training_late_results = len(train_candidates) - len(train)
         test_unavailable_results = len(test_candidates) - len(test)
@@ -239,8 +241,10 @@ def benchmark_expected_goals_models(
             "data_quality": {
                 "training_candidates_before_result_availability_filter": len(train_candidates),
                 "training_rows_excluded_result_unavailable_at_cutoff": training_late_results,
+                "training_rows_missing_result_availability_evidence": sum(row.result_available_at_utc is None for row in train_candidates),
                 "test_fixture_candidates_in_fold_window": len(test_candidates),
                 "test_fixtures_excluded_result_unavailable_at_kickoff": test_unavailable_results,
+                "test_fixtures_missing_result_availability_evidence": sum(row.result_available_at_utc is None for row in test_candidates),
                 "test_scoring_coverage": coverage,
             },
             "models": {},
