@@ -45,6 +45,12 @@ def test_accepted_exact_evidence_requires_adjudication_and_is_eligible():
     assert accepted_evidence().strict_observed_eligibility is True
 
 
+def test_accepted_evidence_without_licence_approval_is_ineligible():
+    item = accepted_evidence(licence_status="pending", licence_reference=None,
+                             licence_reviewed_by=None, licence_reviewed_at_utc=None)
+    assert item.strict_observed_eligibility is False
+
+
 @pytest.mark.parametrize("kind", ["first_seen_upper_bound", "archive_capture_upper_bound"])
 def test_upper_bound_evidence_never_counts_as_exact_observed_time(kind):
     item = accepted_evidence(timestamp_kind=kind)
@@ -61,7 +67,9 @@ def test_upper_bound_evidence_never_counts_as_exact_observed_time(kind):
     ({"adjudication_status": "accepted"}, "requires adjudicated_by"),
     ({"adjudication_status": []}, "unsupported adjudication_status"),
     ({"timestamp_kind": []}, "unsupported timestamp_kind"),
-    ({"adjudicated_by": 123}, "adjudicated_by must be a non-empty string"),\n    ({"licence_status": "approved"}, "approved licence requires licence_reference"),\n    ({"licence_status": "unknown"}, "unsupported licence_status"),
+    ({"adjudicated_by": 123}, "adjudicated_by must be a non-empty string"),
+    ({"licence_status": "approved"}, "approved licence requires licence_reference"),
+    ({"licence_status": "unknown"}, "unsupported licence_status"),
 ])
 def test_invalid_evidence_is_rejected(overrides, message):
     with pytest.raises(ValueError, match=message):
