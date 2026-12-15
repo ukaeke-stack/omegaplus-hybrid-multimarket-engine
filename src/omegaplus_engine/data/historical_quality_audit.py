@@ -60,6 +60,9 @@ def audit_historical_dataset(
     }
     duplicate_fixtures = []
     conflicting_fixtures = []
+    independently_corroborated_fixtures = []
+    source_disagreements = []
+    single_source_fixtures = []
     for key, group in sorted(fixture_groups.items()):
         if len(group) < 2:
             continue
@@ -78,6 +81,47 @@ def audit_historical_dataset(
             conflicting_fixtures.append({
                 **fixture,
                 "scorelines": [list(score) for score in sorted(scores)],
+            })
+
+        # Count distinct upstream identities, not rows, as independent evidence.
+        scores_by_source: dict[str, set[tuple[int, int]]] = defaultdict(set)
+        for record in group:
+            scores_by_source[record.upstream_source].add(
+                (record.home_goals, record.away_goals)
+            )
+        distinct_sources = sorted(scores_by_source)
+        source_scorelines = {
+            source: sorted(scorelines)
+            for source, scorelines in sorted(scores_by_source.items())
+        }
+        if len(distinct_sources) < 2:
+            single_source_fixtures.append(fixture)
+        elif all(len(values) == 1 for values in scores_by_source.values()):
+            independently_observed_scores = {
+                next(iter(values)) for values in scores_by_source.values()
+            }
+            if len(independently_observed_scores) == 1:
+                independently_corroborated_fixtures.append({
+                    **fixture,
+                    "source_ids": distinct_sources,
+                    "agreed_scoreline": list(next(iter(independently_observed_scores))),
+                })
+            else:
+                source_disagreements.append({
+                    **fixture,
+                    "source_scorelines": {
+                        source: [list(score) for score in values]
+                        for source, values in source_scorelines.items()
+                    },
+                })
+        else:
+            source_disagreements.append({
+                **fixture,
+                "source_scorelines": {
+                    source: [list(score) for score in values]
+                    for source, values in source_scorelines.items()
+                },
+                "reason": "at_least_one_source_has_conflicting_records",
             })
 
     missing_expected_seasons = []
@@ -133,6 +177,18 @@ def audit_historical_dataset(
         "duplicate_match_ids": duplicate_ids,
         "duplicate_fixtures": duplicate_fixtures,
         "conflicting_fixture_results": conflicting_fixtures,
+        "source_reconciliation": {
+            "independently_corroborated_fixture_count": len(independently_corroborated_fixtures),
+            "source_disagreement_count": len(source_disagreements),
+            "single_source_duplicate_fixture_count": len(single_source_fixtures),
+            "independently_corroborated_fixtures": independently_corroborated_fixtures,
+            "source_disagreements": source_disagreements,
+            "single_source_duplicate_fixtures": single_source_fixtures,
+            "interpretation": (
+                "Agreement is descriptive evidence across distinct upstream_source labels; "
+                "it does not prove source independence, accuracy, or rights."
+            ),
+        },
         "team_spelling_variants": variants,
         "feature_availability": feature_availability,
         "quality_gate": {

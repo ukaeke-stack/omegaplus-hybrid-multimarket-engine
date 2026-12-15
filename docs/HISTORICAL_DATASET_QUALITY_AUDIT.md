@@ -15,6 +15,7 @@ competition requirements or evidence.
 - duplicate fixture keys using competition, season, date and ordered home/away
   team identities;
 - conflicting full-time scorelines for duplicate fixture keys;
+- source-level reconciliation across distinct `upstream_source` labels, separating matching results, disagreements, and duplicate rows from a single source;
 - conservative Unicode/whitespace/case team-name collision candidates;
 - date-only versus timestamp-verified record counts;
 - optional feature availability, with null/blank values counted as missing and
@@ -23,7 +24,11 @@ competition requirements or evidence.
 Team-name normalization is diagnostic only. It does not merge clubs, infer
 aliases, or change source-native names. Duplicate fixture detection is a
 candidate review signal; records from different sources should retain their
-provenance and must not be discarded automatically.
+provenance and must not be discarded automatically. Source agreement is only
+descriptive corroboration across distinct source labels: it does not prove that
+providers are truly independent or that the agreed result is correct. Repeated
+rows from one source never count as independent corroboration. Source conflicts
+are surfaced for review and are never resolved automatically.
 
 ## ML and commercial safeguards
 

@@ -5,7 +5,7 @@ from omegaplus_engine.data.schema_v2 import CanonicalMatchV2
 
 
 def match(match_id, *, home="Home FC", away="Away FC", home_goals=2, away_goals=1,
-          season="2023-24", precision="date"):
+          season="2023-24", precision="date", upstream_source="Test Provider"):
     kickoff = (
         datetime(2024, 1, 1, 15, tzinfo=timezone.utc)
         if precision == "timestamp" else None
@@ -26,7 +26,7 @@ def match(match_id, *, home="Home FC", away="Away FC", home_goals=2, away_goals=
         away_goals=away_goals,
         source="authorized_fixture",
         retrieved_at_utc=datetime(2026, 12, 15, tzinfo=timezone.utc),
-        upstream_source="Test Provider",
+        upstream_source=upstream_source,
         upstream_source_url="https://example.test/data",
         upstream_licence="test-only",
     )
@@ -102,3 +102,36 @@ def test_structural_quality_never_grants_training_eligibility():
     report = audit_historical_dataset([match("m1")])
     assert report["quality_gate"]["training_eligible"] is False
     assert "source rights" in report["quality_gate"]["reason"]
+
+
+
+def test_source_reconciliation_distinguishes_agreement_disagreement_and_single_source():
+    report = audit_historical_dataset([
+        match("a1", upstream_source="Provider A"),
+        match("b1", upstream_source="Provider B"),
+        match("a2", home="Alpha", away="Beta", upstream_source="Provider A"),
+        match("b2", home="Alpha", away="Beta", home_goals=0, away_goals=0,
+              upstream_source="Provider B"),
+        match("c1", home="Gamma", away="Delta", upstream_source="Provider C"),
+        match("c2", home="Gamma", away="Delta", upstream_source="Provider C"),
+    ])
+    reconciliation = report["source_reconciliation"]
+    assert reconciliation["independently_corroborated_fixture_count"] == 1
+    assert reconciliation["source_disagreement_count"] == 1
+    assert reconciliation["single_source_duplicate_fixture_count"] == 1
+    assert reconciliation["independently_corroborated_fixtures"][0]["source_ids"] == [
+        "Provider A", "Provider B"
+    ]
+    assert reconciliation["source_disagreements"][0]["source_scorelines"] == {
+        "Provider A": [[2, 1]], "Provider B": [[0, 0]]
+    }
+
+
+def test_duplicate_rows_from_same_provider_are_not_independent_corroboration():
+    report = audit_historical_dataset([
+        match("same-1", upstream_source="Provider A"),
+        match("same-2", upstream_source="Provider A"),
+    ])
+    reconciliation = report["source_reconciliation"]
+    assert reconciliation["independently_corroborated_fixture_count"] == 0
+    assert reconciliation["single_source_duplicate_fixture_count"] == 1
