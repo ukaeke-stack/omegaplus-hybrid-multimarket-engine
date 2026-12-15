@@ -180,9 +180,9 @@ def test_wfd_import_rejects_unapproved_licence_even_when_date_is_quarantined(tmp
 def test_wfd_quarantine_records_physical_line_after_multiline_csv_field(tmp_path):
     rows = (
         'eng1,Example League,England,2024-25,1,2024-08-01,Home FC,Away FC,1,0,'
-        '"Open source\\nwith continuation",https://example.org/valid,CC0-1.0\\n'
+        '"Open source\nwith continuation",https://example.org/valid,CC0-1.0\n'
         'eng1,Example League,England,2024-25,2,not-a-date,Bad Date FC,Away FC,0,1,'
-        'Open source,https://example.org/bad,CC0-1.0\\n'
+        'Open source,https://example.org/bad,CC0-1.0\n'
     )
     _, output, manifest = _run(tmp_path, HEADER + rows)
     assert manifest["accepted_rows"] == 1
