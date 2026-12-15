@@ -100,10 +100,10 @@ def import_wfd_v2(
     try:
         with manifest_path.open("x", encoding="utf-8") as handle:
             json.dump(payload, handle, indent=2, sort_keys=True, ensure_ascii=False)
-            handle.write("\\n")
+            handle.write("\n")
         with report_path.open("x", encoding="utf-8") as handle:
             json.dump(report.to_dict(), handle, indent=2, sort_keys=True, ensure_ascii=False)
-            handle.write("\\n")
+            handle.write("\n")
     except Exception:
         output.unlink(missing_ok=True)
         manifest_path.unlink(missing_ok=True)
