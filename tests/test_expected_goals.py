@@ -1,10 +1,10 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import pytest
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.models.expected_goals import fit_expected_goals_model
 
 def match(mid, day, home, away, hg, ag, comp="League"):
-    return MatchRecord(mid, datetime(2025, 8, day, 15, tzinfo=timezone.utc), comp, home, away, hg, ag, "test", datetime(2025, 9, 1, tzinfo=timezone.utc))
+    kickoff = datetime(2025, 8, day, 15, tzinfo=timezone.utc)\n    return MatchRecord(mid, kickoff, comp, home, away, hg, ag, "test", datetime(2025, 9, 1, tzinfo=timezone.utc), kickoff + timedelta(hours=2))
 
 def training_rows():
     return [match("1",1,"A","B",2,1), match("2",2,"B","A",0,2), match("3",3,"A","C",3,0), match("4",4,"C","B",1,2), match("5",5,"B","C",1,1)]
