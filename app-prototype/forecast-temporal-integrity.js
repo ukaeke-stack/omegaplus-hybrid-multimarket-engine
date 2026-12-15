@@ -6,7 +6,7 @@
 })(typeof globalThis!=="undefined"?globalThis:this,function(root){
  "use strict";
  const isRecord=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
- const zonedIso=v=>typeof v==="string"&&/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$/.test(v)&&Number.isFinite(Date.parse(v));
+ const zonedIso=v=>typeof v==="string"&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(v)&&Number.isFinite(Date.parse(v));
  function audit(records){
   if(!Array.isArray(records))return {ok:false,code:"records_array_required"};
   const evaluation=root&&root.OmegaForecastEvaluation;
