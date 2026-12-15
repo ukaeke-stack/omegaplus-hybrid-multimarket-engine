@@ -43,7 +43,7 @@ def test_append_persists_raw_bytes_and_separate_timestamps(tmp_path):
     row = store.append(observation())
     assert row["provider_event_time"] == "2026-12-15T14:59:57Z"
     assert row["collector_received_at_utc"] == "2026-12-15T15:00:00Z"
-    assert row["collector_persisted_at_utc"] == "2026-12-15T15:00:00.02Z"
+    assert row["collector_persisted_at_utc"] == "2026-12-15T15:00:00.020000Z"
     assert row["raw_payload_bytes"] == len(observation().raw_payload)
     assert row["raw_sha256"]
     assert row["classification"] == "confirmed_result_observation"
