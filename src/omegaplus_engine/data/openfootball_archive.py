@@ -114,7 +114,7 @@ def process_archive(
                         raise ValueError("total text members exceed size limit")
                     raw = zf.read(info)
                     text_value = raw.decode("utf-8-sig")
-                    if not any(line.startswith("=") for line in text_value.splitlines()) or not re.search(r"\\s+v\\s+", text_value):
+                    if not any(line.startswith("=") for line in text_value.splitlines()) or not re.search(r"\s+v\s+", text_value):
                         continue
                     files_candidate += 1
                     result = parse_football_txt(
@@ -150,10 +150,10 @@ def process_archive(
         "team_alias_resolution": "not_performed",
         "training_eligibility": "not_approved",
     }
-    with output.open("x", encoding="utf-8", newline="\\n") as handle:
-        handle.write("\\n".join(payload_lines))
+    with output.open("x", encoding="utf-8", newline="\n") as handle:
+        handle.write("\n".join(payload_lines))
         if payload_lines:
-            handle.write("\\n")
+            handle.write("\n")
     try:
         with report_path.open("x", encoding="utf-8") as handle:
             json.dump(report, handle, indent=2, ensure_ascii=False, sort_keys=True)
