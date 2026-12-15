@@ -23,7 +23,7 @@ def aggregate(rows, *, approved=None, available=None, evidence=None, **kwargs):
     ids = [row.match_id for row in rows]
     return aggregate_over_2_5_inputs(
         rows, target_match_id="target", competition_id="league-a",
-        home_team_id="Alpha", away_team_id="Beta", prediction_at=CUTOFF,
+        home_team_id="team:alpha", away_team_id="team:beta",\n        team_id_by_name={name: f"team:{name.casefold()}" for row in rows for name in (row.home_team, row.away_team)} | {"Alpha": "team:alpha", "Beta": "team:beta"},\n        prediction_at=CUTOFF,
         available_at_by_match_id=(
             {mid: CUTOFF-timedelta(hours=1) for mid in ids} if available is None else available
         ),
@@ -111,7 +111,7 @@ def test_invalid_window_and_team_identity_rejected():
     with pytest.raises(ValueError, match="must differ"):
         aggregate_over_2_5_inputs(
             [], target_match_id="target", competition_id="league-a",
-            home_team_id="Alpha", away_team_id="alpha", prediction_at=CUTOFF,
+            home_team_id="team:alpha", away_team_id="team:alpha",\n            team_id_by_name={"Alpha": "team:alpha"}, prediction_at=CUTOFF,
             available_at_by_match_id={}, availability_evidence_by_match_id={},
             commercially_approved_match_ids=set())
 
