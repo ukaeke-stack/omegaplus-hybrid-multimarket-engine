@@ -68,16 +68,17 @@ The upstream OpenFootball season files resolve this as a date-field error, not a
 - The 2016-17 source lists Brescia 0-2 Avellino on 2017-01-21 (Matchday 22): https://openfootball.github.io/italy/2016-17_2-serieb.html
 - The 2017-18 source lists Brescia 2-3 Avellino on 2018-01-21 (Matchday 22): https://openfootball.github.io/italy/2017-18_2-serieb.html
 
-**Adjudication:** retain the 2016-17 record unchanged; the 2017-18 record's date should be 2018-01-21. The pinned raw archive and original canonical import remain immutable. This correction must be applied only through a separately versioned, provenance-bearing research-data overlay; do not silently rewrite the raw source row. The raw quality report continues to flag the uncorrected source pair until that overlay is applied and re-audited.
+**Adjudication:** retain the 2016-17 record unchanged; the 2017-18 record's date should be 2018-01-21. The pinned raw archive and original canonical import remain immutable. This correction must be applied only through a separately versioned, provenance-bearing research-data overlay; do not silently rewrite the raw source row. The overlay was applied successfully in GitHub Actions run `49539254830`. Its output contains 114,465 rows and the re-audit reports zero same-day duplicate groups and zero conflicting fixture groups. The source canonical file remains unchanged. Overlay output SHA-256: `6f8ad81e6a457cbebb3c43dd5388c664a2573aec1ee07509d11ce187e82fbe29`. Adjudication ledger SHA-256: `ca06962a2fd5c09af2e17d61a12a365e99bb0b27983e8ec31898f42e49f3d563`. The machine-readable ledger is `docs/research/WFD_V1_0_0_ADJUDICATIONS_2026-12-15.csv`.
 
 ## Eligibility decision
 
-**Raw snapshot training eligibility: NOT APPROVED. Forecast authorization: NOT GRANTED.**
+**WFD v1.0.0 training eligibility for the current MODEL-11 benchmark: NOT APPROVED. Forecast authorization: NOT GRANTED.**
 
-Reasons:
-1. The raw snapshot contains one verified date error. It is adjudicated to 2018-01-21 but still requires a versioned overlay and a repeat audit before model use.
-2. Date precision is date-only for every accepted record; timestamp-dependent features and within-day sequencing are unavailable.
-3. Coverage is geographically and competitively selective, with no independent expected-fixture inventory to quantify missingness.
-4. The import audit does not establish leakage-safe training splits, independent benchmark performance, or predictive improvement.
+The date adjudication removes the only detected duplicate/conflicting-fixture group in the corrected research snapshot. It does not make this release eligible for the current strict benchmark contract:
 
-Next permitted work is to implement and test the explicit correction overlay, repeat the quality audit, assess coverage, and then determine the research-only MODEL-11 training cohort. Do not promote the model or claim predictive improvement. The 189 quarantined rows must not be treated as completed 0-0 matches.
+1. All 114,465 accepted records are date-only; none has a kickoff timestamp.
+2. The release does not provide result-availability timestamps. The importer’s `retrieved_at_utc` is the 2026 acquisition time, not the time each historical result became available. It cannot be substituted as historical availability.
+3. MODEL-11’s rolling-origin benchmark requires both kickoff and result availability to precede each training cutoff, and later fixtures to score. This WFD snapshot cannot satisfy that contract: no rows have the required kickoff precision, and the release ends on 2026-05-24, before its 2026-12-15 acquisition.
+4. Coverage is geographically and competitively selective, with no independent expected-fixture inventory to quantify missingness.
+
+Therefore no MODEL-11 fit or benchmark was run on WFD v1.0.0. This is an eligibility failure, not a zero-performance result. Do not fabricate kickoff or availability timestamps, use the retrieval time as a historical availability proxy, or claim predictive improvement. The 189 quarantined rows remain excluded and must not be treated as completed 0-0 matches.
