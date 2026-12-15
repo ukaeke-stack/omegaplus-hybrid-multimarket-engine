@@ -14,6 +14,16 @@ import json
 from pathlib import Path
 from urllib.parse import urlparse
 
+PRIMARY_REASON_ORDER = (
+    "missing_or_invalid_result_publication_timestamp",
+    "missing_or_invalid_kickoff_timestamp",
+    "date_only_no_kickoff_order",
+    "unapproved_row_level_training_licence",
+    "incomplete_or_invalid_source_attribution",
+    "duplicate_fixture_identity",
+    "duplicate_match_id",
+    "invalid_score",
+)
 PUBLICATION_FIELDS = (
     "result_published_at_utc",
     "result_available_at_utc",
@@ -162,7 +172,8 @@ def build_report(
         reasons_by_row.append(reasons)
         reason_counts.update(reasons)
         if reasons:
-            primary_reasons[reasons[0]] += 1
+            primary = next((reason for reason in PRIMARY_REASON_ORDER if reason in reasons), reasons[0])
+            primary_reasons[primary] += 1
         else:
             eligible += 1
 
