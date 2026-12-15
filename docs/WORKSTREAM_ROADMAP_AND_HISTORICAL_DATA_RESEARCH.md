@@ -3,11 +3,17 @@
 **Status date:** 2026-12-15  
 **Purpose:** Organise the standalone OMEGAPLUS Hybrid Multimarket Engine into accountable workstreams and select a lawful, sufficiently broad historical data foundation before production model training.
 
+## Product direction — owner decision
+
+The owner confirms that OMEGAPLUS is intended to become a paid-access football prediction platform for other users, provided the engine works as intended and demonstrates the required capability. This is a future product objective, not a claim that predictive performance or production readiness has already been achieved.
+
+**Engineering and data-policy consequence:** treat commercial deployment as the target architecture from the start. Prefer data sources whose written terms permit the intended commercial model training, storage/retention and delivery of derived predictions. Do not rely on personal-use or academic-only licences. Keep provider provenance, licence/attribution metadata, data lineage, model and dataset versioning, access controls, security, auditability and operational monitoring as first-class requirements. A private pilot may be used during development, but it does not waive source licence restrictions or establish commercial rights.
+
 ## Operating rules
 
 - Workstreams are programme-level areas; implementation remains small, reviewable, tested increments and dependency-aware pull requests.
 - No synthetic or illustrative records may enter historical datasets, training, backtests, or performance claims.
-- No source is enabled for import until its licence, permitted use, attribution, redistribution, version, checksum, provenance and coverage have been reviewed.
+- No source is enabled for import until its licence, permitted use, attribution, redistribution, version, checksum, provenance and coverage have been reviewed, including explicit compatibility with the intended future commercial product.
 - Preserve raw provider files unchanged. Store normalized copies separately with SHA-256 fingerprints and row-level source metadata.
 - Preserve date-only values as dates. Never invent kickoff times or result-publication timestamps.
 - Chronological evaluation only; maintain an untouched final test period and prevent post-kickoff information leakage.
@@ -17,7 +23,7 @@
 
 | ID | Workstream | Scope / deliverables | Current position | Exit criteria |
 |---|---|---|---|---|
-| WS-01 | Data acquisition and source governance | Provider register, licence review, source adapters, immutable raw releases, access and cost decisions | Adapter and source-governance proposals exist; WFD and odds sources remain disabled; no verified historical import | Approved source rights; reproducible release retrieval; immutable raw files and checksums |
+| WS-01 | Data acquisition and source governance | Provider register, licence review, source adapters, immutable raw releases, access and cost decisions | Adapter and source-governance proposals exist; WFD and odds sources remain disabled; no verified historical import | Written rights compatible with commercial model training and intended product use; reproducible release retrieval; immutable raw files and checksums |
 | WS-02 | Data validation and identity resolution | Canonical match/competition/team IDs, aliases, fixture reconciliation, result-version provenance, conflict review | Canonical schema v2, crosswalk/reconciliation and result-availability work exist in draft PRs | Independently reviewed identities; unresolved conflicts excluded; provenance complete |
 | WS-03 | Dataset preparation and coverage | Competition-season inventory, monthly coverage, missingness, duplicate and quality reports, leakage-safe training cohort | Coverage audit/CLI and monthly audit proposals exist; no independently reviewed expected inventory or imported corpus | Audited coverage by competition/season/month and target field; training eligibility computed from licence and time rules |
 | WS-04 | Baseline and specialist model development | Reproducible baselines, market-specific target/settlement definitions, specialist estimators | Baseline and research model code exists; real-data fitting is not established | Models fitted on approved historical data with immutable dataset/model fingerprints |
@@ -35,6 +41,7 @@
 3. WS-07 to WS-09 may progress in parallel where interfaces are stable, but the app must continue to label forecast generation unavailable until a real forecast service is connected.
 4. WS-10 governance can be built in parallel; it cannot substitute for prospective evidence.
 5. Each increment must name its workstream, dependency, files changed, tests run, CI state, data boundary and remaining blockers.
+6. Commercial launch is gated on documented data rights, independent out-of-sample evidence, prospective performance tracking, calibrated uncertainty, security/privacy review, reliable forecast delivery and an operational support/incident process. A technically working app alone is not sufficient.
 
 ## Historical dataset research: initial findings
 
@@ -109,11 +116,12 @@ The final corpus must be designed by target market rather than match-count alone
 - Separate counts for expected fixtures, observed fixtures, final outcomes, timestamped odds, statistics and unresolved identities.
 - Minimum coverage thresholds to be set after the target league inventory and provider coverage exports are available; never manufacture a target count.
 
-## Decisions still required from the project owner
+## Decisions and next actions
 
-1. Confirm the initial priority competition inventory. Proposed starting scope: leading European first divisions and major UEFA competitions, leading African first divisions/CAF competitions, and Nigeria NPFL; expand after the coverage audit.
-2. Approve a paid data-provider subscription only after reviewing provider-specific written quotes and permitted-use terms.
-3. Confirm whether the intended product will be commercial. Until clarified, source governance must conservatively assume commercial use may be required.
+1. **Product direction confirmed:** future paid-access platform for other users, conditional on the engine proving it works as intended and is sufficiently capable. Commercial use is therefore the governing target for data-rights and architecture decisions.
+2. Define and approve the initial priority competition inventory. Proposed starting scope: leading European first divisions and major UEFA competitions, leading African first divisions/CAF competitions, and Nigeria NPFL; expand after the coverage audit.
+3. Review provider-specific written quotes, coverage exports and permitted-use terms before approving any paid data subscription.
+4. Keep any private pilot clearly separated from commercial launch approval; private operation does not override dataset licence restrictions.
 
 ## Research references
 
