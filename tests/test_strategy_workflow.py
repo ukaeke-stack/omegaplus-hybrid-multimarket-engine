@@ -32,7 +32,8 @@ def records():
     return [
         MatchRecord(str(day), BASE + timedelta(days=day), "League",
                     *teams[(day - 1) % 3], *scores[(day - 1) % len(scores)],
-                    "test-source", BASE + timedelta(days=day, hours=2))
+                    "test-source", BASE + timedelta(days=day, hours=2),
+                    BASE + timedelta(days=day, hours=2))
         for day in range(1, 13)
     ]
 
