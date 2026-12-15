@@ -92,7 +92,8 @@ def build_import_manifest(
         "canonical_records_sha256": canonical_records_sha256(records),
         "ingested_at_utc": ingested.isoformat().replace("+00:00", "Z"),
         "row_count": report.row_count,
-        "result_availability_evidence_ledger": ledger_summary,\n        "result_availability": {
+        "result_availability_evidence_ledger": ledger_summary,
+        "result_availability": {
             "records_with_observed_availability": sum(
                 record.result_available_at_utc is not None for record in records
             ),
