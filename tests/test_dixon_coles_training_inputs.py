@@ -14,14 +14,14 @@ DATASET_FP = "a" * 64
 AUDIT_FP = "b" * 64
 
 
-def canonical():
+def canonical(kickoff=KICKOFF):
     return CanonicalMatchV2(
         match_id="m1", competition_id="league", competition_name="League",
         country="Test", season="2024-25", round=None,
-        match_date=KICKOFF.date(), kickoff_utc=KICKOFF,
+        match_date=kickoff.date(), kickoff_utc=kickoff,
         date_precision="timestamp", home_team="Home", away_team="Away",
         home_goals=2, away_goals=1, source="canonical",
-        retrieved_at_utc=KICKOFF + timedelta(days=2),
+        retrieved_at_utc=kickoff + timedelta(days=2),
         upstream_source="provider", upstream_source_url="https://example.test/match",
         upstream_licence="licence",
     )
@@ -130,9 +130,10 @@ def test_rejects_non_ready_status():
 def test_rejects_future_train_target():
     data = dataset()
     data["splits"]["train"][0]["target_kickoff_utc"] = "2025-02-01T00:00:00Z"
+    future_kickoff = datetime(2025, 2, 1, tzinfo=UTC)
     with pytest.raises(ValueError, match="fit cutoff"):
         build_governed_dixon_coles_training_inputs(
-            data, readiness(), [canonical()], fit_cutoff_utc=CUTOFF
+            data, readiness(), [canonical(kickoff=future_kickoff)], fit_cutoff_utc=CUTOFF
         )
 
 
