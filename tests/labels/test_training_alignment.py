@@ -46,6 +46,7 @@ def artifacts():
         rows, partitioned_features=features, market_id="over_2_5",
         label_cutoff=BASE + timedelta(days=40),
         label_approved_match_ids={r.match_id for r in rows},
+        final_result_confirmed_match_ids={r.match_id for r in rows},
         label_available_at_by_match_id={r.match_id: r.kickoff_utc + timedelta(hours=3) for r in rows},
         label_availability_evidence_by_match_id={r.match_id: f"label-evidence:{r.match_id}" for r in rows},
     )
