@@ -53,6 +53,13 @@ def test_rolling_origin_benchmark_scores_only_future_fixtures():
         assert 0 <= metrics["over_2_5"]["brier_score"] <= 1
         assert metrics["over_2_5"]["log_loss"] >= 0
     assert result["protocol"]["promotion_authorized"] is False
+    assert set(result["paired_comparisons"]) == {
+        "venue_split_shrinkage", "time_decayed_venue_split", "competition_average"
+    }
+    for comparison in result["paired_comparisons"].values():
+        assert comparison["goals_mae"]["paired_fixture_count"] == 24
+        assert len(comparison["goals_mae"]["bootstrap_95_percent_interval"]) == 2
+        assert comparison["over_2_5_brier"]["interpretation"].startswith("negative favours")
 
 
 def test_benchmark_rejects_missing_or_non_chronological_folds():
