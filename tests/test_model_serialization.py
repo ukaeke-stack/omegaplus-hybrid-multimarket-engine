@@ -20,6 +20,7 @@ def _history():
             str(index), datetime(2025, 8, index, 15, tzinfo=timezone.utc),
             "League", home, away, hg, ag, "test",
             datetime(2025, 9, 1, tzinfo=timezone.utc),
+            datetime(2025, 8, index, 17, tzinfo=timezone.utc),
         ))
     return rows
 

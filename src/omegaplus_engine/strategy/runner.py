@@ -114,8 +114,11 @@ def fit_decayed_goal_rate_model(
         if row.kickoff_utc.tzinfo is None or row.retrieved_at_utc.tzinfo is None:
             raise ValueError("historical timestamps must be timezone-aware")
         kickoff = row.kickoff_utc.astimezone(timezone.utc)
-        available = row.retrieved_at_utc.astimezone(timezone.utc)
-        if kickoff < cutoff and available < cutoff:
+        available_at = row.result_available_at_utc
+        if available_at is not None and (available_at.tzinfo is None or available_at.utcoffset() is None):
+            raise ValueError("result_available_at_utc must be timezone-aware when supplied")
+        if (kickoff < cutoff and available_at is not None
+                and available_at.astimezone(timezone.utc) < cutoff):
             age_days = (cutoff - kickoff).total_seconds() / 86400
             selected.append((row, math.exp(-math.log(2) * age_days / half_life_days)))
     if not selected:

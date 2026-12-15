@@ -15,7 +15,7 @@ BASE = datetime(2025, 1, 1, tzinfo=UTC)
 def record(mid, day, home, away, hg, ag, *, retrieved_day=None, competition="League"):
     kickoff = BASE + timedelta(days=day)
     available = kickoff + timedelta(hours=2) if retrieved_day is None else BASE + timedelta(days=retrieved_day)
-    return MatchRecord(mid, kickoff, competition, home, away, hg, ag, "test-source", available)
+    return MatchRecord(mid, kickoff, competition, home, away, hg, ag, "test-source", available, available)
 
 
 def candidate(family="poisson_decay"):

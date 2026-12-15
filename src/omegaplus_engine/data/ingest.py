@@ -6,7 +6,12 @@ import csv
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Sequence
+
+from omegaplus_engine.data.result_availability_evidence import (
+    ResultAvailabilityEvidence,
+    resolve_strict_result_available_at,
+)
 
 REQUIRED_COLUMNS = (
     "match_id",
@@ -32,6 +37,10 @@ class MatchRecord:
     away_goals: int
     source: str
     retrieved_at_utc: datetime
+    # Earliest defensible public result-availability time; never infer from retrieval.
+    result_available_at_utc: datetime | None = None
+    # Evidence identifiers supporting the resolved timestamp; empty when unknown.
+    result_availability_evidence_ids: tuple[str, ...] = ()
 
     @property
     def over_2_5(self) -> bool:
@@ -61,8 +70,16 @@ def _parse_score(value: str, field: str, line_number: int) -> int:
     return score
 
 
-def parse_match_rows(rows: Iterable[dict[str, str]]) -> list[MatchRecord]:
-    """Validate rows and return canonical records; fail rather than silently repair."""
+def parse_match_rows(
+    rows: Iterable[dict[str, str]],
+    *,
+    availability_evidence: Sequence[ResultAvailabilityEvidence] = (),
+) -> list[MatchRecord]:
+    """Validate rows; availability is populated only from adjudicated evidence.
+
+    A CSV-provided result_available_at_utc is rejected because a bare timestamp
+    cannot establish source provenance or adjudication.
+    """
     records: list[MatchRecord] = []
     seen_ids: set[str] = set()
 
@@ -83,6 +100,20 @@ def parse_match_rows(rows: Iterable[dict[str, str]]) -> list[MatchRecord]:
         retrieved = _parse_timestamp(
             values["retrieved_at_utc"], "retrieved_at_utc", line_number
         )
+        if (row.get("result_available_at_utc") or "").strip():
+            raise ValueError(
+                f"line {line_number}: result_available_at_utc cannot be supplied as a bare CSV value; "
+                "pass adjudicated availability_evidence instead"
+            )
+        availability = resolve_strict_result_available_at(
+            availability_evidence, match_id=match_id, kickoff_utc=kickoff
+        )
+        evidence_ids = tuple(sorted(
+            item.evidence_id for item in availability_evidence
+            if item.match_id == match_id
+            and item.strict_observed_eligibility
+            and item.observed_at_utc == availability
+        )) if availability is not None else ()
         if retrieved < kickoff:
             raise ValueError(
                 f"line {line_number}: retrieved_at_utc precedes kickoff_utc; "
@@ -100,13 +131,19 @@ def parse_match_rows(rows: Iterable[dict[str, str]]) -> list[MatchRecord]:
                 away_goals=_parse_score(values["away_goals"], "away_goals", line_number),
                 source=values["source"],
                 retrieved_at_utc=retrieved,
+                result_available_at_utc=availability,
+                result_availability_evidence_ids=evidence_ids,
             )
         )
     return records
 
 
-def load_matches_csv(path: str | Path) -> list[MatchRecord]:
-    """Load a UTF-8 CSV using the canonical v1 column contract."""
+def load_matches_csv(
+    path: str | Path,
+    *,
+    availability_evidence: Sequence[ResultAvailabilityEvidence] = (),
+) -> list[MatchRecord]:
+    """Load CSV rows; resolve availability only from supplied evidence records."""
     source_path = Path(path)
     with source_path.open("r", encoding="utf-8-sig", newline="") as handle:
         reader = csv.DictReader(handle)
@@ -117,7 +154,7 @@ def load_matches_csv(path: str | Path) -> list[MatchRecord]:
             raise ValueError(
                 f"CSV is missing required column(s): {', '.join(missing_columns)}"
             )
-        records = parse_match_rows(reader)
+        records = parse_match_rows(reader, availability_evidence=availability_evidence)
     if not records:
         raise ValueError("CSV contains no match records")
     return records

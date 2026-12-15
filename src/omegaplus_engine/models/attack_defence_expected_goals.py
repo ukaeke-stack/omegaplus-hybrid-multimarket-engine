@@ -108,10 +108,16 @@ def fit_attack_defence_expected_goals_model(
             raise ValueError("history must contain MatchRecord values")
         if row.kickoff_utc.tzinfo is None or row.retrieved_at_utc.tzinfo is None:
             raise ValueError("historical timestamps must be timezone-aware")
-        if _key(row.competition) == comp and row.kickoff_utc.astimezone(timezone.utc) < cutoff and row.retrieved_at_utc.astimezone(timezone.utc) < cutoff:
+        availability = row.result_available_at_utc
+        if availability is not None and (availability.tzinfo is None or availability.utcoffset() is None):
+            raise ValueError("result_available_at_utc must be timezone-aware when supplied")
+        if (_key(row.competition) == comp
+                and row.kickoff_utc.astimezone(timezone.utc) < cutoff
+                and availability is not None
+                and availability.astimezone(timezone.utc) < cutoff):
             rows.append(row)
     if len(rows) < 20:
-        raise ValueError("at least 20 pre-cutoff competition matches are required")
+        raise ValueError("at least 20 competition matches with evidenced pre-cutoff result availability are required")
     teams = sorted({_key(row.home_team) for row in rows} | {_key(row.away_team) for row in rows})
     if len(teams) < 4:
         raise ValueError("at least four distinct teams are required for identifiable team effects")

@@ -12,6 +12,7 @@ import random
 from typing import Iterable, Sequence
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.result_availability_evidence import ResultAvailabilityEvidence
 from omegaplus_engine.markets.goal_distribution import goal_market_probabilities
 from omegaplus_engine.models.attack_defence_expected_goals import (
     fit_attack_defence_expected_goals_model,
@@ -121,6 +122,42 @@ def _paired_bootstrap_comparison(
         }
     return result
 
+def _availability_eligibility_report(rows, evidence):
+    """Count evidence by competition, kickoff year and source; do not infer seasons."""
+    evidence_by_match = {}
+    for item in evidence:
+        evidence_by_match.setdefault(item.match_id, []).append(item)
+    fields = ("rows", "accepted_exact_publication", "upper_bound_only",
+              "proxy_derived", "unknown", "conflicts", "strict_eligible", "excluded")
+    groups = {}
+    totals = {name: 0 for name in fields}
+    for row in rows:
+        key = (row.competition, row.kickoff_utc.astimezone(timezone.utc).year, row.source.strip() or "unknown")
+        counts = groups.setdefault(key, {name: 0 for name in fields})
+        counts["rows"] += 1
+        totals["rows"] += 1
+        observations = evidence_by_match.get(row.match_id, [])
+        conflict = any(item.adjudication_status == "conflict" for item in observations)
+        upper = any(item.timestamp_kind in {"first_seen_upper_bound", "archive_capture_upper_bound"} for item in observations)
+        exact = (row.result_available_at_utc is not None and bool(row.result_availability_evidence_ids)
+                 and any(item.strict_observed_eligibility for item in observations))
+        category = "conflicts" if conflict else ("accepted_exact_publication" if exact else ("upper_bound_only" if upper else "unknown"))
+        counts[category] += 1
+        totals[category] += 1
+        if exact and not conflict:
+            counts["strict_eligible"] += 1
+            totals["strict_eligible"] += 1
+        else:
+            counts["excluded"] += 1
+            totals["excluded"] += 1
+    return {
+        "grouping": ["competition", "kickoff_year", "source"],
+        "season_note": "kickoff_year is reported; competition-specific season boundaries are not inferred",
+        "totals": totals,
+        "groups": [{"competition": c, "kickoff_year": y, "source": s, **counts}
+                   for (c, y, s), counts in sorted(groups.items())],
+    }
+
 def benchmark_expected_goals_models(
     history: Iterable[MatchRecord],
     *,
@@ -128,6 +165,7 @@ def benchmark_expected_goals_models(
     fold_cutoffs_utc: Sequence[datetime],
     decayed_half_life_days: float,
     decayed_prior_strength: float,
+    availability_evidence: Sequence[ResultAvailabilityEvidence] = (),
 ) -> dict:
     """Evaluate three rate estimators and a competition-average baseline.
 
@@ -147,12 +185,46 @@ def benchmark_expected_goals_models(
     match_ids = [row.match_id for row in competition_rows]
     if len(set(match_ids)) != len(match_ids):
         raise ValueError("competition history contains duplicate match_id values")
+    evidence_by_id = {}
+    for item in availability_evidence:
+        if not isinstance(item, ResultAvailabilityEvidence):
+            raise ValueError("availability_evidence must contain ResultAvailabilityEvidence records")
+        if item.evidence_id in evidence_by_id:
+            raise ValueError(f"duplicate evidence_id in availability evidence: {item.evidence_id}")
+        evidence_by_id[item.evidence_id] = item
+
     for row in rows:
         if (not isinstance(row.kickoff_utc, datetime)
                 or row.kickoff_utc.tzinfo is None or row.kickoff_utc.utcoffset() is None
                 or not isinstance(row.retrieved_at_utc, datetime)
                 or row.retrieved_at_utc.tzinfo is None or row.retrieved_at_utc.utcoffset() is None):
             raise ValueError("all match timestamps must be timezone-aware datetimes")
+        evidence_ids = tuple(row.result_availability_evidence_ids)
+        if len(evidence_ids) != len(set(evidence_ids)):
+            raise ValueError(f"duplicate availability evidence reference on match {row.match_id}")
+        if row.result_available_at_utc is not None:
+            if (not isinstance(row.result_available_at_utc, datetime)
+                    or row.result_available_at_utc.tzinfo is None
+                    or row.result_available_at_utc.utcoffset() is None):
+                raise ValueError("result availability timestamps must be timezone-aware")
+            if not evidence_ids:
+                raise ValueError(
+                    "result availability timestamps require adjudicated evidence identifiers"
+                )
+            for evidence_id in evidence_ids:
+                item = evidence_by_id.get(evidence_id)
+                if item is None:
+                    raise ValueError(f"record references missing availability evidence: {evidence_id}")
+                if item.match_id != row.match_id:
+                    raise ValueError(f"availability evidence {evidence_id} belongs to a different match")
+                if not item.strict_observed_eligibility:
+                    raise ValueError(f"availability evidence {evidence_id} is not accepted exact-publication evidence")
+                if item.observed_at_utc < row.kickoff_utc:
+                    raise ValueError(f"availability evidence {evidence_id} predates kickoff for match {row.match_id}")
+                if item.observed_at_utc != row.result_available_at_utc:
+                    raise ValueError(f"availability evidence {evidence_id} timestamp does not match match {row.match_id}")
+        elif evidence_ids:
+            raise ValueError("result availability evidence identifiers require a resolved timestamp")
         if row.home_goals < 0 or row.away_goals < 0:
             raise ValueError("historical goal counts cannot be negative")
     if (isinstance(decayed_half_life_days, bool)
@@ -185,16 +257,18 @@ def benchmark_expected_goals_models(
         ]
         train = [
             row for row in train_candidates
-            if row.retrieved_at_utc.astimezone(timezone.utc) < cutoff
+            if row.result_available_at_utc is not None
+            and row.result_available_at_utc.astimezone(timezone.utc) < cutoff
         ]
         test_candidates = [
             row for row in competition_rows
-            if row.kickoff_utc.astimezone(timezone.utc) >= cutoff
+            if row.kickoff_utc.astimezone(timezone.utc) > cutoff
             and (next_cutoff is None or row.kickoff_utc.astimezone(timezone.utc) < next_cutoff)
         ]
         test = [
             row for row in test_candidates
-            if row.retrieved_at_utc.astimezone(timezone.utc) >= row.kickoff_utc.astimezone(timezone.utc)
+            if row.result_available_at_utc is not None
+            and row.result_available_at_utc.astimezone(timezone.utc) >= row.kickoff_utc.astimezone(timezone.utc)
         ]
         training_late_results = len(train_candidates) - len(train)
         test_unavailable_results = len(test_candidates) - len(test)
@@ -239,8 +313,10 @@ def benchmark_expected_goals_models(
             "data_quality": {
                 "training_candidates_before_result_availability_filter": len(train_candidates),
                 "training_rows_excluded_result_unavailable_at_cutoff": training_late_results,
+                "training_rows_missing_result_availability_evidence": sum(row.result_available_at_utc is None for row in train_candidates),
                 "test_fixture_candidates_in_fold_window": len(test_candidates),
                 "test_fixtures_excluded_result_unavailable_at_kickoff": test_unavailable_results,
+                "test_fixtures_missing_result_availability_evidence": sum(row.result_available_at_utc is None for row in test_candidates),
                 "test_scoring_coverage": coverage,
             },
             "models": {},
@@ -280,6 +356,7 @@ def benchmark_expected_goals_models(
             "non_competition_rows_ignored": len(rows) - len(competition_rows),
             "duplicate_competition_match_ids": 0,
         },
+        "availability_eligibility": _availability_eligibility_report(competition_rows, availability_evidence),
         "fold_count": len(folds),
         "folds": folds,
         "overall": overall,

@@ -15,6 +15,7 @@ def match(mid, days_ago, home, away, hg, ag, *, available_days_ago=None):
     return MatchRecord(
         mid, CUTOFF - timedelta(days=days_ago), "League", home, away, hg, ag,
         "verified-test-source", CUTOFF - timedelta(days=available),
+        CUTOFF - timedelta(days=available),
     )
 
 

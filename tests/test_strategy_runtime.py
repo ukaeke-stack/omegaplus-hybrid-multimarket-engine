@@ -37,7 +37,7 @@ def records():
         kickoff = BASE + timedelta(days=day)
         result.append(MatchRecord(
             str(day), kickoff, "League", home, away, hg, ag,
-            "test-source", kickoff + timedelta(hours=2),
+            "test-source", kickoff + timedelta(hours=2), kickoff + timedelta(hours=2),
         ))
     return result
 
