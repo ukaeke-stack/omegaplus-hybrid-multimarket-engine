@@ -132,7 +132,7 @@ def test_timestamp_order_uses_utc_instants_not_local_wall_clock():
         collector_received_at_utc=received,
         collector_persisted_at_utc=persisted,
     )
-    assert item.collector_persisted_at_utc < item.collector_received_at_utc
+    assert item.collector_persisted_at_utc > item.collector_received_at_utc
 
 
 def test_coverage_events_are_append_only(tmp_path):
