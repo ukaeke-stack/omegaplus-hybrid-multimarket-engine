@@ -183,6 +183,8 @@ def benchmark_expected_goals_models(
                     raise ValueError(f"availability evidence {evidence_id} belongs to a different match")
                 if not item.strict_observed_eligibility:
                     raise ValueError(f"availability evidence {evidence_id} is not accepted exact-publication evidence")
+                if item.observed_at_utc < row.kickoff_utc:
+                    raise ValueError(f"availability evidence {evidence_id} predates kickoff for match {row.match_id}")
                 if item.observed_at_utc != row.result_available_at_utc:
                     raise ValueError(f"availability evidence {evidence_id} timestamp does not match match {row.match_id}")
         elif evidence_ids:
