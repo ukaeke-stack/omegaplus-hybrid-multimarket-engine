@@ -5,7 +5,8 @@ from datetime import datetime, timezone
 import pytest
 
 from omegaplus_engine.data.ingest import MatchRecord
-from omegaplus_engine.data.result_availability_evidence import ResultAvailabilityEvidence\nfrom omegaplus_engine.data.manifest import (
+from omegaplus_engine.data.result_availability_evidence import ResultAvailabilityEvidence
+from omegaplus_engine.data.manifest import (
     build_import_manifest,
     canonical_records_sha256,
     verify_import_manifest,
