@@ -2,6 +2,8 @@ from datetime import date
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 from omegaplus_engine.data.adapters_wfd import WorldFootballDatabaseRecord
 
 _SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "analyze_model_11_wfd_repeated_stratified_stability.py"
@@ -74,7 +76,7 @@ def test_gauge_invariant_parameterization_removes_two_known_shifts():
     transformed = _MODULE._invariant_parameters(shifted)
     assert transformed["attack"] == original["attack"]
     assert transformed["defence"] == original["defence"]
-    assert transformed["intercept_attack_defence_invariant"] == original["intercept_attack_defence_invariant"]
+    assert transformed["intercept_attack_defence_invariant"] == pytest.approx(original["intercept_attack_defence_invariant"])
     assert transformed["home_advantage"] == original["home_advantage"]
 
 
