@@ -98,7 +98,7 @@ def import_wfd_v2(
         "excluded_rows": len(adapter.quarantined_rows),
         "quarantined_rows": len(adapter.quarantined_rows),
         "quarantine_output": quarantine_path.name,
-        "canonical_output": output.name,
+        "canonical_output": output.name if records else None,
         "canonical_sha256": None,
         "quality_report": report.to_dict(),
         "training_eligibility": "not_approved",
@@ -106,8 +106,11 @@ def import_wfd_v2(
     }
 
     output.parent.mkdir(parents=True, exist_ok=True)
-    write_v2_snapshot(records, output)
-    payload["canonical_sha256"] = hashlib.sha256(output.read_bytes()).hexdigest()
+    if records:
+        write_v2_snapshot(records, output)
+        payload["canonical_sha256"] = hashlib.sha256(output.read_bytes()).hexdigest()
+    else:
+        payload["canonical_sha256"] = None
     try:
         with quarantine_path.open("x", encoding="utf-8") as handle:
             for item in adapter.quarantined_rows:
