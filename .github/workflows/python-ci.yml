@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   test:
@@ -19,5 +20,25 @@ jobs:
           cache: pip
       - name: Install package and test dependencies
         run: python -m pip install -e ".[dev]"
+      - name: Download independently acquired WFD import artifact for MODEL-11 integration checks
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 372 }}
+        uses: actions/download-artifact@v4
+        with:
+          name: wfd-v1.0.0-acquisition-audit
+          path: artifacts/wfd-v1.0.0
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: 49539539047
+      - name: Configure actual imported WFD snapshot paths
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 372 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          canonical="$(find artifacts/wfd-v1.0.0 -type f -name 'canonical-v2.csv' -print -quit)"
+          research="$(find artifacts/wfd-v1.0.0 -type f -name 'research-corrected-v2.csv' -print -quit)"
+          test -n "$canonical"
+          test -n "$research"
+          echo "OMEGAPLUS_WFD_CANONICAL_V2=$canonical" >> "$GITHUB_ENV"
+          echo "OMEGAPLUS_WFD_RESEARCH_V2=$research" >> "$GITHUB_ENV"
       - name: Run tests
         run: pytest
