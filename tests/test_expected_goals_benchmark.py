@@ -104,6 +104,7 @@ def test_benchmark_rejects_missing_or_non_chronological_folds():
         benchmark_expected_goals_models(
             history, competition="League", fold_cutoffs_utc=[],
             decayed_half_life_days=180.0, decayed_prior_strength=8.0,
+            availability_evidence=synthetic_evidence(history),
         )
     except ValueError as error:
         assert "non-empty" in str(error)
@@ -114,6 +115,7 @@ def test_benchmark_rejects_missing_or_non_chronological_folds():
             history, competition="League",
             fold_cutoffs_utc=[START + timedelta(days=30), START + timedelta(days=20)],
             decayed_half_life_days=180.0, decayed_prior_strength=8.0,
+            availability_evidence=synthetic_evidence(history),
         )
     except ValueError as error:
         assert "ascending" in str(error)
@@ -136,12 +138,14 @@ def test_benchmark_rejects_naive_match_timestamps_and_invalid_decay_parameters()
             history, competition="League",
             fold_cutoffs_utc=[START + timedelta(days=24)],
             decayed_half_life_days=180.0, decayed_prior_strength=8.0,
+            availability_evidence=synthetic_evidence(history),
         )
     with pytest.raises(ValueError, match="decayed_half_life_days"):
         benchmark_expected_goals_models(
             synthetic_history(), competition="League",
             fold_cutoffs_utc=[START + timedelta(days=24)],
             decayed_half_life_days=0.0, decayed_prior_strength=8.0,
+            availability_evidence=synthetic_evidence(history),
         )
 
 
@@ -158,6 +162,7 @@ def test_benchmark_reports_late_result_exclusions_and_rejects_duplicate_match_id
         history, competition="League",
         fold_cutoffs_utc=[START + timedelta(days=24)],
         decayed_half_life_days=180.0, decayed_prior_strength=8.0,
+            availability_evidence=synthetic_evidence(history),
     )
     quality = result["folds"][0]["data_quality"]
     assert quality["training_rows_excluded_result_unavailable_at_cutoff"] == 1
@@ -170,6 +175,7 @@ def test_benchmark_reports_late_result_exclusions_and_rejects_duplicate_match_id
             duplicate, competition="League",
             fold_cutoffs_utc=[START + timedelta(days=24)],
             decayed_half_life_days=180.0, decayed_prior_strength=8.0,
+            availability_evidence=synthetic_evidence(history),
         )
 
 
@@ -189,6 +195,7 @@ def test_benchmark_uses_availability_not_dataset_retrieval_time():
         history, competition="League",
         fold_cutoffs_utc=[START + timedelta(days=24)],
         decayed_half_life_days=180.0, decayed_prior_strength=8.0,
+            availability_evidence=synthetic_evidence(history),
     )
     assert result["folds"][0]["training_rows"] == 24
     assert result["folds"][0]["data_quality"]["training_rows_missing_result_availability_evidence"] == 0
@@ -209,6 +216,7 @@ def test_benchmark_counts_missing_availability_and_excludes_unknown_rows():
         history, competition="League",
         fold_cutoffs_utc=[START + timedelta(days=24)],
         decayed_half_life_days=180.0, decayed_prior_strength=8.0,
+            availability_evidence=synthetic_evidence(history),
     )
     quality = result["folds"][0]["data_quality"]
     assert quality["training_rows_missing_result_availability_evidence"] == 4
@@ -228,6 +236,7 @@ def test_benchmark_rejects_unsubstantiated_result_availability_timestamp():
             history, competition="League",
             fold_cutoffs_utc=[START + timedelta(days=24)],
             decayed_half_life_days=180.0, decayed_prior_strength=8.0,
+            availability_evidence=synthetic_evidence(history),
         )
 
 
