@@ -45,18 +45,19 @@ def import_wfd_v2(
     output = Path(output_path)
     manifest_path = output.with_suffix(output.suffix + ".manifest.json")
     report_path = output.with_suffix(output.suffix + ".quality.json")
+    quarantine_path = output.with_suffix(output.suffix + ".quarantine.jsonl")
     if not source.is_file():
         raise FileNotFoundError(source)
     if confirmed_dataset_license != WFD_LICENSE:
         raise ValueError(f"dataset licence confirmation must exactly equal {WFD_LICENSE!r}")
     if retrieved_at_utc.tzinfo is None or retrieved_at_utc.utcoffset() is None:
         raise ValueError("retrieved_at_utc must be timezone-aware")
-    for destination in (output, manifest_path, report_path):
+    for destination in (output, manifest_path, report_path, quarantine_path):
         if destination.exists():
             raise FileExistsError(f"refusing to overwrite existing artifact: {destination}")
 
     adapter = WorldFootballDatabaseCsvAdapter(source, expected_sha256=expected_sha256)
-    native_rows = adapter.fetch_matches()
+    native_rows = adapter.fetch_matches(quarantine_invalid_dates=True)
     unapproved = sorted({
         row.upstream_licence for row in native_rows
         if row.upstream_licence.strip() not in ALLOWED_UPSTREAM_LICENSES
@@ -87,6 +88,10 @@ def import_wfd_v2(
         "source_sha256": source_sha,
         "retrieved_at_utc": retrieved_at_utc.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
         "record_count": len(records),
+        "accepted_rows": len(records),
+        "excluded_rows": len(adapter.quarantined_rows),
+        "quarantined_rows": len(adapter.quarantined_rows),
+        "quarantine_output": quarantine_path.name,
         "canonical_output": output.name,
         "canonical_sha256": None,
         "quality_report": report.to_dict(),
@@ -98,6 +103,14 @@ def import_wfd_v2(
     write_v2_snapshot(records, output)
     payload["canonical_sha256"] = hashlib.sha256(output.read_bytes()).hexdigest()
     try:
+        with quarantine_path.open("x", encoding="utf-8") as handle:
+            for item in adapter.quarantined_rows:
+                handle.write(json.dumps({
+                    "source_row_number": item.source_row_number,
+                    "reason": item.reason,
+                    "raw_row": item.raw_row,
+                }, sort_keys=True, ensure_ascii=False) + "\\n")
+        payload["quarantine_sha256"] = hashlib.sha256(quarantine_path.read_bytes()).hexdigest()
         with manifest_path.open("x", encoding="utf-8") as handle:
             json.dump(payload, handle, indent=2, sort_keys=True, ensure_ascii=False)
             handle.write("\n")
@@ -108,6 +121,7 @@ def import_wfd_v2(
         output.unlink(missing_ok=True)
         manifest_path.unlink(missing_ok=True)
         report_path.unlink(missing_ok=True)
+        quarantine_path.unlink(missing_ok=True)
         raise
     return payload
 
@@ -141,6 +155,9 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps({
         "source_id": result["source_id"],
         "record_count": result["record_count"],
+        "accepted_rows": result["accepted_rows"],
+        "excluded_rows": result["excluded_rows"],
+        "quarantine_output": result["quarantine_output"],
         "canonical_output": result["canonical_output"],
         "canonical_sha256": result["canonical_sha256"],
         "manifest": str(Path(args.output).with_suffix(Path(args.output).suffix + ".manifest.json")),
