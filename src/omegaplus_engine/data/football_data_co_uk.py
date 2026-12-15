@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import math
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -68,16 +69,16 @@ def _score(row: dict[str, str], key: str, line: int) -> int:
     return value
 
 
-def _optional_float_text(value: str | None) -> str:
+def _optional_float_text(value: str | None, field: str, line: int) -> str:
     raw = (value or "").strip()
     if not raw:
         return ""
     try:
         number = float(raw)
     except ValueError as exc:
-        raise ValueError(f"invalid numeric odds value: {raw!r}") from exc
-    if number <= 1.0:
-        raise ValueError(f"decimal odds must be greater than 1.0: {raw!r}")
+        raise ValueError(f"line {line}: {field} must be a finite decimal odds value") from exc
+    if not math.isfinite(number) or number <= 1.0:
+        raise ValueError(f"line {line}: {field} must be finite decimal odds greater than 1.0")
     return raw
 
 
@@ -121,10 +122,14 @@ class FootballDataCoUkCsvAdapter:
             reader = csv.DictReader(handle)
             if reader.fieldnames is None:
                 raise ValueError("Football-Data.co.uk CSV is empty or has no header")
+            if len(reader.fieldnames) != len(set(reader.fieldnames)):
+                raise ValueError("CSV contains duplicate column names")
             missing = sorted(set(REQUIRED_COLUMNS) - set(reader.fieldnames))
             if missing:
                 raise ValueError(f"CSV missing required columns: {', '.join(missing)}")
             for line, row in enumerate(reader, start=2):
+                if None in row:
+                    raise ValueError(f"line {line}: CSV row contains more values than the header")
                 division = (row.get("Div") or "").strip()
                 metadata = self.competition_metadata.get(division)
                 if metadata is None:
@@ -144,6 +149,12 @@ class FootballDataCoUkCsvAdapter:
                 expected_result = "H" if home_goals > away_goals else "A" if away_goals > home_goals else "D"
                 if result is not None and result != expected_result:
                     raise ValueError(f"line {line}: FTR conflicts with FTHG/FTAG")
+                half_home = _optional_int(row.get("HTHG"), "HTHG", line)
+                half_away = _optional_int(row.get("HTAG"), "HTAG", line)
+                if (half_home is None) != (half_away is None):
+                    raise ValueError(f"line {line}: HTHG and HTAG must either both be present or both be blank")
+                if half_home is not None and (half_home > home_goals or half_away > away_goals):
+                    raise ValueError(f"line {line}: half-time score cannot exceed the full-time score")
                 row_identity = f"{digest}:{line}"
                 match_id = "fdu-" + hashlib.sha256(row_identity.encode("ascii")).hexdigest()[:24]
                 if match_id in seen:
@@ -156,7 +167,7 @@ class FootballDataCoUkCsvAdapter:
                 odds = {}
                 for key, value in row.items():
                     if key and key.startswith(ODDS_PREFIXES) and value and value.strip():
-                        odds[key] = _optional_float_text(value)
+                        odds[key] = _optional_float_text(value, key, line)
                 canonical = CanonicalMatchV2(
                     match_id=match_id,
                     competition_id=metadata["competition_id"].strip(),
@@ -185,8 +196,8 @@ class FootballDataCoUkCsvAdapter:
                     division_code=division,
                     kickoff_local=(row.get("Time") or "").strip() or None,
                     result_code=result,
-                    half_time_home_goals=_optional_int(row.get("HTHG"), "HTHG", line),
-                    half_time_away_goals=_optional_int(row.get("HTAG"), "HTAG", line),
+                    half_time_home_goals=half_home,
+                    half_time_away_goals=half_away,
                     statistics=stats,
                     odds=odds,
                 ))
