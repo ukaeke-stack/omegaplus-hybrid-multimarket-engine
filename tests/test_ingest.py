@@ -45,3 +45,53 @@ def test_rejects_negative_score():
 def test_rejects_retrieval_before_kickoff():
     with pytest.raises(ValueError, match="precedes kickoff"):
         parse_match_rows([row(retrieved_at_utc="2025-07-31T00:00:00Z")])
+
+from datetime import datetime, timedelta
+from omegaplus_engine.data.result_availability_evidence import ResultAvailabilityEvidence
+
+
+def availability_evidence(**overrides):
+    observed = datetime(2025, 8, 1, 18, tzinfo=timezone.utc)
+    retrieved = observed + timedelta(minutes=2)
+    values = dict(
+        evidence_id="ingest-ev-1", match_id="provider-001",
+        source_name="official match centre",
+        canonical_url="https://example.org/match/provider-001",
+        observed_at_utc=observed, timestamp_kind="exact_publication",
+        retrieved_at_utc=retrieved, raw_evidence_ref="archive://match/provider-001",
+        raw_sha256="b" * 64, parser_version="test-parser-1",
+        licence_basis="documented public source",
+        adjudication_status="accepted", adjudicated_by="reviewer",
+        adjudicated_at_utc=retrieved + timedelta(minutes=1),
+    )
+    values.update(overrides)
+    return ResultAvailabilityEvidence(**values)
+
+
+def test_ingestion_populates_availability_only_from_adjudicated_evidence():
+    evidence = availability_evidence()
+    match = parse_match_rows([row()], availability_evidence=[evidence])[0]
+    assert match.result_available_at_utc == evidence.observed_at_utc
+
+
+def test_ingestion_rejects_bare_csv_availability_timestamp():
+    with pytest.raises(ValueError, match="cannot be supplied as a bare CSV value"):
+        parse_match_rows([row(result_available_at_utc="2025-08-01T18:00:00Z")])
+
+
+def test_ingestion_leaves_availability_unknown_without_evidence():
+    match = parse_match_rows([row()])[0]
+    assert match.result_available_at_utc is None
+
+
+def test_ingestion_fails_closed_when_evidence_conflicts():
+    conflict = availability_evidence(adjudication_status="conflict",
+                                     adjudicated_by=None, adjudicated_at_utc=None)
+    with pytest.raises(ValueError, match="conflicting result-availability"):
+        parse_match_rows([row()], availability_evidence=[conflict])
+
+
+def test_ingestion_ignores_evidence_for_other_match_ids():
+    evidence = availability_evidence(match_id="different-match")
+    match = parse_match_rows([row()], availability_evidence=[evidence])[0]
+    assert match.result_available_at_utc is None
