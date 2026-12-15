@@ -69,15 +69,6 @@ def _validate_availability_lineage(records, availability_evidence) -> None:
             raise ValueError(
                 f"conflicting result-availability evidence for match {record.match_id}"
             )
-        accepted_exact_ids = {
-            item.evidence_id for item in matching_evidence
-            if item.strict_observed_eligibility
-        }
-        if set(evidence_ids) != accepted_exact_ids:
-            raise ValueError(
-                f"availability evidence references do not include exactly all accepted "
-                f"observations for match {record.match_id}"
-            )
         if bool(evidence_ids) != (record.result_available_at_utc is not None):
             raise ValueError(
                 f"availability timestamp/evidence references are inconsistent for match {record.match_id}"
@@ -94,6 +85,15 @@ def _validate_availability_lineage(records, availability_evidence) -> None:
                 raise ValueError(
                     f"availability evidence {evidence_id} timestamp does not match match {record.match_id}"
                 )
+        accepted_exact_ids = {
+            item.evidence_id for item in matching_evidence
+            if item.strict_observed_eligibility
+        }
+        if set(evidence_ids) != accepted_exact_ids:
+            raise ValueError(
+                f"availability evidence references do not include exactly all accepted "
+                f"observations for match {record.match_id}"
+            )
 
 
 def build_import_manifest(
