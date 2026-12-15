@@ -15,12 +15,15 @@ These are acquisition leads, not approved data sources. No download, purchase, l
 - DOI: https://doi.org/10.5281/zenodo.23348754
 - Catalog description reports 76,991 completed matches from 92 leagues in 42 countries, with match_date and `kickoff_utc`, spanning February 2023 to July 2026.
 - Catalog lists CC BY 4.0.
-- The dataset card exposes a 77k-row sample and documents `kickoff_utc` as an ISO-8601 UTC instant. It also reports 83 rows where the goal-minute count disagrees with the full-time score; those rows require quality handling if goal events are used.
-- Potential value: independently supplement kickoff chronology for covered competitions/seasons, after checking the original Zenodo record, full schema, per-row completeness, corrections, identity matching and attribution.
+- The dataset card exposes a 77k-row sample and documents `kickoff_utc` as an ISO-8601 UTC instant. The 2026.10 release says kickoff times were corrected to UTC; the prior 2026.09 release used Central European local-clock values despite the earlier UTC description. Any acquisition must pin and verify the corrected release, not trust the earlier `time` field.
+- The card reports 83 rows where goal-minute counts disagree with full-time scores; these rows require quality handling if goal events are used. This defect does not itself invalidate the score or kickoff fields, but those fields still require independent checks.
+- The catalog identifies DOI `10.5281/zenodo.23348754`, while an older README revision embedded in the dataset repository cites DOI `10.5281/zenodo.22295583`. Treat the release-to-DOI mapping as unresolved until the canonical Zenodo record, version and file checksums are matched. Do not cite the older README DOI as proof of the current release.
+- The provider describes a daily results pipeline and daily score-agreement checks, but does not publish row-level first-seen/result-publication timestamps or a historical change log sufficient to reconstruct them. Repository commit times only date file revisions; they do not establish when individual results first became available.
+- Potential value: independently supplement kickoff chronology for covered competitions/seasons, after checking the canonical Zenodo record, pinned release files, full schema, per-row completeness, corrections, identity matching and attribution.
 - Missing requirement: neither the catalog record nor the dataset card documents per-match original result-publication timestamps or contemporaneous first-seen logs. It therefore cannot establish historical result availability by itself.
-- Decision: **kickoff-time candidate only; not sufficient for strict MODEL-11 eligibility.**
+- Decision: **kickoff-time candidate only; not sufficient for strict MODEL-11 eligibility. Acquisition remains on hold until the DOI/version discrepancy and exact release artifact are resolved.**
 
-Reference: NLM Dataset Catalog record for DOI 10.5281/zenodo.23348754.
+References: NLM Dataset Catalog record; Hugging Face dataset card and file commit history; provider API and methodology pages.
 
 ## Candidate B — Sports Replay Lab point-in-time sports feed
 
