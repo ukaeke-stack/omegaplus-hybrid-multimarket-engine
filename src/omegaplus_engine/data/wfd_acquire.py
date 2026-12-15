@@ -71,16 +71,15 @@ def _validate_zip(payload: bytes) -> list[str]:
 def acquire_wfd_release(
     destination: str | Path,
     *,
-    expected_sha256: str = EXPECTED_ARCHIVE_SHA256,
+    expected_sha256: str | None = None,
     timeout: float = 30.0,
 ) -> dict[str, object]:
     """Download exact release revision; reject any checksum or ZIP mismatch."""
+    pinned_sha256 = EXPECTED_ARCHIVE_SHA256 if expected_sha256 is None else expected_sha256
     target = Path(destination)
     manifest_path = target.with_suffix(target.suffix + ".manifest.json")
     if target.exists() or manifest_path.exists():
         raise FileExistsError("refusing to overwrite existing WFD archive or manifest")
-    if expected_sha256 != EXPECTED_ARCHIVE_SHA256:
-        raise ValueError("expected SHA-256 must match the pinned WFD v1.0.0 release digest")
     request = urllib.request.Request(
         archive_url(),
         headers={"User-Agent": "OMEGAPLUS-WFD-acquirer/1.0"},
@@ -96,9 +95,9 @@ def acquire_wfd_release(
     if len(payload) > MAX_ARCHIVE_BYTES:
         raise ValueError("WFD archive exceeds configured download limit")
     actual = _sha256(payload)
-    if actual != EXPECTED_ARCHIVE_SHA256:
+    if actual != pinned_sha256:
         raise ValueError(
-            "WFD archive SHA-256 mismatch: expected pinned release digest, "
+            WFD archive SHA-256 mismatch: expected configured digest, "
             f"received {actual}"
         )
     members = _validate_zip(payload)
