@@ -80,13 +80,21 @@ def summarize_information(rows, model):
     raw = _spectrum_summary(data)
     regularized = _spectrum_summary(penalized)
     teams = sorted(model.attack)
-    # The exact gauge direction is attack_i=+1 and defence_i=+1 for all teams.
-    gauge = np.zeros(2 + 2 * len(teams), dtype=np.float64)
-    gauge[2:] = 1.0 / math.sqrt(2 * len(teams))
+    # Two exact gauge directions exist in this parameterization:
+    # (1) shift every attack and defence effect equally;
+    # (2) shift the intercept and every defence effect equally.
+    # The likelihood depends on intercept + attack - defence, so both
+    # transformations leave every fitted rate unchanged.
+    gauge = np.zeros((2 + 2 * len(teams), 2), dtype=np.float64)
+    gauge[2:2 + len(teams), 0] = 1.0
+    gauge[2 + len(teams):, 0] = 1.0
+    gauge[0, 1] = 1.0
+    gauge[2 + len(teams):, 1] = 1.0
+    gauge, _ = np.linalg.qr(gauge)
     null_vector = raw["weakest_eigenvector"]
-    gauge_alignment = abs(float(np.dot(null_vector, gauge)))
+    gauge_alignment = float(np.linalg.norm(gauge.T @ null_vector))
     # For a useful weak direction, use the weakest positive-curvature eigenvector
-    # of the unpenalized likelihood rather than the gauge-null eigenvector.
+    # of the unpenalized likelihood rather than a structural gauge-null vector.
     _, vectors = np.linalg.eigh(data)
     weak_index = raw["null_or_near_null_eigenvalue_count"]
     weakest_identified = vectors[:, weak_index] if weak_index < len(teams) * 2 + 2 else vectors[:, -1]
@@ -113,9 +121,10 @@ def summarize_information(rows, model):
             "largest_defence_loadings": [{"team": t, "loading": v} for t, v in defence_load],
         },
         "gauge_symmetry": {
-            "description": "adding the same constant to every attack and defence effect leaves all fitted goal rates unchanged",
-            "null_direction_alignment_with_equal_attack_defence_shift": gauge_alignment,
-            "expected_unpenalized_nullity": 1,
+            "description": "two exact invariances: equal attack/defence shift, and equal intercept/defence shift",
+            "null_direction_alignment_with_structural_gauge_subspace": gauge_alignment,
+            "structural_gauge_directions": 2,
+            "expected_unpenalized_nullity": 2,
         },
         "regularization": {
             "lambda": float(model.regularization),
