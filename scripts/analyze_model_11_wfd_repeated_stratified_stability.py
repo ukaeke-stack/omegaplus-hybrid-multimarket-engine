@@ -60,35 +60,49 @@ def _split_objective(rows, left, right):
     return score
 
 
-def stratified_fixture_split(rows, *, seed: int, restarts: int = 32):
+def stratified_fixture_split(rows, *, seed: int, restarts: int = 24):
     """Deterministic greedy split balancing home and away counts per team."""
     if len(rows) < 2:
         raise ValueError("at least two fixtures are required")
     rng = random.Random(seed)
-    role_counts = _team_role_counts(rows)
+    totals = _team_role_counts(rows)
     rarity = {}
     for i, row in enumerate(rows):
-        h = row.home_team.strip().casefold()
-        a = row.away_team.strip().casefold()
-        rarity[i] = 1.0 / max(1, role_counts[h][0]) + 1.0 / max(1, role_counts[a][1])
+        home = row.home_team.strip().casefold()
+        away = row.away_team.strip().casefold()
+        rarity[i] = 1.0 / max(1, totals[home][0]) + 1.0 / max(1, totals[away][1])
     best = None
     best_score = math.inf
-    for restart in range(max(1, restarts)):
+    for _ in range(max(1, restarts)):
         tie = {i: rng.random() for i in range(len(rows))}
         order = sorted(range(len(rows)), key=lambda i: (-rarity[i], tie[i]))
+        counts_left = defaultdict(lambda: [0, 0])
+        counts_right = defaultdict(lambda: [0, 0])
         left, right = [], []
         for index in order:
             row = rows[index]
-            candidate_left = left + [row]
-            candidate_right = right
-            score_left = _split_objective(rows, candidate_left, candidate_right)
-            candidate_left2 = left
-            candidate_right2 = right + [row]
-            score_right = _split_objective(rows, candidate_left2, candidate_right2)
-            if score_left < score_right or (score_left == score_right and rng.random() < 0.5):
+            home = row.home_team.strip().casefold()
+            away = row.away_team.strip().casefold()
+            home_target = max(1.0, totals[home][0] / 2.0)
+            away_target = max(1.0, totals[away][1] / 2.0)
+            left_score = (
+                ((counts_left[home][0] + 1 - counts_right[home][0]) / home_target) ** 2
+                + ((counts_left[away][1] + 1 - counts_right[away][1]) / away_target) ** 2
+                + ((len(left) + 1 - len(right)) / max(1.0, len(rows) / 2.0)) ** 2
+            )
+            right_score = (
+                ((counts_left[home][0] - counts_right[home][0] - 1) / home_target) ** 2
+                + ((counts_left[away][1] - counts_right[away][1] - 1) / away_target) ** 2
+                + ((len(left) - len(right) - 1) / max(1.0, len(rows) / 2.0)) ** 2
+            )
+            if left_score < right_score or (left_score == right_score and rng.random() < 0.5):
                 left.append(row)
+                counts_left[home][0] += 1
+                counts_left[away][1] += 1
             else:
                 right.append(row)
+                counts_right[home][0] += 1
+                counts_right[away][1] += 1
         score = _split_objective(rows, left, right)
         if score < best_score:
             best, best_score = (left[:], right[:]), score
