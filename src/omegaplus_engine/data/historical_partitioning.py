@@ -84,12 +84,17 @@ def build_chronological_historical_partitions(
     assignments: list[dict[str, str]] = []
     for row in sorted(rows, key=lambda item: (item.kickoff_utc or datetime.min.replace(tzinfo=timezone.utc), item.match_id)):
         entry = entry_by_id[row.match_id]
-        if entry.get("eligible_for_point_in_time_feature_history") is not True:
-            reasons = entry.get("exclusion_reasons", [])
+        eligible = entry.get("eligible_for_point_in_time_feature_history")
+        if not isinstance(eligible, bool):
+            raise ValueError(f"eligibility entry for {row.match_id} has no boolean decision")
+        reasons = entry.get("exclusion_reasons", [])
+        if not isinstance(reasons, list) or any(not isinstance(reason, str) for reason in reasons):
+            raise ValueError(f"eligibility entry for {row.match_id} has invalid exclusion reasons")
+        if not eligible:
             excluded.append({
                 "match_id": row.match_id,
                 "reason": "historical_feature_history_ineligible",
-                "eligibility_exclusion_reasons": sorted(reasons) if isinstance(reasons, list) else [],
+                "eligibility_exclusion_reasons": sorted(set(reasons)),
             })
             continue
         if row.date_precision != "timestamp" or row.kickoff_utc is None:
