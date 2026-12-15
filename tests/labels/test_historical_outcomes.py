@@ -47,6 +47,7 @@ def label(rows, features, *, approved=None, available=None, cutoff=None):
         rows, partitioned_features=features, market_id="over_2_5",
         label_cutoff=cutoff or BASE + timedelta(days=40),
         label_approved_match_ids=set(approved if approved is not None else [r.match_id for r in rows]),
+        final_result_confirmed_match_ids={r.match_id for r in rows},
         label_available_at_by_match_id=available or {
             r.match_id: r.kickoff_utc + timedelta(hours=3) for r in rows
         },
@@ -95,6 +96,7 @@ def test_planned_market_cannot_emit_labels():
         build_separate_historical_outcome_labels(
             rows, partitioned_features=features, market_id="both_teams_to_score",
             label_cutoff=BASE + timedelta(days=40), label_approved_match_ids={"train"},
+            final_result_confirmed_match_ids={"train"},
             label_available_at_by_match_id={"train": BASE + timedelta(days=3)},
             label_availability_evidence_by_match_id={"train": "evidence:train"},
         )
@@ -123,3 +125,18 @@ def test_invalid_feature_manifest_or_duplicate_target_is_rejected():
     }
     with pytest.raises(ValueError, match="more than one split"):
         label(rows, duplicate)
+
+
+
+def test_unconfirmed_result_is_excluded_even_when_score_and_availability_exist():
+    rows = [match("train", 2)]
+    features = setup(rows)
+    result = build_separate_historical_outcome_labels(
+        rows, partitioned_features=features, market_id="over_2_5",
+        label_cutoff=BASE + timedelta(days=40), label_approved_match_ids={"train"},
+        final_result_confirmed_match_ids=set(),
+        label_available_at_by_match_id={"train": rows[0].kickoff_utc + timedelta(hours=3)},
+        label_availability_evidence_by_match_id={"train": "label-evidence:train"},
+    )
+    assert result["counts"]["train"] == 0
+    assert result["exclusions_by_split"]["train"][0]["reason"] == "final_result_not_confirmed"

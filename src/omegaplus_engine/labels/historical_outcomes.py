@@ -37,6 +37,7 @@ def build_separate_historical_outcome_labels(
     market_id: str,
     label_cutoff: datetime,
     label_approved_match_ids: set[str] | frozenset[str],
+    final_result_confirmed_match_ids: set[str] | frozenset[str],
     label_available_at_by_match_id: Mapping[str, datetime],
     label_availability_evidence_by_match_id: Mapping[str, str],
 ) -> dict[str, object]:
@@ -65,6 +66,10 @@ def build_separate_historical_outcome_labels(
         raise ValueError("label_approved_match_ids must be an explicit set")
     if any(not isinstance(mid, str) or not mid.strip() for mid in label_approved_match_ids):
         raise ValueError("label approval IDs must be non-empty strings")
+    if not isinstance(final_result_confirmed_match_ids, (set, frozenset)):
+        raise ValueError("final_result_confirmed_match_ids must be an explicit set")
+    if any(not isinstance(mid, str) or not mid.strip() for mid in final_result_confirmed_match_ids):
+        raise ValueError("final-result confirmation IDs must be non-empty strings")
     if not isinstance(label_available_at_by_match_id, Mapping):
         raise ValueError("label_available_at_by_match_id must be a mapping")
     if not isinstance(label_availability_evidence_by_match_id, Mapping):
@@ -118,6 +123,9 @@ def build_separate_historical_outcome_labels(
             if target_id not in label_approved_match_ids:
                 exclusions.append({"match_id": target_id, "reason": "label_purpose_rights_not_approved"})
                 continue
+            if target_id not in final_result_confirmed_match_ids:
+                exclusions.append({"match_id": target_id, "reason": "final_result_not_confirmed"})
+                continue
             available_value = label_available_at_by_match_id.get(target_id)
             evidence = label_availability_evidence_by_match_id.get(target_id)
             if available_value is None or not isinstance(evidence, str) or not evidence.strip():
@@ -134,6 +142,7 @@ def build_separate_historical_outcome_labels(
                 "target_match_id": target_id,
                 "market_id": market.market_id,
                 "label_schema": "historical-outcome-label-v1",
+                "result_status": "final",
                 "outcome": "over" if target.home_goals + target.away_goals >= 3 else "under",
                 "available_at_utc": _iso(available),
                 "availability_evidence_ref": evidence,
@@ -172,7 +181,7 @@ def build_separate_historical_outcome_labels(
         "limitations": [
             "Only the research-enabled Over 2.5 label contract is implemented.",
             "Label-purpose rights approval is supplied separately from feature-history approval.",
-            "Each label requires result availability evidence at or after kickoff and strictly before label_cutoff.",
+            "Each label requires an explicit final-result confirmation and availability evidence at or after kickoff and strictly before label_cutoff.",
             "Labels are a separate artifact and are not joined to or embedded in feature rows.",
             "This does not build training examples, fit models, generate forecasts, or authorize production.",
         ],

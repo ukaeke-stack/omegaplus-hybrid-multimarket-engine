@@ -12,7 +12,7 @@ Planned catalogue markets are rejected. No other market labels are inferred from
 
 ## Independent label-purpose gates
 
-Label-purpose rights approval is supplied as a separate explicit match-ID set. Feature-history approval does not grant permission to use a result as a training label. Each label also requires an independently supplied result-availability timestamp and evidence reference. Availability must be at or after the target kickoff and strictly before the label cutoff. Missing approval, missing evidence, pre-kickoff availability, and late availability are recorded as exclusions.
+Label-purpose rights approval is supplied as a separate explicit match-ID set. Feature-history approval does not grant permission to use a result as a training label. Each label also requires an explicit final-result confirmation plus an independently supplied result-availability timestamp and evidence reference. Availability must be at or after the target kickoff and strictly before the label cutoff. Missing approval, missing evidence, pre-kickoff availability, and late availability are recorded as exclusions.
 
 ## Separation from features
 
