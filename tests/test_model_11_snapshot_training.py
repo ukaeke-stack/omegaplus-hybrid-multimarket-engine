@@ -43,6 +43,7 @@ def records():
 def fit(rows=None, **overrides):
     arguments = {
         "source_release_sha256": SHA,
+        "canonical_snapshot_sha256": "b" * 64,
         "competition_id": "league-1",
         "approved_training_licences": [LICENCE],
     }
@@ -126,3 +127,8 @@ def test_other_competitions_do_not_enter_the_fit():
     ))
     model = fit(rows)
     assert model.training_rows == 40
+
+
+def test_invalid_canonical_snapshot_digest_is_rejected():
+    with pytest.raises(ValueError, match="canonical_snapshot_sha256"):
+        fit(canonical_snapshot_sha256="invalid")
