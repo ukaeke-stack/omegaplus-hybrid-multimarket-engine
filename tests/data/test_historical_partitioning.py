@@ -22,12 +22,12 @@ def match(match_id, day, *, home="Alpha", away="Beta"):
     )
 
 
-def eligible_manifest(rows):
+def eligible_manifest(rows, *, cutoff_day=30):
     ids = [row.match_id for row in rows]
     return build_historical_eligibility_manifest(
         rows,
-        dataset_cutoff=BASE + timedelta(days=30),
-        available_at_by_match_id={mid: BASE + timedelta(days=29) for mid in ids},
+        dataset_cutoff=BASE + timedelta(days=cutoff_day),
+        available_at_by_match_id={mid: BASE + timedelta(days=cutoff_day - 1) for mid in ids},
         availability_evidence_by_match_id={mid: f"evidence:{mid}" for mid in ids},
         commercially_approved_match_ids=set(ids),
         team_id_by_name={"Alpha": "team:alpha", "Beta": "team:beta"},
@@ -76,7 +76,7 @@ def test_ineligible_history_is_excluded_with_original_reasons():
 
 def test_rows_at_or_after_exclusive_test_end_are_excluded():
     rows = [match("inside", 29), match("end", 30)]
-    result = partition(rows)
+    result = partition(rows, eligibility_manifest=eligible_manifest(rows, cutoff_day=40))
     assert result["counts"]["test"] == 1
     assert result["excluded"][0]["match_id"] == "end"
     assert result["excluded"][0]["reason"] == "outside_partition_time_window"
