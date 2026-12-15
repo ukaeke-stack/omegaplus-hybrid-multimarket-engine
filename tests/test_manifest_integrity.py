@@ -95,7 +95,7 @@ def test_manifest_reports_availability_lineage_counts(tmp_path):
     )
     evidence = [_availability_evidence()]
     manifest = build_import_manifest(
-        source, [evidenced, _record(score=0)], source_id="provider",
+        source, [evidenced, replace(_record(score=0), match_id="m2")], source_id="provider",
         availability_evidence=evidence,
     )
     assert manifest["result_availability"] == {
