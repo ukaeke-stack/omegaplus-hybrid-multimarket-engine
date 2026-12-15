@@ -4,8 +4,7 @@
 
 MODEL-11 has now been fitted experimentally from the pinned WFD v1.0.0
 historical snapshot without historical result-publication timestamps. This is a
-separate non-chronological fitting path. It does not relax the strict evidence
-resolver or the existing chronological benchmark.
+separate non-chronological fitting path. It does not alter the strict evidence resolver or chronological benchmark implementation. Under the MODEL-11 development policy, however, strict WFD benchmark eligibility is no longer a prerequisite for continuing unordered research.
 
 ## Completed training run
 
@@ -41,13 +40,12 @@ attribution requirement.
 
 Because this fit has no event chronology or prediction-time information set,
 it is not a rolling-origin backtest, chronological validation, real-world
-benchmark, or evidence of future-match accuracy. Its estimated rates are
+benchmark, or evidence of future-match accuracy. The unordered research path
+is permitted to continue without those claims. Its estimated rates are
 experimental in-sample parameters only. The result must not be used as an
 authorized forecast, production model, or model-performance claim.
 
-The strict MODEL-11 eligible WFD benchmark count remains **zero**. No
-benchmark, forecasting, or production authorization is granted by this
-training run.
+The strict MODEL-11 eligible WFD benchmark count remains **zero**. This no longer blocks MODEL-11 research. This training run does not grant chronological benchmark, forecasting, or production authorization.
 
 ## Reproduction
 
