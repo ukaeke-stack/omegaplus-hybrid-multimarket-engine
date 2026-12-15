@@ -10,13 +10,13 @@ from omegaplus_engine.data.schema_v2 import read_v2_snapshot
 
 HEADER = (
     "competition_id,competition_name,country,season,round,date,home_team,away_team,"
-    "home_goals,away_goals,upstream_source,upstream_source_url,upstream_licence\\n"
+    "home_goals,away_goals,upstream_source,upstream_source_url,upstream_licence\n"
 )
 ROWS = (
     "eng1,Example League,England,2024-25,1,2024-08-01,Home FC,Away FC,2,1,"
-    "Open source,https://example.org/match,CC0-1.0\\n"
+    "Open source,https://example.org/match,CC0-1.0\n"
     "eng1,Example League,England,2024-25,2,2024-08-08T19:30:00Z,Other FC,Visitors,0,0,"
-    "Open source,https://example.org/match2,CC0-1.0\\n"
+    "Open source,https://example.org/match2,CC0-1.0\n"
 )
 
 
@@ -63,7 +63,7 @@ def test_wfd_import_rejects_checksum_mismatch(tmp_path):
 def test_wfd_import_rejects_unapproved_row_licence(tmp_path):
     bad = HEADER + (
         "eng1,Example League,England,2024-25,1,2024-08-01,Home FC,Away FC,2,1,"
-        "Unknown source,https://example.org/match,UNKNOWN\\n"
+        "Unknown source,https://example.org/match,UNKNOWN\n"
     )
     source = tmp_path / "wfd.csv"
     source.write_text(bad, encoding="utf-8")
