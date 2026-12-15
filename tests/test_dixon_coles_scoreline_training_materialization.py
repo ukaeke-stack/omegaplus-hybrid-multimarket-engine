@@ -61,7 +61,7 @@ def inputs():
     label_artifact = {
         "label_schema": "omegaplus-dixon-coles-scoreline-labels-v1",
         "model_target": "dixon_coles_full_time_scoreline", "market_scope": "over_2_5",
-        "label_fingerprint": "d" * 64, "assembly_fingerprint": FP,
+        "label_fingerprint": "d" * 64, "label_cutoff_utc": (BASE + timedelta(days=3)).isoformat().replace("+00:00", "Z"), "assembly_fingerprint": FP,
         "partition_fingerprint": "b" * 64, "eligibility_dataset_fingerprint": "c" * 64,
         "counts": {split: 1 for split in ("train", "validation", "test")},
         "labels_by_split": labels,
@@ -115,6 +115,35 @@ def test_rejects_other_market_scope():
     records, features, labels = inputs()
     labels["market_scope"] = "correct_score"
     with pytest.raises(ValueError, match="Over 2.5"):
+        materialize_dixon_coles_scoreline_dataset(
+            records, partitioned_features=features, scoreline_label_artifact=labels,
+        )
+
+
+def test_rejects_labels_unavailable_by_upstream_cutoff():
+    records, features, labels = inputs()
+    labels["labels_by_split"]["test"]["m3"]["available_at_utc"] = (
+        BASE + timedelta(days=4)
+    ).isoformat().replace("+00:00", "Z")
+    with pytest.raises(ValueError, match="upstream label cutoff"):
+        materialize_dixon_coles_scoreline_dataset(
+            records, partitioned_features=features, scoreline_label_artifact=labels,
+        )
+
+
+def test_rejects_label_provenance_conflicting_with_canonical_record():
+    records, features, labels = inputs()
+    labels["labels_by_split"]["train"]["m1"]["label_licence_reference"] = "different-licence"
+    with pytest.raises(ValueError, match="provenance"):
+        materialize_dixon_coles_scoreline_dataset(
+            records, partitioned_features=features, scoreline_label_artifact=labels,
+        )
+
+
+def test_rejects_boolean_source_match_count():
+    records, features, labels = inputs()
+    features["train"]["feature_rows"][0]["source_match_count"] = True
+    with pytest.raises(ValueError, match="source_match_count"):
         materialize_dixon_coles_scoreline_dataset(
             records, partitioned_features=features, scoreline_label_artifact=labels,
         )
