@@ -53,6 +53,7 @@ jobs:
             --source-release-sha256 cdaa881c3e5816bc729d7e0f2050644899f4092f007099f55aa418ec11eaddb8 \
             --expected-canonical-sha256 d513eca971ddf7bd48ebd9a4f3a48de5a5dd3e833bd4123cc30da4ed2ece2c3a \
             --approved-training-license CC0-1.0 \
+            --split-sample-diagnostics \
             --output artifacts/model-11-wfd-season-aware-analysis.json
       - name: Run prior-strength sensitivity analysis
         shell: bash
