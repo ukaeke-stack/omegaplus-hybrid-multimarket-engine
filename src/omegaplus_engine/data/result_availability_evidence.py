@@ -99,6 +99,13 @@ def resolve_strict_result_available_at(
     """
     if not isinstance(match_id, str) or not match_id.strip():
         raise ValueError("match_id must be a non-empty string")
+    if not isinstance(evidence_records, (list, tuple)):
+        raise ValueError("evidence_records must be a list or tuple")
+    for index, item in enumerate(evidence_records):
+        if not isinstance(item, ResultAvailabilityEvidence):
+            raise ValueError(
+                f"evidence_records[{index}] must be a ResultAvailabilityEvidence"
+            )
     kickoff = _aware_utc(kickoff_utc, "kickoff_utc")
     matching = [item for item in evidence_records if item.match_id == match_id]
     if any(item.adjudication_status == "conflict" for item in matching):
