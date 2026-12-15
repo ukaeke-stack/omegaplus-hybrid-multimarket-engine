@@ -101,3 +101,40 @@ def test_wfd_import_refuses_to_overwrite_existing_artifact(tmp_path):
             confirmed_dataset_license="CC BY 4.0",
         )
     assert output.read_text(encoding="utf-8") == "preserve"
+
+
+
+def test_wfd_import_quarantines_blank_and_malformed_dates_without_losing_raw_rows(tmp_path):
+    rows = (
+        "eng1,Example League,England,2024-25,1,,Blank Date FC,Away FC,1,0,"
+        "Open source,https://example.org/blank,CC0-1.0\\n"
+        "eng1,Example League,England,2024-25,2,not-a-date,Bad Date FC,Away FC,0,1,"
+        "Open source,https://example.org/bad,CC0-1.0\\n"
+        "eng1,Example League,England,2024-25,3,2024-08-08,Valid FC,Away FC,2,1,"
+        "Open source,https://example.org/valid,CC0-1.0\\n"
+    )
+    _, output, manifest = _run(tmp_path, HEADER + rows)
+    canonical = read_v2_snapshot(output)
+    assert len(canonical) == 1
+    assert canonical[0].match_date.isoformat() == "2024-08-08"
+    assert manifest["accepted_rows"] == 1
+    assert manifest["excluded_rows"] == 2
+    quarantine = output.with_suffix(output.suffix + ".quarantine.jsonl")
+    entries = [json.loads(line) for line in quarantine.read_text(encoding="utf-8").splitlines()]
+    assert [entry["source_row_number"] for entry in entries] == [2, 3]
+    assert entries[0]["raw_row"]["date"] == ""
+    assert entries[1]["raw_row"]["date"] == "not-a-date"
+    assert all(entry["reason"] for entry in entries)
+    assert manifest["quarantine_sha256"] == hashlib.sha256(quarantine.read_bytes()).hexdigest()
+
+
+def test_wfd_import_still_preserves_timezone_timestamp_and_date_precision(tmp_path):
+    _, output, manifest = _run(tmp_path)
+    records = read_v2_snapshot(output)
+    assert records[0].date_precision == "date"
+    assert records[0].kickoff_utc is None
+    assert records[1].date_precision == "timestamp"
+    assert records[1].kickoff_utc.isoformat() == "2024-08-08T19:30:00+00:00"
+    assert manifest["accepted_rows"] == 2
+    assert manifest["excluded_rows"] == 0
+    assert output.with_suffix(output.suffix + ".quarantine.jsonl").read_text(encoding="utf-8") == ""
