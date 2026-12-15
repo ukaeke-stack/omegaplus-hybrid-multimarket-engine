@@ -39,6 +39,8 @@ class MatchRecord:
     retrieved_at_utc: datetime
     # Earliest defensible public result-availability time; never infer from retrieval.
     result_available_at_utc: datetime | None = None
+    # Evidence identifiers supporting the resolved timestamp; empty when unknown.
+    result_availability_evidence_ids: tuple[str, ...] = ()
 
     @property
     def over_2_5(self) -> bool:
@@ -106,6 +108,12 @@ def parse_match_rows(
         availability = resolve_strict_result_available_at(
             availability_evidence, match_id=match_id, kickoff_utc=kickoff
         )
+        evidence_ids = tuple(sorted(
+            item.evidence_id for item in availability_evidence
+            if item.match_id == match_id
+            and item.strict_observed_eligibility
+            and item.observed_at_utc == availability
+        )) if availability is not None else ()
         if retrieved < kickoff:
             raise ValueError(
                 f"line {line_number}: retrieved_at_utc precedes kickoff_utc; "
@@ -124,6 +132,7 @@ def parse_match_rows(
                 source=values["source"],
                 retrieved_at_utc=retrieved,
                 result_available_at_utc=availability,
+                result_availability_evidence_ids=evidence_ids,
             )
         )
     return records
