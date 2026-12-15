@@ -162,6 +162,21 @@ def stratified_split_sample_stability(
 
 
 _BASE_MODULE._split_sample_stability = stratified_split_sample_stability
+_ORIGINAL_ANALYZE = _BASE_MODULE.analyze
+
+
+def _analyze_stratified(*args, **kwargs):
+    report = _ORIGINAL_ANALYZE(*args, **kwargs)
+    report["analysis_schema"] = "model-11-wfd-stratified-split-analysis-v5"
+    report["method"]["split_sample_assignment"] = "deterministic greedy team-by-venue balance; no date or chronology inputs"
+    report["method"]["split_sample_strata"] = "each observed team x home/away venue role"
+    report["summary"]["split_sample_team_venue_coverage_reported"] = bool(
+        report["summary"]["split_sample_diagnostics_enabled"]
+    )
+    return report
+
+
+_BASE_MODULE.analyze = _analyze_stratified
 
 
 def main():
