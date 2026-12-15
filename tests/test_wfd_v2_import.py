@@ -1,0 +1,103 @@
+from datetime import datetime, timezone
+import hashlib
+import json
+
+import pytest
+
+from omegaplus_engine.data.wfd_v2_import import import_wfd_v2
+from omegaplus_engine.data.schema_v2 import read_v2_snapshot
+
+
+HEADER = (
+    "competition_id,competition_name,country,season,round,date,home_team,away_team,"
+    "home_goals,away_goals,upstream_source,upstream_source_url,upstream_licence\\n"
+)
+ROWS = (
+    "eng1,Example League,England,2024-25,1,2024-08-01,Home FC,Away FC,2,1,"
+    "Open source,https://example.org/match,CC0-1.0\\n"
+    "eng1,Example League,England,2024-25,2,2024-08-08T19:30:00Z,Other FC,Visitors,0,0,"
+    "Open source,https://example.org/match2,CC0-1.0\\n"
+)
+
+
+def _run(tmp_path, content=HEADER + ROWS, **overrides):
+    source = tmp_path / "wfd.csv"
+    source.write_text(content, encoding="utf-8")
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    output = tmp_path / "canonical-v2.csv"
+    args = dict(
+        expected_sha256=digest,
+        retrieved_at_utc=datetime(2026, 12, 15, tzinfo=timezone.utc),
+        confirmed_dataset_license="CC BY 4.0",
+    )
+    args.update(overrides)
+    return source, output, import_wfd_v2(source, output, **args)
+
+
+def test_wfd_import_writes_canonical_v2_and_auditable_sidecars(tmp_path):
+    _, output, manifest = _run(tmp_path)
+    rows = read_v2_snapshot(output)
+    assert len(rows) == 2
+    assert rows[0].date_precision == "date"
+    assert rows[0].kickoff_utc is None
+    assert rows[1].date_precision == "timestamp"
+    assert rows[1].kickoff_utc.isoformat() == "2024-08-08T19:30:00+00:00"
+    assert rows[0].upstream_licence == "CC0-1.0"
+    assert manifest["record_count"] == 2
+    assert manifest["training_eligibility"] == "not_approved"
+    assert (tmp_path / "canonical-v2.csv.manifest.json").is_file()
+    assert (tmp_path / "canonical-v2.csv.quality.json").is_file()
+
+
+def test_wfd_import_rejects_checksum_mismatch(tmp_path):
+    source = tmp_path / "wfd.csv"
+    source.write_text(HEADER + ROWS, encoding="utf-8")
+    with pytest.raises(ValueError, match="SHA-256"):
+        import_wfd_v2(
+            source, tmp_path / "out.csv", expected_sha256="0" * 64,
+            retrieved_at_utc=datetime(2026, 12, 15, tzinfo=timezone.utc),
+            confirmed_dataset_license="CC BY 4.0",
+        )
+
+
+def test_wfd_import_rejects_unapproved_row_licence(tmp_path):
+    bad = HEADER + (
+        "eng1,Example League,England,2024-25,1,2024-08-01,Home FC,Away FC,2,1,"
+        "Unknown source,https://example.org/match,UNKNOWN\\n"
+    )
+    source = tmp_path / "wfd.csv"
+    source.write_text(bad, encoding="utf-8")
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    with pytest.raises(ValueError, match="outside the reviewed CC0 allowlist"):
+        import_wfd_v2(
+            source, tmp_path / "out.csv", expected_sha256=digest,
+            retrieved_at_utc=datetime(2026, 12, 15, tzinfo=timezone.utc),
+            confirmed_dataset_license="CC BY 4.0",
+        )
+
+
+def test_wfd_import_requires_explicit_dataset_licence_confirmation(tmp_path):
+    source = tmp_path / "wfd.csv"
+    source.write_text(HEADER + ROWS, encoding="utf-8")
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    with pytest.raises(ValueError, match="exactly"):
+        import_wfd_v2(
+            source, tmp_path / "out.csv", expected_sha256=digest,
+            retrieved_at_utc=datetime(2026, 12, 15, tzinfo=timezone.utc),
+            confirmed_dataset_license="public",
+        )
+
+
+def test_wfd_import_refuses_to_overwrite_existing_artifact(tmp_path):
+    source = tmp_path / "wfd.csv"
+    source.write_text(HEADER + ROWS, encoding="utf-8")
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    output = tmp_path / "out.csv"
+    output.write_text("preserve", encoding="utf-8")
+    with pytest.raises(FileExistsError):
+        import_wfd_v2(
+            source, output, expected_sha256=digest,
+            retrieved_at_utc=datetime(2026, 12, 15, tzinfo=timezone.utc),
+            confirmed_dataset_license="CC BY 4.0",
+        )
+    assert output.read_text(encoding="utf-8") == "preserve"
