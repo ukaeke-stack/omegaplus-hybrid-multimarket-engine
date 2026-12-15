@@ -104,7 +104,9 @@ def materialize_dixon_coles_scoreline_dataset(
         labels = label_splits.get(split)
         if not isinstance(rows, list) or isinstance(target_count, bool) or target_count != len(rows):
             raise ValueError(f"{split} feature rows/count are inconsistent")
-        if not isinstance(labels, Mapping) or counts.get(split) != len(labels):
+        label_count = counts.get(split)
+        if (not isinstance(labels, Mapping) or isinstance(label_count, bool)
+                or not isinstance(label_count, int) or label_count != len(labels)):
             raise ValueError(f"{split} scoreline labels/count are inconsistent")
 
         feature_by_id: dict[str, Mapping[str, object]] = {}
@@ -156,6 +158,13 @@ def materialize_dixon_coles_scoreline_dataset(
             available = _timestamp(label.get("available_at_utc"), f"label availability[{mid}]")
             if available < kickoff:
                 raise ValueError(f"scoreline label for {mid} was available before kickoff")
+            label_cutoff = _timestamp(scoreline_label_artifact.get("label_cutoff_utc"), "label_cutoff_utc")
+            if available >= label_cutoff:
+                raise ValueError(f"scoreline label for {mid} was not available by the upstream label cutoff")
+            if (label.get("label_source_id") != record.upstream_source
+                    or label.get("label_source_url") != record.upstream_source_url
+                    or label.get("label_licence_reference") != record.upstream_licence):
+                raise ValueError(f"scoreline label provenance for {mid} conflicts with canonical source provenance")
             evidence = label.get("availability_evidence_ref")
             if not isinstance(evidence, str) or not evidence.strip():
                 raise ValueError(f"scoreline label for {mid} lacks availability evidence")
@@ -163,9 +172,16 @@ def materialize_dixon_coles_scoreline_dataset(
             provenance = feature.get("provenance")
             if not isinstance(features, Mapping) or not isinstance(provenance, Mapping):
                 raise ValueError(f"feature row for {mid} lacks features or provenance")
-            for field in ("competition_id", "home_team_id", "away_team_id", "feature_version", "source_match_count"):
-                if field not in feature:
-                    raise ValueError(f"feature row for {mid} lacks {field}")
+            if feature.get("competition_id") != record.competition_id:
+                raise ValueError(f"feature competition for {mid} conflicts with canonical record")
+            for field in ("home_team_id", "away_team_id", "feature_version"):
+                value = feature.get(field)
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError(f"feature row for {mid} has invalid {field}")
+            source_match_count = feature.get("source_match_count")
+            if (isinstance(source_match_count, bool) or not isinstance(source_match_count, int)
+                    or source_match_count < 0):
+                raise ValueError(f"feature row for {mid} has invalid source_match_count")
 
             over_count += int(expected_over)
             examples.append({
