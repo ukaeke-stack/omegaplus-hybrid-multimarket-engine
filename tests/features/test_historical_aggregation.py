@@ -21,9 +21,12 @@ def match(mid, days, home="Alpha", away="Beta", hg=2, ag=1, comp="league-a", pre
 
 def aggregate(rows, *, approved=None, available=None, evidence=None, **kwargs):
     ids = [row.match_id for row in rows]
+    identities = {name: f"team:{name.casefold()}" for row in rows for name in (row.home_team, row.away_team)}
+    identities.update({"Alpha": "team:alpha", "Beta": "team:beta"})
     return aggregate_over_2_5_inputs(
         rows, target_match_id="target", competition_id="league-a",
-        home_team_id="team:alpha", away_team_id="team:beta",\n        team_id_by_name={name: f"team:{name.casefold()}" for row in rows for name in (row.home_team, row.away_team)} | {"Alpha": "team:alpha", "Beta": "team:beta"},\n        prediction_at=CUTOFF,
+        home_team_id="team:alpha", away_team_id="team:beta",
+        team_id_by_name=identities, prediction_at=CUTOFF,
         available_at_by_match_id=(
             {mid: CUTOFF-timedelta(hours=1) for mid in ids} if available is None else available
         ),
@@ -111,7 +114,8 @@ def test_invalid_window_and_team_identity_rejected():
     with pytest.raises(ValueError, match="must differ"):
         aggregate_over_2_5_inputs(
             [], target_match_id="target", competition_id="league-a",
-            home_team_id="team:alpha", away_team_id="team:alpha",\n            team_id_by_name={"Alpha": "team:alpha"}, prediction_at=CUTOFF,
+            home_team_id="team:alpha", away_team_id="team:alpha",
+            team_id_by_name={"Alpha": "team:alpha"}, prediction_at=CUTOFF,
             available_at_by_match_id={}, availability_evidence_by_match_id={},
             commercially_approved_match_ids=set())
 
@@ -120,3 +124,29 @@ def test_missing_rights_set_is_not_implicitly_approved():
     row = match("m1", 2, "Alpha", "Other", 2, 0)
     result = aggregate([row], approved=set())
     assert result["features"][0]["value"] is None
+
+
+def test_team_aliases_resolve_to_the_same_stable_identity():
+    rows = [match("alias", 2, "Alpha FC", "Other", 4, 1)]
+    result = aggregate(rows, team_window=1)
+    assert result["features"][0]["value"] == 4
+
+
+def test_missing_target_team_identity_mapping_is_rejected():
+    with pytest.raises(ValueError, match="resolve both target teams"):
+        aggregate_over_2_5_inputs(
+            [], target_match_id="target", competition_id="league-a",
+            home_team_id="team:alpha", away_team_id="team:beta",
+            team_id_by_name={"Alpha": "team:alpha"}, prediction_at=CUTOFF,
+            available_at_by_match_id={}, availability_evidence_by_match_id={},
+            commercially_approved_match_ids=set())
+
+
+def test_conflicting_normalized_team_alias_is_rejected():
+    with pytest.raises(ValueError, match="ambiguous team-name mapping"):
+        aggregate_over_2_5_inputs(
+            [], target_match_id="target", competition_id="league-a",
+            home_team_id="team:alpha", away_team_id="team:beta",
+            team_id_by_name={"Alpha": "team:alpha", " alpha ": "team:other", "Beta": "team:beta"},
+            prediction_at=CUTOFF, available_at_by_match_id={},
+            availability_evidence_by_match_id={}, commercially_approved_match_ids=set())
