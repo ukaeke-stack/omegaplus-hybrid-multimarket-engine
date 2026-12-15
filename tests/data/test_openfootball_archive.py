@@ -69,7 +69,7 @@ def test_batch_records_malformed_encoding_without_losing_valid_file(tmp_path):
     archive = tmp_path / "mixed.zip"
     with zipfile.ZipFile(archive, "w") as zf:
         zf.writestr("world/valid.txt", MATCH)
-        zf.writestr("world/bad.txt", b"= League\\n\\xff")
+        zf.writestr("world/bad.txt", b"= League\n\xff")
     manifest = tmp_path / "mixed.zip.manifest.json"
     manifest.write_text(json.dumps({
         "repository": "openfootball/world", "commit": COMMIT,
