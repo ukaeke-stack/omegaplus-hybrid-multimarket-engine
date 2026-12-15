@@ -22,7 +22,7 @@ def match(mid, days, home="Alpha", away="Beta", hg=2, ag=1, comp="league-a", pre
 def aggregate(rows, *, approved=None, available=None, evidence=None, **kwargs):
     ids = [row.match_id for row in rows]
     identities = {name: f"team:{name.casefold()}" for row in rows for name in (row.home_team, row.away_team)}
-    identities.update({"Alpha": "team:alpha", "Beta": "team:beta"})
+    identities.update({"Alpha": "team:alpha", "Alpha FC": "team:alpha", "Beta": "team:beta"})
     return aggregate_over_2_5_inputs(
         rows, target_match_id="target", competition_id="league-a",
         home_team_id="team:alpha", away_team_id="team:beta",
