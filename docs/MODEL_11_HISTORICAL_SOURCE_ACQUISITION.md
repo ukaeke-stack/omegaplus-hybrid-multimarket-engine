@@ -15,7 +15,7 @@ Define a reproducible, licence-aware import boundary for historical match result
 - Declared scope: 114,654 completed matches, 57 competitions, 1888-89 through 2025-26.
 - The release intentionally includes only rows from CC0 upstream sources and records upstream provenance/licence.
 - Scope limitations include selected European competitions and major international competitions; it is not a global league census and is not a sufficient Africa/NPFL source.
-- Required attribution: Matt Crawford, World Football Database, with the archive DOI.
+- Required attribution: Matt Crawford, World Football Database, with the archive DOI.\n- Pinned Hugging Face revision: `4ad335e69bb3b8abe2e01a563486a5c399f9e1dd`.\n- Archive: `wfd-match-results-v1.0.0.zip` (1,394,931 bytes); published SHA-256: `cdaa881c3e5816bc729d7e0f2050644899f4092f007099f55aa418ec11eaddb8`.\n- Acquisition command: `omegaplus-acquire-wfd --output raw/wfd-match-results-v1.0.0.zip`. It stores the immutable archive and a provenance manifest; parsing remains a separate step.
 
 ### OpenFootball world and competition repositories
 
