@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import re
 import sys
 import urllib.request
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.error import URLError
@@ -27,6 +29,8 @@ ALLOWED_REPOSITORIES = {
 FULL_COMMIT = re.compile(r"^[0-9a-f]{40}$")
 USER_AGENT = "OMEGAPLUS-free-dataset-acquirer/1.0"
 DEFAULT_MAX_BYTES = 250 * 1024 * 1024
+MAX_UNCOMPRESSED_BYTES = 500 * 1024 * 1024
+MAX_COMPRESSION_RATIO = 200
 
 
 def sha256_bytes(payload: bytes) -> str:
@@ -43,6 +47,28 @@ def build_archive_url(repository: str, commit: str) -> str:
     return f"https://codeload.github.com/{owner}/{name}/zip/{commit}"
 
 
+def validate_zip_archive(payload: bytes) -> None:
+    """Reject truncated, corrupt, empty, or suspiciously expansive ZIP archives."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+            entries = [item for item in archive.infolist() if not item.is_dir()]
+            if not entries:
+                raise ValueError("source ZIP archive contains no files")
+            expanded_bytes = sum(item.file_size for item in entries)
+            if expanded_bytes > MAX_UNCOMPRESSED_BYTES:
+                raise ValueError("source ZIP archive exceeds the uncompressed size limit")
+            for item in entries:
+                if item.file_size and item.compress_size == 0:
+                    raise ValueError("source ZIP archive contains an invalid compression ratio")
+                if item.compress_size and item.file_size / item.compress_size > MAX_COMPRESSION_RATIO:
+                    raise ValueError("source ZIP archive exceeds the compression-ratio limit")
+            corrupt_member = archive.testzip()
+            if corrupt_member is not None:
+                raise ValueError(f"source ZIP archive has a corrupt member: {corrupt_member}")
+    except zipfile.BadZipFile as exc:
+        raise ValueError("download is not a valid ZIP archive") from exc
+
+
 def acquire_archive(
     repository: str,
     commit: str,
@@ -56,8 +82,11 @@ def acquire_archive(
         raise ValueError("max_bytes must be positive")
     url = build_archive_url(repository, commit)
     target = Path(destination)
+    sidecar = target.with_suffix(target.suffix + ".manifest.json")
     if target.exists():
         raise FileExistsError(f"destination already exists; refusing to overwrite: {target}")
+    if sidecar.exists():
+        raise FileExistsError(f"manifest already exists; refusing to overwrite: {sidecar}")
     target.parent.mkdir(parents=True, exist_ok=True)
 
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
@@ -91,7 +120,6 @@ def acquire_archive(
     # Exclusive creation prevents accidental replacement of a prior raw release.
     with target.open("xb") as handle:
         handle.write(payload)
-    sidecar = target.with_suffix(target.suffix + ".manifest.json")
     try:
         with sidecar.open("x", encoding="utf-8") as handle:
             json.dump(metadata, handle, indent=2, sort_keys=True)

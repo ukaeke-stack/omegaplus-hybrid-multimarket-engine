@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,7 +15,17 @@ from omegaplus_engine.data.free_sources import (
 )
 
 COMMIT = "a" * 40
-ZIP_BYTES = b"PK\x03\x04test-archive"
+
+
+def make_zip_bytes(*, corrupt: bool = False) -> bytes:
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("world/2025/league.txt", b"2025-01-01,Home,Away,2,1\\n")
+    payload = output.getvalue()
+    return payload[:-8] if corrupt else payload
+
+
+ZIP_BYTES = make_zip_bytes()
 
 
 def test_build_archive_url_requires_allowlisted_repo_and_full_sha():
@@ -50,8 +61,24 @@ def test_acquire_archive_rejects_non_zip_payload(tmp_path: Path):
     response = io.BytesIO(b"not a zip")
     response.headers = {"Content-Length": "9"}  # type: ignore[attr-defined]
     with patch("omegaplus_engine.data.free_sources.urllib.request.urlopen", return_value=response):
-        with pytest.raises(ValueError, match="ZIP archive"):
+        with pytest.raises(ValueError, match="valid ZIP"):
             acquire_archive("openfootball/world", COMMIT, tmp_path / "world.zip")
+
+
+def test_acquire_archive_rejects_truncated_zip(tmp_path: Path):
+    payload = make_zip_bytes(corrupt=True)
+    response = io.BytesIO(payload)
+    response.headers = {"Content-Length": str(len(payload))}  # type: ignore[attr-defined]
+    with patch("omegaplus_engine.data.free_sources.urllib.request.urlopen", return_value=response):
+        with pytest.raises(ValueError, match="valid ZIP"):
+            acquire_archive("openfootball/world", COMMIT, tmp_path / "world.zip")
+
+
+def test_acquire_archive_refuses_existing_manifest_before_download(tmp_path: Path):
+    target = tmp_path / "world.zip"
+    target.with_suffix(".zip.manifest.json").write_text("existing", encoding="utf-8")
+    with pytest.raises(FileExistsError, match="manifest already exists"):
+        acquire_archive("openfootball/world", COMMIT, target)
 
 
 def test_acquire_archive_enforces_size_limit(tmp_path: Path):
