@@ -76,3 +76,20 @@ def test_unknown_market_and_duplicate_market_ids_rejected():
         audit_market_feature_bootstrap(_rows(), market_ids=["not_a_market"], n_resamples=5)
     with pytest.raises(ValueError, match="unique"):
         audit_market_feature_bootstrap(_rows(), market_ids=["over_2_5", "over_2_5"], n_resamples=5)
+
+
+@pytest.mark.parametrize("sample_fraction", [0.01, 0.1, 0.11])
+def test_sample_fraction_cannot_create_undersized_class_draws(sample_fraction):
+    with pytest.raises(ValueError, match="below minimum_class_samples"):
+        audit_market_feature_bootstrap(
+            _rows(), market_ids=["over_2_5"], n_resamples=5,
+            sample_fraction=sample_fraction, minimum_class_samples=5,
+        )
+
+
+def test_sample_fraction_at_minimum_valid_class_draw_is_accepted():
+    report = audit_market_feature_bootstrap(
+        _rows(), market_ids=["over_2_5"], n_resamples=5,
+        sample_fraction=0.125, minimum_class_samples=5,
+    )
+    assert report["markets"][0]["sampled_class_counts_per_resample"] == {"0": 5, "1": 5}

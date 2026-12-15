@@ -108,6 +108,16 @@ def audit_market_feature_bootstrap(
             label: max(1, int(math.floor(len(class_rows[label]) * float(sample_fraction) + 0.5)))
             for label in (0, 1)
         }
+        undersized_classes = {
+            str(label): draw_sizes[label]
+            for label in (0, 1)
+            if draw_sizes[label] < minimum_class_samples
+        }
+        if undersized_classes:
+            raise ValueError(
+                f"market {market_id} sample_fraction produces bootstrap class draws "
+                f"below minimum_class_samples={minimum_class_samples}: {undersized_classes}"
+            )
         selected_counts = {name: 0 for name in feature_names}
         coefficient_values = {name: [] for name in feature_names}
         rank_values = {name: [] for name in feature_names}
