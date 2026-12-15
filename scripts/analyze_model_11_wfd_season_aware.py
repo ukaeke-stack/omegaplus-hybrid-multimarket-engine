@@ -222,6 +222,16 @@ def analyze(
         item["defence_rank_correlation_vs_pooled"] for item in successful
         if item["defence_rank_correlation_vs_pooled"] is not None
     ]
+    active_attack_correlations = [
+        item["team_effect_delta_diagnostics"]["active_team_attack_rank_correlation_vs_pooled"]
+        for item in successful
+        if item["team_effect_delta_diagnostics"]["active_team_attack_rank_correlation_vs_pooled"] is not None
+    ]
+    active_defence_correlations = [
+        item["team_effect_delta_diagnostics"]["active_team_defence_rank_correlation_vs_pooled"]
+        for item in successful
+        if item["team_effect_delta_diagnostics"]["active_team_defence_rank_correlation_vs_pooled"] is not None
+    ]
     return {
         "analysis_schema": "model-11-wfd-season-aware-analysis-v3",
         "model": "MODEL-11 experimental season-aware Poisson team effects",
@@ -258,6 +268,9 @@ def analyze(
             "shrinkage_weight": _quantiles([float(item["shrinkage_weight"]) for item in successful]),
             "attack_rank_correlation_vs_pooled": _quantiles(attack_correlations),
             "defence_rank_correlation_vs_pooled": _quantiles(defence_correlations),
+            "active_team_attack_rank_correlation_vs_pooled": _quantiles(active_attack_correlations),
+            "active_team_defence_rank_correlation_vs_pooled": _quantiles(active_defence_correlations),
+            "active_team_rank_correlation_scope": "teams appearing in the season's match rows and shared by pooled and season effect maps",
             "elapsed_seconds": round(time.perf_counter() - started, 3),
         },
         "skipped_competitions": skipped,
