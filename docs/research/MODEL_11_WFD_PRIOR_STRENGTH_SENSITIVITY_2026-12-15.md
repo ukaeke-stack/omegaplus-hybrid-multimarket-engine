@@ -154,3 +154,80 @@ audit. Any split-sample comparison remains unordered and descriptive.
 The prior-strength default remains 40. Neither the active-team correlations nor
 the limited schedule audit provides a principled predictive criterion for
 choosing another value.
+
+
+## Within-season split-sample stability (v4)
+
+The v4 CLI reproduction enabled deterministic unordered split-sample diagnostics
+for each fitted season group. Match rows were assigned to two halves by
+SHA-256 hashing `seed:match_id`, using seeds 17, 37, and 73. Each half was
+fitted independently; attack and defence team-effect ranks were compared only
+for teams shared by both fits. No kickoff chronology or result-availability
+timestamp was used.
+
+Reproduction provenance:
+
+- Workflow run: 49603816505
+- Head commit: f129e7361d3828217b787a824c68fa32d278f6b9
+- CLI artifact SHA-256: f026dddc4d4b998237782d9f05652d6ef0ffe75fd2c07e48b24649bf463733e9
+- Analysis schema: `model-11-wfd-season-aware-analysis-v4`
+- Season groups: 335
+- Attempted splits: 1,005 (three per season group)
+- Successful split comparisons: 972
+- Skipped comparisons: 33, all because the relevant season group had fewer
+  than 20 licensed rows for the independent fitter's minimum sample rule.
+
+Across the 972 successful comparisons:
+
+| Metric | Attack | Defence |
+|---|---:|---:|
+| Median rank correlation between halves | 0.399 | 0.422 |
+| 10th percentile | 0.089 | 0.083 |
+| Minimum | -0.686 | -0.478 |
+| 90th percentile | 0.664 | 0.678 |
+| Maximum | 0.939 | 0.930 |
+| Negative correlations | 55 | 60 |
+
+The comparison-level means were 0.384 attack and 0.391 defence. In 335 attack
+comparisons and 322 defence comparisons, the rank correlation was below 0.30.
+These are comparison counts, not unique-season counts.
+
+Examples of weak season-level mean correlations across the three seeds include:
+
+- Football League First Division 1901–02: attack -0.618, defence +0.357.
+- Football League First Division 1927–28: attack -0.232, defence -0.063.
+- Football League First Division 1907–08: defence -0.299.
+- Football League First Division 1925–26: defence -0.201.
+
+This is evidence that many fitted season-specific team rankings are sensitive
+to which unordered fixture subset is used. It is not evidence that the
+underlying football strength changed within the season: random halves can
+differ in team coverage, home/away balance, and schedule composition, and the
+diagnostic is not a chronological holdout. The results therefore weaken any
+claim that the current season effects are robustly identified from the
+available sample, but do not tell us which half is more accurate.
+
+The diagnostic reports explicitly set `chronology_used=false`,
+`benchmark_eligible=false`, `forecasting_authorized=false`, and
+`production_authorized=false`. Keep prior strength 40 unchanged; this
+experiment does not provide an out-of-sample criterion for tuning it.
+
+## Updated next work
+
+1. Investigate whether split sensitivity is driven by unequal team coverage,
+   home/away imbalance, or fixture allocation. Add stratified split diagnostics
+   that preserve team participation and home/away structure, without using
+   chronology.
+2. Audit team identity and competition/season mapping for the most unstable
+   groups before interpreting their effects.
+3. Keep all resampling diagnostics descriptive. A chronological or prospective
+   evaluation still requires independently evidenced kickoff and result
+   availability times.
+
+## Scientific status (unchanged)
+
+- Strict WFD chronological benchmark eligible records: 0.
+- Result-publication timestamps established: no.
+- Chronological validation performed: no.
+- Predictive accuracy established: no.
+- Forecasting or production authorization: no.
