@@ -174,3 +174,21 @@ def test_wfd_import_rejects_unapproved_licence_even_when_date_is_quarantined(tmp
             confirmed_dataset_license="CC BY 4.0",
         )
     assert not (tmp_path / "out.csv").exists()
+
+
+
+def test_wfd_quarantine_records_physical_line_after_multiline_csv_field(tmp_path):
+    rows = (
+        'eng1,Example League,England,2024-25,1,2024-08-01,Home FC,Away FC,1,0,'
+        '"Open source\\nwith continuation",https://example.org/valid,CC0-1.0\\n'
+        'eng1,Example League,England,2024-25,2,not-a-date,Bad Date FC,Away FC,0,1,'
+        'Open source,https://example.org/bad,CC0-1.0\\n'
+    )
+    _, output, manifest = _run(tmp_path, HEADER + rows)
+    assert manifest["accepted_rows"] == 1
+    assert manifest["excluded_rows"] == 1
+    quarantine = output.with_suffix(output.suffix + ".quarantine.jsonl")
+    entry = json.loads(quarantine.read_text(encoding="utf-8").splitlines()[0])
+    # Header is physical line 1; the accepted row spans lines 2-3;
+    # the quarantined row therefore ends on physical line 4.
+    assert entry["source_row_number"] == 4
