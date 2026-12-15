@@ -67,3 +67,37 @@ python scripts/train_model_11_wfd_snapshot.py \
 
 The fit artifact contains competition-specific parameters, training counts,
 optimizer diagnostics, checksums and explicit authorization flags.
+
+
+## Parameter stability diagnostic (non-chronological)
+
+A separate sensitivity analysis was run against the same checksum-pinned canonical
+snapshot and the completed 42-competition fit. It changes regularization and
+randomly removes 20% of rows; it does not use match dates or evaluate forecasts.
+
+- Regularization values tested: 0.01, 0.05 (baseline), 0.2 and 1.0.
+- Random 80% subsamples: three fixed seeds (11, 29, 47) for each competition.
+- Total additional fits: 168 regularization fits plus 126 subsample fits.
+- At regularization 0.01, median across-competition attack/defence rank correlation
+  against baseline was 0.977 / 0.982.
+- At regularization 0.2, median rank correlation was 0.984 / 0.986.
+- At regularization 1.0, median rank correlation fell to 0.963 / 0.972. Some
+  small competitions were materially less stable; the lowest attack rank
+  correlation was 0.582 (World Cup 1950, 22 matches).
+- Under random 80% subsampling, median rank correlations were 0.921 / 0.926.
+  The 10th-percentile correlations were 0.818 / 0.777, and some small
+  tournaments had much weaker stability.
+
+Interpretation: broad team-effect ordering is reasonably stable for many
+competitions under moderate regularization changes, but estimates for small
+tournaments are sensitive to the sample. This is a parameter robustness
+diagnostic only. It does not establish predictive skill, temporal
+generalization, or benchmark validity. Team parameters should not yet be
+treated as reliable forecasts or compared across competitions.
+
+The reproducible diagnostic is
+`scripts/analyze_model_11_parameter_sensitivity.py`. Run it with the
+checksum-pinned `canonical-v2.csv` and baseline fit artifact; it writes a
+machine-readable JSON report. The analysis report generated for this run has
+SHA-256
+`4a26569b32b1ff9ae15482e34cf0b9ea7cf63a6ca85ec710e2e32b9e53f23a77`.
