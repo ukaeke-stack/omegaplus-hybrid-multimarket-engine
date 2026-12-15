@@ -157,7 +157,7 @@ def process_archive(
     try:
         with report_path.open("x", encoding="utf-8") as handle:
             json.dump(report, handle, indent=2, ensure_ascii=False, sort_keys=True)
-            handle.write("\\n")
+            handle.write("\n")
     except Exception:
         output.unlink(missing_ok=True)
         raise
