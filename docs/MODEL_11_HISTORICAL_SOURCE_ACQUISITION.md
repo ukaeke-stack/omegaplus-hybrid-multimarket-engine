@@ -122,3 +122,17 @@ No source is accepted into the benchmark corpus until:
 ## Current status
 
 No historical dataset import is performed by this contract. No data provider is enabled. No model is trained or promoted. The only research-enabled market remains Over 2.5 goals. The expected-goals model remains research-only pending independently verified data and leakage-safe real-world evaluation.
+
+
+## WFD date quarantine behavior
+
+The canonical v2 importer quarantines WFD rows whose date field is blank or is
+not a valid ISO date / timezone-aware ISO-8601 timestamp. It does not invent a
+date, substitute midnight UTC, or silently discard the source row. Each excluded
+row is written to a separate JSONL quarantine sidecar with its physical CSV line
+number, validation reason, and parsed source fields; the sidecar SHA-256 and
+accepted/excluded row counts are recorded in the import manifest. Other row
+validation failures remain fatal. Date-only rows remain date precision and
+cannot enter kickoff-ordered features; timestamp rows require an explicit
+timezone. Quarantined rows are not canonical match records and are not eligible
+for training or forecasting.
