@@ -280,3 +280,11 @@ The export is a local research artifact, not a betting slip, odds accumulator, A
 - Added tests for pre-match, at/after-kickoff, missing evidence, identity mismatch, timestamp format, settlement chronology and evidence validation.
 - Run all prototype tests with `node --test tests/app-prototype/*.test.js`.
 - This is an audit boundary for supplied evidence; no live fixture schedule or result feed is connected.
+
+
+## APP-26 Pre-match-only historical performance subset
+- Added a separate report composer that passes each supplied forecast/settlement/timing record through APP-25 temporal integrity before including it in APP-23 descriptive metrics.
+- Only records with verified pre-kickoff timing and reconciled settlement evidence enter the subset. Forecasts at/after kickoff, unknown timing and invalid evidence are counted and excluded.
+- APP-23 minimum sample thresholds remain active; original APP-23 reporting is unchanged.
+- Supplied timing verification flags and source identifiers are not independently authenticated. No calibration, causality, model-superiority or production-performance claim is made.
+- Run all checks with `node --test tests/app-prototype/*.test.js`.
