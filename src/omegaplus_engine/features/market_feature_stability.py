@@ -133,7 +133,6 @@ def audit_market_feature_stability(
         pairwise = []
         for i, left in enumerate(normalized):
             left_id = left[0]
-            left_ranked = {item["feature"]: item["rank"] for item in feature_windows.values() for item in []}
             left_items = {item["feature"]: rank for rank, item in enumerate(indexed[market_id][left_id], start=1)}
             for right in normalized[i + 1:]:
                 right_items = {item["feature"]: rank for rank, item in enumerate(indexed[market_id][right[0]], start=1)}
