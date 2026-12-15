@@ -56,11 +56,16 @@ def _stratified_halves(rows, seed):
                 (row.away_team.strip().casefold(), "away"))
 
         def cost(half_index):
-            score = ((len(halves[half_index]) + 1 - target_rows) ** 2)
+            # Evaluate the change in the *global* two-half imbalance objective.
+            # The unassigned half contributes a constant, so only the selected
+            # half's squared deviation changes for this candidate assignment.
+            row_before = len(halves[half_index]) - target_rows
+            row_after = row_before + 1
+            score = row_after * row_after - row_before * row_before
             for key in keys:
                 target = totals[key] / 2
                 before = counts[half_index][key] - target
-                after = counts[half_index][key] + 1 - target
+                after = before + 1
                 score += 4.0 * (after * after - before * before)
             return score
 
@@ -81,6 +86,7 @@ def _stratified_halves(rows, seed):
         coverage[f"{key[0]}:{key[1]}"] = {
             "total": total, "left": counts[0][key], "right": counts[1][key],
             "represented_in_both_halves": counts[0][key] > 0 and counts[1][key] > 0,
+            "splittable_across_halves": total >= 2,
         }
     return halves, coverage
 
