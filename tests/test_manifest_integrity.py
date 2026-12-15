@@ -240,3 +240,44 @@ def test_manifest_verification_rejects_unknown_ledger_summary_fields(tmp_path):
     manifest["result_availability_evidence_ledger"]["unexpected"] = True
     with pytest.raises(ValueError, match="unexpected fields"):
         verify_import_manifest(manifest, source, [_record()])
+
+
+
+def test_manifest_rejects_unreferenced_conflicting_evidence(tmp_path):
+    source = tmp_path / "matches.csv"
+    source.write_text("sample,data\\n1,2\\n", encoding="utf-8")
+    record = replace(
+        _record(),
+        result_available_at_utc=datetime(2025, 8, 1, 18, tzinfo=timezone.utc),
+        result_availability_evidence_ids=("evidence-1",),
+    )
+    accepted = _availability_evidence()
+    conflict = replace(
+        accepted,
+        evidence_id="evidence-conflict",
+        adjudication_status="conflict",
+        adjudicated_by=None,
+        adjudicated_at_utc=None,
+    )
+    with pytest.raises(ValueError, match="conflicting result-availability evidence"):
+        build_import_manifest(
+            source, [record], source_id="provider",
+            availability_evidence=[accepted, conflict],
+        )
+
+
+def test_manifest_rejects_unreferenced_accepted_exact_observation(tmp_path):
+    source = tmp_path / "matches.csv"
+    source.write_text("sample,data\\n1,2\\n", encoding="utf-8")
+    record = replace(
+        _record(),
+        result_available_at_utc=datetime(2025, 8, 1, 18, tzinfo=timezone.utc),
+        result_availability_evidence_ids=("evidence-1",),
+    )
+    accepted = _availability_evidence()
+    second = replace(accepted, evidence_id="evidence-2")
+    with pytest.raises(ValueError, match="exactly all accepted observations"):
+        build_import_manifest(
+            source, [record], source_id="provider",
+            availability_evidence=[accepted, second],
+        )
