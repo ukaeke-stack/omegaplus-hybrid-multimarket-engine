@@ -61,3 +61,67 @@ def test_evidence_record_is_immutable():
     item = evidence()
     with pytest.raises(FrozenInstanceError):
         item.match_id = "other"
+
+from omegaplus_engine.data.result_availability_evidence import (
+    resolve_strict_result_available_at,
+)
+
+
+def accepted_evidence(**overrides):
+    values = dict(
+        adjudication_status="accepted", adjudicated_by="reviewer-1",
+        adjudicated_at_utc=RETRIEVED + timedelta(minutes=1),
+    )
+    values.update(overrides)
+    return evidence(**values)
+
+
+def test_resolver_returns_only_adjudicated_exact_publication_time():
+    item = accepted_evidence()
+    assert resolve_strict_result_available_at(
+        [item], match_id="match-1", kickoff_utc=OBSERVED - timedelta(hours=2)
+    ) == OBSERVED
+
+
+def test_resolver_ignores_unknown_and_upper_bound_observations():
+    pending = evidence()
+    upper = accepted_evidence(timestamp_kind="archive_capture_upper_bound")
+    assert resolve_strict_result_available_at(
+        [pending, upper], match_id="match-1", kickoff_utc=OBSERVED - timedelta(hours=1)
+    ) is None
+
+
+def test_resolver_quarantines_explicit_conflict():
+    conflict = evidence(adjudication_status="conflict")
+    with pytest.raises(ValueError, match="conflicting result-availability"):
+        resolve_strict_result_available_at(
+            [conflict], match_id="match-1", kickoff_utc=OBSERVED - timedelta(hours=1)
+        )
+
+
+def test_resolver_rejects_disagreeing_accepted_publication_times():
+    first = accepted_evidence()
+    second = accepted_evidence(
+        evidence_id="ev-2", observed_at_utc=OBSERVED + timedelta(seconds=30),
+        retrieved_at_utc=RETRIEVED + timedelta(seconds=30),
+        adjudicated_at_utc=RETRIEVED + timedelta(minutes=2),
+    )
+    with pytest.raises(ValueError, match="conflicting accepted publication"):
+        resolve_strict_result_available_at(
+            [first, second], match_id="match-1", kickoff_utc=OBSERVED - timedelta(hours=1)
+        )
+
+
+def test_resolver_rejects_availability_before_kickoff():
+    item = accepted_evidence()
+    with pytest.raises(ValueError, match="cannot precede kickoff"):
+        resolve_strict_result_available_at(
+            [item], match_id="match-1", kickoff_utc=OBSERVED + timedelta(seconds=1)
+        )
+
+
+def test_resolver_does_not_mix_different_matches():
+    other = accepted_evidence(match_id="another-match")
+    assert resolve_strict_result_available_at(
+        [other], match_id="match-1", kickoff_utc=OBSERVED - timedelta(hours=1)
+    ) is None
