@@ -150,7 +150,9 @@ def test_wfd_import_retains_quarantine_when_every_row_has_invalid_date(tmp_path)
     _, output, manifest = _run(tmp_path, HEADER + rows)
     assert manifest["accepted_rows"] == 0
     assert manifest["quarantined_rows"] == 2
-    assert output.is_file()
+    assert not output.exists()
+    assert manifest["canonical_output"] is None
+    assert manifest["canonical_sha256"] is None
     quarantine = output.with_suffix(output.suffix + ".quarantine.jsonl")
     entries = [json.loads(line) for line in quarantine.read_text(encoding="utf-8").splitlines()]
     assert len(entries) == 2
