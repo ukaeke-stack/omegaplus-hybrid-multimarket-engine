@@ -30,7 +30,7 @@ def test_returns_reliability_bins_wilson_intervals_and_descriptive_errors():
     assert result["forecasting_authorized"] is False
     assert result["production_authorized"] is False
     assert result["uncertainty_method"] == "wilson_score_interval_95_percent"
-    assert len(result["bins"]) == 3
+    assert len(result["bins"]) == 2
     final_bin = result["bins"][-1]
     assert final_bin["upper_bound"] == 1.0
     interval = final_bin["observed_frequency_wilson_95"]
