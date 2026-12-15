@@ -21,6 +21,7 @@ def synthetic_history(count=48):
             2 if home in {"A", "B"} else 1,
             1 if away in {"A", "B"} else 0,
             "synthetic-benchmark-test", kickoff + timedelta(hours=3), kickoff + timedelta(hours=3),
+            (f"evidence-{index}",),
         ))
     return rows
 
@@ -101,6 +102,7 @@ def test_benchmark_rejects_naive_match_timestamps_and_invalid_decay_parameters()
         naive.match_id, naive.kickoff_utc.replace(tzinfo=None), naive.competition,
         naive.home_team, naive.away_team, naive.home_goals, naive.away_goals,
         naive.source, naive.retrieved_at_utc, naive.result_available_at_utc,
+        naive.result_availability_evidence_ids,
     )
     with pytest.raises(ValueError, match="timezone-aware"):
         benchmark_expected_goals_models(
@@ -123,6 +125,7 @@ def test_benchmark_reports_late_result_exclusions_and_rejects_duplicate_match_id
     history[2] = MatchRecord(
         row.match_id, row.kickoff_utc, row.competition, row.home_team, row.away_team,
         row.home_goals, row.away_goals, row.source, START + timedelta(days=30), START + timedelta(days=30),
+        row.result_availability_evidence_ids,
     )
     result = benchmark_expected_goals_models(
         history, competition="League",
@@ -151,6 +154,7 @@ def test_benchmark_uses_availability_not_dataset_retrieval_time():
             row.match_id, row.kickoff_utc, row.competition, row.home_team,
             row.away_team, row.home_goals, row.away_goals, row.source,
             START + timedelta(days=90), row.result_available_at_utc,
+            row.result_availability_evidence_ids,
         )
         for row in history
     ]
@@ -170,6 +174,7 @@ def test_benchmark_counts_missing_availability_and_excludes_unknown_rows():
             row.match_id, row.kickoff_utc, row.competition, row.home_team,
             row.away_team, row.home_goals, row.away_goals, row.source,
             row.retrieved_at_utc, None if index < 4 else row.result_available_at_utc,
+            () if index < 4 else row.result_availability_evidence_ids,
         )
         for index, row in enumerate(history)
     ]
@@ -181,3 +186,19 @@ def test_benchmark_counts_missing_availability_and_excludes_unknown_rows():
     quality = result["folds"][0]["data_quality"]
     assert quality["training_rows_missing_result_availability_evidence"] == 4
     assert result["folds"][0]["training_rows"] == 20
+
+
+def test_benchmark_rejects_unsubstantiated_result_availability_timestamp():
+    history = synthetic_history()
+    row = history[0]
+    history[0] = MatchRecord(
+        row.match_id, row.kickoff_utc, row.competition, row.home_team,
+        row.away_team, row.home_goals, row.away_goals, row.source,
+        row.retrieved_at_utc, row.result_available_at_utc, (),
+    )
+    with pytest.raises(ValueError, match="require adjudicated evidence identifiers"):
+        benchmark_expected_goals_models(
+            history, competition="League",
+            fold_cutoffs_utc=[START + timedelta(days=24)],
+            decayed_half_life_days=180.0, decayed_prior_strength=8.0,
+        )
