@@ -10,6 +10,7 @@
 - Verifies the separate label artifact fingerprint over its complete label and exclusion content.
 - Confirms every feature target matches its canonical kickoff, competition, and stable team identities, and that each split's ordered target IDs exactly match the partition manifest.
 - Confirms labels and explicit exclusions account for every target in the same split without duplicates or cross-split leakage.
+- Requires an explicit final-result status on every emitted label; a populated score and an availability timestamp alone are not treated as proof that the result is final.
 - Validates the Over 2.5 market identity, outcome domain, label availability interval, and source/evidence/licence provenance.
 
 ## Output boundary
