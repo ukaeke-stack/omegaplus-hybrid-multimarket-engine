@@ -75,11 +75,11 @@ def test_wfd_adapter_rejects_missing_row_level_license(tmp_path):
 def test_wfd_adapter_preserves_rows_with_blank_dates_as_unknown(tmp_path):
     undated = (
         "eng1,Example League,England,2024-25,3,,Home FC,Away FC,2,1,"
-        "Open source,https://example.org/undated,CC0\\n"
+        "Open source,https://example.org/undated,CC0\n"
     )
     dated = (
         "eng1,Example League,England,2024-25,4,2024-08-15,Home FC,Away FC,1,0,"
-        "Open source,https://example.org/dated,CC0\\n"
+        "Open source,https://example.org/dated,CC0\n"
     )
     _, adapter = _adapter(tmp_path, HEADER + undated + dated)
 
@@ -99,7 +99,7 @@ def test_wfd_adapter_preserves_rows_with_blank_dates_as_unknown(tmp_path):
 def test_wfd_adapter_treats_whitespace_only_date_as_unknown(tmp_path):
     undated = (
         "eng1,Example League,England,2024-25,3,   ,Home FC,Away FC,2,1,"
-        "Open source,https://example.org/undated,CC0\\n"
+        "Open source,https://example.org/undated,CC0\n"
     )
     _, adapter = _adapter(tmp_path, HEADER + undated)
 
