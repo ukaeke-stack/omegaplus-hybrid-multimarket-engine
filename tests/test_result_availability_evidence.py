@@ -3,7 +3,10 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from omegaplus_engine.data.result_availability_evidence import ResultAvailabilityEvidence
+from omegaplus_engine.data.result_availability_evidence import (
+    ResultAvailabilityEvidence,
+    resolve_strict_result_available_at,
+)
 
 UTC = timezone.utc
 OBSERVED = datetime(2025, 1, 1, 12, tzinfo=UTC)
@@ -22,35 +25,40 @@ def evidence(**overrides):
     return ResultAvailabilityEvidence(**values)
 
 
-def test_pending_evidence_is_not_strictly_eligible():
-    item = evidence()
-    assert item.strict_observed_eligibility is False
-
-
-def test_accepted_exact_evidence_requires_adjudication_and_is_eligible():
-    item = evidence(
+def accepted_evidence(**overrides):
+    values = dict(
         adjudication_status="accepted", adjudicated_by="reviewer-1",
         adjudicated_at_utc=RETRIEVED + timedelta(minutes=1),
     )
-    assert item.strict_observed_eligibility is True
+    values.update(overrides)
+    return evidence(**values)
+
+
+def test_pending_evidence_is_not_strictly_eligible():
+    assert evidence().strict_observed_eligibility is False
+
+
+def test_accepted_exact_evidence_requires_adjudication_and_is_eligible():
+    assert accepted_evidence().strict_observed_eligibility is True
 
 
 @pytest.mark.parametrize("kind", ["first_seen_upper_bound", "archive_capture_upper_bound"])
 def test_upper_bound_evidence_never_counts_as_exact_observed_time(kind):
-    item = evidence(
-        timestamp_kind=kind, adjudication_status="accepted",
-        adjudicated_by="reviewer-1", adjudicated_at_utc=RETRIEVED + timedelta(minutes=1),
-    )
+    item = accepted_evidence(timestamp_kind=kind)
     assert item.strict_observed_eligibility is False
 
 
 @pytest.mark.parametrize("overrides, message", [
     ({"canonical_url": "javascript:alert(1)"}, "absolute HTTP"),
+    ({"canonical_url": None}, "absolute HTTP"),
+    ({"canonical_url": 42}, "absolute HTTP"),
     ({"raw_sha256": "not-a-hash"}, "64 lowercase"),
     ({"observed_at_utc": datetime(2025, 1, 1, 12)}, "timezone-aware"),
     ({"observed_at_utc": RETRIEVED + timedelta(seconds=1)}, "later than retrieved"),
     ({"adjudication_status": "accepted"}, "requires adjudicated_by"),
-    ({"adjudication_status": "unknown"}, "unsupported adjudication_status"),
+    ({"adjudication_status": []}, "unsupported adjudication_status"),
+    ({"timestamp_kind": []}, "unsupported timestamp_kind"),
+    ({"adjudicated_by": 123}, "adjudicated_by must be a non-empty string"),
 ])
 def test_invalid_evidence_is_rejected(overrides, message):
     with pytest.raises(ValueError, match=message):
@@ -61,19 +69,6 @@ def test_evidence_record_is_immutable():
     item = evidence()
     with pytest.raises(FrozenInstanceError):
         item.match_id = "other"
-
-from omegaplus_engine.data.result_availability_evidence import (
-    resolve_strict_result_available_at,
-)
-
-
-def accepted_evidence(**overrides):
-    values = dict(
-        adjudication_status="accepted", adjudicated_by="reviewer-1",
-        adjudicated_at_utc=RETRIEVED + timedelta(minutes=1),
-    )
-    values.update(overrides)
-    return evidence(**values)
 
 
 def test_resolver_returns_only_adjudicated_exact_publication_time():
