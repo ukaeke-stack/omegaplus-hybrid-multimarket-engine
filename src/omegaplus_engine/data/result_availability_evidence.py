@@ -83,3 +83,36 @@ class ResultAvailabilityEvidence:
             and self.timestamp_kind == "exact_publication"
             and self.adjudicated_at_utc is not None
         )
+
+
+def resolve_strict_result_available_at(
+    evidence_records: list[ResultAvailabilityEvidence] | tuple[ResultAvailabilityEvidence, ...],
+    *,
+    match_id: str,
+    kickoff_utc: datetime,
+) -> datetime | None:
+    """Resolve one match's accepted exact-publication time; fail closed on conflict.
+
+    Returns None when no accepted exact observation exists. Any explicitly
+    conflicting observation quarantines the match. Multiple accepted exact
+    observations must agree exactly; upper-bound observations never qualify.
+    """
+    if not isinstance(match_id, str) or not match_id.strip():
+        raise ValueError("match_id must be a non-empty string")
+    kickoff = _aware_utc(kickoff_utc, "kickoff_utc")
+    matching = [item for item in evidence_records if item.match_id == match_id]
+    if any(item.adjudication_status == "conflict" for item in matching):
+        raise ValueError(f"conflicting result-availability evidence for {match_id!r}")
+    accepted = [item for item in matching if item.strict_observed_eligibility]
+    if not accepted:
+        return None
+    evidence_ids = [item.evidence_id for item in accepted]
+    if len(evidence_ids) != len(set(evidence_ids)):
+        raise ValueError(f"duplicate evidence_id for {match_id!r}")
+    timestamps = {item.observed_at_utc for item in accepted}
+    if len(timestamps) != 1:
+        raise ValueError(f"conflicting accepted publication timestamps for {match_id!r}")
+    available_at = next(iter(timestamps))
+    if available_at < kickoff:
+        raise ValueError("result availability cannot precede kickoff")
+    return available_at
