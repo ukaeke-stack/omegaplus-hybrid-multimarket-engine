@@ -62,8 +62,8 @@ def test_ledger_serialization_and_hash_are_order_independent():
 
 def test_ledger_hash_changes_when_evidence_metadata_changes():
     original = accepted_evidence()
-    changed = accepted_evidence(licence_basis="different documented basis")
-    assert canonical_evidence_ledger_sha256([original]) != canonical_evidence_ledger_sha256([changed])
+    changed = accepted_evidence(licence_basis="different documented basis")\n    changed_review = accepted_evidence(licence_reference="licence-review:other-case")
+    assert canonical_evidence_ledger_sha256([original]) != canonical_evidence_ledger_sha256([changed])\n    assert canonical_evidence_ledger_sha256([original]) != canonical_evidence_ledger_sha256([changed_review])
 
 
 def test_ledger_rejects_duplicate_evidence_ids():
