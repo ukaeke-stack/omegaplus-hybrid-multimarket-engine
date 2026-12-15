@@ -16,9 +16,7 @@ def _records(count=120):
     rows = []
     for index in range(count):
         home = teams[index % len(teams)]
-        away = teams[(index * 2 + 1) % len(teams)]
-        if home == away:
-            away = teams[(index + 1) % len(teams)]
+        away = teams[(index + 1) % len(teams)]
         rows.append(WorldFootballDatabaseRecord(
             match_id=f"stratified-{index:03d}", competition_id="league-1",
             competition_name="League One", country="Testland", season="2020/21",
