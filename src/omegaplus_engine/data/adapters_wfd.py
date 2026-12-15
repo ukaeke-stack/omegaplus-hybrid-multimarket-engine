@@ -124,6 +124,15 @@ class WorldFootballDatabaseCsvAdapter:
                 away = _required(row, "away_team", line)
                 if home.casefold() == away.casefold():
                     raise ValueError(f"line {line}: home_team and away_team cannot be identical")
+                upstream_source = _required(row, "upstream_source", line)
+                upstream_url = _required(row, "upstream_source_url", line)
+                parsed_url = urlparse(upstream_url)
+                if parsed_url.scheme != "https" or not parsed_url.netloc:
+                    raise ValueError(f"line {line}: upstream_source_url must be an HTTPS URL")
+                licence = _required(row, "upstream_licence", line)
+                optional_round = (row.get("round") or "").strip() or None
+                home_goals = _score(row, "home_goals", line)
+                away_goals = _score(row, "away_goals", line)
                 try:
                     match_date, kickoff, precision = _date_fields(_required(row, "date", line), line)
                 except ValueError as exc:
@@ -134,15 +143,6 @@ class WorldFootballDatabaseCsvAdapter:
                         raw_row={key: (value or "") for key, value in row.items() if key is not None},
                     ))
                     continue
-                upstream_source = _required(row, "upstream_source", line)
-                upstream_url = _required(row, "upstream_source_url", line)
-                parsed_url = urlparse(upstream_url)
-                if parsed_url.scheme != "https" or not parsed_url.netloc:
-                    raise ValueError(f"line {line}: upstream_source_url must be an HTTPS URL")
-                licence = _required(row, "upstream_licence", line)
-                optional_round = (row.get("round") or "").strip() or None
-                home_goals = _score(row, "home_goals", line)
-                away_goals = _score(row, "away_goals", line)
                 identity = {
                     "competition_id": competition_id,
                     "date": _required(row, "date", line),
