@@ -1,7 +1,15 @@
 from datetime import date
+import importlib.util
+from pathlib import Path
 
 from omegaplus_engine.data.adapters_wfd import WorldFootballDatabaseRecord
-from scripts_analyze_model_11_wfd_season_aware import analyze
+
+_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "analyze_model_11_wfd_season_aware.py"
+_SPEC = importlib.util.spec_from_file_location("model_11_season_analysis_script", _SCRIPT)
+_MODULE = importlib.util.module_from_spec(_SPEC)
+assert _SPEC is not None and _SPEC.loader is not None
+_SPEC.loader.exec_module(_MODULE)
+analyze = _MODULE.analyze
 
 
 def _records():
