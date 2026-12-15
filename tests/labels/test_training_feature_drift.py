@@ -8,7 +8,9 @@ from omegaplus_engine.labels.training_feature_drift import audit_historical_feat
 
 
 def _row(index, day, value, missing=None):
-    features = {"shots_for_avg": value, "possession_avg": 50 + index}
+    # Keep the feature distribution stable across chronological partitions;
+    # only timestamps and match identifiers advance.
+    features = {"shots_for_avg": value, "possession_avg": 50 + (index % 10)}
     if missing == "shots_for_avg":
         features["shots_for_avg"] = None
     return {
