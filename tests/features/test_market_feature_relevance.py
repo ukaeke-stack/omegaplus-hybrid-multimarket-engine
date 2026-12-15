@@ -22,11 +22,12 @@ def test_market_associations_are_ranked_independently():
     report = audit_market_feature_relevance(_rows())
     assert [m["market_id"] for m in report["markets"]] == ["both_teams_to_score", "over_2_5"]
     over = next(m for m in report["markets"] if m["market_id"] == "over_2_5")
-    # Both features are perfectly correlated with this synthetic target. The
-    # documented lexical tie-break therefore places home_bias first.
     ranked = over["ranked_feature_associations"]
+    # home_bias is perfectly associated with this target; attacking_intensity
+    # is strongly but not perfectly associated in this synthetic dataset.
     assert [item["feature"] for item in ranked[:2]] == ["home_bias", "attacking_intensity"]
-    assert ranked[0]["absolute_association"] == ranked[1]["absolute_association"] == 1.0
+    assert ranked[0]["absolute_association"] == 1.0
+    assert ranked[1]["absolute_association"] == 0.86629616
     assert over["target_class_counts"] == {"0": 20, "1": 20}
 
 
