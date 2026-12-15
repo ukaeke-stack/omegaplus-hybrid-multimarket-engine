@@ -48,6 +48,13 @@ class WorldFootballDatabaseRecord:
     source_row_number: int
 
 
+@dataclass(frozen=True, slots=True)
+class WFDDateQuarantine:
+    source_row_number: int
+    reason: str
+    raw_row: dict[str, str]
+
+
 def _required(row: dict[str, str], key: str, line: int) -> str:
     value = (row.get(key) or "").strip()
     if not value:
@@ -90,7 +97,13 @@ class WorldFootballDatabaseCsvAdapter:
         self.path = Path(path)
         self.expected_sha256 = expected_sha256.lower()
 
-    def fetch_matches(self) -> list[WorldFootballDatabaseRecord]:
+    def fetch_matches(self, *, quarantine_invalid_dates: bool = False) -> list[WorldFootballDatabaseRecord]:
+        """Read valid rows; optionally quarantine rows with blank or invalid dates.
+
+        All non-date validation errors remain fatal. Quarantine retains the parsed
+        CSV fields and physical source line; it never fabricates a match date.
+        """
+        self.quarantined_rows: list[WFDDateQuarantine] = []
         actual = sha256_file(self.path)
         if actual != self.expected_sha256:
             raise ValueError("WFD release SHA-256 does not match the independently supplied expected digest")
@@ -111,7 +124,16 @@ class WorldFootballDatabaseCsvAdapter:
                 away = _required(row, "away_team", line)
                 if home.casefold() == away.casefold():
                     raise ValueError(f"line {line}: home_team and away_team cannot be identical")
-                match_date, kickoff, precision = _date_fields(_required(row, "date", line), line)
+                try:
+                    match_date, kickoff, precision = _date_fields(_required(row, "date", line), line)
+                except ValueError as exc:
+                    if not quarantine_invalid_dates or "date" not in str(exc).casefold():
+                        raise
+                    self.quarantined_rows.append(WFDDateQuarantine(
+                        source_row_number=line, reason=str(exc),
+                        raw_row={key: (value or "") for key, value in row.items() if key is not None},
+                    ))
+                    continue
                 upstream_source = _required(row, "upstream_source", line)
                 upstream_url = _required(row, "upstream_source_url", line)
                 parsed_url = urlparse(upstream_url)
@@ -153,8 +175,10 @@ class WorldFootballDatabaseCsvAdapter:
                     upstream_licence=licence,
                     source_row_number=line,
                 ))
-        if not records:
+        if not records and not self.quarantined_rows:
             raise ValueError("WFD CSV contains no match records")
+        if not records:
+            raise ValueError("WFD CSV contains no date-valid match records; quarantined rows were found")
         return records
 
     def release_metadata(self) -> dict[str, str]:
