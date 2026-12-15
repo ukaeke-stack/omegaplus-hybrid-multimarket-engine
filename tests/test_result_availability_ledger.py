@@ -41,7 +41,7 @@ def accepted_evidence(**overrides):
 def test_ledger_round_trip_preserves_all_adjudication_states(tmp_path):
     records = [
         evidence(),
-        accepted_evidence(),
+        accepted_evidence(evidence_id="ev-accepted"),
         evidence(evidence_id="ev-rejected", adjudication_status="rejected"),
         evidence(evidence_id="ev-conflict", adjudication_status="conflict"),
     ]
