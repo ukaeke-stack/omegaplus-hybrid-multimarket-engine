@@ -20,7 +20,7 @@ def synthetic_history(count=48):
             f"m{index}", kickoff, "League", home, away,
             2 if home in {"A", "B"} else 1,
             1 if away in {"A", "B"} else 0,
-            "synthetic-benchmark-test", kickoff + timedelta(hours=3),
+            "synthetic-benchmark-test", kickoff + timedelta(hours=3), kickoff + timedelta(hours=3),
         ))
     return rows
 
@@ -100,7 +100,7 @@ def test_benchmark_rejects_naive_match_timestamps_and_invalid_decay_parameters()
     history[0] = MatchRecord(
         naive.match_id, naive.kickoff_utc.replace(tzinfo=None), naive.competition,
         naive.home_team, naive.away_team, naive.home_goals, naive.away_goals,
-        naive.source, naive.retrieved_at_utc,
+        naive.source, naive.retrieved_at_utc, naive.result_available_at_utc,
     )
     with pytest.raises(ValueError, match="timezone-aware"):
         benchmark_expected_goals_models(
@@ -122,7 +122,7 @@ def test_benchmark_reports_late_result_exclusions_and_rejects_duplicate_match_id
     row = history[2]
     history[2] = MatchRecord(
         row.match_id, row.kickoff_utc, row.competition, row.home_team, row.away_team,
-        row.home_goals, row.away_goals, row.source, START + timedelta(days=30),
+        row.home_goals, row.away_goals, row.source, START + timedelta(days=30), START + timedelta(days=30),
     )
     result = benchmark_expected_goals_models(
         history, competition="League",
