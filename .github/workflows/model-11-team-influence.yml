@@ -2,7 +2,7 @@ name: MODEL-11 WFD team influence and information diagnostics
 
 on:
   push:
-    branches: ["feature/model-11-team-influence-diagnostics"]
+    branches: ["feature/model-11-team-influence-diagnostics", "fix/model-11-v4-input-provenance"]
   pull_request:
     branches: ["**"]
     types: [opened, synchronize, reopened, ready_for_review]
@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   influence:
-    if: github.ref == 'refs/heads/feature/model-11-team-influence-diagnostics' || github.event.pull_request.head.ref == 'feature/model-11-team-influence-diagnostics'
+    if: github.ref == 'refs/heads/feature/model-11-team-influence-diagnostics' || github.ref == 'refs/heads/fix/model-11-v4-input-provenance' || github.event.pull_request.head.ref == 'feature/model-11-team-influence-diagnostics' || github.event.pull_request.head.ref == 'fix/model-11-v4-input-provenance'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
