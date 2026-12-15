@@ -1,0 +1,19 @@
+# Dataset representativeness and sampling-bias audit (TRAINING-06)
+
+TRAINING-06 adds a read-only audit of declared competition-season coverage,
+calendar-month presence, competition concentration, distinct team coverage,
+feature-source concentration, and per-market outcome distributions across
+train, validation, and test.
+
+The dataset must declare expected competition-season match counts and
+calendar months. These expectations are supplied by upstream curation; this
+module does not independently establish fixture completeness or the truth of
+the declared counts. Thresholds are caller-controlled and are reported with
+the audit result.
+
+The report flags missing periods, underrepresented competition-seasons,
+concentrated competition/source sampling, low team diversity, and binary
+market label imbalance. It does not automatically rebalance, synthesize,
+remove, or modify records. A pass is not proof that the dataset represents
+future fixtures or all football populations, and does not authorize training,
+evaluation, forecasting, or deployment.
