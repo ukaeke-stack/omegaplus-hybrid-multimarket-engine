@@ -2,7 +2,7 @@ name: MODEL-11 WFD team influence and information diagnostics
 
 on:
   push:
-    branches: ["feature/model-11-team-influence-diagnostics", "fix/model-11-v4-input-provenance"]
+    branches: ["feature/model-11-team-influence-diagnostics", "fix/model-11-v4-input-provenance", "feature/model-11-repeated-stratified-stability"]
   pull_request:
     branches: ["**"]
     types: [opened, synchronize, reopened, ready_for_review]
@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   influence:
-    if: github.ref == 'refs/heads/feature/model-11-team-influence-diagnostics' || github.ref == 'refs/heads/fix/model-11-v4-input-provenance' || github.event.pull_request.head.ref == 'feature/model-11-team-influence-diagnostics' || github.event.pull_request.head.ref == 'fix/model-11-v4-input-provenance'
+    if: github.ref == 'refs/heads/feature/model-11-team-influence-diagnostics' || github.ref == 'refs/heads/fix/model-11-v4-input-provenance' || github.ref == 'refs/heads/feature/model-11-repeated-stratified-stability' || github.event.pull_request.head.ref == 'feature/model-11-team-influence-diagnostics' || github.event.pull_request.head.ref == 'fix/model-11-v4-input-provenance' || github.event.pull_request.head.ref == 'feature/model-11-repeated-stratified-stability'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -78,6 +78,18 @@ jobs:
             --approved-training-license CC0-1.0 \
             --target-count 12 \
             --output artifacts/model-11-information-matrix.json
+      - name: Run repeated team and venue stratified split stability diagnostics
+        run: |
+          python scripts/analyze_model_11_wfd_repeated_stratified_stability.py \
+            --input "$WFD_CANONICAL" \
+            --baseline-report "$WFD_BASELINE" \
+            --source-release-sha256 cdaa881c3e5816bc729d7e0f2050644899f4092f007099f55aa418ec11eaddb8 \
+            --expected-canonical-sha256 d513eca971ddf7bd48ebd9a4f3a48de5a5dd3e833bd4123cc30da4ed2ece2c3a \
+            --approved-training-license CC0-1.0 \
+            --target-count 12 \
+            --repetitions 10 \
+            --seed 20261215 \
+            --output artifacts/model-11-repeated-stratified-stability.json
       - name: Analyze fixture exposure versus omission sensitivity
         run: |
           python scripts/analyze_model_11_wfd_influence_coverage_association.py \
@@ -96,4 +108,5 @@ jobs:
             artifacts/model-11-fixture-coverage.json
             artifacts/model-11-information-matrix.json
             artifacts/model-11-influence-coverage-association.json
+            artifacts/model-11-repeated-stratified-stability.json
           if-no-files-found: warn
