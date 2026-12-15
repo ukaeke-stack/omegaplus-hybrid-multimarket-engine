@@ -259,3 +259,14 @@ The export is a local research artifact, not a betting slip, odds accumulator, A
 - Reports include Brier score, log loss and selected-outcome accuracy only for reportable groups, plus sample size and forecast-time coverage.
 - Calibration bins remain disabled. Forecast-time versus kickoff ordering is not present in the current contract, so reports explicitly prohibit pre-match performance claims.
 - No live results retrieval, source authentication, fixture-time verification or production accuracy claims are added.
+
+
+## APP-24 Paired benchmark comparison safeguards
+- Added paired model comparisons using only exact shared fixture, market and verified actual-outcome cohorts.
+- Every snapshot/settlement pair is reconciled through APP-22. Invalid, unresolved and duplicate evidence is excluded and counted.
+- Compares paired per-event Brier-score differences (model A minus model B) and provides deterministic percentile-bootstrap intervals only when the default minimum of 30 paired events is met.
+- Below-threshold metrics and intervals are suppressed. Different markets and unpaired records are never compared.
+- Output explicitly prohibits statistical-significance, causal and model-superiority claims; intervals are descriptive uncertainty only.
+- Added tests for exact cohort matching, sample suppression, deterministic intervals, market separation, duplicate IDs and interpretation guardrails.
+- Run all prototype tests with `node --test tests/app-prototype/*.test.js`.
+- No live results, source authentication, kickoff-time verification, calibration assessment or production-performance claim is added.
