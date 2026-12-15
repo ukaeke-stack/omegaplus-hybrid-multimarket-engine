@@ -50,7 +50,7 @@ def _validate_zip(payload: bytes) -> list[str]:
             names: list[str] = []
             seen_names: set[str] = set()
             for item in files:
-                name = item.filename.replace("\\\\", "/")
+                name = item.filename.replace(chr(92), "/")
                 parts = name.split("/")
                 # Duplicate ZIP names make member selection ambiguous and can
                 # cause the audited member to differ from the imported one.
