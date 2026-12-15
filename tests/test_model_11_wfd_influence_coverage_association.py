@@ -1,0 +1,52 @@
+import importlib.util
+from pathlib import Path
+
+_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "analyze_model_11_wfd_influence_coverage_association.py"
+_SPEC = importlib.util.spec_from_file_location("model_11_influence_coverage_association", _SCRIPT)
+_MODULE = importlib.util.module_from_spec(_SPEC)
+assert _SPEC is not None and _SPEC.loader is not None
+_SPEC.loader.exec_module(_MODULE)
+
+
+def test_joins_omitted_team_to_observed_fixture_exposure():
+    influence = {
+        "analysis_schema": "influence-v1",
+        "season_results": [{
+            "competition_id": "league-x", "season": "2025",
+            "regularization_results": [{
+                "regularization": 0.05, "status": "fitted",
+                "team_omissions": [{
+                    "omitted_team": "Team A", "status": "fitted",
+                    "attack_log_effect_mae_vs_full": 0.03,
+                    "defence_log_effect_mae_vs_full": 0.02,
+                    "attack_rank_correlation_vs_full": 0.9,
+                    "defence_rank_correlation_vs_full": 0.95,
+                }],
+            }],
+        }],
+    }
+    coverage = {
+        "analysis_schema": "coverage-v1",
+        "season_results": [{
+            "competition_id": "league-x", "season": "2025",
+            "teams": [{
+                "team": "team a", "total_fixtures": 20, "home_fixtures": 10,
+                "away_fixtures": 10, "home_away_count_gap": 0,
+            }],
+        }],
+    }
+    report = _MODULE.build_report(influence, coverage)
+    assert report["joined_omission_count"] == 1
+    assert report["joined_omissions"][0]["total_fixtures"] == 20
+    assert report["scientific_status"]["strict_wfd_benchmark_eligible_records"] == 0
+    assert report["scientific_status"]["production_authorized"] is False
+
+
+def test_missing_coverage_is_not_fabricated():
+    report = _MODULE.build_report(
+        {"season_results": [{"competition_id": "x", "season": "1",
+          "regularization_results": [{"regularization": 0.05, "status": "fitted",
+          "team_omissions": [{"omitted_team": "A", "status": "fitted"}]}]}]},
+        {"season_results": []},
+    )
+    assert report["joined_omission_count"] == 0
