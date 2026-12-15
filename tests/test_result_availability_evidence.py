@@ -125,3 +125,17 @@ def test_resolver_does_not_mix_different_matches():
     assert resolve_strict_result_available_at(
         [other], match_id="match-1", kickoff_utc=OBSERVED - timedelta(hours=1)
     ) is None
+
+
+def test_resolver_rejects_non_sequence_evidence_input():
+    with pytest.raises(ValueError, match="list or tuple"):
+        resolve_strict_result_available_at(
+            None, match_id="match-1", kickoff_utc=OBSERVED - timedelta(hours=1)
+        )
+
+
+def test_resolver_rejects_malformed_evidence_items():
+    with pytest.raises(ValueError, match=r"evidence_records\[0\]"):
+        resolve_strict_result_available_at(
+            [object()], match_id="match-1", kickoff_utc=OBSERVED - timedelta(hours=1)
+        )
