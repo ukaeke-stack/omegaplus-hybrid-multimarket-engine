@@ -52,3 +52,24 @@ authenticity, or the truth of the result. It does not automatically remove
 records, apply source weights, establish legal rights, or authorize training.
 Only `over_2_5` remains research-enabled; this work does not activate any
 additional prediction market.
+
+
+## TRAINING-25 — Point-in-time Over 2.5 label eligibility
+
+A separate label-eligibility audit checks whether a historical Over 2.5 result
+could have been known by a declared training cutoff. It requires a target
+kickoff, result-availability timestamp, label-observation timestamp, verified
+evidence state, and evidence reference. Result availability must not precede
+kickoff; label observation must not precede result availability; both must be
+strictly before the training cutoff.
+
+Rows with missing timestamps, late results, conflicting/unverified evidence,
+or missing evidence references are excluded from the eligible label-history
+count with explicit reasons. Invalid score types, duplicate match IDs, and
+malformed timestamps fail validation. The Over 2.5 label is derived only from
+the supplied full-time score (three or more goals).
+
+This audit trusts the supplied availability timestamps and evidence-review
+state; it does not independently validate source systems or prove result
+truth. It does not modify data or authorize model training. No other market
+is enabled or evaluated by this work.
