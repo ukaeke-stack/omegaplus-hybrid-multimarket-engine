@@ -153,6 +153,17 @@ def benchmark_expected_goals_models(
                 or not isinstance(row.retrieved_at_utc, datetime)
                 or row.retrieved_at_utc.tzinfo is None or row.retrieved_at_utc.utcoffset() is None):
             raise ValueError("all match timestamps must be timezone-aware datetimes")
+        if row.result_available_at_utc is not None:
+            if (not isinstance(row.result_available_at_utc, datetime)
+                    or row.result_available_at_utc.tzinfo is None
+                    or row.result_available_at_utc.utcoffset() is None):
+                raise ValueError("result availability timestamps must be timezone-aware")
+            if not row.result_availability_evidence_ids:
+                raise ValueError(
+                    "result availability timestamps require adjudicated evidence identifiers"
+                )
+        elif row.result_availability_evidence_ids:
+            raise ValueError("result availability evidence identifiers require a resolved timestamp")
         if row.home_goals < 0 or row.away_goals < 0:
             raise ValueError("historical goal counts cannot be negative")
     if (isinstance(decayed_half_life_days, bool)
