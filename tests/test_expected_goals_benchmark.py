@@ -40,6 +40,14 @@ def test_rolling_origin_benchmark_scores_only_future_fixtures():
     assert result["fold_count"] == 2
     assert [fold["training_rows"] for fold in result["folds"]] == [24, 36]
     assert [fold["test_rows"] for fold in result["folds"]] == [12, 12]
+    assert result["input_quality"] == {
+        "input_rows": 48,
+        "competition_rows": 48,
+        "non_competition_rows_ignored": 0,
+        "duplicate_competition_match_ids": 0,
+    }
+    assert [fold["data_quality"]["test_scoring_coverage"] for fold in result["folds"]] == [1.0, 1.0]
+    assert [fold["data_quality"]["training_rows_excluded_result_unavailable_at_cutoff"] for fold in result["folds"]] == [0, 0]
     assert set(result["overall"]) == {
         "model_11_attack_defence",
         "venue_split_shrinkage",
@@ -105,4 +113,31 @@ def test_benchmark_rejects_naive_match_timestamps_and_invalid_decay_parameters()
             synthetic_history(), competition="League",
             fold_cutoffs_utc=[START + timedelta(days=24)],
             decayed_half_life_days=0.0, decayed_prior_strength=8.0,
+        )
+
+
+
+def test_benchmark_reports_late_result_exclusions_and_rejects_duplicate_match_ids():
+    history = synthetic_history()
+    row = history[2]
+    history[2] = MatchRecord(
+        row.match_id, row.kickoff_utc, row.competition, row.home_team, row.away_team,
+        row.home_goals, row.away_goals, row.source, START + timedelta(days=30),
+    )
+    result = benchmark_expected_goals_models(
+        history, competition="League",
+        fold_cutoffs_utc=[START + timedelta(days=24)],
+        decayed_half_life_days=180.0, decayed_prior_strength=8.0,
+    )
+    quality = result["folds"][0]["data_quality"]
+    assert quality["training_rows_excluded_result_unavailable_at_cutoff"] == 1
+    assert quality["training_candidates_before_result_availability_filter"] == 24
+    assert quality["test_scoring_coverage"] == 1.0
+
+    duplicate = history + [history[0]]
+    with pytest.raises(ValueError, match="duplicate match_id"):
+        benchmark_expected_goals_models(
+            duplicate, competition="League",
+            fold_cutoffs_utc=[START + timedelta(days=24)],
+            decayed_half_life_days=180.0, decayed_prior_strength=8.0,
         )
