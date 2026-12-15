@@ -75,3 +75,24 @@ def test_v2_quality_empty_dataset_has_null_rates_and_dates():
     assert report.over_2_5_rate is None
     assert report.earliest_match_date is None
     assert report.latest_match_date is None
+
+
+def test_v2_quality_report_exposes_conflicting_fixture_records():
+    rows = [
+        _row("wfd-older", season="2016-17", home_goals=0, away_goals=2),
+        _row("wfd-mismatched", season="2017-18", home_goals=2, away_goals=3),
+    ]
+    report = audit_v2_dataset(rows)
+    assert report.conflicting_fixture_groups == 1
+    assert report.to_dict()["conflicting_fixtures"] == [{
+        "competition_id": "eng1",
+        "match_date": "2024-08-01",
+        "home_team": "Home FC",
+        "away_team": "Away FC",
+        "records": [
+            {"match_id": "wfd-mismatched", "season": "2017-18", "round": None,
+             "home_goals": 2, "away_goals": 3},
+            {"match_id": "wfd-older", "season": "2016-17", "round": None,
+             "home_goals": 0, "away_goals": 2},
+        ],
+    }]

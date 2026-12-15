@@ -35,6 +35,7 @@ class V2DatasetQualityReport:
     duplicate_match_id_count: int
     same_day_fixture_groups: int
     conflicting_fixture_groups: int
+    conflicting_fixtures: list[dict[str, object]]
     competition_count: int
     country_count: int
     season_count: int
@@ -62,6 +63,7 @@ class V2DatasetQualityReport:
             "duplicate_match_id_count": self.duplicate_match_id_count,
             "same_day_fixture_groups": self.same_day_fixture_groups,
             "conflicting_fixture_groups": self.conflicting_fixture_groups,
+            "conflicting_fixtures": self.conflicting_fixtures,
             "competition_count": self.competition_count,
             "country_count": self.country_count,
             "season_count": self.season_count,
@@ -94,11 +96,28 @@ def audit_v2_dataset(records: Iterable[CanonicalMatchV2]) -> V2DatasetQualityRep
 
     same_day_groups = 0
     conflicting_groups = 0
-    for group in fixture_groups.values():
+    conflicting_fixtures: list[dict[str, object]] = []
+    for key, group in sorted(fixture_groups.items(), key=lambda item: item[0]):
         if len(group) > 1:
             same_day_groups += 1
             if len({(item.home_goals, item.away_goals) for item in group}) > 1:
                 conflicting_groups += 1
+                conflicting_fixtures.append({
+                    "competition_id": key[0],
+                    "match_date": key[1].isoformat(),
+                    "home_team": group[0].home_team,
+                    "away_team": group[0].away_team,
+                    "records": [
+                        {
+                            "match_id": item.match_id,
+                            "season": item.season,
+                            "round": item.round,
+                            "home_goals": item.home_goals,
+                            "away_goals": item.away_goals,
+                        }
+                        for item in sorted(group, key=lambda record: record.match_id)
+                    ],
+                })
 
     competitions = Counter(record.competition_id for record in rows)
     countries = Counter(record.country for record in rows)
@@ -120,6 +139,7 @@ def audit_v2_dataset(records: Iterable[CanonicalMatchV2]) -> V2DatasetQualityRep
         duplicate_match_id_count=sum(count - 1 for count in id_counts.values() if count > 1),
         same_day_fixture_groups=same_day_groups,
         conflicting_fixture_groups=conflicting_groups,
+        conflicting_fixtures=conflicting_fixtures,
         competition_count=len(competitions),
         country_count=len(countries),
         season_count=len(seasons),

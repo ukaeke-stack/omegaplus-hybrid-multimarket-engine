@@ -1,0 +1,2 @@
+match_id,field,original_value,corrected_value,reason,evidence_url,adjudication_status
+wfd-v1.0.0-r103850-745f71010c2fe5dd,match_date,2017-01-21,2018-01-21,"2017-18 Italian Serie B Matchday 22 source lists Brescia Calcio 2-3 US Avellino on 2018-01-21; raw WFD date conflicts with season schedule","https://openfootball.github.io/italy/2017-18_2-serieb.html",verified_overlay_pending
