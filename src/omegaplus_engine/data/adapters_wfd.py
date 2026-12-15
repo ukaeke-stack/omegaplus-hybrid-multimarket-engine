@@ -177,8 +177,6 @@ class WorldFootballDatabaseCsvAdapter:
                 ))
         if not records and not self.quarantined_rows:
             raise ValueError("WFD CSV contains no match records")
-        if not records:
-            raise ValueError("WFD CSV contains no date-valid match records; quarantined rows were found")
         return records
 
     def release_metadata(self) -> dict[str, str]:
