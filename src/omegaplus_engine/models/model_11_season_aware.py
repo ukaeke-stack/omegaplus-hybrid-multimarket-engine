@@ -86,18 +86,20 @@ def fit_model_11_season_aware(
         raise ValueError("prior_strength_rows must be finite and positive")
 
     supplied = list(records)
+    approved = tuple(approved_training_licences)
+    approved_keys = {" ".join(x.strip().casefold().replace("_", " ").split()) for x in approved}
     competition_rows = [
         row for row in supplied
         if row.competition_id == competition_id
         and " ".join(row.upstream_licence.strip().casefold().replace("_", " ").split())
-        in {" ".join(x.strip().casefold().replace("_", " ").split()) for x in approved_training_licences}
+        in approved_keys
     ]
     pooled = fit_model_11_unordered_historical_snapshot(
         supplied,
         source_release_sha256=source_release_sha256,
         canonical_snapshot_sha256=canonical_snapshot_sha256,
         competition_id=competition_id,
-        approved_training_licences=approved_training_licences,
+        approved_training_licences=approved,
         regularization=regularization,
         max_iterations=max_iterations,
         tolerance=tolerance,
