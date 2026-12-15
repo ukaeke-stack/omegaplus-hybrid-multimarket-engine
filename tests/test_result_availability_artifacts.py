@@ -97,3 +97,9 @@ def test_raw_artifact_file_rejects_non_evidence_and_invalid_limits(tmp_path):
         verify_raw_evidence_file(evidence(), path, max_bytes=True)
     with pytest.raises(ValueError, match="chunk_size"):
         verify_raw_evidence_file(evidence(), path, chunk_size=0)
+
+def test_raw_artifact_file_rejects_directories(tmp_path):
+    directory = tmp_path / "directory"
+    directory.mkdir()
+    with pytest.raises(ValueError, match="regular non-symlink"):
+        verify_raw_evidence_file(evidence(), directory)
