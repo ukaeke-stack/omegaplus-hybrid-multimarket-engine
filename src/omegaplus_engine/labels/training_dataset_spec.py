@@ -65,8 +65,10 @@ def _validate_feature_row(row: Mapping[str, object], target_id: str) -> dict[str
             is_missing = _number(values.get(field), f"{family}.{field}", nullable=True)
             if is_missing:
                 missing[f"{family}.{field}"] = 1
-            elif field in _RATE_FIELDS and not 0 <= float(values[field]) <= 3:
-                raise ValueError(f"{family}.{field} is outside its permitted numeric range")
+            elif field in _RATE_FIELDS:
+                upper_bound = 3 if field == "points_per_match" else 1
+                if not 0 <= float(values[field]) <= upper_bound:
+                    raise ValueError(f"{family}.{field} must be between zero and {upper_bound}")
     competition = features.get("competition")
     if not isinstance(competition, Mapping) or set(competition) != {"matches", "goals_per_match", "over_2_5_rate"}:
         raise ValueError(f"feature row {target_id} has an invalid competition feature schema")
