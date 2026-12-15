@@ -96,3 +96,61 @@ misspecification.
 The zero-record strict benchmark remains excluded as a MODEL-11 research
 development gate, but all chronological and production claims remain
 unauthorized.
+
+
+## Corrected active-team stability analysis
+
+The original rank correlations compared all pooled teams, including teams absent
+from a given season whose seasonal effects simply retained pooled values. That
+comparison overstated the agreement relevant to the season's actual participants.
+The v3 report now also compares only teams appearing in that season's match rows
+and shared by both effect maps.
+
+The corrected active-team results across all 335 fitted season groups are:
+
+| Prior strength | Attack median | Attack p10 | Attack minimum | Defence median | Defence p10 | Defence minimum |
+|---:|---:|---:|---:|---:|---:|---:|
+| 10 | 0.529 | 0.170 | -0.195 | 0.561 | 0.073 | -0.331 |
+| 20 | 0.542 | 0.179 | -0.195 | 0.561 | 0.080 | -0.331 |
+| 40 | 0.553 | 0.195 | -0.182 | 0.574 | 0.104 | -0.292 |
+| 80 | 0.574 | 0.217 | -0.151 | 0.586 | 0.133 | -0.266 |
+| 160 | 0.604 | 0.260 | -0.120 | 0.621 | 0.182 | -0.243 |
+
+All 335 groups produced both active-team correlations. The negative minima
+show that some season-specific team orderings are materially different from
+the pooled ordering, even after shrinkage. As prior strength rises, active-team
+agreement also rises; this remains a consequence of shrinkage toward the pooled
+reference, not an independent measure of predictive quality.
+
+### Targeted source-structure audit
+
+The pinned canonical CSV was independently inspected for three low-stability
+seasons:
+
+| Competition / season | Match rows | Teams | Home appearances per team | Away appearances per team |
+|---|---:|---:|---:|---:|
+| Football League Second Division 1987–88 | 506 | 23 | 22 | 22 |
+| Football League First Division 1949–50 | 462 | 22 | 21 | 21 |
+| Football League First Division 1923–24 | 462 | 22 | 21 | 21 |
+
+Each sampled season has balanced home/away appearances for every team, and
+the inspected team labels contained no exact case/punctuation-only duplicates
+under a conservative normalized-label check. This weakens the narrow
+hypotheses of incomplete round-robin coverage or trivial label duplication
+for these three samples. It does not rule out historical identity changes,
+incorrect cross-season entity linkage, source score errors, or other mapping
+problems. The audit is deliberately limited to these three samples.
+
+### Interpretation update
+
+The active-team metric materially changes the interpretation: pooled-to-season
+rank agreement is moderate at the median and can be negative in individual
+seasons. Do not characterize the earlier all-team correlations as the
+stability of the active season participants. The next useful diagnostic is
+within-season split-sample stability (for example, independent fixture subsets
+with balanced home/away representation), alongside a broader team-identity
+audit. Any split-sample comparison remains unordered and descriptive.
+
+The prior-strength default remains 40. Neither the active-team correlations nor
+the limited schedule audit provides a principled predictive criterion for
+choosing another value.
