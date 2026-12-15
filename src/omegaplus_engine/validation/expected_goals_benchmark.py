@@ -12,6 +12,7 @@ import random
 from typing import Iterable, Sequence
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.result_availability_evidence import ResultAvailabilityEvidence
 from omegaplus_engine.markets.goal_distribution import goal_market_probabilities
 from omegaplus_engine.models.attack_defence_expected_goals import (
     fit_attack_defence_expected_goals_model,
@@ -128,6 +129,7 @@ def benchmark_expected_goals_models(
     fold_cutoffs_utc: Sequence[datetime],
     decayed_half_life_days: float,
     decayed_prior_strength: float,
+    availability_evidence: Sequence[ResultAvailabilityEvidence] = (),
 ) -> dict:
     """Evaluate three rate estimators and a competition-average baseline.
 
@@ -147,22 +149,43 @@ def benchmark_expected_goals_models(
     match_ids = [row.match_id for row in competition_rows]
     if len(set(match_ids)) != len(match_ids):
         raise ValueError("competition history contains duplicate match_id values")
+    evidence_by_id = {}
+    for item in availability_evidence:
+        if not isinstance(item, ResultAvailabilityEvidence):
+            raise ValueError("availability_evidence must contain ResultAvailabilityEvidence records")
+        if item.evidence_id in evidence_by_id:
+            raise ValueError(f"duplicate evidence_id in availability evidence: {item.evidence_id}")
+        evidence_by_id[item.evidence_id] = item
+
     for row in rows:
         if (not isinstance(row.kickoff_utc, datetime)
                 or row.kickoff_utc.tzinfo is None or row.kickoff_utc.utcoffset() is None
                 or not isinstance(row.retrieved_at_utc, datetime)
                 or row.retrieved_at_utc.tzinfo is None or row.retrieved_at_utc.utcoffset() is None):
             raise ValueError("all match timestamps must be timezone-aware datetimes")
+        evidence_ids = tuple(row.result_availability_evidence_ids)
+        if len(evidence_ids) != len(set(evidence_ids)):
+            raise ValueError(f"duplicate availability evidence reference on match {row.match_id}")
         if row.result_available_at_utc is not None:
             if (not isinstance(row.result_available_at_utc, datetime)
                     or row.result_available_at_utc.tzinfo is None
                     or row.result_available_at_utc.utcoffset() is None):
                 raise ValueError("result availability timestamps must be timezone-aware")
-            if not row.result_availability_evidence_ids:
+            if not evidence_ids:
                 raise ValueError(
                     "result availability timestamps require adjudicated evidence identifiers"
                 )
-        elif row.result_availability_evidence_ids:
+            for evidence_id in evidence_ids:
+                item = evidence_by_id.get(evidence_id)
+                if item is None:
+                    raise ValueError(f"record references missing availability evidence: {evidence_id}")
+                if item.match_id != row.match_id:
+                    raise ValueError(f"availability evidence {evidence_id} belongs to a different match")
+                if not item.strict_observed_eligibility:
+                    raise ValueError(f"availability evidence {evidence_id} is not accepted exact-publication evidence")
+                if item.observed_at_utc != row.result_available_at_utc:
+                    raise ValueError(f"availability evidence {evidence_id} timestamp does not match match {row.match_id}")
+        elif evidence_ids:
             raise ValueError("result availability evidence identifiers require a resolved timestamp")
         if row.home_goals < 0 or row.away_goals < 0:
             raise ValueError("historical goal counts cannot be negative")
