@@ -78,6 +78,12 @@ jobs:
             --approved-training-license CC0-1.0 \
             --target-count 12 \
             --output artifacts/model-11-information-matrix.json
+      - name: Analyze fixture exposure versus omission sensitivity
+        run: |
+          python scripts/analyze_model_11_wfd_influence_coverage_association.py \
+            --influence-report artifacts/model-11-team-influence.json \
+            --coverage-report artifacts/model-11-fixture-coverage.json \
+            --output artifacts/model-11-influence-coverage-association.json
       - name: Run repository tests
         run: pytest
       - name: Upload MODEL-11 diagnostic reports
@@ -89,4 +95,5 @@ jobs:
             artifacts/model-11-team-influence.json
             artifacts/model-11-fixture-coverage.json
             artifacts/model-11-information-matrix.json
+            artifacts/model-11-influence-coverage-association.json
           if-no-files-found: warn
