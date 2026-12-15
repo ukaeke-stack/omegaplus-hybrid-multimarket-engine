@@ -12,10 +12,10 @@ _SPEC.loader.exec_module(_MODULE)
 analyze = _MODULE.analyze
 
 
-def _records():
+def _records(count=40):
     teams = ["A", "B", "C", "D"]
     result = []
-    for index in range(40):
+    for index in range(count):
         home, away = teams[index % 4], teams[(index + 1) % 4]
         result.append(WorldFootballDatabaseRecord(
             match_id=f"analysis-{index}", competition_id="league-1",
@@ -74,8 +74,8 @@ def test_split_sample_stability_is_deterministic_and_research_only():
         "approved_training_licences": ["CC0-1.0"],
         "split_sample_diagnostics": True,
     }
-    first = analyze(_records(), **kwargs)
-    second = analyze(_records(), **kwargs)
+    first = analyze(_records(120), **kwargs)
+    second = analyze(_records(120), **kwargs)
     assert first["summary"]["split_sample_diagnostics_enabled"] is True
     assert first["summary"]["split_sample_seeds"] == [17, 37, 73]
     assert first["summary"]["split_sample_comparisons"] == 3
