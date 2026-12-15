@@ -39,6 +39,8 @@ class UnorderedHistoricalModel11:
     regularization: float
     iterations: int
     objective_per_match: float
+    gradient_norm: float
+    optimizer_success: bool
     converged: bool
     chronology_used: bool = False
     benchmark_eligible: bool = False
@@ -249,5 +251,7 @@ def fit_model_11_unordered_historical_snapshot(
         regularization=float(regularization),
         iterations=int(result.nit),
         objective_per_match=float(result.fun),
+        gradient_norm=float(np.linalg.norm(result.jac, ord=2)),
+        optimizer_success=bool(result.success),
         converged=True,
     )
