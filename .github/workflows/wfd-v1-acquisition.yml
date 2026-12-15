@@ -11,9 +11,13 @@ on:
       - "src/omegaplus_engine/data/wfd_v2_import.py"
       - "src/omegaplus_engine/data/schema_v2.py"
       - "src/omegaplus_engine/data/v2_quality.py"
+      - "src/omegaplus_engine/data/wfd_adjudications.py"
+      - "docs/research/WFD_V1_0_0_ADJUDICATIONS_2026-12-15.csv"
       - "pyproject.toml"
       - "tests/test_wfd_acquire.py"
       - "tests/test_wfd_v2_import.py"
+      - "tests/test_v2_quality.py"
+      - "tests/test_wfd_adjudications.py"
   pull_request:
     branches:
       - feature/model-12-wfd-canonical-v2-import
@@ -76,6 +80,12 @@ jobs:
             --expected-sha256 "$CSV_SHA256" \
             --retrieved-at "$RETRIEVED_AT" \
             --confirm-dataset-license "CC BY 4.0"
+      - name: Apply verified date adjudications to a separate research snapshot
+        run: |
+          omegaplus-adjudicate-wfd-v2 \
+            --input artifacts/wfd-v1.0.0/canonical-v2.csv \
+            --adjudications docs/research/WFD_V1_0_0_ADJUDICATIONS_2026-12-15.csv \
+            --output artifacts/wfd-v1.0.0/research-corrected-v2.csv
       - name: Upload immutable acquisition and audit artifacts
         uses: actions/upload-artifact@v4
         with:
