@@ -39,6 +39,11 @@ def test_analysis_reports_season_fit_without_authorizing_predictions():
     assert report["summary"]["competitions_with_pooled_fit"] == 1
     assert report["summary"]["season_groups_fitted"] == 1
     assert report["summary"]["season_training_rows"] == 40
+    diagnostics = report["season_groups"][0]["team_effect_delta_diagnostics"]
+    assert diagnostics["active_teams"] == 4
+    assert diagnostics["active_team_attack_rank_correlation_vs_pooled"] is not None
+    assert diagnostics["active_team_defence_rank_correlation_vs_pooled"] is not None
+    assert report["analysis_schema"] == "model-11-wfd-season-aware-analysis-v3"
     assert report["scientific_status"]["strict_wfd_benchmark_eligible_records"] == 0
     assert report["scientific_status"]["chronological_validation_performed"] is False
     assert report["scientific_status"]["forecasting_authorized"] is False
