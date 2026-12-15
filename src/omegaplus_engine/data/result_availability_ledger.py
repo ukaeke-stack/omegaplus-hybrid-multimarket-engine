@@ -13,7 +13,7 @@ from typing import Iterable
 
 from omegaplus_engine.data.result_availability_evidence import ResultAvailabilityEvidence
 
-LEDGER_SCHEMA_VERSION = "result-availability-evidence-v1"
+LEDGER_SCHEMA_VERSION = "result-availability-evidence-v2"
 
 
 def _timestamp(value: datetime) -> str:
@@ -33,6 +33,12 @@ def _record_dict(item: ResultAvailabilityEvidence) -> dict:
         "raw_sha256": item.raw_sha256,
         "parser_version": item.parser_version,
         "licence_basis": item.licence_basis,
+        "licence_status": item.licence_status,
+        "licence_reference": item.licence_reference,
+        "licence_reviewed_by": item.licence_reviewed_by,
+        "licence_reviewed_at_utc": (
+            _timestamp(item.licence_reviewed_at_utc) if item.licence_reviewed_at_utc else None
+        ),
         "adjudication_status": item.adjudication_status,
         "adjudicated_by": item.adjudicated_by,
         "adjudicated_at_utc": (
@@ -124,6 +130,12 @@ def load_evidence_ledger(path: str | Path) -> list[ResultAvailabilityEvidence]:
                 raw_sha256=row["raw_sha256"],
                 parser_version=row["parser_version"],
                 licence_basis=row["licence_basis"],
+                licence_status=row["licence_status"],
+                licence_reference=row.get("licence_reference"),
+                licence_reviewed_by=row.get("licence_reviewed_by"),
+                licence_reviewed_at_utc=_parse_timestamp(
+                    row.get("licence_reviewed_at_utc"), "licence_reviewed_at_utc"
+                ),
                 adjudication_status=row.get("adjudication_status", "pending"),
                 adjudicated_by=row.get("adjudicated_by"),
                 adjudicated_at_utc=_parse_timestamp(
