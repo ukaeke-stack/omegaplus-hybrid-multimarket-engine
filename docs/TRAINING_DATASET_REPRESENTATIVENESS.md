@@ -11,9 +11,22 @@ module does not independently establish fixture completeness or the truth of
 the declared counts. Thresholds are caller-controlled and are reported with
 the audit result.
 
-The report flags missing periods, underrepresented competition-seasons,
-concentrated competition/source sampling, low team diversity, and binary
-market label imbalance. It does not automatically rebalance, synthesize,
-remove, or modify records. A pass is not proof that the dataset represents
-future fixtures or all football populations, and does not authorize training,
-evaluation, forecasting, or deployment.
+## TRAINING-23 — Coverage expectation integrity
+
+The minimum-coverage evaluator now rejects malformed expectation identifiers,
+boolean/fractional/non-positive thresholds, invalid observed record types,
+negative or non-integer observed counts, and duplicate observed
+competition-season strata. Duplicate observations are rejected instead of
+being silently overwritten by whichever record appears last.
+
+The evaluator continues to report only whether supplied counts meet
+maintainer-declared minimums. It does not infer missing fixture counts,
+independently validate upstream expectations, or upgrade a count threshold
+into proof of season completeness.
+
+The representativeness report flags missing periods, underrepresented
+competition-seasons, concentrated competition/source sampling, low team
+diversity, and binary market label imbalance. It does not automatically
+rebalance, synthesize, remove, or modify records. A pass is not proof that the
+dataset represents future fixtures or all football populations, and does not
+authorize training, evaluation, forecasting, or deployment.
