@@ -6,10 +6,40 @@ promotion, forecasting, or production.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import random
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any
+
+_SHA256 = re.compile(r"sha256:[0-9a-f]{64}")
+_WRAPPER_FIELDS = {"evidence_fingerprint", "status", "limitations"}
+
+
+def _verify_evaluation_fingerprint(evaluation: Mapping[str, Any]) -> None:
+    supplied = evaluation.get("evidence_fingerprint")
+    if not isinstance(supplied, str) or _SHA256.fullmatch(supplied) is None:
+        raise ValueError("evaluation must contain a valid MODEL-08 evidence_fingerprint")
+    payload = {key: value for key, value in evaluation.items() if key not in _WRAPPER_FIELDS}
+    try:
+        raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("evaluation payload cannot be canonically fingerprinted") from exc
+    actual = "sha256:" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    if actual != supplied:
+        raise ValueError("MODEL-08 evidence_fingerprint does not match its payload")
+
+
+def _finite_probability(value: object, field: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{field} must be a probability")
+    result = float(value)
+    if not math.isfinite(result) or not 0.0 <= result <= 1.0:
+        raise ValueError(f"{field} must be finite and in [0, 1]")
+    return result
+
 
 
 def _finite_nonnegative(value: object, field: str) -> float:
@@ -45,11 +75,17 @@ def _paired_metrics(
         raise ValueError("paired comparison is restricted to Over 2.5")
     if evaluation.get("promotion_eligible") is not False or evaluation.get("test_partition_accessed") is not False:
         raise ValueError("evaluation has invalid downstream or test-partition boundary flags")
+    if evaluation.get("training_validation_overlap") is not False:
+        raise ValueError("evaluation has invalid training/validation separation flag")
+    _verify_evaluation_fingerprint(evaluation)
     rows = evaluation.get("scored_rows")
     if not isinstance(rows, Sequence) or isinstance(rows, (str, bytes)):
         raise ValueError("evaluation must contain scored_rows")
     if len(rows) < minimum_sample_size:
         raise ValueError("validation set is below minimum_sample_size")
+    declared_size = evaluation.get("sample_size")
+    if isinstance(declared_size, bool) or not isinstance(declared_size, int) or declared_size != len(rows):
+        raise ValueError("evaluation sample_size does not match scored_rows")
 
     seen: set[str] = set()
     improvements = {"brier": [], "log_loss": []}
@@ -60,13 +96,26 @@ def _paired_metrics(
         if not isinstance(match_id, str) or not match_id.strip() or match_id in seen:
             raise ValueError("scored_rows must contain unique non-empty match IDs")
         seen.add(match_id)
+        outcome = row.get("outcome_over_2_5")
+        if isinstance(outcome, bool) or not isinstance(outcome, int) or outcome not in (0, 1):
+            raise ValueError(f"{match_id}.outcome_over_2_5 must be binary 0 or 1")
+        for prefix in ("candidate", "baseline"):
+            probability = _finite_probability(row.get(f"{prefix}_probability"), f"{match_id}.{prefix}_probability")
+            expected_brier = (probability - outcome) ** 2
+            epsilon = 1e-15
+            expected_log_loss = -math.log(max(epsilon, probability if outcome else 1.0 - probability))
+            actual_brier = _finite_nonnegative(row.get(f"{prefix}_brier"), f"{match_id}.{prefix}_brier")
+            actual_log_loss = _finite_nonnegative(row.get(f"{prefix}_log_loss"), f"{match_id}.{prefix}_log_loss")
+            if not math.isclose(actual_brier, expected_brier, rel_tol=1e-10, abs_tol=1e-12):
+                raise ValueError(f"{match_id}.{prefix}_brier is inconsistent with its probability and outcome")
+            if not math.isclose(actual_log_loss, expected_log_loss, rel_tol=1e-10, abs_tol=1e-12):
+                raise ValueError(f"{match_id}.{prefix}_log_loss is inconsistent with its probability and outcome")
         for metric, candidate_key, baseline_key in (
             ("brier", "candidate_brier", "baseline_brier"),
             ("log_loss", "candidate_log_loss", "baseline_log_loss"),
         ):
             candidate = _finite_nonnegative(row.get(candidate_key), f"{match_id}.{candidate_key}")
             baseline = _finite_nonnegative(row.get(baseline_key), f"{match_id}.{baseline_key}")
-            # Positive values represent baseline loss minus candidate loss.
             improvements[metric].append(baseline - candidate)
     return improvements
 
