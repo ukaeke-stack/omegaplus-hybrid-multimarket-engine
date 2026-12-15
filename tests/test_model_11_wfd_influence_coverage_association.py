@@ -94,3 +94,53 @@ def test_season_stratified_association_marks_constant_exposure_insufficient():
     result = _MODULE._season_stratified(rows, "total_fixtures", "sensitivity")
     assert result[0]["pearson"]["coefficient"] is None
     assert result[0]["pearson"]["status"] == "insufficient_variation_or_sample"
+
+
+def test_season_diagnostics_summarize_coverage_and_omission_stability():
+    influence = {
+        "season_results": [{
+            "competition_id": "league", "season": "2025",
+            "regularization_results": [{
+                "regularization": 0.05, "status": "fitted",
+                "team_omissions": [
+                    {"omitted_team": "A", "status": "fitted",
+                     "attack_log_effect_mae_vs_full": 0.1},
+                    {"omitted_team": "B", "status": "fitted",
+                     "attack_log_effect_mae_vs_full": 0.3},
+                ],
+            }],
+        }],
+    }
+    coverage = {
+        "season_results": [{
+            "competition_id": "league", "season": "2025",
+            "teams": [
+                {"team": "A", "total_fixtures": 8, "home_away_count_gap": 2},
+                {"team": "B", "total_fixtures": 10, "home_away_count_gap": 0},
+                {"team": "C", "total_fixtures": 10, "home_away_count_gap": 2},
+            ],
+        }],
+    }
+    result = _MODULE._season_diagnostics(influence, coverage)[0]
+    assert result["team_count"] == 3
+    assert result["fixture_exposure"] == {
+        "minimum": 8, "maximum": 10, "unique_team_counts": 2,
+    }
+    assert result["home_away_imbalance_fraction"]["median"] == pytest.approx(0.1)
+    fit = result["regularization_results"][0]
+    assert fit["metrics"]["attack_log_effect_mae_vs_full"]["median"] == pytest.approx(0.2)
+    assert fit["metrics"]["attack_log_effect_mae_vs_full"]["p90"] == pytest.approx(0.3)
+    assert fit["metrics"]["attack_log_effect_mae_vs_full"]["n"] == 2
+
+
+def test_season_diagnostics_reports_missing_coverage_without_inventing_values():
+    result = _MODULE._season_diagnostics(
+        {"season_results": [{
+            "competition_id": "league", "season": "2025",
+            "regularization_results": [],
+        }]},
+        {"season_results": []},
+    )[0]
+    assert result["team_count"] == 0
+    assert result["fixture_exposure"]["minimum"] is None
+    assert result["home_away_imbalance_fraction"]["median"] is None
