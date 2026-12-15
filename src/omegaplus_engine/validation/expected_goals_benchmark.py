@@ -122,6 +122,42 @@ def _paired_bootstrap_comparison(
         }
     return result
 
+def _availability_eligibility_report(rows, evidence):
+    """Count evidence by competition, kickoff year and source; do not infer seasons."""
+    evidence_by_match = {}
+    for item in evidence:
+        evidence_by_match.setdefault(item.match_id, []).append(item)
+    fields = ("rows", "accepted_exact_publication", "upper_bound_only",
+              "proxy_derived", "unknown", "conflicts", "strict_eligible", "excluded")
+    groups = {}
+    totals = {name: 0 for name in fields}
+    for row in rows:
+        key = (row.competition, row.kickoff_utc.astimezone(timezone.utc).year, row.source.strip() or "unknown")
+        counts = groups.setdefault(key, {name: 0 for name in fields})
+        counts["rows"] += 1
+        totals["rows"] += 1
+        observations = evidence_by_match.get(row.match_id, [])
+        conflict = any(item.adjudication_status == "conflict" for item in observations)
+        upper = any(item.timestamp_kind in {"first_seen_upper_bound", "archive_capture_upper_bound"} for item in observations)
+        exact = (row.result_available_at_utc is not None and bool(row.result_availability_evidence_ids)
+                 and any(item.strict_observed_eligibility for item in observations))
+        category = "conflicts" if conflict else ("accepted_exact_publication" if exact else ("upper_bound_only" if upper else "unknown"))
+        counts[category] += 1
+        totals[category] += 1
+        if exact and not conflict:
+            counts["strict_eligible"] += 1
+            totals["strict_eligible"] += 1
+        else:
+            counts["excluded"] += 1
+            totals["excluded"] += 1
+    return {
+        "grouping": ["competition", "kickoff_year", "source"],
+        "season_note": "kickoff_year is reported; competition-specific season boundaries are not inferred",
+        "totals": totals,
+        "groups": [{"competition": c, "kickoff_year": y, "source": s, **counts}
+                   for (c, y, s), counts in sorted(groups.items())],
+    }
+
 def benchmark_expected_goals_models(
     history: Iterable[MatchRecord],
     *,
@@ -320,6 +356,7 @@ def benchmark_expected_goals_models(
             "non_competition_rows_ignored": len(rows) - len(competition_rows),
             "duplicate_competition_match_ids": 0,
         },
+        "availability_eligibility": _availability_eligibility_report(competition_rows, availability_evidence),
         "fold_count": len(folds),
         "folds": folds,
         "overall": overall,
