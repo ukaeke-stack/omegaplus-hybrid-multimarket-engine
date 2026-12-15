@@ -23,11 +23,13 @@ def make_zip_bytes(*, corrupt: bool = False) -> bytes:
         archive.writestr("world/2025/league.txt", b"2025-01-01,Home,Away,2,1\\n")
     payload = output.getvalue()
     if corrupt:
-        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
-            info = archive.infolist()[0]
-            data_offset = info.header_offset + 30 + len(info.filename.encode()) + len(info.extra)
+        # Corrupt the central-directory CRC so ZipFile.testzip() must reject
+        # the member deterministically, independent of compression details.
         damaged = bytearray(payload)
-        damaged[data_offset] ^= 0xFF
+        central_directory_offset = damaged.find(b"PK\\x01\\x02")
+        if central_directory_offset < 0:
+            raise AssertionError("test ZIP has no central-directory entry")
+        damaged[central_directory_offset + 16] ^= 0x01
         return bytes(damaged)
     return payload
 
