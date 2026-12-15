@@ -97,7 +97,7 @@ def acquire_wfd_release(
     actual = _sha256(payload)
     if actual != pinned_sha256:
         raise ValueError(
-            WFD archive SHA-256 mismatch: expected configured digest, "
+            "WFD archive SHA-256 mismatch: expected configured digest, ""
             f"received {actual}"
         )
     members = _validate_zip(payload)
