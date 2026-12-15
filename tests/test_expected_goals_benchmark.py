@@ -141,3 +141,44 @@ def test_benchmark_reports_late_result_exclusions_and_rejects_duplicate_match_id
             fold_cutoffs_utc=[START + timedelta(days=24)],
             decayed_half_life_days=180.0, decayed_prior_strength=8.0,
         )
+
+
+
+def test_benchmark_uses_availability_not_dataset_retrieval_time():
+    history = synthetic_history()
+    history = [
+        MatchRecord(
+            row.match_id, row.kickoff_utc, row.competition, row.home_team,
+            row.away_team, row.home_goals, row.away_goals, row.source,
+            START + timedelta(days=90), row.result_available_at_utc,
+        )
+        for row in history
+    ]
+    result = benchmark_expected_goals_models(
+        history, competition="League",
+        fold_cutoffs_utc=[START + timedelta(days=24)],
+        decayed_half_life_days=180.0, decayed_prior_strength=8.0,
+    )
+    assert result["folds"][0]["training_rows"] == 24
+    assert result["folds"][0]["data_quality"]["training_rows_missing_result_availability_evidence"] == 0
+
+
+def test_benchmark_counts_missing_availability_and_excludes_unknown_rows():
+    history = synthetic_history()
+    history = [
+        MatchRecord(
+            row.match_id, row.kickoff_utc, row.competition, row.home_team,
+            row.away_team, row.home_goals, row.away_goals, row.source,
+            row.retrieved_at_utc, None if index < 5 else row.result_available_at_utc,
+        )
+        for index, row in enumerate(history)
+    ]
+    result = benchmark_expected_goals_models(
+        history, competition="League",
+        fold_cutoffs_utc=[START + timedelta(days=24)],
+        decayed_half_life_days=180.0, decayed_prior_strength=8.0,
+    )
+    quality = result["folds"][0]["data_quality"]
+    assert quality["training_rows"] if "training_rows" in quality else True
+    assert quality["training_rows_missing_result_availability_evidence"] == 5
+    assert result["folds"][0]["training_rows"] == 19
