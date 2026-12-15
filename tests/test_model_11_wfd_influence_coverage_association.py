@@ -144,3 +144,28 @@ def test_season_diagnostics_reports_missing_coverage_without_inventing_values():
     assert result["team_count"] == 0
     assert result["fixture_exposure"]["minimum"] is None
     assert result["home_away_imbalance_fraction"]["median"] is None
+
+
+def test_report_records_exact_input_sha256_provenance():
+    report = _MODULE.build_report(
+        {"analysis_schema": "influence-v1", "season_results": []},
+        {"analysis_schema": "coverage-v1", "season_results": []},
+        influence_report_sha256="a" * 64,
+        fixture_coverage_report_sha256="b" * 64,
+    )
+    assert report["source"]["influence_report_sha256"] == "a" * 64
+    assert report["source"]["fixture_coverage_report_sha256"] == "b" * 64
+    assert report["source"]["digest_algorithm"] == "sha256"
+
+
+def test_expected_input_digest_mismatch_is_rejected():
+    with pytest.raises(ValueError, match="SHA256 mismatch"):
+        _MODULE.verify_expected_sha256("a" * 64, "b" * 64, "influence report")
+
+
+def test_sha256_file_hashes_exact_bytes(tmp_path):
+    path = tmp_path / "input.json"
+    path.write_bytes(b'{"stable": true}\\n')
+    import hashlib
+    expected = hashlib.sha256(b'{"stable": true}\\n').hexdigest()
+    assert _MODULE.sha256_file(path) == expected
