@@ -25,6 +25,16 @@ assert _SPEC is not None and _SPEC.loader is not None
 _SPEC.loader.exec_module(_BASE)
 
 
+def _league_like(competition_id):
+    key = competition_id.casefold()
+    return any(token in key for token in (
+        "league", "bundesliga", "serie", "divisi", "national-league",
+        "segunda", "liga", "premier",
+    )) and not any(token in key for token in (
+        "cup", "world-cup", "euro", "champions", "conference", "europa"
+    ))
+
+
 def _teams(rows):
     return sorted({r.home_team.strip().casefold() for r in rows} |
                   {r.away_team.strip().casefold() for r in rows})
@@ -59,7 +69,7 @@ def run_influence_analysis(records, baseline_report, *, source_release_sha256,
         vals = [x[k] for x in fitted for k in (
             "attack_rank_correlation_between_halves", "defence_rank_correlation_between_halves"
         ) if x.get(k) is not None and math.isfinite(x[k])]
-        if vals and _BASE._is_league_competition(group["competition_id"]):
+        if vals and _league_like(group["competition_id"]):
             groups.append((statistics.median(vals), group["competition_id"], group["season"]))
     groups.sort(key=lambda x: (x[0], x[1], x[2]))
     selected = groups[:target_count]
