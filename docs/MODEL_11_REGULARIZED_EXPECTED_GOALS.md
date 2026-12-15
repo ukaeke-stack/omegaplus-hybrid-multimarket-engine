@@ -20,7 +20,7 @@ or the independent-Poisson score-distribution layer.
 The executable rolling-origin harness is in `validation.expected_goals_benchmark`.
 It compares MODEL-11 against the baselines below and emits fold-level and pooled
 metrics. The caller must supply chronological cutoffs; the time-decay half-life
-must be selected on separate validation data, not the scored folds.
+and prior strength must be selected on separate validation data, not the scored folds. The harness requires these values explicitly rather than silently choosing defaults.
 
 The benchmark compares MODEL-11 against:
 1. the existing train-only venue-split shrinkage estimator in
