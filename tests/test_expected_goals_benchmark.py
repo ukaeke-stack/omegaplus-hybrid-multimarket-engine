@@ -32,6 +32,8 @@ def test_rolling_origin_benchmark_scores_only_future_fixtures():
             START + timedelta(days=24),
             START + timedelta(days=36),
         ],
+        decayed_half_life_days=180.0,
+        decayed_prior_strength=8.0,
     )
     assert result["fold_count"] == 2
     assert [fold["training_rows"] for fold in result["folds"]] == [24, 36]
@@ -54,7 +56,10 @@ def test_rolling_origin_benchmark_scores_only_future_fixtures():
 def test_benchmark_rejects_missing_or_non_chronological_folds():
     history = synthetic_history()
     try:
-        benchmark_expected_goals_models(history, competition="League", fold_cutoffs_utc=[])
+        benchmark_expected_goals_models(
+            history, competition="League", fold_cutoffs_utc=[],
+            decayed_half_life_days=180.0, decayed_prior_strength=8.0,
+        )
     except ValueError as error:
         assert "non-empty" in str(error)
     else:
@@ -63,6 +68,7 @@ def test_benchmark_rejects_missing_or_non_chronological_folds():
         benchmark_expected_goals_models(
             history, competition="League",
             fold_cutoffs_utc=[START + timedelta(days=30), START + timedelta(days=20)],
+            decayed_half_life_days=180.0, decayed_prior_strength=8.0,
         )
     except ValueError as error:
         assert "ascending" in str(error)
