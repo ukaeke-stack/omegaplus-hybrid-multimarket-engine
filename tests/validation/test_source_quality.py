@@ -53,3 +53,39 @@ def test_rejects_naive_timestamps_and_retrieval_before_kickoff():
 def test_rejects_unknown_rights_state_value():
     with pytest.raises(ValueError, match="unsupported rights state"):
         audit_source_quality([row()], source_rights_states={"provider_a": "approved"})
+
+
+def test_normalizes_source_ids_before_counting_and_rights_lookup():
+    report = audit_source_quality(
+        [row(source=" provider_a "), row(source="provider_a")],
+        source_rights_states={" provider_a ": "permission_pending"},
+    )
+    assert report["source_record_counts"] == {"provider_a": 2}
+    assert report["rights_states_by_source"] == {"permission_pending": 1}
+
+
+@pytest.mark.parametrize("registry", [[], "provider_a", 42])
+def test_rejects_non_mapping_rights_registry(registry):
+    with pytest.raises(ValueError, match="must be a mapping"):
+        audit_source_quality([row()], source_rights_states=registry)
+
+
+def test_rejects_invalid_rights_registry_entries_even_when_unobserved():
+    with pytest.raises(ValueError, match="non-empty strings"):
+        audit_source_quality([row()], source_rights_states={" ": "unknown"})
+    with pytest.raises(ValueError, match="unsupported rights state"):
+        audit_source_quality([row()], source_rights_states={"unused": "approved"})
+
+
+def test_rejects_rights_ids_that_collide_after_whitespace_normalization():
+    registry = {
+        "provider_a": "unknown",
+        " provider_a ": "permission_pending",
+    }
+    with pytest.raises(ValueError, match="duplicate rights registry source ID"):
+        audit_source_quality([row()], source_rights_states=registry)
+
+
+def test_distinct_source_labels_do_not_claim_provider_independence():
+    report = audit_source_quality([row(), row(source="provider_b")])
+    assert any("do not prove independent providers" in item for item in report["limitations"])
