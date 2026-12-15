@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from datetime import datetime, timezone
 
 import pytest
@@ -60,3 +61,40 @@ def test_verification_rejects_wrong_source_identity(tmp_path):
     manifest = build_import_manifest(source, [_record()], source_id="provider")
     with pytest.raises(ValueError, match="source_id"):
         verify_import_manifest(manifest, source, [_record()], expected_source_id="other")
+
+
+
+def test_canonical_hash_includes_result_availability_and_evidence_lineage():
+    base = _record()
+    available = replace(
+        base,
+        result_available_at_utc=datetime(2025, 8, 1, 18, tzinfo=timezone.utc),
+        result_availability_evidence_ids=("evidence-1",),
+    )
+    changed_time = replace(
+        available,
+        result_available_at_utc=datetime(2025, 8, 1, 18, 1, tzinfo=timezone.utc),
+    )
+    changed_evidence = replace(
+        available, result_availability_evidence_ids=("evidence-2",)
+    )
+    baseline_hash = canonical_records_sha256([base])
+    assert canonical_records_sha256([available]) != baseline_hash
+    assert canonical_records_sha256([changed_time]) != canonical_records_sha256([available])
+    assert canonical_records_sha256([changed_evidence]) != canonical_records_sha256([available])
+
+
+def test_manifest_reports_availability_lineage_counts(tmp_path):
+    source = tmp_path / "matches.csv"
+    source.write_text("sample,data\n1,2\n", encoding="utf-8")
+    evidenced = replace(
+        _record(),
+        result_available_at_utc=datetime(2025, 8, 1, 18, tzinfo=timezone.utc),
+        result_availability_evidence_ids=("evidence-1", "evidence-2"),
+    )
+    manifest = build_import_manifest(source, [evidenced, _record(score=0)], source_id="provider")
+    assert manifest["result_availability"] == {
+        "records_with_observed_availability": 1,
+        "records_with_evidence_references": 1,
+        "records_without_availability": 1,
+    }
