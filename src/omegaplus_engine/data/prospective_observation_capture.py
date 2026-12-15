@@ -81,9 +81,11 @@ class ProspectiveObservation:
             raise ValueError("raw_payload must be non-empty bytes")
         if self.classification not in CLASSIFICATIONS:
             raise ValueError("unsupported observation classification")
-        received = _utc(self.collector_received_at_utc, "collector_received_at_utc", required=True)
-        persisted = _utc(self.collector_persisted_at_utc, "collector_persisted_at_utc", required=True)
-        if persisted < received:
+        _utc(self.collector_received_at_utc, "collector_received_at_utc", required=True)
+        _utc(self.collector_persisted_at_utc, "collector_persisted_at_utc", required=True)
+        received_dt = self.collector_received_at_utc.astimezone(timezone.utc)
+        persisted_dt = self.collector_persisted_at_utc.astimezone(timezone.utc)
+        if persisted_dt < received_dt:
             raise ValueError("collector_persisted_at_utc cannot precede collector_received_at_utc")
         _utc(self.provider_event_time, "provider_event_time")
         _utc(self.retrieved_at_utc, "retrieved_at_utc")
