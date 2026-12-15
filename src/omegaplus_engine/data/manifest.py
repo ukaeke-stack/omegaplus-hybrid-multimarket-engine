@@ -62,6 +62,22 @@ def _validate_availability_lineage(records, availability_evidence) -> None:
         evidence_ids = tuple(record.result_availability_evidence_ids)
         if len(evidence_ids) != len(set(evidence_ids)):
             raise ValueError(f"duplicate availability evidence reference on match {record.match_id}")
+        matching_evidence = [
+            item for item in availability_evidence if item.match_id == record.match_id
+        ]
+        if any(item.adjudication_status == "conflict" for item in matching_evidence):
+            raise ValueError(
+                f"conflicting result-availability evidence for match {record.match_id}"
+            )
+        accepted_exact_ids = {
+            item.evidence_id for item in matching_evidence
+            if item.strict_observed_eligibility
+        }
+        if set(evidence_ids) != accepted_exact_ids:
+            raise ValueError(
+                f"availability evidence references do not include exactly all accepted "
+                f"observations for match {record.match_id}"
+            )
         if bool(evidence_ids) != (record.result_available_at_utc is not None):
             raise ValueError(
                 f"availability timestamp/evidence references are inconsistent for match {record.match_id}"
