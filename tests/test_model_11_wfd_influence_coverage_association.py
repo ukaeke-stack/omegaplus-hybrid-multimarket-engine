@@ -65,3 +65,32 @@ def test_within_season_centering_removes_season_level_offsets():
     assert result["included_seasons"] == 2
     assert result["pearson"]["coefficient"] == pytest.approx(1.0)
     assert result["pearson"]["n"] == 8
+
+
+def test_season_stratified_associations_keep_seasons_separate():
+    rows = []
+    for season, values in (
+        ("s1", ((10, 1), (20, 2), (30, 3))),
+        ("s2", ((10, 3), (20, 2), (30, 1))),
+    ):
+        for exposure, sensitivity in values:
+            rows.append({
+                "competition_id": "league", "season": season,
+                "total_fixtures": exposure, "sensitivity": sensitivity,
+            })
+    result = _MODULE._season_stratified(rows, "total_fixtures", "sensitivity")
+    assert [row["season"] for row in result] == ["s1", "s2"]
+    assert result[0]["pearson"]["coefficient"] == pytest.approx(1.0)
+    assert result[1]["pearson"]["coefficient"] == pytest.approx(-1.0)
+    assert all(row["pearson"]["n"] == 3 for row in result)
+
+
+def test_season_stratified_association_marks_constant_exposure_insufficient():
+    rows = [
+        {"competition_id": "league", "season": "s1",
+         "total_fixtures": 10, "sensitivity": value}
+        for value in (1, 2, 3)
+    ]
+    result = _MODULE._season_stratified(rows, "total_fixtures", "sensitivity")
+    assert result[0]["pearson"]["coefficient"] is None
+    assert result[0]["pearson"]["status"] == "insufficient_variation_or_sample"
