@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import math
+import random
 from typing import Iterable, Sequence
 
 from omegaplus_engine.data.ingest import MatchRecord
@@ -63,6 +64,62 @@ def _score_predictions(rows: list[MatchRecord], predictions: list[tuple[float, f
         },
     }
 
+
+
+def _paired_loss_rows(rows: list[MatchRecord], predictions: list[tuple[float, float]]) -> dict[str, list[float]]:
+    """Per-fixture losses used for paired, same-match uncertainty estimates."""
+    goal_mae, over_brier, over_log_loss = [], [], []
+    epsilon = 1e-15
+    for row, (home_rate, away_rate) in zip(rows, predictions, strict=True):
+        goal_mae.append((abs(home_rate - row.home_goals) + abs(away_rate - row.away_goals)) / 2)
+        probability = goal_market_probabilities(
+            home_rate, away_rate, total_goal_lines=(2.5,)
+        )["markets"]["total_goals"]["2.5"]["over"]
+        outcome = int(row.over_2_5)
+        over_brier.append((probability - outcome) ** 2)
+        clipped = min(1 - epsilon, max(epsilon, probability))
+        over_log_loss.append(
+            -(outcome * math.log(clipped) + (1 - outcome) * math.log(1 - clipped))
+        )
+    return {
+        "goals_mae": goal_mae,
+        "over_2_5_brier": over_brier,
+        "over_2_5_log_loss": over_log_loss,
+    }
+
+
+def _paired_bootstrap_comparison(
+    model_losses: dict[str, list[float]],
+    baseline_losses: dict[str, list[float]],
+    *,
+    samples: int = 2000,
+    seed: int = 20261215,
+) -> dict:
+    """Bootstrap paired per-fixture loss differences; negative favours MODEL-11."""
+    if samples < 100:
+        raise ValueError("bootstrap samples must be at least 100")
+    result = {}
+    rng = random.Random(seed)
+    for metric in model_losses:
+        left, right = model_losses[metric], baseline_losses[metric]
+        if not left or len(left) != len(right):
+            raise ValueError("paired bootstrap requires aligned non-empty fixture losses")
+        differences = [a - b for a, b in zip(left, right, strict=True)]
+        draws = []
+        size = len(differences)
+        for _ in range(samples):
+            draws.append(sum(differences[rng.randrange(size)] for _ in range(size)) / size)
+        draws.sort()
+        result[metric] = {
+            "mean_loss_difference_model_11_minus_baseline": sum(differences) / size,
+            "bootstrap_95_percent_interval": [
+                draws[int(0.025 * (samples - 1))],
+                draws[int(0.975 * (samples - 1))],
+            ],
+            "paired_fixture_count": size,
+            "interpretation": "negative favours MODEL-11; interval crossing zero is inconclusive",
+        }
+    return result
 
 def benchmark_expected_goals_models(
     history: Iterable[MatchRecord],
@@ -175,13 +232,30 @@ def benchmark_expected_goals_models(
         overall[name] = _score_predictions(
             [row for row, _ in values], [pair for _, pair in values]
         )
+    model_11_rows = [row for row, _ in aggregate["model_11_attack_defence"]]
+    model_11_pairs = [pair for _, pair in aggregate["model_11_attack_defence"]]
+    model_11_losses = _paired_loss_rows(model_11_rows, model_11_pairs)
+    paired_comparisons = {}
+    for baseline_name in (
+        "venue_split_shrinkage", "time_decayed_venue_split", "competition_average"
+    ):
+        baseline_rows = [row for row, _ in aggregate[baseline_name]]
+        baseline_pairs = [pair for _, pair in aggregate[baseline_name]]
+        if baseline_rows != model_11_rows:
+            raise RuntimeError("candidate models did not score an identical fixture set")
+        paired_comparisons[baseline_name] = _paired_bootstrap_comparison(
+            model_11_losses, _paired_loss_rows(baseline_rows, baseline_pairs)
+        )
+
     return {
         "competition": competition,
         "fold_count": len(folds),
         "folds": folds,
         "overall": overall,
+        "paired_comparisons": paired_comparisons,
         "protocol": {
             "type": "rolling_origin_chronological",
+            "paired_uncertainty": "deterministic fixture-level paired bootstrap, 2000 resamples",
             "training_requires_kickoff_and_result_availability_before_cutoff": True,
             "test_fixtures_are_strictly_after_fold_cutoff": True,
             "time_decay_half_life_days": decayed_half_life_days,
