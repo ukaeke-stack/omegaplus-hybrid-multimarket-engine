@@ -101,3 +101,22 @@ checksum-pinned `canonical-v2.csv` and baseline fit artifact; it writes a
 machine-readable JSON report. The analysis report generated for this run has
 SHA-256
 `4a26569b32b1ff9ae15482e34cf0b9ea7cf63a6ca85ec710e2e32b9e53f23a77`.
+
+
+## Experimental inference layer
+
+The model now exposes `infer_fixture_markets` for teams present in the same
+competition fit. It converts fitted expected-goals rates into 1X2, BTTS and
+Over 2.5 probabilities plus the five highest-probability scorelines using an
+independent-Poisson score model. The Poisson tails are truncated only after a
+numerical residual bound of at most `1e-12` per team.
+
+This is a controlled research interface, not an authorized forecast:
+- Both teams must exist in the fitted competition; unseen teams are rejected
+  rather than silently assigned average strength.
+- The independence assumption and probability calibration have not been
+  validated against chronological holdout data.
+- The result explicitly carries false benchmark, forecasting and production
+  authorization flags.
+- These probabilities must not be described as proven match-prediction
+  probabilities or used to claim performance.
