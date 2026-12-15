@@ -9,7 +9,7 @@ MODEL-11 strict rolling-origin evaluation requires two independently evidenced e
 
 Both must be strictly earlier than the fold cutoff. A timestamp recording when OMEGAPLUS later downloaded or imported a historical dataset is not a substitute for either event.
 
-Current decision: **no historical availability source or conservative proxy is approved**. Rows without qualifying evidence remain availability-unknown and are excluded from strict MODEL-11 fitting and scoring. This is an eligibility decision, not a model-performance result.
+Current decision: **no historical availability source or conservative proxy is approved**. Rows without qualifying evidence remain availability-unknown and are excluded from the strict chronological MODEL-11 benchmark. Under `MODEL_11_DEVELOPMENT_POLICY.md`, this strict eligibility requirement is not a gate on unordered historical fitting, season-aware experiments, or other non-chronological MODEL-11 research. This is an eligibility decision, not a model-performance result.
 
 ## Critical field-semantics correction
 
@@ -76,7 +76,7 @@ All cutoffs and event times are normalized to UTC. Equality with a cutoff is not
 
 The acquired WFD v1.0.0 release contains 114,465 accepted rows in the corrected research overlay, all date-only, with no kickoff timestamps and no historical result-availability timestamps. Its `retrieved_at_utc` values describe the 2026 acquisition/import, not historical availability.
 
-Therefore WFD v1.0.0 contributes **zero eligible rows** to the current strict MODEL-11 benchmark. It remains useful for source-quality research and non-temporal descriptive analysis only. Do not impute kickoff times, use the 2026 retrieval time as availability, infer availability from the match date, or train MODEL-11 on it.
+Therefore WFD v1.0.0 contributes **zero eligible rows** to the strict MODEL-11 chronological benchmark. This remains unchanged, but it is no longer a development blocker for MODEL-11. The checksum-pinned release may be used for permitted unordered historical fitting and non-temporal research under `MODEL_11_DEVELOPMENT_POLICY.md`, subject to row-level licence approval and provenance controls. Do not impute kickoff times, use the 2026 retrieval time as availability, or infer availability from the match date.
 
 ## Required implementation and acceptance tests
 
@@ -96,4 +96,4 @@ Before benchmark execution:
 
 ## Governance
 
-This document does not authorize a proxy, model fit, benchmark, forecast, production promotion or predictive-improvement claim. The existing owner authorization for WFD v1.0.0 acquisition and quality audit remains limited to that dataset and does not approve an availability-time proxy. A separate explicit owner decision is required before any proxy is used.
+This document does not authorize an availability-time proxy, strict chronological benchmark, forecast, production promotion or predictive-improvement claim. MODEL-11 unordered research is governed separately by `MODEL_11_DEVELOPMENT_POLICY.md`; that policy does not authorize proxies or change strict evidence adjudication. The existing owner authorization for WFD v1.0.0 acquisition and quality audit remains limited to that dataset.
