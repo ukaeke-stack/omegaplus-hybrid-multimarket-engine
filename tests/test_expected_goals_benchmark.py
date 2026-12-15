@@ -74,3 +74,26 @@ def test_benchmark_rejects_missing_or_non_chronological_folds():
         assert "ascending" in str(error)
     else:
         raise AssertionError("unordered folds should be rejected")
+
+
+
+def test_benchmark_rejects_naive_match_timestamps_and_invalid_decay_parameters():
+    history = synthetic_history()
+    naive = history[0]
+    history[0] = MatchRecord(
+        naive.match_id, naive.kickoff_utc.replace(tzinfo=None), naive.competition,
+        naive.home_team, naive.away_team, naive.home_goals, naive.away_goals,
+        naive.source, naive.retrieved_at_utc,
+    )
+    with pytest.raises(ValueError, match="timezone-aware"):
+        benchmark_expected_goals_models(
+            history, competition="League",
+            fold_cutoffs_utc=[START + timedelta(days=24)],
+            decayed_half_life_days=180.0, decayed_prior_strength=8.0,
+        )
+    with pytest.raises(ValueError, match="decayed_half_life_days"):
+        benchmark_expected_goals_models(
+            synthetic_history(), competition="League",
+            fold_cutoffs_utc=[START + timedelta(days=24)],
+            decayed_half_life_days=0.0, decayed_prior_strength=8.0,
+        )
