@@ -21,7 +21,7 @@ omegaplus-audit-coverage = "omegaplus_engine.data.coverage_audit_cli:main"
 omegaplus-parse-football-txt = "omegaplus_engine.data.football_txt_cli:main"
 omegaplus-import-openfootball-archive = "omegaplus_engine.data.openfootball_archive:main"
 omegaplus-canonicalize-openfootball = "omegaplus_engine.data.adapters_openfootball:main"
-omegaplus-import-wfd-v2 = "omegaplus_engine.data.wfd_v2_import:main"
+omegaplus-acquire-wfd = "omegaplus_engine.data.wfd_acquire:main"\nomegaplus-import-wfd-v2 = "omegaplus_engine.data.wfd_v2_import:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
