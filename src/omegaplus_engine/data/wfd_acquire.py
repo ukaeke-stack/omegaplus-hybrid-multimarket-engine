@@ -48,10 +48,21 @@ def _validate_zip(payload: bytes) -> list[str]:
             if sum(item.file_size for item in files) > MAX_UNCOMPRESSED_BYTES:
                 raise ValueError("WFD archive exceeds uncompressed size limit")
             names: list[str] = []
+            seen_names: set[str] = set()
             for item in files:
-                name = item.filename.replace("\\", "/")
-                parts = Path(name).parts
-                if name.startswith("/") or ".." in parts:
+                name = item.filename.replace("\\\\", "/")
+                parts = name.split("/")
+                # Duplicate ZIP names make member selection ambiguous and can
+                # cause the audited member to differ from the imported one.
+                if name in seen_names:
+                    raise ValueError(f"duplicate WFD archive member path: {item.filename}")
+                seen_names.add(name)
+                # Reject POSIX absolute paths, Windows drive paths, and traversal.
+                if (
+                    name.startswith("/")
+                    or (parts and ":" in parts[0])
+                    or any(part in {"", ".", ".."} for part in parts)
+                ):
                     raise ValueError(f"unsafe WFD archive member path: {item.filename}")
                 if item.file_size and item.compress_size == 0:
                     raise ValueError("invalid WFD archive compression metadata")
