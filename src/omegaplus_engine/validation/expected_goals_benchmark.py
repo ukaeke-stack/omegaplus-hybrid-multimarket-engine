@@ -141,6 +141,12 @@ def benchmark_expected_goals_models(
     rows = list(history)
     if any(not isinstance(row, MatchRecord) for row in rows):
         raise ValueError("history must contain MatchRecord values")
+    competition_rows = [
+        row for row in rows if row.competition.strip().casefold() == comp
+    ]
+    match_ids = [row.match_id for row in competition_rows]
+    if len(set(match_ids)) != len(match_ids):
+        raise ValueError("competition history contains duplicate match_id values")
     for row in rows:
         if (not isinstance(row.kickoff_utc, datetime)
                 or row.kickoff_utc.tzinfo is None or row.kickoff_utc.utcoffset() is None
@@ -172,20 +178,27 @@ def benchmark_expected_goals_models(
         )
     }
     for index, cutoff in enumerate(cutoffs):
-        train = [
-            row for row in rows
-            if row.competition.strip().casefold() == comp
-            and row.kickoff_utc.astimezone(timezone.utc) < cutoff
-            and row.retrieved_at_utc.astimezone(timezone.utc) < cutoff
-        ]
         next_cutoff = cutoffs[index + 1] if index + 1 < len(cutoffs) else None
-        test = [
-            row for row in rows
-            if row.competition.strip().casefold() == comp
-            and row.kickoff_utc.astimezone(timezone.utc) >= cutoff
-            and (next_cutoff is None or row.kickoff_utc.astimezone(timezone.utc) < next_cutoff)
-            and row.retrieved_at_utc.astimezone(timezone.utc) >= row.kickoff_utc.astimezone(timezone.utc)
+        train_candidates = [
+            row for row in competition_rows
+            if row.kickoff_utc.astimezone(timezone.utc) < cutoff
         ]
+        train = [
+            row for row in train_candidates
+            if row.retrieved_at_utc.astimezone(timezone.utc) < cutoff
+        ]
+        test_candidates = [
+            row for row in competition_rows
+            if row.kickoff_utc.astimezone(timezone.utc) >= cutoff
+            and (next_cutoff is None or row.kickoff_utc.astimezone(timezone.utc) < next_cutoff)
+        ]
+        test = [
+            row for row in test_candidates
+            if row.retrieved_at_utc.astimezone(timezone.utc) >= row.kickoff_utc.astimezone(timezone.utc)
+        ]
+        training_late_results = len(train_candidates) - len(train)
+        test_unavailable_results = len(test_candidates) - len(test)
+        coverage = len(test) / len(test_candidates) if test_candidates else 0.0
         if len(train) < 20 or len({team for row in train for team in (row.home_team.casefold(), row.away_team.casefold())}) < 4:
             raise ValueError(f"fold {index} has insufficient eligible training history")
         if not test:
@@ -218,8 +231,20 @@ def benchmark_expected_goals_models(
             predictions_by_model["competition_average"].append({
                 "home_expected_goals": comp_home, "away_expected_goals": comp_away
             })
-        fold_result = {"fold": index + 1, "cutoff_utc": cutoff.isoformat().replace("+00:00", "Z"),
-                       "training_rows": len(train), "test_rows": len(test), "models": {}}
+        fold_result = {
+            "fold": index + 1,
+            "cutoff_utc": cutoff.isoformat().replace("+00:00", "Z"),
+            "training_rows": len(train),
+            "test_rows": len(test),
+            "data_quality": {
+                "training_candidates_before_result_availability_filter": len(train_candidates),
+                "training_rows_excluded_result_unavailable_at_cutoff": training_late_results,
+                "test_fixture_candidates_in_fold_window": len(test_candidates),
+                "test_fixtures_excluded_result_unavailable_at_kickoff": test_unavailable_results,
+                "test_scoring_coverage": coverage,
+            },
+            "models": {},
+        }
         for name, model_predictions in predictions_by_model.items():
             pairs = [(float(p["home_expected_goals"]), float(p["away_expected_goals"]))
                      for p in model_predictions]
@@ -249,6 +274,12 @@ def benchmark_expected_goals_models(
 
     return {
         "competition": competition,
+        "input_quality": {
+            "input_rows": len(rows),
+            "competition_rows": len(competition_rows),
+            "non_competition_rows_ignored": len(rows) - len(competition_rows),
+            "duplicate_competition_match_ids": 0,
+        },
         "fold_count": len(folds),
         "folds": folds,
         "overall": overall,
