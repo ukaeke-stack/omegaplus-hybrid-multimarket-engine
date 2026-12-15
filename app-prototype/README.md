@@ -270,3 +270,13 @@ The export is a local research artifact, not a betting slip, odds accumulator, A
 - Added tests for exact cohort matching, sample suppression, deterministic intervals, market separation, duplicate IDs and interpretation guardrails.
 - Run all prototype tests with `node --test tests/app-prototype/*.test.js`.
 - No live results, source authentication, kickoff-time verification, calibration assessment or production-performance claim is added.
+
+
+## APP-25 Forecast temporal integrity audit
+- Added a standalone audit that checks forecast generation time against verified fixture kickoff evidence and settled-result timestamps.
+- Every candidate must first reconcile through APP-22; fixture identity and fixture-provider evidence are checked before timing is assessed.
+- Forecasts generated at or after kickoff are excluded. Missing, malformed, unverified or mismatched timing evidence is marked unknown or invalid, never assumed pre-match.
+- Reports forecast lead time and explicit eligibility counts. It does not authenticate providers or change APP-23 historical metrics.
+- Added tests for pre-match, at/after-kickoff, missing evidence, identity mismatch, timestamp format, settlement chronology and evidence validation.
+- Run all prototype tests with `node --test tests/app-prototype/*.test.js`.
+- This is an audit boundary for supplied evidence; no live fixture schedule or result feed is connected.
