@@ -138,10 +138,6 @@ def _season_diagnostics(influence, coverage):
                 "minimum": min(exposure) if exposure else None,
                 "maximum": max(exposure) if exposure else None,
                 "unique_team_counts": len(set(exposure)),
-                "teams_with_nonmodal_exposure": (
-                    sum(v != max(set(exposure), key=exposure.count) for v in exposure)
-                    if exposure else 0
-                ),
             },
             "home_away_imbalance_fraction": {
                 "median": _median(imbalance),
