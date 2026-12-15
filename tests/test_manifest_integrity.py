@@ -191,3 +191,45 @@ def test_manifest_rejects_nonaccepted_evidence_reference(tmp_path):
         build_import_manifest(
             source, [record], source_id="provider", availability_evidence=[pending]
         )
+
+def test_manifest_verification_rejects_removed_evidence_ledger_summary(tmp_path):
+    source = tmp_path / "matches.csv"
+    source.write_text("sample,data\\n1,2\\n", encoding="utf-8")
+    record = replace(
+        _record(),
+        result_available_at_utc=datetime(2025, 8, 1, 18, tzinfo=timezone.utc),
+        result_availability_evidence_ids=("evidence-1",),
+    )
+    evidence = [_availability_evidence()]
+    manifest = build_import_manifest(
+        source, [record], source_id="provider", availability_evidence=evidence
+    )
+    del manifest["result_availability_evidence_ledger"]
+    with pytest.raises(ValueError, match="summary is missing or malformed"):
+        verify_import_manifest(manifest, source, [record], availability_evidence=evidence)
+
+
+def test_manifest_verification_rejects_ledger_flag_downgrade(tmp_path):
+    source = tmp_path / "matches.csv"
+    source.write_text("sample,data\\n1,2\\n", encoding="utf-8")
+    record = replace(
+        _record(),
+        result_available_at_utc=datetime(2025, 8, 1, 18, tzinfo=timezone.utc),
+        result_availability_evidence_ids=("evidence-1",),
+    )
+    evidence = [_availability_evidence()]
+    manifest = build_import_manifest(
+        source, [record], source_id="provider", availability_evidence=evidence
+    )
+    manifest["result_availability_evidence_ledger"] = {"provided": False}
+    with pytest.raises(ValueError, match="omits required evidence ledger"):
+        verify_import_manifest(manifest, source, [record], availability_evidence=evidence)
+
+
+def test_manifest_verification_rejects_unknown_ledger_summary_fields(tmp_path):
+    source = tmp_path / "matches.csv"
+    source.write_text("sample,data\\n1,2\\n", encoding="utf-8")
+    manifest = build_import_manifest(source, [_record()], source_id="provider")
+    manifest["result_availability_evidence_ledger"]["unexpected"] = True
+    with pytest.raises(ValueError, match="unexpected fields"):
+        verify_import_manifest(manifest, source, [_record()])
