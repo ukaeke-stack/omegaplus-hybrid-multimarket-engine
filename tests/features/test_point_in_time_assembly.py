@@ -121,5 +121,5 @@ def test_feature_assembly_is_deterministic_and_target_outcomes_are_not_serialize
         match("target", 3, hg=0, ag=0),
     ]
     second = build(changed_target_score, ["target"])
-    assert first["assembly_fingerprint"] == second["assembly_fingerprint"]
     assert first["feature_rows"] == second["feature_rows"]
+    assert first["assembly_fingerprint"] == second["assembly_fingerprint"]
