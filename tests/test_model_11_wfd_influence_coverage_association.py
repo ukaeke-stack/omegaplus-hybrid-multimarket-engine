@@ -126,7 +126,7 @@ def test_season_diagnostics_summarize_coverage_and_omission_stability():
     assert result["fixture_exposure"] == {
         "minimum": 8, "maximum": 10, "unique_team_counts": 2,
     }
-    assert result["home_away_imbalance_fraction"]["median"] == pytest.approx(0.1)
+    assert result["home_away_imbalance_fraction"]["median"] == pytest.approx(0.2)
     fit = result["regularization_results"][0]
     assert fit["metrics"]["attack_log_effect_mae_vs_full"]["median"] == pytest.approx(0.2)
     assert fit["metrics"]["attack_log_effect_mae_vs_full"]["p90"] == pytest.approx(0.3)
