@@ -167,17 +167,33 @@ def verify_import_manifest(
         raise ValueError("record row_count does not match manifest")
     if manifest.get("canonical_records_sha256") != canonical_records_sha256(records):
         raise ValueError("canonical record SHA-256 does not match manifest")
-    ledger_summary = manifest.get("result_availability_evidence_ledger", {"provided": False})
-    if ledger_summary.get("provided"):
+    ledger_summary = manifest.get("result_availability_evidence_ledger")
+    records_have_lineage = any(
+        record.result_available_at_utc is not None
+        or bool(record.result_availability_evidence_ids)
+        for record in records
+    )
+    if not isinstance(ledger_summary, dict) or not isinstance(ledger_summary.get("provided"), bool):
+        raise ValueError("manifest result-availability evidence ledger summary is missing or malformed")
+    if ledger_summary["provided"]:
+        if set(ledger_summary) != {"provided", "record_count", "sha256"}:
+            raise ValueError("manifest evidence ledger summary contains missing or unknown fields")
         if availability_evidence is None:
             raise ValueError("manifest requires the result-availability evidence ledger")
-        if ledger_summary.get("record_count") != len(availability_evidence):
+        if not isinstance(ledger_summary["record_count"], int) or ledger_summary["record_count"] < 0:
+            raise ValueError("manifest evidence ledger record_count is invalid")
+        if ledger_summary["record_count"] != len(availability_evidence):
             raise ValueError("availability evidence ledger record_count does not match manifest")
-        if ledger_summary.get("sha256") != canonical_evidence_ledger_sha256(availability_evidence):
+        if ledger_summary["sha256"] != canonical_evidence_ledger_sha256(availability_evidence):
             raise ValueError("availability evidence ledger SHA-256 does not match manifest")
         _validate_availability_lineage(records, availability_evidence)
-    elif availability_evidence is not None:
-        raise ValueError("unexpected availability evidence ledger supplied for manifest")
+    else:
+        if set(ledger_summary) != {"provided"}:
+            raise ValueError("manifest evidence ledger summary contains unexpected fields")
+        if records_have_lineage:
+            raise ValueError("manifest omits required evidence ledger for records with availability lineage")
+        if availability_evidence is not None:
+            raise ValueError("unexpected availability evidence ledger supplied for manifest")
 
 
 def write_import_manifest(manifest: dict, path: str | Path) -> Path:
