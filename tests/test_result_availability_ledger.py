@@ -62,8 +62,10 @@ def test_ledger_serialization_and_hash_are_order_independent():
 
 def test_ledger_hash_changes_when_evidence_metadata_changes():
     original = accepted_evidence()
-    changed = accepted_evidence(licence_basis="different documented basis")\n    changed_review = accepted_evidence(licence_reference="licence-review:other-case")
-    assert canonical_evidence_ledger_sha256([original]) != canonical_evidence_ledger_sha256([changed])\n    assert canonical_evidence_ledger_sha256([original]) != canonical_evidence_ledger_sha256([changed_review])
+    changed = accepted_evidence(licence_basis="different documented basis")
+    changed_review = accepted_evidence(licence_reference="licence-review:other-case")
+    assert canonical_evidence_ledger_sha256([original]) != canonical_evidence_ledger_sha256([changed])
+    assert canonical_evidence_ledger_sha256([original]) != canonical_evidence_ledger_sha256([changed_review])
 
 
 def test_ledger_rejects_duplicate_evidence_ids():
@@ -115,7 +117,7 @@ def test_ledger_rejects_missing_required_record_field(tmp_path):
         load_evidence_ledger(path)
 
 
-def test_ledger_accepts_legacy_v1_record_without_optional_adjudication_fields(tmp_path):
+def test_ledger_accepts_v2_record_without_optional_adjudication_fields(tmp_path):
     payload = json.loads(serialize_evidence_ledger([evidence()]))
     for field in ("adjudication_status", "adjudicated_by", "adjudicated_at_utc"):
         del payload["records"][0][field]
