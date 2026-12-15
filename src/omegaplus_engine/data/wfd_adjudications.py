@@ -27,6 +27,8 @@ def apply_wfd_adjudications(
     input_path: str | Path,
     adjudications_path: str | Path,
     output_path: str | Path,
+    *,
+    require_no_score_conflicts: bool = False,
 ) -> dict[str, object]:
     source = Path(input_path)
     ledger_path = Path(adjudications_path)
@@ -105,10 +107,15 @@ def apply_wfd_adjudications(
     if not applied:
         raise ValueError("adjudication ledger contains no corrections")
 
+    quality = audit_v2_dataset(records).to_dict()
+    if require_no_score_conflicts and quality["conflicting_fixture_groups"]:
+        raise ValueError(
+            "adjudicated research snapshot still contains score-conflicting fixture groups"
+        )
+
     output.parent.mkdir(parents=True, exist_ok=True)
     try:
         write_v2_snapshot(records, output)
-        quality = audit_v2_dataset(records).to_dict()
         manifest = {
             "manifest_version": 1,
             "dataset_version": "1.0.0",
@@ -143,13 +150,21 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--input", required=True, help="Canonical v2 input CSV")
     parser.add_argument("--adjudications", required=True, help="Reviewed adjudication ledger CSV")
     parser.add_argument("--output", required=True, help="New corrected research snapshot CSV")
+    parser.add_argument(
+        "--require-no-score-conflicts",
+        action="store_true",
+        help="Fail closed if any conflicting fixture group remains after adjudication",
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        result = apply_wfd_adjudications(args.input, args.adjudications, args.output)
+        result = apply_wfd_adjudications(
+            args.input, args.adjudications, args.output,
+            require_no_score_conflicts=args.require_no_score_conflicts,
+        )
     except (OSError, ValueError) as exc:
         print(f"WFD adjudication failed: {exc}", file=sys.stderr)
         return 2
