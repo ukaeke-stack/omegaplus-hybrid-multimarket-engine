@@ -113,6 +113,10 @@ class ResultAvailabilityEvidence:
             self.adjudication_status == "accepted"
             and self.timestamp_kind == "exact_publication"
             and self.adjudicated_at_utc is not None
+            and self.licence_status == "approved"
+            and self.licence_reference is not None
+            and self.licence_reviewed_by is not None
+            and self.licence_reviewed_at_utc is not None
         )
 
 
