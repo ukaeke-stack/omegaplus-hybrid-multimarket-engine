@@ -20,7 +20,7 @@ def rows():
         kickoff = CUTOFF - timedelta(days=day)
         result.append(MatchRecord(
             f"m{day}", kickoff, "League", home, away, hg, ag,
-            "synthetic-test", kickoff + timedelta(hours=2),
+            "synthetic-test", kickoff + timedelta(hours=2), kickoff + timedelta(hours=2),
         ))
     return result
 
@@ -39,8 +39,8 @@ def test_fits_team_effects_and_returns_positive_expected_goals():
 
 def test_excludes_future_and_late_available_results():
     history = rows()
-    future = MatchRecord("future", CUTOFF, "League", "A", "B", 8, 0, "test", CUTOFF)
-    late = MatchRecord("late", CUTOFF - timedelta(days=1), "League", "A", "B", 8, 0, "test", CUTOFF)
+    future = MatchRecord("future", CUTOFF, "League", "A", "B", 8, 0, "test", CUTOFF, CUTOFF)
+    late = MatchRecord("late", CUTOFF - timedelta(days=1), "League", "A", "B", 8, 0, "test", CUTOFF, CUTOFF)
     model = fit_attack_defence_expected_goals_model(
         history + [future, late], fit_cutoff_utc=CUTOFF, competition="League"
     )
