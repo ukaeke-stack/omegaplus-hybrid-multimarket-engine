@@ -15,10 +15,7 @@ import re
 from typing import Iterable
 
 from omegaplus_engine.data.adapters_wfd import WorldFootballDatabaseRecord
-from omegaplus_engine.models.attack_defence_expected_goals import (
-    _key,
-    _objective_gradient,
-)
+from omegaplus_engine.models.attack_defence_expected_goals import _key
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
@@ -40,11 +37,13 @@ class UnorderedHistoricalModel11:
     approved_licences: tuple[str, ...]
     regularization: float
     iterations: int
+    objective_per_match: float
     converged: bool
     chronology_used: bool = False
     benchmark_eligible: bool = False
     forecasting_authorized: bool = False
     production_authorized: bool = False
+    optimizer: str = "scipy_lbfgsb"
 
     def estimate_fixture_rates(self, *, home_team: str, away_team: str) -> dict[str, object]:
         """Return experimental expected-goals rates, not an authorized forecast."""
@@ -78,7 +77,7 @@ def fit_model_11_unordered_historical_snapshot(
     competition_id: str,
     approved_training_licences: Iterable[str],
     regularization: float = 0.05,
-    max_iterations: int = 5000,
+    max_iterations: int = 2000,
     tolerance: float = 1e-7,
     minimum_rows: int = 20,
 ) -> UnorderedHistoricalModel11:
@@ -142,33 +141,78 @@ def fit_model_11_unordered_historical_snapshot(
            or row.home_goals < 0 or row.away_goals < 0 for row in rows):
         raise ValueError("goal counts must be non-negative integers")
 
-    mean_goals = sum(row.home_goals + row.away_goals for row in rows) / (2 * len(rows))
+    try:
+        import numpy as np
+        from scipy.optimize import minimize
+        from scipy.special import gammaln
+    except ImportError as exc:
+        raise RuntimeError(
+            "MODEL-11 snapshot fitting requires the optional training dependencies: "
+            "install omegaplus-hybrid-engine[training]"
+        ) from exc
+
+    team_index = {team: index for index, team in enumerate(teams)}
+    home_idx = np.fromiter((team_index[_key(row.home_team)] for row in rows), dtype=np.int32)
+    away_idx = np.fromiter((team_index[_key(row.away_team)] for row in rows), dtype=np.int32)
+    home_goals = np.fromiter((row.home_goals for row in rows), dtype=np.float64)
+    away_goals = np.fromiter((row.away_goals for row in rows), dtype=np.float64)
+    count = len(teams)
+    n = len(rows)
+    mean_goals = float((home_goals.sum() + away_goals.sum()) / (2 * n))
     if mean_goals <= 0:
         raise ValueError("training data must contain goals")
-    params = [math.log(mean_goals), 0.1] + [0.0] * (2 * len(teams))
-    loss, gradient = _objective_gradient(rows, teams, params, float(regularization))
-    converged = False
-    iterations = 0
-    for iterations in range(1, max_iterations + 1):
-        norm_sq = sum(value * value for value in gradient)
-        if math.sqrt(norm_sq) <= tolerance:
-            converged = True
-            break
-        step = min(1.0, 1.0 / math.sqrt(norm_sq))
-        accepted = False
-        for _ in range(40):
-            candidate = [value - step * grad for value, grad in zip(params, gradient, strict=True)]
-            next_loss, next_gradient = _objective_gradient(rows, teams, candidate, float(regularization))
-            if math.isfinite(next_loss) and next_loss <= loss - 1e-4 * step * norm_sq:
-                params, loss, gradient = candidate, next_loss, next_gradient
-                accepted = True
-                break
-            step *= 0.5
-        if not accepted:
-            converged = math.sqrt(norm_sq) <= tolerance * 10
-            break
-    if not converged:
-        raise RuntimeError("MODEL-11 unordered snapshot optimizer did not converge")
+    constant = float((gammaln(home_goals + 1).sum() + gammaln(away_goals + 1).sum()) / n)
+
+    def objective(params):
+        intercept, home_advantage = params[0], params[1]
+        attack = params[2:2 + count]
+        defence = params[2 + count:]
+        eta_home = intercept + home_advantage + attack[home_idx] - defence[away_idx]
+        eta_away = intercept + attack[away_idx] - defence[home_idx]
+        if (
+            np.any(eta_home < -8.0) or np.any(eta_home > math.log(50.0))
+            or np.any(eta_away < -8.0) or np.any(eta_away > math.log(50.0))
+        ):
+            return 1e100, np.zeros_like(params)
+        rate_home = np.exp(eta_home)
+        rate_away = np.exp(eta_away)
+        loss = float(
+            (rate_home.sum() - np.dot(home_goals, eta_home)
+             + rate_away.sum() - np.dot(away_goals, eta_away)) / n
+            + constant
+        )
+        loss += 0.5 * float(regularization) * float(np.dot(params[2:], params[2:]))
+        error_home = (rate_home - home_goals) / n
+        error_away = (rate_away - away_goals) / n
+        gradient = np.zeros_like(params)
+        gradient[0] = error_home.sum() + error_away.sum()
+        gradient[1] = error_home.sum()
+        gradient[2:2 + count] = (
+            np.bincount(home_idx, weights=error_home, minlength=count)
+            + np.bincount(away_idx, weights=error_away, minlength=count)
+            + float(regularization) * attack
+        )
+        gradient[2 + count:] = (
+            -np.bincount(away_idx, weights=error_home, minlength=count)
+            - np.bincount(home_idx, weights=error_away, minlength=count)
+            + float(regularization) * defence
+        )
+        return loss, gradient
+
+    initial = np.zeros(2 + 2 * count, dtype=np.float64)
+    initial[0] = math.log(mean_goals)
+    initial[1] = 0.1
+    result = minimize(
+        objective,
+        initial,
+        method="L-BFGS-B",
+        jac=True,
+        options={"maxiter": max_iterations, "ftol": tolerance, "gtol": tolerance},
+    )
+    if not result.success and np.linalg.norm(result.jac, ord=2) > tolerance * 10:
+        raise RuntimeError(f"MODEL-11 snapshot optimizer did not converge: {result.message}")
+    if not np.all(np.isfinite(result.x)) or not math.isfinite(float(result.fun)):
+        raise ArithmeticError("MODEL-11 snapshot optimizer returned non-finite parameters")
 
     team_count = len(teams)
     fingerprint_payload = {
@@ -179,6 +223,7 @@ def fit_model_11_unordered_historical_snapshot(
         "training_rows": len(rows),
         "model": "model-11-unordered-historical-snapshot-v1",
         "regularization": float(regularization),
+        "optimizer": "scipy_lbfgsb",
     }
     fingerprint = hashlib.sha256(
         json.dumps(fingerprint_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -188,14 +233,15 @@ def fit_model_11_unordered_historical_snapshot(
         dataset_fingerprint=fingerprint,
         competition_id=competition,
         competition_name=rows[0].competition_name,
-        intercept=params[0],
-        home_advantage=params[1],
-        attack=dict(zip(teams, params[2:2 + team_count], strict=True)),
-        defence=dict(zip(teams, params[2 + team_count:], strict=True)),
+        intercept=float(result.x[0]),
+        home_advantage=float(result.x[1]),
+        attack=dict(zip(teams, result.x[2:2 + team_count].tolist(), strict=True)),
+        defence=dict(zip(teams, result.x[2 + team_count:].tolist(), strict=True)),
         training_rows=len(rows),
         excluded_unapproved_rows=excluded,
         approved_licences=approved,
         regularization=float(regularization),
-        iterations=iterations,
+        iterations=int(result.nit),
+        objective_per_match=float(result.fun),
         converged=True,
     )
