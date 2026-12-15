@@ -17,7 +17,12 @@ or the independent-Poisson score-distribution layer.
 - The model emits home and away expected-goals rates only.
 
 ## Independent benchmark protocol (not yet executed)
-The benchmark must compare MODEL-11 against:
+The executable rolling-origin harness is in `validation.expected_goals_benchmark`.
+It compares MODEL-11 against the baselines below and emits fold-level and pooled
+metrics. The caller must supply chronological cutoffs; the time-decay half-life
+must be selected on separate validation data, not the scored folds.
+
+The benchmark compares MODEL-11 against:
 1. the existing train-only venue-split shrinkage estimator in
    `models.expected_goals`;
 2. a competition-average rate baseline;
@@ -33,8 +38,9 @@ Do not tune on the final holdout. Market-implied comparisons require timestamped
 odds and are omitted when those data are unavailable.
 
 ## Status and limitations
-This PR implements the new estimator and synthetic contract tests only.
-No independent real-world benchmark has yet been executed; no performance gain
+This PR implements the new estimator, a chronological benchmark harness, and
+synthetic contract tests. The harness has not yet been run on an independently
+verified real-world dataset; no performance gain
 is claimed. Synthetic fixtures verify code behavior, not predictive skill.
 Over 2.5 remains the only research-enabled market. The model is not authorized
 for forecasting, promotion, or production.
