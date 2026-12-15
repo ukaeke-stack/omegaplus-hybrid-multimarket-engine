@@ -71,3 +71,40 @@ def test_wfd_adapter_rejects_missing_row_level_license(tmp_path):
     _, adapter = _adapter(tmp_path, bad)
     with pytest.raises(ValueError, match="upstream_licence"):
         adapter.fetch_matches()
+
+def test_wfd_adapter_preserves_rows_with_blank_dates_as_unknown(tmp_path):
+    undated = (
+        "eng1,Example League,England,2024-25,3,,Home FC,Away FC,2,1,"
+        "Open source,https://example.org/undated,CC0\\n"
+    )
+    dated = (
+        "eng1,Example League,England,2024-25,4,2024-08-15,Home FC,Away FC,1,0,"
+        "Open source,https://example.org/dated,CC0\\n"
+    )
+    _, adapter = _adapter(tmp_path, HEADER + undated + dated)
+
+    rows = adapter.fetch_matches()
+
+    assert len(rows) == 2
+    assert rows[0].match_date is None
+    assert rows[0].kickoff_utc is None
+    assert rows[0].date_precision == "unknown"
+    assert rows[0].source_row_number == 2
+    assert rows[0].upstream_source_url == "https://example.org/undated"
+    assert rows[0].match_id.startswith("wfd-v1.0.0-r2-")
+    assert rows[1].match_date.isoformat() == "2024-08-15"
+    assert rows[1].date_precision == "date"
+
+
+def test_wfd_adapter_treats_whitespace_only_date_as_unknown(tmp_path):
+    undated = (
+        "eng1,Example League,England,2024-25,3,   ,Home FC,Away FC,2,1,"
+        "Open source,https://example.org/undated,CC0\\n"
+    )
+    _, adapter = _adapter(tmp_path, HEADER + undated)
+
+    [record] = adapter.fetch_matches()
+
+    assert record.match_date is None
+    assert record.kickoff_utc is None
+    assert record.date_precision == "unknown"
