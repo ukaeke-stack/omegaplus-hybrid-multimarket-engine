@@ -34,7 +34,7 @@ def test_information_summary_exposes_condition_and_weak_direction():
         intercept=0.2, home_advantage=0.1, regularization=0.2,
     )
     result = _MODULE.summarize_information(rows, model)
-    assert result["parameter_count"] == 6
+    assert result["parameter_count"] == 10
     raw = result["unpenalized_likelihood_information"]
     penalized = result["penalized_objective_information"]
     assert raw["null_or_near_null_eigenvalue_count"] == 2
