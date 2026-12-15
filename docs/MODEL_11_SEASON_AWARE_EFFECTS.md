@@ -16,3 +16,5 @@ This branch adds a season-grouped parameter layer on top of the unordered histor
 This is a structural experiment, not chronological validation. It does not establish when results became public, and it does not authorize recency weighting, rolling-origin evaluation, benchmark claims, real-world forecasts, or production use. Season strings may be inconsistent or missing in source records; missing labels are not silently imputed into a season.
 
 The strict MODEL-11 WFD benchmark eligibility count remains zero. All authorization flags remain false.
+
+The layer also exposes season-conditioned expected-goals rates. Returned values identify the season sample size, shrinkage weight, and whether pooled fallback was used. The interface keeps chronology, benchmark, forecasting, and production authorization flags false.
