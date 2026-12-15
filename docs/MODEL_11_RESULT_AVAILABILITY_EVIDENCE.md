@@ -17,7 +17,7 @@ The legacy `MatchRecord.retrieved_at_utc` field and canonical v2 `retrieved_at_u
 
 The current MODEL-11 fitting and rolling-origin benchmark paths have been corrected to require an explicit `result_available_at_utc` value and do not fall back to `retrieved_at_utc`. The field is populated by the canonical CSV ingestion path only when supplied adjudicated exact-publication evidence resolves for the same immutable `match_id`; a bare CSV timestamp is rejected. Missing evidence remains unknown and is excluded.
 
-The evidence dataclass and resolver validate metadata shape, adjudication state and timestamp consistency. They do **not** independently authenticate the source, fetch or verify the preserved response bytes, establish licence rights, or prove that an adjudicator's decision is correct. Those remain external evidence-review obligations. Lower-level direct construction of `MatchRecord` is possible for internal/test code, so benchmark entry points must continue to enforce eligibility and must not treat arbitrary object construction as source verification.
+The evidence dataclass and resolver validate metadata shape, adjudication state and timestamp consistency. A separate artifact verifier now checks supplied raw bytes or a preserved regular file against the recorded SHA-256, using bounded streaming reads for files and rejecting symlinks, empty artifacts, oversize files and digest mismatches. This establishes byte integrity only: it does **not** independently authenticate the source, prove that the artifact is contemporaneous, establish timestamp semantics or licence rights, or prove that an adjudicator's decision is correct. Those remain external evidence-review obligations. Lower-level direct construction of `MatchRecord` is possible for internal/test code, so benchmark entry points must continue to enforce eligibility and must not treat arbitrary object construction as source verification.
 
 ## Acceptable evidence hierarchy
 
@@ -84,14 +84,15 @@ Before benchmark execution:
 1. Add a distinct optional/required-by-benchmark `result_available_at_utc` field or immutable match-ID evidence ledger; preserve `retrieved_at_utc` unchanged. **Implemented as an optional `MatchRecord` field plus immutable evidence records and a fail-closed resolver.**
 2. Make ingestion populate availability only from adjudicated exact-publication evidence; reject bare CSV timestamps and exclude missing evidence. **Implemented in `parse_match_rows` and `load_matches_csv`; direct construction of `MatchRecord` remains a lower-level trusted-code boundary and must not be mistaken for provenance verification.**
 3. Preserve evidence identifiers on each ingested `MatchRecord`, include availability and evidence references in the canonical-record integrity hash, and report availability-lineage counts in import manifests. **Implemented; this retains references and detects record-lineage changes but does not itself archive or authenticate the underlying evidence bytes.**
-4. Persist the complete evidence metadata ledger with a versioned deterministic JSON schema, stable ordering, duplicate-ID rejection, UTC-normalized round trips and a SHA-256 digest. Bind the ledger digest/count into import manifests and verify that every record reference resolves to evidence for the same match. **Implemented for metadata records; raw evidence bytes remain external and are not archived by this ledger.**
-5. Make MODEL-11 fitting and the rolling-origin harness require explicit availability evidence; missing values must fail closed or be excluded with a counted reason.
-6. Remove every fallback from result availability to retrieval time.
-7. Report counts for observed timestamps, validated upper-bound observations, proxy-derived values, unknown values, conflicts and exclusions by competition/season/source.
-8. Test that changing `retrieved_at_utc` alone cannot change training eligibility.
-9. Test exact-cutoff exclusion, missing availability exclusion, timezone normalization, conflicting evidence quarantine, and no-proxy default.
-10. Keep proxy sensitivity outputs distinct from strict observed-timestamp results.
-11. Freeze fold cutoffs and validation/holdout boundaries before inspecting final holdout outcomes.
+4. Persist the complete evidence metadata ledger with a versioned deterministic JSON schema, stable ordering, duplicate-ID rejection, UTC-normalized round trips and a SHA-256 digest. Bind the ledger digest/count into import manifests and verify that every record reference resolves to evidence for the same match. **Implemented for metadata records.**
+5. Preserve raw source bytes in a separately governed artifact store and verify each artifact against its evidence-record SHA-256 before adjudication or import. **Integrity verification helper implemented; artifact acquisition, durable storage, access controls, retention and source authenticity remain external.**
+6. Make MODEL-11 fitting and the rolling-origin harness require explicit availability evidence; missing values must fail closed or be excluded with a counted reason.
+7. Remove every fallback from result availability to retrieval time.
+8. Report counts for observed timestamps, validated upper-bound observations, proxy-derived values, unknown values, conflicts and exclusions by competition/season/source.
+9. Test that changing `retrieved_at_utc` alone cannot change training eligibility.
+10. Test exact-cutoff exclusion, missing availability exclusion, timezone normalization, conflicting evidence quarantine, and no-proxy default.
+11. Keep proxy sensitivity outputs distinct from strict observed-timestamp results.
+12. Freeze fold cutoffs and validation/holdout boundaries before inspecting final holdout outcomes.
 
 ## Governance
 
