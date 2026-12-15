@@ -31,6 +31,8 @@ def test_actual_imported_wfd_snapshot_export_reload_is_reproducible(
 
     imported = read_v2_snapshot(source)
     assert len(imported) == 114_465
+    assert all(row.date_precision == "date" for row in imported)
+    assert all(row.kickoff_utc is None for row in imported)
     imported_digest = canonical_v2_sha256(imported)
     precision_counts = {
         precision: sum(row.date_precision == precision for row in imported)
@@ -43,6 +45,7 @@ def test_actual_imported_wfd_snapshot_export_reload_is_reproducible(
     assert reloaded == sorted(imported, key=lambda row: row.match_id)
     assert canonical_v2_sha256(reloaded) == imported_digest
     assert len(reloaded) == len(imported)
+    assert all(row.date_precision == "date" for row in reloaded)
     assert {
         precision: sum(row.date_precision == precision for row in reloaded)
         for precision in ("date", "timestamp")
