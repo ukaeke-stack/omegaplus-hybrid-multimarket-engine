@@ -61,7 +61,7 @@ def test_acquire_archive_rejects_non_zip_payload(tmp_path: Path):
     response = io.BytesIO(b"not a zip")
     response.headers = {"Content-Length": "9"}  # type: ignore[attr-defined]
     with patch("omegaplus_engine.data.free_sources.urllib.request.urlopen", return_value=response):
-        with pytest.raises(ValueError, match="valid ZIP"):
+        with pytest.raises(ValueError, match="ZIP archive"):
             acquire_archive("openfootball/world", COMMIT, tmp_path / "world.zip")
 
 
