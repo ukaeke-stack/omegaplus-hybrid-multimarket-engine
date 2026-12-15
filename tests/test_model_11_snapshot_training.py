@@ -1,4 +1,5 @@
-from datetime import date, datetime, timezone
+from dataclasses import replace
+from datetime import date
 
 import pytest
 
@@ -74,9 +75,7 @@ def test_estimated_rates_are_positive_and_explicitly_experimental():
 
 def test_unapproved_row_level_licences_are_excluded_and_counted():
     rows = records()
-    rows[0] = WorldFootballDatabaseRecord(
-        **{**rows[0].__dict__, "upstream_licence": "unknown"}
-    )
+    rows[0] = replace(rows[0], upstream_licence="unknown")
     model = fit(rows)
     assert model.training_rows == 39
     assert model.excluded_unapproved_rows == 1
@@ -94,9 +93,7 @@ def test_invalid_source_digest_is_rejected():
 
 def test_duplicate_match_ids_are_rejected():
     rows = records()
-    rows[1] = WorldFootballDatabaseRecord(
-        **{**rows[1].__dict__, "match_id": rows[0].match_id}
-    )
+    rows[1] = replace(rows[1], match_id=rows[0].match_id)
     with pytest.raises(ValueError, match="duplicate match_id"):
         fit(rows)
 
