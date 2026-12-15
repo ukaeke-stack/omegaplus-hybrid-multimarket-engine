@@ -90,7 +90,8 @@ jobs:
           omegaplus-adjudicate-wfd-v2 \
             --input artifacts/wfd-v1.0.0/canonical-v2.csv \
             --adjudications docs/research/WFD_V1_0_0_ADJUDICATIONS_2026-12-15.csv \
-            --output artifacts/wfd-v1.0.0/research-corrected-v2.csv
+            --output artifacts/wfd-v1.0.0/research-corrected-v2.csv \
+            --require-no-score-conflicts
       - name: Upload immutable acquisition and audit artifacts
         uses: actions/upload-artifact@v4
         with:
