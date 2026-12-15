@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import pytest
 
 from omegaplus_engine.data.ingest import MatchRecord
-from omegaplus_engine.data.manifest import (
+from omegaplus_engine.data.result_availability_evidence import ResultAvailabilityEvidence\nfrom omegaplus_engine.data.manifest import (
     build_import_manifest,
     canonical_records_sha256,
     verify_import_manifest,
@@ -98,3 +98,60 @@ def test_manifest_reports_availability_lineage_counts(tmp_path):
         "records_with_evidence_references": 1,
         "records_without_availability": 1,
     }
+
+
+
+def _availability_evidence():
+    observed = datetime(2025, 8, 1, 18, tzinfo=timezone.utc)
+    retrieved = observed.replace(minute=5)
+    return ResultAvailabilityEvidence(
+        evidence_id="evidence-1", match_id="m1", source_name="Official",
+        canonical_url="https://example.org/m1", observed_at_utc=observed,
+        timestamp_kind="exact_publication", retrieved_at_utc=retrieved,
+        raw_evidence_ref="archive://m1", raw_sha256="a" * 64,
+        parser_version="1", licence_basis="review required",
+        adjudication_status="accepted", adjudicated_by="reviewer",
+        adjudicated_at_utc=retrieved.replace(minute=6),
+    )
+
+
+def test_manifest_binds_evidence_ledger_hash_and_references(tmp_path):
+    source = tmp_path / "matches.csv"
+    source.write_text("sample,data\\n1,2\\n", encoding="utf-8")
+    record = replace(
+        _record(),
+        result_available_at_utc=datetime(2025, 8, 1, 18, tzinfo=timezone.utc),
+        result_availability_evidence_ids=("evidence-1",),
+    )
+    evidence = [_availability_evidence()]
+    manifest = build_import_manifest(
+        source, [record], source_id="provider", availability_evidence=evidence
+    )
+    assert manifest["result_availability_evidence_ledger"]["provided"] is True
+    assert manifest["result_availability_evidence_ledger"]["record_count"] == 1
+    verify_import_manifest(manifest, source, [record], availability_evidence=evidence)
+
+
+def test_manifest_rejects_missing_or_mismatched_evidence_references(tmp_path):
+    source = tmp_path / "matches.csv"
+    source.write_text("sample,data\\n1,2\\n", encoding="utf-8")
+    record = replace(_record(), result_availability_evidence_ids=("missing",))
+    with pytest.raises(ValueError, match="missing availability evidence"):
+        build_import_manifest(source, [record], source_id="provider", availability_evidence=[])
+
+
+def test_manifest_verification_rejects_changed_evidence_ledger(tmp_path):
+    source = tmp_path / "matches.csv"
+    source.write_text("sample,data\\n1,2\\n", encoding="utf-8")
+    record = replace(
+        _record(),
+        result_available_at_utc=datetime(2025, 8, 1, 18, tzinfo=timezone.utc),
+        result_availability_evidence_ids=("evidence-1",),
+    )
+    evidence = [_availability_evidence()]
+    manifest = build_import_manifest(
+        source, [record], source_id="provider", availability_evidence=evidence
+    )
+    changed = [replace(evidence[0], licence_basis="changed")]
+    with pytest.raises(ValueError, match="ledger SHA-256"):
+        verify_import_manifest(manifest, source, [record], availability_evidence=changed)
