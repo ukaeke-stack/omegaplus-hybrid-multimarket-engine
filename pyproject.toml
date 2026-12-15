@@ -20,6 +20,7 @@ omegaplus-acquire-free-source = "omegaplus_engine.data.free_sources:main"
 omegaplus-audit-coverage = "omegaplus_engine.data.coverage_audit_cli:main"
 omegaplus-parse-football-txt = "omegaplus_engine.data.football_txt_cli:main"
 omegaplus-import-openfootball-archive = "omegaplus_engine.data.openfootball_archive:main"
+omegaplus-canonicalize-openfootball = "omegaplus_engine.data.adapters_openfootball:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
