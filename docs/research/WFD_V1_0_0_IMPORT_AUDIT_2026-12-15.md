@@ -54,26 +54,30 @@ The dataset is not a complete global football inventory. The accepted rows repre
 
 The quality report describes supplied records only. It cannot infer absent fixtures or missing seasons without an independent expected-fixture inventory. The release's supplied coverage must not be interpreted as complete league coverage.
 
-## Unresolved score conflict
+## Reconciled fixture-date anomaly
 
-The quality audit detected one same-competition, same-date, same-home/away-team group with conflicting scores:
+The raw quality audit correctly detected one same-competition, same-date, same-home/away-team group with conflicting scores:
 
 - Competition: Italian Serie B (`comp-italian-serie-b`)
-- Date: 2017-01-21
+- Raw date on both WFD rows: 2017-01-21
 - Fixture: Brescia Calcio vs US Avellino
 - Record A: match ID `wfd-v1.0.0-r103844-e0395bcf85e2dbd1`, season `2016-17`, score 0-2
 - Record B: match ID `wfd-v1.0.0-r103850-745f71010c2fe5dd`, season `2017-18`, score 2-3
 
-The season labels and scores conflict for the same date and teams. No attempt was made to choose a winner, deduplicate, or silently repair either row. Both records must remain excluded from model-training eligibility until independently reconciled against authoritative source records. The conflict is preserved in the machine-readable quality report.
+The upstream OpenFootball season files resolve this as a date-field error, not a duplicate match:
+- The 2016-17 source lists Brescia 0-2 Avellino on 2017-01-21 (Matchday 22): https://openfootball.github.io/italy/2016-17_2-serieb.html
+- The 2017-18 source lists Brescia 2-3 Avellino on 2018-01-21 (Matchday 22): https://openfootball.github.io/italy/2017-18_2-serieb.html
+
+**Adjudication:** retain the 2016-17 record unchanged; the 2017-18 record's date should be 2018-01-21. The pinned raw archive and original canonical import remain immutable. This correction must be applied only through a separately versioned, provenance-bearing research-data overlay; do not silently rewrite the raw source row. The raw quality report continues to flag the uncorrected source pair until that overlay is applied and re-audited.
 
 ## Eligibility decision
 
-**Training eligibility: NOT APPROVED. Forecast authorization: NOT GRANTED.**
+**Raw snapshot training eligibility: NOT APPROVED. Forecast authorization: NOT GRANTED.**
 
 Reasons:
-1. The dataset has a material unresolved score conflict.
+1. The raw snapshot contains one verified date error. It is adjudicated to 2018-01-21 but still requires a versioned overlay and a repeat audit before model use.
 2. Date precision is date-only for every accepted record; timestamp-dependent features and within-day sequencing are unavailable.
 3. Coverage is geographically and competitively selective, with no independent expected-fixture inventory to quantify missingness.
 4. The import audit does not establish leakage-safe training splits, independent benchmark performance, or predictive improvement.
 
-Next permitted work is further source reconciliation, coverage assessment, and leakage-safe benchmark design. Do not train or promote MODEL-11 on this snapshot until its eligibility criteria are explicitly satisfied. The 189 quarantined rows and the two conflicting-fixture rows must not be treated as completed 0-0 matches.
+Next permitted work is to implement and test the explicit correction overlay, repeat the quality audit, assess coverage, and then determine the research-only MODEL-11 training cohort. Do not promote the model or claim predictive improvement. The 189 quarantined rows must not be treated as completed 0-0 matches.
