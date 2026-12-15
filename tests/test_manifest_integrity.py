@@ -156,3 +156,34 @@ def test_manifest_verification_rejects_changed_evidence_ledger(tmp_path):
     changed = [replace(evidence[0], licence_basis="changed")]
     with pytest.raises(ValueError, match="ledger SHA-256"):
         verify_import_manifest(manifest, source, [record], availability_evidence=changed)
+
+
+def test_manifest_rejects_availability_timestamp_not_supported_by_ledger(tmp_path):
+    source = tmp_path / "matches.csv"
+    source.write_text("sample,data\\n1,2\\n", encoding="utf-8")
+    record = replace(
+        _record(),
+        result_available_at_utc=datetime(2025, 8, 1, 18, 1, tzinfo=timezone.utc),
+        result_availability_evidence_ids=("evidence-1",),
+    )
+    with pytest.raises(ValueError, match="timestamp does not match"):
+        build_import_manifest(
+            source, [record], source_id="provider",
+            availability_evidence=[_availability_evidence()],
+        )
+
+
+def test_manifest_rejects_nonaccepted_evidence_reference(tmp_path):
+    source = tmp_path / "matches.csv"
+    source.write_text("sample,data\\n1,2\\n", encoding="utf-8")
+    record = replace(
+        _record(),
+        result_available_at_utc=datetime(2025, 8, 1, 18, tzinfo=timezone.utc),
+        result_availability_evidence_ids=("evidence-1",),
+    )
+    pending = replace(_availability_evidence(), adjudication_status="pending",
+                      adjudicated_by=None, adjudicated_at_utc=None)
+    with pytest.raises(ValueError, match="not accepted exact-publication"):
+        build_import_manifest(
+            source, [record], source_id="provider", availability_evidence=[pending]
+        )
