@@ -10,6 +10,13 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from typing import Any
 
+_RIGHTS_STATES = {
+    "commercial_use_reviewed",
+    "research_only_permission_required",
+    "permission_pending",
+    "unknown",
+}
+
 
 def _timestamp(value: object, field: str) -> datetime | None:
     if value is None or value == "":
@@ -25,6 +32,26 @@ def _timestamp(value: object, field: str) -> datetime | None:
     return parsed.astimezone(timezone.utc)
 
 
+def _validated_rights_registry(
+    source_rights_states: Mapping[str, str] | None,
+) -> dict[str, str]:
+    if source_rights_states is None:
+        return {}
+    if not isinstance(source_rights_states, Mapping):
+        raise ValueError("source_rights_states must be a mapping")
+    normalized: dict[str, str] = {}
+    for source_id, state in source_rights_states.items():
+        if not isinstance(source_id, str) or not source_id.strip():
+            raise ValueError("rights registry source IDs must be non-empty strings")
+        key = source_id.strip()
+        if key in normalized:
+            raise ValueError(f"duplicate rights registry source ID after trimming: {key}")
+        if not isinstance(state, str) or state not in _RIGHTS_STATES:
+            raise ValueError(f"unsupported rights state for {key}: {state}")
+        normalized[key] = state
+    return normalized
+
+
 def audit_source_quality(
     rows: Sequence[Mapping[str, Any]],
     *,
@@ -38,7 +65,7 @@ def audit_source_quality(
     """
     if not isinstance(rows, Sequence) or isinstance(rows, (str, bytes)):
         raise ValueError("rows must be a sequence")
-    rights = source_rights_states or {}
+    rights = _validated_rights_registry(source_rights_states)
     counts: Counter[str] = Counter()
     lags: list[float] = []
     missing_source = missing_retrieval = missing_evidence = 0
@@ -48,9 +75,8 @@ def audit_source_quality(
         source_id = row.get("source_id") or row.get("source")
         if not isinstance(source_id, str) or not source_id.strip():
             missing_source += 1
-            source_id = None
         else:
-            counts[source_id] += 1
+            counts[source_id.strip()] += 1
         retrieved = _timestamp(row.get("retrieved_at_utc"), "retrieved_at_utc")
         kickoff = _timestamp(row.get("kickoff_utc"), "kickoff_utc")
         if retrieved is None:
@@ -67,15 +93,7 @@ def audit_source_quality(
     known_sources = sorted(counts)
     rights_counts: Counter[str] = Counter()
     for source_id in known_sources:
-        state = rights.get(source_id, "unknown")
-        if state not in {
-            "commercial_use_reviewed",
-            "research_only_permission_required",
-            "permission_pending",
-            "unknown",
-        }:
-            raise ValueError(f"unsupported rights state for {source_id}: {state}")
-        rights_counts[state] += 1
+        rights_counts[rights.get(source_id, "unknown")] += 1
     return {
         "record_count": n,
         "distinct_sources": len(known_sources),
@@ -104,6 +122,7 @@ def audit_source_quality(
         "forecast_weighting_applied": False,
         "limitations": [
             "Observed records do not establish full fixture or season coverage.",
+            "Distinct source labels do not prove independent providers or independent evidence.",
             "Retrieval lag is not the same as result-availability time used for leakage control.",
             "Source rights states are registry declarations, not legal conclusions.",
             "No source reliability weighting or automatic source approval is applied.",
