@@ -152,7 +152,7 @@ def main():
     coverage = json.loads(args.coverage_report.read_text(encoding="utf-8"))
     report = build_report(influence, coverage)
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    args.output.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
     print(json.dumps({"output": str(args.output),
                       "joined_omission_count": report["joined_omission_count"]}, indent=2))
 
