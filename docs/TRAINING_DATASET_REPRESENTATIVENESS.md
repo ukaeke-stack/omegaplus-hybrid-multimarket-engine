@@ -30,3 +30,25 @@ diversity, and binary market label imbalance. It does not automatically
 rebalance, synthesize, remove, or modify records. A pass is not proof that the
 dataset represents future fixtures or all football populations, and does not
 authorize training, evaluation, forecasting, or deployment.
+
+
+## TRAINING-24 — Historical evidence and provider independence
+
+A read-only historical evidence audit now groups observations by match ID,
+detects score disagreement, and distinguishes evidence verification from
+provider independence. A match is labelled corroborated only when every
+observation declares verified evidence with a non-empty reference, every
+source has a reviewed provider-group mapping, and at least two distinct
+provider groups agree on the score.
+
+Repeated observations from one source or multiple source labels mapped to the
+same provider group do not count as independent corroboration. Missing
+provider-group mappings remain unknown; they are never inferred from source
+names. Conflicting scores and unverified evidence receive separate statuses.
+
+The provider-group registry is an explicit upstream review declaration. This
+audit does not independently verify corporate ownership, feed lineage, URL
+authenticity, or the truth of the result. It does not automatically remove
+records, apply source weights, establish legal rights, or authorize training.
+Only `over_2_5` remains research-enabled; this work does not activate any
+additional prediction market.
