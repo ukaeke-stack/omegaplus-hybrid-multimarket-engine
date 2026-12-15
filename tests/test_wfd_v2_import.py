@@ -143,9 +143,9 @@ def test_wfd_import_still_preserves_timezone_timestamp_and_date_precision(tmp_pa
 def test_wfd_import_retains_quarantine_when_every_row_has_invalid_date(tmp_path):
     rows = (
         "eng1,Example League,England,2024-25,1,,Blank Date FC,Away FC,1,0,"
-        "Open source,https://example.org/blank,CC0-1.0\\n"
+        "Open source,https://example.org/blank,CC0-1.0\n"
         "eng1,Example League,England,2024-25,2,not-a-date,Bad Date FC,Away FC,0,1,"
-        "Open source,https://example.org/bad,CC0-1.0\\n"
+        "Open source,https://example.org/bad,CC0-1.0\n"
     )
     _, output, manifest = _run(tmp_path, HEADER + rows)
     assert manifest["accepted_rows"] == 0
@@ -162,7 +162,7 @@ def test_wfd_import_retains_quarantine_when_every_row_has_invalid_date(tmp_path)
 def test_wfd_import_rejects_unapproved_licence_even_when_date_is_quarantined(tmp_path):
     rows = (
         "eng1,Example League,England,2024-25,1,not-a-date,Home FC,Away FC,1,0,"
-        "Unknown source,https://example.org/match,UNKNOWN\\n"
+        "Unknown source,https://example.org/match,UNKNOWN\n"
     )
     source = tmp_path / "wfd.csv"
     source.write_text(HEADER + rows, encoding="utf-8")
