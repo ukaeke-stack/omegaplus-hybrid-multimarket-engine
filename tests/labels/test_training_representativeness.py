@@ -21,12 +21,13 @@ def _row(index, competition="league-a", month="2025-08", home=None, away=None, l
 
 
 def _dataset():
-    rows = [_row(i, month="2025-08" if i < 4 else "2025-09", label=i % 2) for i in range(8)]
+    rows = [_row(i, competition="league-a" if i < 4 else "league-b", month="2025-08" if i < 4 else "2025-09", label=i % 2, source=f"provider-{i % 4}") for i in range(8)]
     return {
         "dataset_fingerprint": "d" * 64,
-        "expected_competition_seasons": [{
-            "competition_id": "league-a", "season": "2025-26", "expected_match_count": 8,
-        }],
+        "expected_competition_seasons": [
+            {"competition_id": "league-a", "season": "2025-26", "expected_match_count": 4},
+            {"competition_id": "league-b", "season": "2025-26", "expected_match_count": 4},
+        ],
         "expected_months": ["2025-08", "2025-09"],
         "splits": {"train": rows[:4], "validation": rows[4:6], "test": rows[6:]},
     }
