@@ -1,0 +1,18 @@
+# MODEL-11 season-aware effects (experimental)
+
+This branch adds a season-grouped parameter layer on top of the unordered historical fit.
+
+## Method
+
+- Fit a competition-wide baseline from all explicitly allowlisted rows.
+- Group rows by the literal season label. Labels are categorical; they are never sorted or interpreted as a time sequence.
+- Fit a separate model for each season meeting the minimum row and team requirements.
+- Shrink seasonal attack and defence effects toward pooled estimates using n / (n + prior_strength_rows) (default prior strength: 40 rows).
+- Teams absent from a season retain pooled baseline effects.
+- Sparse or unseen seasons receive an explicit pooled-baseline fallback.
+
+## Limits
+
+This is a structural experiment, not chronological validation. It does not establish when results became public, and it does not authorize recency weighting, rolling-origin evaluation, benchmark claims, real-world forecasts, or production use. Season strings may be inconsistent or missing in source records; missing labels are not silently imputed into a season.
+
+The strict MODEL-11 WFD benchmark eligibility count remains zero. All authorization flags remain false.
