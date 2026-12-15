@@ -43,7 +43,7 @@ def test_analysis_reports_season_fit_without_authorizing_predictions():
     assert diagnostics["active_teams"] == 4
     assert diagnostics["active_team_attack_rank_correlation_vs_pooled"] is not None
     assert diagnostics["active_team_defence_rank_correlation_vs_pooled"] is not None
-    assert report["analysis_schema"] == "model-11-wfd-season-aware-analysis-v3"
+    assert report["analysis_schema"] == "model-11-wfd-season-aware-analysis-v4"
     assert report["scientific_status"]["strict_wfd_benchmark_eligible_records"] == 0
     assert report["scientific_status"]["chronological_validation_performed"] is False
     assert report["scientific_status"]["forecasting_authorized"] is False
@@ -65,3 +65,25 @@ def test_summary_includes_active_team_rank_stability_distributions():
         assert summary[key]["median"] is not None
         assert summary[key]["max"] is not None
     assert "active_team_rank_correlation_scope" in summary
+
+
+def test_split_sample_stability_is_deterministic_and_research_only():
+    kwargs = {
+        "source_release_sha256": "a" * 64,
+        "canonical_snapshot_sha256": "b" * 64,
+        "approved_training_licences": ["CC0-1.0"],
+        "split_sample_diagnostics": True,
+    }
+    first = analyze(_records(), **kwargs)
+    second = analyze(_records(), **kwargs)
+    assert first["summary"]["split_sample_diagnostics_enabled"] is True
+    assert first["summary"]["split_sample_seeds"] == [17, 37, 73]
+    assert first["summary"]["split_sample_comparisons"] == 3
+    assert first["summary"]["split_sample_skipped"] == 0
+    assert first["summary"]["split_sample_attack_rank_correlation_between_halves"] == second["summary"]["split_sample_attack_rank_correlation_between_halves"]
+    for item in first["season_groups"][0]["split_sample_stability"]:
+        assert item["status"] == "fitted"
+        assert item["chronology_used"] is False
+        assert item["benchmark_eligible"] is False
+        assert item["forecasting_authorized"] is False
+        assert item["production_authorized"] is False
