@@ -28,6 +28,15 @@ def records():
     return result
 
 
+@pytest.mark.parametrize("licences", ["CC0-1.0", b"CC0-1.0"])
+def test_string_allowlist_is_rejected(licences):
+    with pytest.raises(ValueError, match="iterable of exact licence strings"):
+        fit_model_11_season_aware(
+            records(), source_release_sha256=SHA, canonical_snapshot_sha256="b" * 64,
+            competition_id="league-1", approved_training_licences=licences,
+        )
+
+
 def test_generator_allowlist_is_reused_for_pooled_and_seasonal_fits():
     model = fit_model_11_season_aware(
         records(), source_release_sha256=SHA, canonical_snapshot_sha256="b" * 64,
