@@ -132,6 +132,12 @@ def test_future_or_target_self_referencing_feature_provenance_is_rejected():
         "licence_reference": "licence",
     }]
     row["provenance"] = provenance
+    nested = {key: dict(value) for key, value in row["features"].items()}
+    nested["home_team_overall"].update({
+        "matches": 1, "goals_for_avg": 1.0, "goals_against_avg": 0.0,
+        "points_per_match": 3.0, "clean_sheet_rate": 1.0, "over_2_5_rate": 0.0,
+    })
+    row["features"] = nested
     features["splits"] = {**splits, "train": {**train, "feature_rows": rows}}
     with pytest.raises(ValueError, match="target self-reference or duplicate"):
         validate((features, labels, alignment))
