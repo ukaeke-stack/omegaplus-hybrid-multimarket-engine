@@ -33,7 +33,7 @@ class AttackDefenceExpectedGoalsModel:
             raise ValueError("home_team and away_team must be distinct non-empty names")
         eta_home = self.intercept + self.home_advantage + self.attack.get(home, 0.0) - self.defence.get(away, 0.0)
         eta_away = self.intercept + self.attack.get(away, 0.0) - self.defence.get(home, 0.0)
-        if not -8.0 <= eta_home <= 4.0 or not -8.0 <= eta_away <= 4.0:
+        if not -8.0 <= eta_home <= math.log(50.0) or not -8.0 <= eta_away <= math.log(50.0):
             raise ArithmeticError("prediction rate is outside the validated numerical range")
         home_rate, away_rate = math.exp(eta_home), math.exp(eta_away)
         return {
@@ -63,7 +63,7 @@ def _objective_gradient(rows, teams, params, regularization):
         eta_h = intercept + home_advantage + attack[h] - defence[a]
         eta_a = intercept + attack[a] - defence[h]
         # Bounded predictors keep malformed/extreme samples numerically safe.
-        if not -8.0 <= eta_h <= 4.0 or not -8.0 <= eta_a <= 4.0:
+        if not -8.0 <= eta_h <= math.log(50.0) or not -8.0 <= eta_a <= math.log(50.0):
             return math.inf, [math.nan] * len(params)
         rate_h, rate_a = math.exp(eta_h), math.exp(eta_a)
         loss += (rate_h - row.home_goals * eta_h + math.lgamma(row.home_goals + 1)
