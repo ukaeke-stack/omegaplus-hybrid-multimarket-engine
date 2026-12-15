@@ -115,7 +115,10 @@ class WorldFootballDatabaseCsvAdapter:
             missing = sorted(set(REQUIRED_COLUMNS) - set(reader.fieldnames))
             if missing:
                 raise ValueError(f"WFD CSV missing required columns: {', '.join(missing)}")
-            for line, row in enumerate(reader, start=2):
+            for row in reader:
+                # DictReader.line_num counts physical source lines, including
+                # embedded newlines inside quoted CSV fields.
+                line = reader.line_num
                 competition_id = _required(row, "competition_id", line)
                 competition_name = _required(row, "competition_name", line)
                 country = _required(row, "country", line)
