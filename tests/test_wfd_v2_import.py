@@ -107,11 +107,11 @@ def test_wfd_import_refuses_to_overwrite_existing_artifact(tmp_path):
 def test_wfd_import_quarantines_blank_and_malformed_dates_without_losing_raw_rows(tmp_path):
     rows = (
         "eng1,Example League,England,2024-25,1,,Blank Date FC,Away FC,1,0,"
-        "Open source,https://example.org/blank,CC0-1.0\\n"
+        "Open source,https://example.org/blank,CC0-1.0\n"
         "eng1,Example League,England,2024-25,2,not-a-date,Bad Date FC,Away FC,0,1,"
-        "Open source,https://example.org/bad,CC0-1.0\\n"
+        "Open source,https://example.org/bad,CC0-1.0\n"
         "eng1,Example League,England,2024-25,3,2024-08-08,Valid FC,Away FC,2,1,"
-        "Open source,https://example.org/valid,CC0-1.0\\n"
+        "Open source,https://example.org/valid,CC0-1.0\n"
     )
     _, output, manifest = _run(tmp_path, HEADER + rows)
     canonical = read_v2_snapshot(output)
