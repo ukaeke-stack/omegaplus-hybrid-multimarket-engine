@@ -92,6 +92,12 @@ def process_archive(
                 raise ValueError("archive contains too many members")
             if zf.testzip() is not None:
                 raise ValueError("archive contains a corrupt ZIP member")
+            # Validate every member before processing any content. Unsafe paths
+            # and links invalidate the archive rather than becoming soft errors.
+            for info in members:
+                _safe_member_name(info.filename)
+                if stat.S_ISLNK(info.external_attr >> 16):
+                    raise ValueError("symbolic-link ZIP members are not accepted")
             for info in members:
                 files_seen += 1
                 try:
@@ -118,7 +124,7 @@ def process_archive(
                     ignored_rows += result.ignored_scoreless_or_unsettled_rows
                     date_rows += result.date_rows
                     parsed_rows.extend(match_to_dict(row) for row in result.parsed_matches)
-                except (ValueError, UnicodeError, RuntimeError, zipfile.BadZipFile) as exc:
+                except (UnicodeError, RuntimeError, zipfile.BadZipFile) as exc:
                     errors.append({"member": info.filename, "error": str(exc)})
 
     except zipfile.BadZipFile as exc:
