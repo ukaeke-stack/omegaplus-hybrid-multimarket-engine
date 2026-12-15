@@ -26,6 +26,7 @@ from scipy.stats import spearmanr
 
 from omegaplus_engine.data.adapters_wfd import WorldFootballDatabaseRecord
 from omegaplus_engine.models.model_11_season_aware import fit_model_11_season_aware
+from omegaplus_engine.models.model_11_snapshot_training import fit_model_11_unordered_historical_snapshot
 
 
 def _parse_datetime(value: str) -> datetime | None:
@@ -111,6 +112,72 @@ def _quantiles(values: list[float]) -> dict[str, float | None]:
     }
 
 
+
+def _split_sample_stability(
+    season_rows,
+    *,
+    source_release_sha256: str,
+    canonical_snapshot_sha256: str,
+    approved_training_licences: list[str],
+    regularization: float,
+    seeds: tuple[int, ...] = (17, 37, 73),
+) -> list[dict]:
+    """Compare independent deterministic unordered halves of one season group."""
+    results = []
+    for seed in seeds:
+        halves = ([], [])
+        for row in season_rows:
+            digest = hashlib.sha256(f"{seed}:{row.match_id}".encode("utf-8")).digest()
+            halves[digest[0] & 1].append(row)
+        try:
+            left, right = (
+                fit_model_11_unordered_historical_snapshot(
+                    half,
+                    source_release_sha256=source_release_sha256,
+                    canonical_snapshot_sha256=canonical_snapshot_sha256,
+                    competition_id=season_rows[0].competition_id,
+                    approved_training_licences=approved_training_licences,
+                    regularization=regularization,
+                    minimum_rows=20,
+                )
+                for half in halves
+            )
+        except (ValueError, PermissionError, RuntimeError, ArithmeticError) as exc:
+            results.append({"seed": seed, "status": "skipped", "reason": str(exc)})
+            continue
+
+        common_attack = sorted(set(left.attack) & set(right.attack))
+        common_defence = sorted(set(left.defence) & set(right.defence))
+        if len(common_attack) < 4 or len(common_defence) < 4:
+            results.append({
+                "seed": seed,
+                "status": "skipped",
+                "reason": "fewer than four shared teams across split fits",
+            })
+            continue
+        results.append({
+            "seed": seed,
+            "status": "fitted",
+            "left_training_rows": left.training_rows,
+            "right_training_rows": right.training_rows,
+            "shared_attack_teams": len(common_attack),
+            "shared_defence_teams": len(common_defence),
+            "attack_rank_correlation_between_halves": _correlation(left.attack, right.attack),
+            "defence_rank_correlation_between_halves": _correlation(left.defence, right.defence),
+            "attack_log_effect_mae_between_halves": statistics.mean(
+                abs(left.attack[team] - right.attack[team]) for team in common_attack
+            ),
+            "defence_log_effect_mae_between_halves": statistics.mean(
+                abs(left.defence[team] - right.defence[team]) for team in common_defence
+            ),
+            "chronology_used": False,
+            "benchmark_eligible": False,
+            "forecasting_authorized": False,
+            "production_authorized": False,
+        })
+    return results
+
+
 def analyze(
     records,
     *,
@@ -120,6 +187,7 @@ def analyze(
     minimum_season_rows: int = 20,
     prior_strength_rows: float = 40.0,
     regularization: float = 0.05,
+    split_sample_diagnostics: bool = False,
 ) -> dict:
     by_competition = defaultdict(list)
     for record in records:
@@ -182,6 +250,16 @@ def analyze(
                 ((team, effects.defence[team] - pooled.defence[team]) for team in common_defence),
                 key=lambda item: abs(item[1]), reverse=True,
             )
+            split_results = (
+                _split_sample_stability(
+                    season_rows,
+                    source_release_sha256=source_release_sha256,
+                    canonical_snapshot_sha256=canonical_snapshot_sha256,
+                    approved_training_licences=approved_training_licences,
+                    regularization=regularization,
+                )
+                if split_sample_diagnostics else []
+            )
             fitted.append({
                 "competition_id": competition_id,
                 "season": season,
@@ -211,6 +289,7 @@ def analyze(
                     ],
                 },
                 "source_model_fingerprint": effects.source_model_fingerprint,
+                "split_sample_stability": split_results,
             })
 
     successful = [item for item in fitted if not item["fallback_to_competition_baseline"]]
@@ -232,8 +311,21 @@ def analyze(
         for item in successful
         if item["team_effect_delta_diagnostics"]["active_team_defence_rank_correlation_vs_pooled"] is not None
     ]
+    split_comparisons = [
+        item for group in fitted for item in group.get("split_sample_stability", [])
+        if item.get("status") == "fitted"
+    ]
+    split_attack_correlations = [
+        item["attack_rank_correlation_between_halves"] for item in split_comparisons
+        if item["attack_rank_correlation_between_halves"] is not None
+    ]
+    split_defence_correlations = [
+        item["defence_rank_correlation_between_halves"] for item in split_comparisons
+        if item["defence_rank_correlation_between_halves"] is not None
+    ]
+    split_attempts = [item for group in fitted for item in group.get("split_sample_stability", [])]
     return {
-        "analysis_schema": "model-11-wfd-season-aware-analysis-v3",
+        "analysis_schema": "model-11-wfd-season-aware-analysis-v4",
         "model": "MODEL-11 experimental season-aware Poisson team effects",
         "created_at_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "source": {
@@ -271,6 +363,12 @@ def analyze(
             "active_team_attack_rank_correlation_vs_pooled": _quantiles(active_attack_correlations),
             "active_team_defence_rank_correlation_vs_pooled": _quantiles(active_defence_correlations),
             "active_team_rank_correlation_scope": "teams appearing in the season's match rows and shared by pooled and season effect maps",
+            "split_sample_diagnostics_enabled": split_sample_diagnostics,
+            "split_sample_seeds": [17, 37, 73] if split_sample_diagnostics else [],
+            "split_sample_comparisons": len(split_comparisons),
+            "split_sample_skipped": sum(item.get("status") == "skipped" for item in split_attempts),
+            "split_sample_attack_rank_correlation_between_halves": _quantiles(split_attack_correlations),
+            "split_sample_defence_rank_correlation_between_halves": _quantiles(split_defence_correlations),
             "elapsed_seconds": round(time.perf_counter() - started, 3),
         },
         "skipped_competitions": skipped,
@@ -297,6 +395,7 @@ def main() -> None:
     parser.add_argument("--minimum-season-rows", type=int, default=20)
     parser.add_argument("--prior-strength-rows", type=float, default=40.0)
     parser.add_argument("--regularization", type=float, default=0.05)
+    parser.add_argument("--split-sample-diagnostics", action="store_true")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     if not args.approved_training_license:
@@ -316,6 +415,7 @@ def main() -> None:
         minimum_season_rows=args.minimum_season_rows,
         prior_strength_rows=args.prior_strength_rows,
         regularization=args.regularization,
+        split_sample_diagnostics=args.split_sample_diagnostics,
     )
     report["source"]["row_level_licence_counts"] = licence_counts
     payload = json.dumps(report, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
