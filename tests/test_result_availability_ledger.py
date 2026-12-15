@@ -1,0 +1,62 @@
+from datetime import timedelta
+import json
+
+import pytest
+
+from omegaplus_engine.data.result_availability_ledger import (
+    LEDGER_SCHEMA_VERSION,
+    canonical_evidence_ledger_sha256,
+    load_evidence_ledger,
+    serialize_evidence_ledger,
+    write_evidence_ledger,
+)
+from tests.test_result_availability_evidence import accepted_evidence, evidence
+
+
+def test_ledger_round_trip_preserves_all_adjudication_states(tmp_path):
+    records = [
+        evidence(),
+        accepted_evidence(),
+        evidence(evidence_id="ev-rejected", adjudication_status="rejected"),
+        evidence(evidence_id="ev-conflict", adjudication_status="conflict"),
+    ]
+    path = write_evidence_ledger(records, tmp_path / "nested" / "evidence.json")
+    loaded = load_evidence_ledger(path)
+    assert loaded == sorted(records, key=lambda item: item.evidence_id)
+    assert canonical_evidence_ledger_sha256(loaded) == canonical_evidence_ledger_sha256(records)
+
+
+def test_ledger_serialization_and_hash_are_order_independent():
+    first, second = evidence(), evidence(evidence_id="ev-2", match_id="match-2")
+    assert serialize_evidence_ledger([first, second]) == serialize_evidence_ledger([second, first])
+    assert canonical_evidence_ledger_sha256([first, second]) == canonical_evidence_ledger_sha256([second, first])
+
+
+def test_ledger_hash_changes_when_evidence_metadata_changes():
+    original = accepted_evidence()
+    changed = accepted_evidence(licence_basis="different documented basis")
+    assert canonical_evidence_ledger_sha256([original]) != canonical_evidence_ledger_sha256([changed])
+
+
+def test_ledger_rejects_duplicate_evidence_ids():
+    with pytest.raises(ValueError, match="duplicate evidence_id"):
+        serialize_evidence_ledger([evidence(), evidence(match_id="other-match")])
+
+
+def test_ledger_rejects_unsupported_schema_and_malformed_rows(tmp_path):
+    path = tmp_path / "evidence.json"
+    path.write_text(json.dumps({"schema_version": "future", "records": []}), encoding="utf-8")
+    with pytest.raises(ValueError, match="unsupported evidence ledger"):
+        load_evidence_ledger(path)
+    path.write_text(json.dumps({"schema_version": LEDGER_SCHEMA_VERSION, "records": [None]}), encoding="utf-8")
+    with pytest.raises(ValueError, match=r"records\[0\]"):
+        load_evidence_ledger(path)
+
+
+def test_ledger_rejects_timezone_naive_timestamp_on_reload(tmp_path):
+    payload = json.loads(serialize_evidence_ledger([evidence()]))
+    payload["records"][0]["observed_at_utc"] = "2025-01-01T12:00:00"
+    path = tmp_path / "evidence.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="timezone"):
+        load_evidence_ledger(path)
