@@ -122,3 +122,23 @@ def test_rejects_missing_provenance_and_target_self_reference():
 def test_spec_fingerprint_is_deterministic():
     data = bundle()
     assert build(data)["dataset_spec_fingerprint"] == build(data)["dataset_spec_fingerprint"]
+
+
+@pytest.mark.parametrize("rate_field", ["clean_sheet_rate", "over_2_5_rate"])
+def test_rejects_proportion_rates_above_one(rate_field):
+    data = list(bundle())
+    features = dict(data[3])
+    splits = dict(features["splits"])
+    train = dict(splits["train"])
+    row = dict(train["feature_rows"][0])
+    feature_values = dict(row["features"])
+    home = dict(feature_values["home_team_overall"])
+    home[rate_field] = 1.01
+    feature_values["home_team_overall"] = home
+    row["features"] = feature_values
+    train["feature_rows"] = [row]
+    splits["train"] = train
+    features["splits"] = splits
+    data[3] = features
+    with pytest.raises(ValueError, match="must be between zero and 1"):
+        build(tuple(data))
