@@ -111,6 +111,58 @@ def stratified_fixture_split(rows, *, seed: int, restarts: int = 24):
     return best[0], best[1], float(best_score)
 
 
+
+def stratified_block_split(rows, *, seed: int, restarts: int = 24):
+    """Split whole rounds or dates to reduce within-block leakage.
+
+    Round labels are preferred when at least two distinct labels cover >=80%
+    of rows; otherwise dates are used under the same coverage rule. Fixture
+    splitting is an explicit fallback when neither block key is populated.
+    """
+    if len(rows) < 2:
+        raise ValueError("at least two fixtures are required")
+    round_keys = [str(getattr(row, "round", "") or "").strip() for row in rows]
+    date_keys = [row.match_date.isoformat() if getattr(row, "match_date", None) else "" for row in rows]
+    block_unit, keys = "fixture", [str(row.match_id) for row in rows]
+    for candidate, candidate_keys in (("competition_round", round_keys), ("match_date", date_keys)):
+        present = [key for key in candidate_keys if key]
+        if len(present) / len(rows) >= 0.80 and len(set(present)) >= 2:
+            block_unit, keys = candidate, candidate_keys
+            break
+    grouped = defaultdict(list)
+    for row, key in zip(rows, keys):
+        grouped[key or f"__missing_{row.match_id}"].append(row)
+    blocks = list(grouped.values())
+    if len(blocks) < 2:
+        block_unit, blocks = "fixture", [[row] for row in rows]
+    rng = random.Random(seed)
+    best, best_score = None, math.inf
+    for _ in range(max(1, restarts)):
+        tie = {i: rng.random() for i in range(len(blocks))}
+        order = sorted(range(len(blocks)), key=lambda i: (-len(blocks[i]), tie[i]))
+        left, right = [], []
+        for index in order:
+            block = blocks[index]
+            if not left:
+                left.extend(block)
+            elif not right:
+                right.extend(block)
+            else:
+                left_score = _split_objective(rows, left + block, right)
+                right_score = _split_objective(rows, left, right + block)
+                if left_score < right_score or (left_score == right_score and rng.random() < 0.5):
+                    left.extend(block)
+                else:
+                    right.extend(block)
+        if left and right:
+            score = _split_objective(rows, left, right)
+            if score < best_score:
+                best, best_score = (left[:], right[:]), score
+    if best is None:
+        raise ValueError("block split could not produce two non-empty halves")
+    return best[0], best[1], float(best_score), block_unit
+
+
 def _quantiles(values):
     clean = sorted(float(x) for x in values if x is not None and math.isfinite(float(x)))
     if not clean:
@@ -232,7 +284,7 @@ def run_repeated_diagnostics(records, baseline_report, *, source_release_sha256,
                     f"{competition}:{season}:{regularization}".encode()
                 ).hexdigest()[:8], 16)
                 try:
-                    left_rows, right_rows, split_score = stratified_fixture_split(rows, seed=split_seed)
+                    left_rows, right_rows, split_score, split_block_unit = stratified_block_split(rows, seed=split_seed)
                     left = _fit(left_rows, source_release_sha256=source_release_sha256,
                                  canonical_snapshot_sha256=canonical_snapshot_sha256,
                                  competition_id=competition, approved_licences=approved_licences,
@@ -253,6 +305,7 @@ def run_repeated_diagnostics(records, baseline_report, *, source_release_sha256,
                         "repetition": repetition, "status": "fitted",
                         "left_fixture_count": len(left_rows), "right_fixture_count": len(right_rows),
                         "stratification_objective": split_score,
+                        "split_block_unit": split_block_unit,
                         "left_home_away_team_coverage": len(left_teams),
                         "right_home_away_team_coverage": len(right_teams),
                         "left_unpenalized_nullity": left_nullity,
@@ -312,7 +365,7 @@ def run_repeated_diagnostics(records, baseline_report, *, source_release_sha256,
         "created_at_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "source": baseline_report.get("source", {}),
         "method": {
-            "split": "repeated deterministic greedy fixture allocation balancing each team's home and away exposure separately",
+            "split": "repeated deterministic whole-round or whole-date block allocation balancing each team's home and away exposure separately; fixture-level fallback only when block metadata is insufficient",
             "parameter_comparison": "gauge-invariant centered team effects and intercept + mean attack - mean defence",
             "subspace_comparison": "principal angles between the five weakest positive-eigenvalue directions of data-only Fisher information",
             "uncertainty": "empirical repeated split-sample variation; not inferential confidence intervals",
