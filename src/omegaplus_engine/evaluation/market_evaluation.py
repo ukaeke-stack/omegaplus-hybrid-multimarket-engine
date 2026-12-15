@@ -41,10 +41,12 @@ def evaluate_market_forecasts(
     rejected until a dedicated overlapping-event scoring contract is approved.
     """
     market = get_market(market_id)
-    if market.status != "research":
-        raise ValueError(f"market {market_id} is not enabled for research evaluation")
+    # Reject unsupported scoring semantics before lifecycle status so callers
+    # receive the actionable contract limitation for event-set markets.
     if market.probability_kind == "event_set":
         raise ValueError("event_set markets require a dedicated event-wise evaluation contract")
+    if market.status != "research":
+        raise ValueError(f"market {market_id} is not enabled for research evaluation")
     if not isinstance(forecast_rows, Sequence) or isinstance(forecast_rows, (str, bytes)):
         raise ValueError("forecast_rows must be a sequence")
     if isinstance(minimum_sample_size, bool) or not isinstance(minimum_sample_size, int) or minimum_sample_size < 1:
