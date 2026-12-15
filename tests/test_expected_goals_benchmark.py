@@ -351,3 +351,30 @@ def test_benchmark_excludes_result_available_exactly_at_fold_cutoff():
     fold = result["folds"][0]
     assert fold["training_rows"] == 23
     assert fold["data_quality"]["training_rows_excluded_result_unavailable_at_cutoff"] == 1
+
+def test_benchmark_reports_availability_eligibility_by_competition_year_and_source():
+    history = synthetic_history()
+    row = history[0]
+    history[0] = MatchRecord(
+        row.match_id, row.kickoff_utc, row.competition, row.home_team, row.away_team,
+        row.home_goals, row.away_goals, row.source, row.retrieved_at_utc, None, (),
+    )
+    report = benchmark_expected_goals_models(
+        history, competition="League",
+        fold_cutoffs_utc=[START + timedelta(days=24)],
+        decayed_half_life_days=180.0, decayed_prior_strength=8.0,
+        availability_evidence=synthetic_evidence(history),
+    )["availability_eligibility"]
+    assert report["grouping"] == ["competition", "kickoff_year", "source"]
+    assert report["totals"]["rows"] == 48
+    assert report["totals"]["accepted_exact_publication"] == 47
+    assert report["totals"]["unknown"] == 1
+    assert report["totals"]["strict_eligible"] == 47
+    assert report["totals"]["excluded"] == 1
+    assert report["groups"] == [{
+        "competition": "League", "kickoff_year": 2026,
+        "source": "synthetic-benchmark-test",
+        "rows": 48, "accepted_exact_publication": 47,
+        "upper_bound_only": 0, "proxy_derived": 0, "unknown": 1,
+        "conflicts": 0, "strict_eligible": 47, "excluded": 1,
+    }]
