@@ -74,7 +74,7 @@ def test_ledger_rejects_unsupported_schema_and_malformed_rows(tmp_path):
     with pytest.raises(ValueError, match="unsupported evidence ledger"):
         load_evidence_ledger(path)
     path.write_text(json.dumps({"schema_version": LEDGER_SCHEMA_VERSION, "records": [None]}), encoding="utf-8")
-    with pytest.raises(ValueError, match=r"records\\[0\\]"):
+    with pytest.raises(ValueError, match=r"records\[0\]"):
         load_evidence_ledger(path)
 
 
