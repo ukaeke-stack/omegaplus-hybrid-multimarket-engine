@@ -58,9 +58,15 @@ def import_wfd_v2(
 
     adapter = WorldFootballDatabaseCsvAdapter(source, expected_sha256=expected_sha256)
     native_rows = adapter.fetch_matches(quarantine_invalid_dates=True)
-    unapproved = sorted({
+    observed_licenses = [
         row.upstream_licence for row in native_rows
-        if row.upstream_licence.strip() not in ALLOWED_UPSTREAM_LICENSES
+    ] + [
+        (item.raw_row.get("upstream_licence") or "").strip()
+        for item in adapter.quarantined_rows
+    ]
+    unapproved = sorted({
+        licence for licence in observed_licenses
+        if licence not in ALLOWED_UPSTREAM_LICENSES
     })
     if unapproved:
         raise ValueError(
