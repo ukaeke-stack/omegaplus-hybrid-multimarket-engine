@@ -6,6 +6,7 @@ recency weighting, backtesting, or publication-time inference is performed.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from typing import Iterable
 
 from omegaplus_engine.data.adapters_wfd import WorldFootballDatabaseRecord
@@ -56,6 +57,45 @@ class SeasonAwareModel11:
             fallback_to_competition_baseline=True,
             source_model_fingerprint=self.pooled_model.dataset_fingerprint,
         )
+
+    def estimate_fixture_rates(
+        self, *, season: str, home_team: str, away_team: str
+    ) -> dict[str, object]:
+        """Estimate season-conditioned goal rates with explicit fallback metadata.
+
+        These are experimental in-sample rates, not validated forecasts.
+        """
+        from omegaplus_engine.models.attack_defence_expected_goals import _key
+
+        home, away = _key(home_team), _key(away_team)
+        if not home or not away or home == away:
+            raise ValueError("home_team and away_team must be distinct non-empty names")
+        effects = self.effects_for_season(season)
+        missing = [name for name, key in ((home_team, home), (away_team, away))
+                   if key not in effects.attack]
+        if missing:
+            raise ValueError(f"both teams must exist in the competition baseline; unknown teams: {missing}")
+        intercept = self.pooled_model.intercept
+        home_eta = intercept + self.pooled_model.home_advantage + effects.attack[home] - effects.defence[away]
+        away_eta = intercept + effects.attack[away] - effects.defence[home]
+        if not (-8.0 <= home_eta <= math.log(50.0) and -8.0 <= away_eta <= math.log(50.0)):
+            raise ArithmeticError("season-conditioned rate is outside the validated numerical range")
+        return {
+            "season": season,
+            "home_team": home_team,
+            "away_team": away_team,
+            "home_expected_goals": math.exp(home_eta),
+            "away_expected_goals": math.exp(away_eta),
+            "season_training_rows": effects.training_rows,
+            "shrinkage_weight": effects.shrinkage_weight,
+            "fallback_to_competition_baseline": effects.fallback_to_competition_baseline,
+            "dataset_fingerprint": effects.source_model_fingerprint,
+            "chronology_used": False,
+            "benchmark_eligible": False,
+            "forecasting_authorized": False,
+            "production_authorized": False,
+            "warning": "Experimental season-conditioned in-sample rates; not a validated match forecast.",
+        }
 
 
 def fit_model_11_season_aware(
