@@ -12,18 +12,18 @@ import hashlib
 import re
 
 _DATE_HEADER = re.compile(
-    r"^#\\s*Date\\s+.*?([A-Z][a-z]{2}\\s+[A-Z][a-z]{2}\\s+\\d{1,2}\\s+\\d{4})\\s+-\\s+"
-    r"([A-Z][a-z]{2}\\s+[A-Z][a-z]{2}\\s+\\d{1,2}\\s+\\d{4})",
+    r"^#\s*Date\s+.*?([A-Z][a-z]{2}\s+[A-Z][a-z]{2}\s+\d{1,2}\s+\d{4})\s+-\s+"
+    r"([A-Z][a-z]{2}\s+[A-Z][a-z]{2}\s+\d{1,2}\s+\d{4})",
     re.MULTILINE,
 )
-_DATE_WITH_YEAR = re.compile(r"^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\\s+[A-Z][a-z]{2}\\s+\\d{1,2}\\s+\\d{4}$")
-_DATE_WITHOUT_YEAR = re.compile(r"^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\\s+[A-Z][a-z]{2}\\s+\\d{1,2}$")
-_DOT_DATE = re.compile(r"^\\d{1,2}\\.\\d{1,2}\\.$")
+_DATE_WITH_YEAR = re.compile(r"^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+[A-Z][a-z]{2}\s+\d{1,2}\s+\d{4}$")
+_DATE_WITHOUT_YEAR = re.compile(r"^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+[A-Z][a-z]{2}\s+\d{1,2}$")
+_DOT_DATE = re.compile(r"^\d{1,2}\.\d{1,2}\.$")
 _MATCH = re.compile(
-    r"^(?:(?P<time>\\d{1,2}:\\d{2})\\s+)?"
-    r"(?P<home>.+?)\\s+v\\s+(?P<away>.+?)\\s+"
-    r"(?P<hg>\\d+)\\s*-\\s*(?P<ag>\\d+)"
-    r"(?:\\s+\\((?P<ht_hg>\\d+)\\s*-\\s*(?P<ht_ag>\\d+)\\))?$"
+    r"^(?:(?P<time>\d{1,2}:\d{2})\s+)?"
+    r"(?P<home>.+?)\s+v\s+(?P<away>.+?)\s+"
+    r"(?P<hg>\d+)\s*-\s*(?P<ag>\d+)"
+    r"(?:\s+\((?P<ht_hg>\d+)\s*-\s*(?P<ht_ag>\d+)\))?$"
 )
 
 
@@ -126,7 +126,7 @@ def parse_football_txt(
         if row is None:
             # Match-looking rows without a settled score (e.g. fixtures,
             # postponed or abandoned matches) are deliberately not results.
-            if re.search(r"\\s+v\\s+", stripped):
+            if re.search(r"\s+v\s+", stripped):
                 ignored += 1
             continue
         if current_date is None:
