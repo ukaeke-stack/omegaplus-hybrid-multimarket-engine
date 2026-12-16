@@ -124,3 +124,34 @@ Therefore:
 - No new runtime cryptographic dependency is justified until a provider's documented algorithm and deployment constraints are known.
 
 This is a repository inventory, not an external provider capability audit. The next implementation prerequisite is selection of an actual odds provider and an actual results/settlement provider with official documentation and permitted use for this product.
+
+## Legacy provider trace and official authentication review (2026-12-17)
+
+The legacy migration assessment names `sportmonks-results.js` and `goal-api-results.js` as result-feed modules. Inspection of the legacy `result-sources.js` confirms it imports both modules. This makes Sportmonks and the unidentified "Goal API" implementation leads for investigation only; it does not establish that either source is licensed, configured, or suitable for this engine.
+
+### Sportmonks
+
+Official Sportmonks API 3.0 documentation states that API requests authenticate with a customer API token, supplied either as an `api_token` query parameter or an `Authorization` request header. The token identifies/authorizes the OMEGAPLUS client to call Sportmonks; the documentation reviewed does not describe a provider-signed response envelope or detached signature that OMEGAPLUS can independently verify.
+
+Official references:
+- Authentication: https://docs.sportmonks.com/v3/welcome/authentication
+- Odds API authentication: https://docs.sportmonks.com/v3/odds-api/getting-started/authentication
+
+**WP36 assessment:** Sportmonks is a plausible commercial odds/results API candidate for authenticated client access, subject to product plan, league coverage, contract/terms, retention and redistribution rights. API-token authentication plus HTTPS is not, by itself, cryptographic proof that an individual response payload was signed by Sportmonks. No response-signature scheme was identified in the official pages reviewed. Do not label these responses cryptographically authenticated publisher evidence unless Sportmonks supplies a documented, independently verifiable response-authentication mechanism or an approved alternative trust procedure is designed.
+
+### "Goal API" legacy module
+
+The legacy code names a module `goal-api-results.js`, but the inspected references do not establish its vendor identity, official product, endpoint, terms, or authentication mechanism. It must not be assumed to mean Goalserve or any other similarly named provider.
+
+**WP36 assessment:** unresolved vendor identity; not eligible for onboarding or authentication implementation until the exact provider and official documentation are identified.
+
+### Consequence
+
+The first provider investigation has narrowed the work but has not cleared the trust gate:
+- Sportmonks: identifiable API candidate; official client-token authentication documented; provider-signed response authenticity not established by reviewed documentation.
+- Goal API: vendor identity and authentication method unresolved.
+- No provider is approved or configured in the OMEGAPLUS odds ledger.
+- Do not implement signature verification against invented payload formats.
+- Do not treat API credentials, TLS, provider labels, or a local payload hash as publisher signatures.
+
+A provider contract or official technical response confirming response authenticity, correction semantics, data retention, and permitted commercial use is required before provider-specific cryptographic integration can proceed.
