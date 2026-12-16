@@ -97,6 +97,7 @@ def test_rejects_incomplete_plan_even_with_recomputed_fingerprint(tmp_path, monk
     ledger = PreregistrationLedger(tmp_path / "audit.sqlite")
     plan = make_plan().to_dict()
     plan.pop("hypothesis_ids")
+    plan.pop("plan_fingerprint")
     payload = json.dumps(plan, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     plan["plan_fingerprint"] = hashlib.sha256(payload.encode()).hexdigest()
     with pytest.raises(LedgerIntegrityError, match="complete MODEL-18 schema"):
