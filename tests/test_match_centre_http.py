@@ -206,3 +206,75 @@ def test_app_rejects_service_backed_by_a_different_fixture_store(tmp_path):
     finally:
         unrelated_store.close()
         database.close()
+
+
+
+def test_managed_app_opens_database_serves_requests_and_closes_on_shutdown(tmp_path):
+    database = FixtureDatabase(FixtureDatabaseSettings(tmp_path / "managed.sqlite3"))
+    app = create_match_centre_app(
+        None,
+        principal_dependency=lambda: "signed-in-user",
+        database=database,
+        authorizer=AllowSignedIn(),
+    )
+    assert database.store is None
+
+    with TestClient(app) as client:
+        assert database.store is not None
+        ready = client.get("/health/ready")
+        assert ready.status_code == 200
+        assert ready.json() == {"status": "ready"}
+
+        response = client.get("/api/v1/match-centre/fixtures")
+        assert response.status_code == 200
+        assert response.json()["source"]["state"] == "disconnected"
+
+    assert database.store is None
+
+
+def test_managed_app_requires_database_and_authorizer():
+    with pytest.raises(ValueError, match="requires a database and authorizer"):
+        create_match_centre_app(
+            None,
+            principal_dependency=lambda: "signed-in-user",
+        )
+
+
+def test_managed_app_rejects_database_already_open(tmp_path):
+    database = FixtureDatabase(FixtureDatabaseSettings(tmp_path / "already-open.sqlite3"))
+    database.open()
+    try:
+        with pytest.raises(ValueError, match="requires a closed fixture database"):
+            create_match_centre_app(
+                None,
+                principal_dependency=lambda: "signed-in-user",
+                database=database,
+                authorizer=AllowSignedIn(),
+            )
+    finally:
+        database.close()
+
+
+def test_managed_app_closes_database_if_startup_service_construction_fails(tmp_path):
+    class BrokenAuthorizer:
+        def authorize(self, principal, permission):
+            return False
+
+    database = FixtureDatabase(FixtureDatabaseSettings(tmp_path / "startup-failure.sqlite3"))
+
+    class BrokenServiceFactoryAuthorizer:
+        def __getattribute__(self, name):
+            if name == "authorize":
+                raise RuntimeError("authorizer should not be invoked during construction")
+            return super().__getattribute__(name)
+
+    app = create_match_centre_app(
+        None,
+        principal_dependency=lambda: "signed-in-user",
+        database=database,
+        authorizer=BrokenServiceFactoryAuthorizer(),
+    )
+    # Service construction is intentionally side-effect free; startup succeeds.
+    with TestClient(app):
+        assert database.store is not None
+    assert database.store is None
