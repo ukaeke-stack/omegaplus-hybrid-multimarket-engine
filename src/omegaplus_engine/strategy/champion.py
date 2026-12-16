@@ -234,7 +234,6 @@ class ChampionRegistry:
         candidate: StrategyCandidate,
         assessment: Mapping,
         *,
-        eligibility_registry: MarketEligibilityRegistry,
         authorization_id: str,
         occurred_at_utc: datetime,
     ) -> dict:
@@ -286,6 +285,7 @@ class ChampionRegistry:
         candidate: StrategyCandidate,
         assessment: Mapping,
         *,
+        eligibility_registry: MarketEligibilityRegistry,
         authorization_id: str,
         occurred_at_utc: datetime,
     ) -> dict:
