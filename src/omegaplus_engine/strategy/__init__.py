@@ -14,6 +14,7 @@ from omegaplus_engine.strategy.runtime import (
     run_champion_shadow_forecast,
 )
 from omegaplus_engine.strategy.shadow import ShadowForecastLedger
+from omegaplus_engine.strategy.market_eligibility import MarketEligibilityRegistry, MarketEligibilityState
 from omegaplus_engine.strategy.champion import AutoPromotionAuthorization, ChampionRegistry
 from omegaplus_engine.strategy.experiment import evaluate_registered_cohort, evaluate_registered_experiment
 from omegaplus_engine.strategy.evidence_partition import (
@@ -29,7 +30,7 @@ from omegaplus_engine.strategy.evaluation import (
 )
 
 __all__ = [
-    "AutoPromotionAuthorization", "ChampionHealthMonitor", "ChampionHealthPolicy", "ChampionHealthWindow", "ChampionRegistry", "DecayedGoalRateModel", "EvaluationFold", "ExperimentManifest", "ExperimentRegistry", "FoldComparison",
+    "MarketEligibilityRegistry", "MarketEligibilityState", "AutoPromotionAuthorization", "ChampionHealthMonitor", "ChampionHealthPolicy", "ChampionHealthWindow", "ChampionRegistry", "DecayedGoalRateModel", "EvaluationFold", "ExperimentManifest", "ExperimentRegistry", "FoldComparison",
     "StrategyCandidate", "IndependentValidationEvidence", "PromotionPolicy",
     "evaluate_registered_cohort", "evaluate_registered_experiment", "run_champion_shadow_forecast", "generate_and_evaluate_registered_cohort", "run_registered_candidate_cohort",
     "FixturePartitionManifest", "assess_registered_promotion_eligibility_with_partitions",
