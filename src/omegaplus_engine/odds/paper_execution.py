@@ -377,7 +377,7 @@ class PaperExecutionLedger:
                         "settlement_id": settlement_id, "order_id": order_id,
                         "settlement_status": settlement_status, "observed_outcome": observed_outcome,
                         "source_reference": source_reference, "scoreline": scoreline,
-                        "accepted_stake": prior_record["accepted_stake"],
+                        "accepted_stake": prior_record.get("accepted_stake", order["accepted_stake"]),
                         "settled_at_utc": settled, "correction_of": correction_of, "reason": reason,
                     }
                     if prior_record != retry_record:
@@ -413,7 +413,8 @@ class PaperExecutionLedger:
                         raise ValueError("correction must reference the latest settlement ID")
                     if settled < latest["settled_at_utc"]:
                         raise ValueError("correction cannot precede the settlement it corrects")
-                    accepted_stake = json.loads(latest["record_json"])["accepted_stake"]
+                    latest_record = json.loads(latest["record_json"])
+                    accepted_stake = latest_record.get("accepted_stake", order["accepted_stake"])
                 record = {
                     "settlement_id": settlement_id, "order_id": order_id,
                     "settlement_status": settlement_status, "observed_outcome": observed_outcome,
@@ -434,28 +435,6 @@ class PaperExecutionLedger:
                         raise ValueError("won settlement outcome does not match selected outcome")
                     if settlement_status == "lost" and observed_outcome == order["selection"]:
                         raise ValueError("lost settlement outcome matches selected outcome")
-                latest = self._connection.execute(
-                    """SELECT settlement_id, settled_at_utc FROM paper_order_settlements
-                    WHERE order_id = ? ORDER BY settled_at_utc DESC, settlement_id DESC LIMIT 1""",
-                    (order_id,),
-                ).fetchone()
-                if latest is None:
-                    if correction_of is not None:
-                        raise ValueError("initial settlement cannot reference a correction")
-                    current = self._connection.execute(
-                        """SELECT status, occurred_at_utc FROM paper_order_events
-                        WHERE order_id = ? ORDER BY occurred_at_utc DESC, event_id DESC LIMIT 1""",
-                        (order_id,),
-                    ).fetchone()
-                    if current is None or current["status"] not in {"accepted", "partially_accepted"}:
-                        raise ValueError("only open accepted paper orders can receive initial settlement")
-                    if settled < current["occurred_at_utc"]:
-                        raise ValueError("settlement cannot precede the latest order event")
-                else:
-                    if correction_of != latest["settlement_id"]:
-                        raise ValueError("correction must reference the latest settlement ID")
-                    if settled < latest["settled_at_utc"]:
-                        raise ValueError("correction cannot precede the settlement it corrects")
                 self._connection.execute(
                     "INSERT INTO paper_order_settlements VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (settlement_id, order_id, settlement_status, observed_outcome,
