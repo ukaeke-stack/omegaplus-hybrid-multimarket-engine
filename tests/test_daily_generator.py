@@ -128,3 +128,18 @@ def test_rejects_insufficient_point_in_time_training_history(tmp_path):
     inputs = write_inputs(tmp_path)
     with pytest.raises(ValueError, match="eligible; minimum_training_rows=20"):
         run_generation(tmp_path, inputs, minimum_training_rows=20)
+
+
+def test_changed_generation_cannot_overwrite_published_report_artifacts(tmp_path):
+    inputs = write_inputs(tmp_path)
+    run_generation(tmp_path, inputs)
+    json_path = tmp_path / "generated" / "report.json"
+    markdown_path = tmp_path / "published" / "report.md"
+    original_json = json_path.read_text(encoding="utf-8")
+    original_markdown = markdown_path.read_text(encoding="utf-8")
+
+    with pytest.raises(ValueError, match="report_id already exists with different published content"):
+        run_generation(tmp_path, inputs, half_life_days=60.0)
+
+    assert json_path.read_text(encoding="utf-8") == original_json
+    assert markdown_path.read_text(encoding="utf-8") == original_markdown
