@@ -80,6 +80,19 @@ class ResearchHypothesisRegistry:
             CREATE TRIGGER IF NOT EXISTS research_hypothesis_executions_no_delete
                 BEFORE DELETE ON research_hypothesis_executions
                 BEGIN SELECT RAISE(ABORT, 'hypothesis execution events are append-only'); END;
+            CREATE TABLE IF NOT EXISTS research_hypothesis_execution_queue_links (
+                execution_id TEXT PRIMARY KEY REFERENCES research_hypothesis_executions(execution_id),
+                job_id TEXT NOT NULL,
+                linked_at_utc TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_hypothesis_execution_queue_job
+                ON research_hypothesis_execution_queue_links(job_id);
+            CREATE TRIGGER IF NOT EXISTS research_hypothesis_execution_queue_links_no_update
+                BEFORE UPDATE ON research_hypothesis_execution_queue_links
+                BEGIN SELECT RAISE(ABORT, 'execution queue links are immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS research_hypothesis_execution_queue_links_no_delete
+                BEFORE DELETE ON research_hypothesis_execution_queue_links
+                BEGIN SELECT RAISE(ABORT, 'execution queue links are immutable'); END;
             CREATE TABLE IF NOT EXISTS research_hypothesis_execution_events (
                 event_id TEXT PRIMARY KEY,
                 execution_id TEXT NOT NULL REFERENCES research_hypothesis_executions(execution_id),
@@ -348,24 +361,103 @@ class ResearchHypothesisRegistry:
             ).fetchall()
             return [dict(row) for row in rows]
 
-    def reconcile_executions(self) -> list[dict]:
-        """Classify starts without a terminal event as unresolved, never as success."""
+    def link_execution_job(self, execution_id: str, job_id: str) -> None:
+        """Bind an execution to its durable queue job exactly once."""
+        if not isinstance(job_id, str) or not job_id.strip():
+            raise ValueError("job_id must be non-empty")
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                exists = self._connection.execute(
+                    "SELECT 1 FROM research_hypothesis_executions WHERE execution_id = ?",
+                    (execution_id,),
+                ).fetchone()
+                if exists is None:
+                    raise KeyError(f"unknown execution_id: {execution_id}")
+                self._connection.execute(
+                    "INSERT INTO research_hypothesis_execution_queue_links VALUES (?, ?, ?)",
+                    (execution_id, job_id, _utc(None)),
+                )
+                self._connection.execute("COMMIT")
+            except Exception:
+                self._connection.execute("ROLLBACK")
+                raise
+
+    def reconcile_executions(self, queue=None) -> list[dict]:
+        """Compare execution lifecycle with current durable queue state when supplied."""
         with self._lock:
             rows = self._connection.execute(
                 "SELECT x.execution_id, x.hypothesis_id, x.approval_event_id, x.started_at_utc, "
-                "e.event_type AS latest_event_type FROM research_hypothesis_executions x "
+                "l.job_id, e.event_type AS latest_event_type FROM research_hypothesis_executions x "
+                "LEFT JOIN research_hypothesis_execution_queue_links l ON l.execution_id = x.execution_id "
                 "LEFT JOIN research_hypothesis_execution_events e ON e.rowid = ("
                 "SELECT MAX(e2.rowid) FROM research_hypothesis_execution_events e2 "
                 "WHERE e2.execution_id = x.execution_id) "
                 "ORDER BY x.started_at_utc, x.execution_id"
             ).fetchall()
-            return [
-                {**dict(row), "lifecycle_status": (
-                    row["latest_event_type"] if row["latest_event_type"] in {"completed", "failed"}
-                    else "unresolved"
-                )}
-                for row in rows
-            ]
+        reconciled = []
+        linked_job_ids = set()
+        for row in rows:
+            item = dict(row)
+            if row["job_id"] is not None:
+                linked_job_ids.add(row["job_id"])
+            lifecycle = row["latest_event_type"] if row["latest_event_type"] in {"completed", "failed"} else "unresolved"
+            item["lifecycle_status"] = lifecycle
+            if queue is not None and row["job_id"] is not None:
+                try:
+                    job = queue.get_job(row["job_id"])
+                except KeyError:
+                    item["queue_status"] = "missing"
+                    item["reconciliation_status"] = "queue_job_missing"
+                else:
+                    queue_status = job["status"]
+                    item["queue_status"] = queue_status
+                    if lifecycle == "completed":
+                        consistency = (
+                            "consistent_completed" if queue_status == "completed"
+                            else "execution_completed_queue_" + queue_status
+                        )
+                    elif lifecycle == "failed":
+                        if queue_status == "failed":
+                            consistency = "consistent_failed"
+                        elif queue_status in {"queued", "leased"}:
+                            consistency = "execution_failed_queue_retry_pending"
+                        elif queue_status == "completed":
+                            consistency = "queue_completed_after_execution_failed"
+                        else:
+                            consistency = "execution_failed_queue_" + queue_status
+                    elif queue_status == "completed":
+                        consistency = "queue_completed_execution_unresolved"
+                    else:
+                        consistency = "execution_unresolved_queue_" + queue_status
+                    item["reconciliation_status"] = consistency
+            elif queue is not None:
+                item["queue_status"] = "unlinked"
+                item["reconciliation_status"] = "missing_queue_link"
+            reconciled.append(item)
+        list_jobs = getattr(queue, "list_jobs", None) if queue is not None else None
+        if callable(list_jobs):
+            for job in list_jobs():
+                payload = job.get("payload")
+                if (not isinstance(payload, dict)
+                        or payload.get("job_type") != "approved_hypothesis_validation"):
+                    continue
+                job_id = job.get("job_id")
+                if job_id in linked_job_ids:
+                    continue
+                queue_status = job.get("status", "unknown")
+                reconciled.append({
+                    "execution_id": None,
+                    "hypothesis_id": payload.get("hypothesis_id"),
+                    "approval_event_id": None,
+                    "started_at_utc": None,
+                    "latest_event_type": None,
+                    "lifecycle_status": "not_started",
+                    "job_id": job_id,
+                    "queue_status": queue_status,
+                    "reconciliation_status": "queue_job_without_execution",
+                })
+        return reconciled
 
     def list_executions(self, hypothesis_id: str | None = None) -> list[dict]:
         """Return immutable execution-start audit records in deterministic order."""

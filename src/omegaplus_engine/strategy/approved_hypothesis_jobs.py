@@ -125,6 +125,13 @@ def bind_approved_hypothesis_executor(
 
         try:
             execution_id = registry.authorize_execution(hypothesis_id, latest["event_id"])
+            job_context = payload.get("_research_job_context")
+            if job_context is not None:
+                if (not isinstance(job_context, Mapping)
+                        or not isinstance(job_context.get("job_id"), str)
+                        or not job_context["job_id"].strip()):
+                    raise ValueError("worker queue job context is invalid")
+                registry.link_execution_job(execution_id, job_context["job_id"])
         except ValueError as exc:
             if "approval has been revoked" in str(exc):
                 raise PermanentResearchJobError(str(exc)) from exc

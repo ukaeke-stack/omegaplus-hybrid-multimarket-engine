@@ -49,7 +49,9 @@ def run_research_job_batch(
             break
         finished_at = None
         try:
-            result = executor(job["payload"])
+            execution_payload = dict(job["payload"])
+            execution_payload["_research_job_context"] = {"job_id": job["job_id"]}
+            result = executor(execution_payload)
             if not isinstance(result, Mapping):
                 raise ValueError("research executor must return a mapping")
             if (result.get("research_only") is not True
