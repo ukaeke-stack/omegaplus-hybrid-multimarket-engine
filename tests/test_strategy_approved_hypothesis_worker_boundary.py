@@ -370,6 +370,54 @@ def test_retried_queue_job_can_have_multiple_correlated_execution_attempts(tmp_p
 
 
 
+def test_reconciliation_reports_approved_queue_job_without_execution_start(tmp_path):
+    registry, queue, job = approved_job(tmp_path)
+    unrelated = {
+        "job_type": "unrelated_research_task",
+        "hypothesis_id": "not-an-approved-hypothesis",
+    }
+    queue.enqueue(
+        "unrelated-job", "unrelated-idempotency-key", unrelated,
+        scheduled_at_utc=NOW, now_utc=NOW,
+    )
+
+    reconciled = registry.reconcile_executions(queue)
+
+    assert reconciled == [{
+        "execution_id": None,
+        "hypothesis_id": job["payload"]["hypothesis_id"],
+        "approval_event_id": None,
+        "started_at_utc": None,
+        "latest_event_type": None,
+        "lifecycle_status": "not_started",
+        "job_id": job["job_id"],
+        "queue_status": "queued",
+        "reconciliation_status": "queue_job_without_execution",
+    }]
+    registry.close()
+
+
+def test_reconciliation_detects_worker_claimed_job_without_execution_start(tmp_path):
+    registry, queue, job = approved_job(tmp_path)
+    claimed = queue.claim_next("crashed-before-start", now_utc=NOW, lease_seconds=300)
+    assert claimed["job_id"] == job["job_id"]
+
+    reconciled = registry.reconcile_executions(queue)
+
+    assert reconciled == [{
+        "execution_id": None,
+        "hypothesis_id": job["payload"]["hypothesis_id"],
+        "approval_event_id": None,
+        "started_at_utc": None,
+        "latest_event_type": None,
+        "lifecycle_status": "not_started",
+        "job_id": job["job_id"],
+        "queue_status": "running",
+        "reconciliation_status": "queue_job_without_execution",
+    }]
+    registry.close()
+
+
 def test_reconciliation_reports_missing_queue_job_without_crashing(tmp_path):
     registry, queue, job = approved_job(tmp_path)
     hypothesis_id = job["payload"]["hypothesis_id"]
