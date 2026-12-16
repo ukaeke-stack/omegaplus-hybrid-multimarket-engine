@@ -23,3 +23,12 @@ inspected, establish source licensing, or authorize evaluation or promotion.
 
 Tests use a controlled clock to validate mechanics only. They are not football
 performance evidence.
+
+
+## MODEL-18 contract enforcement
+
+The ledger accepts only the complete, canonical MODEL-18 plan schema. It
+reconstructs the plan through the MODEL-18 factory and compares the normalized
+payload and fingerprint before registration and during verification. A
+self-consistent hash over an incomplete or extended arbitrary mapping is not
+accepted as a valid pre-registration plan.
