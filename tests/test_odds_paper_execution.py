@@ -154,3 +154,22 @@ def test_lifecycle_events_are_idempotent_and_append_only():
     assert ledger.record_event(first["order_id"], "cancel-1", "cancelled", NOW + timedelta(seconds=1)) == event
     with pytest.raises(ValueError, match="collision"):
         ledger.record_event(first["order_id"], "cancel-1", "void", NOW + timedelta(seconds=1))
+
+
+def test_zero_available_balance_is_a_clean_rejection():
+    quotes = setup_quotes()
+    ledger = PaperExecutionLedger()
+    result = ledger.submit(quotes, request(), available_balance="0")
+    assert result["status"] == "rejected"
+    assert result["reason"] == "insufficient_paper_balance"
+
+
+def test_zero_price_drift_tolerance_is_valid():
+    quotes = setup_quotes()
+    ledger = PaperExecutionLedger()
+    exact = PaperOrderRequest(
+        idempotency_key="exact", portfolio_id="paper-portfolio-1", quote_id="q-1",
+        requested_stake=Decimal("10"), expected_decimal_odds=Decimal("2.0"),
+        requested_at_utc=NOW, max_price_drift_fraction=Decimal("0"),
+    )
+    assert ledger.submit(quotes, exact, available_balance="100")["status"] == "accepted"
