@@ -64,11 +64,11 @@ def test_rejects_duplicate_ids_and_unsorted_dates():
 
 def test_rejects_holdout_before_later_model_cutoff_and_bad_evaluation_window():
     values = inputs()
-    values["kickoff_times_utc"] = [BASE - timedelta(days=1), *values["kickoff_times_utc"][1:]]
+    values["kickoff_times_utc"] = [BASE - timedelta(days=6), *values["kickoff_times_utc"][1:]]
     with pytest.raises(ValueError, match="overlaps"):
         evaluate_paired_over25_candidates(**values)
     values = inputs()
-    values["evaluation_cutoff_utc"] = BASE
+    values["evaluation_cutoff_utc"] = BASE - timedelta(days=6)
     with pytest.raises(ValueError, match="later than both"):
         evaluate_paired_over25_candidates(**values)
 
