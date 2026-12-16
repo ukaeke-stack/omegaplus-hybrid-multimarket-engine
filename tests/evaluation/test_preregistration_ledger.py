@@ -8,10 +8,10 @@ from omegaplus_engine.evaluation.preregistration_ledger import LedgerIntegrityEr
 UTC = timezone.utc
 
 
-def make_plan(plan_id="plan-1"):
+def make_plan(plan_id="plan-1", registered_at_utc=datetime(2026, 1, 1, tzinfo=UTC)):
     return create_preregistered_evaluation_plan(
         plan_id=plan_id,
-        registered_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+        registered_at_utc=registered_at_utc,
         holdout_start_utc=datetime(2027, 1, 1, tzinfo=UTC),
         holdout_end_utc=datetime(2027, 6, 1, tzinfo=UTC),
         candidate_ids=("poisson", "logistic"),
@@ -160,3 +160,15 @@ def test_verify_plan_accepts_immutable_plan_and_mapping(tmp_path, monkeypatch):
 
     assert ledger.verify_plan(plan)["plan_id"] == "verify-plan"
     assert ledger.verify_plan(plan.to_dict())["plan_id"] == "verify-plan"
+
+
+
+def test_rejects_ledger_registration_before_declared_plan_timestamp(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch, datetime(2026, 6, 1, tzinfo=UTC))
+    ledger = PreregistrationLedger(tmp_path / "audit.sqlite")
+    plan = make_plan(
+        "future-declaration",
+        registered_at_utc=datetime(2026, 7, 1, tzinfo=UTC),
+    )
+    with pytest.raises(LedgerIntegrityError, match="cannot precede"):
+        ledger.register(plan.to_dict())
