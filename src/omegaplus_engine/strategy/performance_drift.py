@@ -92,7 +92,7 @@ class ShadowPerformanceDriftAnalyzer:
         recent_end_utc: datetime,
         minimum_samples: int = 30,
         bootstrap_replicates: int = 2000,
-        probability_shift_threshold: float = 0.10,
+        mean_prediction_shift_threshold: float = 0.10,
         outcome_rate_shift_threshold: float = 0.10,
     ) -> dict:
         for name, value in (("market_id", market_id), ("candidate_id", candidate_id)):
@@ -111,7 +111,7 @@ class ShadowPerformanceDriftAnalyzer:
         if isinstance(bootstrap_replicates, bool) or not isinstance(bootstrap_replicates, int) or not 100 <= bootstrap_replicates <= 10000:
             raise ValueError("bootstrap_replicates must be between 100 and 10000")
         for name, value in (
-            ("probability_shift_threshold", probability_shift_threshold),
+            ("mean_prediction_shift_threshold", mean_prediction_shift_threshold),
             ("outcome_rate_shift_threshold", outcome_rate_shift_threshold),
         ):
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 < value <= 1:
@@ -145,6 +145,15 @@ class ShadowPerformanceDriftAnalyzer:
                 "start": recent_start.isoformat(), "end": recent_end.isoformat(),
                 "match_ids": recent_ids,
             },
+            "forecasts": [
+                {
+                    "match_id": row["match_id"],
+                    "forecast_fingerprint": row["forecast_fingerprint"],
+                    "candidate_probability": row["candidate_probability"],
+                    "forecast_at_utc": row["forecast_at_utc"],
+                }
+                for row in forecasts if row["match_id"] in set(baseline_ids + recent_ids)
+            ],
             "settlements": [
                 {key: row[key] for key in (
                     "match_id", "outcome", "settlement_fingerprint", "settled_at_utc"
@@ -183,7 +192,7 @@ class ShadowPerformanceDriftAnalyzer:
             "settlement_coverage": recent["settlement_coverage"] - baseline["settlement_coverage"],
         }
         signals = {
-            "probability_distribution_shift": abs(changes["mean_predicted_probability"]) >= probability_shift_threshold,
+            "mean_prediction_shift": abs(changes["mean_predicted_probability"]) >= mean_prediction_shift_threshold,
             "outcome_rate_shift": abs(changes["observed_outcome_rate"]) >= outcome_rate_shift_threshold,
             "brier_degradation_supported": brier_ci[0] > 0,
             "log_loss_degradation_supported": log_loss_ci[0] > 0,
