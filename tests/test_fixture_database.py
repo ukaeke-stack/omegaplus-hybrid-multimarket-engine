@@ -244,3 +244,20 @@ def test_migration_runner_applies_each_pending_version_once(tmp_path):
         assert applied == [1, 2]
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
         assert connection.execute("SELECT version FROM migration_order").fetchall() == [(2,)]
+
+
+
+@pytest.mark.parametrize(
+    "migration",
+    [
+        Migration(True, "bool-version", lambda db: None),
+        Migration(0, "zero-version", lambda db: None),
+        Migration(1, " ", lambda db: None),
+        Migration(1, "not-callable", None),
+    ],
+)
+def test_migration_runner_rejects_invalid_migration_metadata(tmp_path, migration):
+    with sqlite3.connect(tmp_path / "invalid-metadata.sqlite3") as connection:
+        with pytest.raises(RuntimeError):
+            apply_migrations(connection, (migration,))
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 0
