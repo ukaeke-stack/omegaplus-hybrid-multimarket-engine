@@ -1,0 +1,29 @@
+# Phase 6 — Odds and Betting Intelligence
+
+**Status:** In progress — Work Plans 29–34  
+**Branch:** `phase6/odds-intelligence-foundation`  
+**Safety status:** Research and simulation only. Live betting execution remains disabled.
+
+## Work plan sequence
+
+29. Odds acquisition: source/terms registry, immutable quote observations, timestamps, bookmaker/market/selection identity, raw-payload fingerprints and freshness/coverage reporting.
+30. Value analysis: remove bookmaker margin correctly, compare eligible market prices with independently validated model probabilities, quantify expected value and uncertainty; do not publish value claims from unapproved models or stale quotes.
+31. Risk management: exposure/stake limits, correlated-selection controls, drawdown limits, bankroll assumptions and fail-closed policy tests. Simulation only until separately authorized.
+32. Execution preparation: bookmaker adapter contracts, account/balance/price rechecks, idempotency keys, order lifecycle and paper-execution simulator.
+33. Authorized execution: remain disabled by default; require explicit operator authorization, supported/legal integration, security review, independent safety tests and per-account controls before any live capability can be enabled.
+34. Bet reconciliation: reconcile requested, accepted, rejected, partially accepted, settled, void and corrected orders against independently verified outcomes; preserve immutable audit history.
+
+## Implemented foundation
+
+- `omegaplus_engine.odds.OddsQuote` is an immutable, provenance-bound pre-match price observation.
+- Quote validation requires stable fixture/source/bookmaker/market/selection identity, decimal odds greater than 1, timezone-aware quote/retrieval/kickoff timestamps, retrieval strictly before kickoff, a SHA-256 raw-payload fingerprint and a source terms reference.
+- A quote is eligible for value analysis only when its source licence status is approved. Pending/rejected observations remain non-eligible.
+- This contract records evidence only. It does not fetch from a bookmaker, infer missing odds, approve a source, place a bet or authorize execution.
+
+## Required next gates
+
+- Add a persistent append-only quote ledger with conflict/idempotency tests.
+- Add explicit source licence review records and source-specific adapter contracts before enabling any provider.
+- Add odds freshness and coverage diagnostics.
+- Implement margin removal and value calculations only against eligible quotes and independently approved market probabilities.
+- Keep paper execution separate from live execution; live execution requires a distinct explicit authorization.
