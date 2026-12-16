@@ -85,7 +85,7 @@ def promote(registry, item, auth, when, monkeypatch, assessment_override=None, e
     owns_eligibility_registry = eligibility_registry is None
     if eligibility_registry is None:
         eligibility_registry = MarketEligibilityRegistry()
-        evidence = "sha256:" + "a" * 64
+        evidence = verified["assessment_fingerprint"]
         eligibility_registry.set_state(item.market_id, "awaiting_human_approval",
             reason="evidence ready", actor="research-operator", occurred_at_utc=when,
             evidence_fingerprint=evidence)
@@ -304,6 +304,25 @@ def test_champion_promotion_fails_closed_for_unapproved_market(monkeypatch):
         promote(registry, candidate(), auth, NOW, monkeypatch, eligibility_registry=blocked)
     assert registry.get_champion("over_2_5") is None
     blocked.close()
+    registry.close()
+
+
+def test_champion_promotion_requires_approval_for_exact_assessment_fingerprint(monkeypatch):
+    registry = ChampionRegistry()
+    auth = authorization()
+    registry.register_authorization(auth, registered_at_utc=NOW)
+    item = candidate()
+    blocked_by_fingerprint = MarketEligibilityRegistry()
+    wrong = "sha256:" + "f" * 64
+    blocked_by_fingerprint.set_state(item.market_id, "awaiting_human_approval",
+        reason="package reviewed", actor="research-operator", occurred_at_utc=NOW,
+        evidence_fingerprint=wrong)
+    blocked_by_fingerprint.set_state(item.market_id, "approved", reason="approved package",
+        actor="named-reviewer", occurred_at_utc=NOW, evidence_fingerprint=wrong)
+    with pytest.raises(PermissionError, match="does not bind this exact promotion assessment"):
+        promote(registry, item, auth, NOW, monkeypatch, eligibility_registry=blocked_by_fingerprint)
+    assert registry.get_champion("over_2_5") is None
+    blocked_by_fingerprint.close()
     registry.close()
 
 
