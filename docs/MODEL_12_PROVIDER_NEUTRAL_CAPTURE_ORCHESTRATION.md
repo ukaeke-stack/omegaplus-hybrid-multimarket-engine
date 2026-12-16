@@ -45,7 +45,7 @@ A `ProviderCaptureGrant` requires provider name, approval and rights-review refe
 
 - The adapter captures raw provider responses; it does not claim that the payload is a valid fixture/result dataset.
 - No provider account, API key, agreement or provider endpoint is bundled.
-- No background scheduler or automatic polling worker is configured yet.
+- A durable scheduled capture worker is implemented in `omegaplus-capture-scheduler`; see [scheduled provider capture](SCHEDULED_PROVIDER_CAPTURE.md). It runs due jobs when invoked by an external OS scheduler. No provider configuration is bundled.
 - Captured payloads must be parsed by a reviewed provider-specific adapter before use by the forecast generator.
 - This capture system does not establish historical point-in-time availability, WFD eligibility, model validation, predictive accuracy, forecasting authorization or production readiness.
 
