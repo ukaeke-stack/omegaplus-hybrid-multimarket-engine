@@ -1,5 +1,3 @@
-from datetime import datetime, timezone
-import json
 import sqlite3
 
 import pytest
@@ -127,7 +125,7 @@ def test_observations_are_append_only():
     store = FixtureStore()
     store.record_observations([fixture()])
     with pytest.raises(sqlite3.IntegrityError, match="append-only"):
-        store._connection.execute("UPDATE fixture_observations SET status = 'live'")
+        store._connection.execute("UPDATE fixture_observations SET payload_json = '{}'")
     with pytest.raises(sqlite3.IntegrityError, match="append-only"):
         store._connection.execute("DELETE FROM fixture_observations")
     store.close()
@@ -139,4 +137,40 @@ def test_rejects_same_team_identity_and_unknown_status():
         store.record_observations([fixture(away_team={"id": "team-a", "name": "Alpha FC"})])
     with pytest.raises(ValueError, match="unsupported fixture status"):
         store.record_observations([fixture(status="finished")])
+    store.close()
+
+
+def test_reschedule_removes_obsolete_identity_conflict_from_current_view():
+    store = FixtureStore()
+    store.record_observations([
+        fixture(),
+        fixture(fixture_id="different-canonical-id",
+                source={**fixture()["source"], "record_id": "provider-match-2"}),
+    ])
+    assert store.summary()["identity_conflict_groups"] == 1
+    moved = fixture(
+        fixture_id="different-canonical-id",
+        kickoff_utc="2026-12-16T18:30:00Z",
+        source={**fixture()["source"], "record_id": "provider-match-2",
+                "fingerprint": "sha256:rescheduled",
+                "retrieved_at_utc": "2026-12-16T12:30:00Z"},
+    )
+    store.record_observations([moved])
+    assert store.summary()["identity_conflict_groups"] == 0
+    assert len(store.list_latest()) == 2
+    store.close()
+
+
+def test_duplicate_source_observation_in_batch_is_rejected():
+    store = FixtureStore()
+    with pytest.raises(ValueError, match="duplicate source observation"):
+        store.record_observations([fixture(), fixture()])
+    assert store.summary()["observations"] == 0
+    store.close()
+
+
+def test_list_latest_rejects_noncanonical_date_format():
+    store = FixtureStore()
+    with pytest.raises(ValueError, match="YYYY-MM-DD"):
+        store.list_latest(date_wat="20261216")
     store.close()
