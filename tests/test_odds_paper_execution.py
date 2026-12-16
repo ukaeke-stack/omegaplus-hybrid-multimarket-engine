@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+import sqlite3
 
 import pytest
 
@@ -173,3 +174,34 @@ def test_zero_price_drift_tolerance_is_valid():
         requested_at_utc=NOW, max_price_drift_fraction=Decimal("0"),
     )
     assert ledger.submit(quotes, exact, available_balance="100")["status"] == "accepted"
+
+
+
+def test_paper_orders_and_events_persist_and_are_append_only(tmp_path):
+    quotes = setup_quotes()
+    database = tmp_path / "paper-orders.sqlite"
+    ledger = PaperExecutionLedger(database)
+    result = ledger.submit(quotes, request(), available_balance="100")
+    ledger.record_event(result["order_id"], "cancel-1", "cancelled", NOW + timedelta(seconds=1))
+    ledger.close()
+    reopened = PaperExecutionLedger(database)
+    assert reopened.get_order(result["order_id"])["current_status"] == "cancelled"
+    assert [event["status"] for event in reopened.events(result["order_id"])] == ["accepted", "cancelled"]
+    with sqlite3.connect(database) as connection:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            connection.execute("DELETE FROM paper_orders")
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            connection.execute("UPDATE paper_order_events SET status='void'")
+
+
+def test_get_order_reports_partially_accepted_amount():
+    quotes = setup_quotes()
+    ledger = PaperExecutionLedger()
+    result = ledger.submit(quotes, request(stake="60"), available_balance="100")
+    ledger.record_event(
+        result["order_id"], "partial-1", "partially_accepted",
+        NOW + timedelta(seconds=1), accepted_stake="25",
+    )
+    current = ledger.get_order(result["order_id"])
+    assert current["current_status"] == "partially_accepted"
+    assert current["accepted_stake"] == "25"
