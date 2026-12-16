@@ -91,6 +91,7 @@ def test_real_http_adapter_captures_raw_response_into_append_only_observation_le
 
     assert receipt.response_status == 200
     assert receipt.payload_sha256
+    assert receipt.provider_revision == '"rev-7"'
     assert opener.request.get_header("Authorization") == "Bearer private-token-value"
     assert response.closed is True
     with sqlite3.connect(database) as connection:
