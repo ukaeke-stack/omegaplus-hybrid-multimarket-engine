@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import pytest
 import hashlib
 import json
 
@@ -63,6 +64,25 @@ def promote(registry, item, monkeypatch, at):
         authorization_id="health-runtime-auth",
         occurred_at_utc=at,
     )
+
+
+
+def test_champion_health_rejects_ledger_configured_for_unverified_settlement():
+    registry = ChampionRegistry()
+    ledger = ShadowForecastLedger(allow_unverified_settlement=True)
+    monitor = ChampionHealthMonitor()
+    try:
+        with pytest.raises(PermissionError, match="champion health evidence cannot use a ledger configured for unverified settlement"):
+            evaluate_active_champion_health_window(
+                registry, ledger, monitor, "over_2_5",
+                window_end_utc=NOW + timedelta(days=1),
+                recorded_at_utc=NOW + timedelta(days=1, hours=1),
+                authorization_id="health-runtime-auth",
+            )
+    finally:
+        ledger.close()
+        monitor.close()
+        registry.close()
 
 
 def test_settled_ledger_drives_two_consecutive_health_windows_and_authorized_rollback(monkeypatch):
