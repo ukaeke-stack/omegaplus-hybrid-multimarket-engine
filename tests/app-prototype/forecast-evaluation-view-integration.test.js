@@ -30,7 +30,10 @@ test("prototype keeps forecast submission blocked and reads only the authenticat
   assert.match(html, /No verified fixture feed is configured/);
   assert.match(app, /forecast submission remains disabled/i);
   assert.match(app, /No fixtures loaded/);
-  assert.match(app, /fetch\("\/api\/v1\/reports\?limit=50"/);\n  assert.match(app, /fetch\(`\/api\/v1\/reports\//);\n  assert.match(app, /fetch\(`\/api\/v1\/performance\?date=/);\n  assert.doesNotMatch(app, /method:\s*"POST"|method:\s*"PUT"|method:\s*"DELETE"/);
+  assert.match(app, /fetch\("\/api\/v1\/reports\?limit=50"/);
+  assert.match(app, /fetch\(`\/api\/v1\/reports\//);
+  assert.match(app, /fetch\(`\/api\/v1\/performance\?date=/);
+  assert.doesNotMatch(app, /method:\s*"POST"|method:\s*"PUT"|method:\s*"DELETE"/);
 });
 
 test("history and performance areas remain honest empty states", () => {
