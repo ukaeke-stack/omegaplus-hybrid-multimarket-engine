@@ -7,7 +7,9 @@ Raw response bytes are retained exactly and identified by SHA-256.
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
@@ -26,6 +28,8 @@ CREATE TABLE IF NOT EXISTS provider_observations (
     kickoff_at_utc TEXT,
     payload_sha256 TEXT NOT NULL,
     raw_payload BLOB NOT NULL,
+    response_status INTEGER,
+    response_headers_json TEXT NOT NULL DEFAULT '{}',
     UNIQUE (source_name, source_record_id, observed_at_utc, payload_sha256)
 );
 CREATE INDEX IF NOT EXISTS idx_observation_record_time
@@ -62,6 +66,19 @@ class ObservationLedger:
         self.database = str(database)
         with self._connect() as connection:
             connection.executescript(_SCHEMA)
+            columns = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(provider_observations)")
+            }
+            if "response_status" not in columns:
+                connection.execute(
+                    "ALTER TABLE provider_observations ADD COLUMN response_status INTEGER"
+                )
+            if "response_headers_json" not in columns:
+                connection.execute(
+                    "ALTER TABLE provider_observations "
+                    "ADD COLUMN response_headers_json TEXT NOT NULL DEFAULT '{}'"
+                )
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.database)
@@ -80,6 +97,8 @@ class ObservationLedger:
         provider_revision: str | None = None,
         result_state: str | None = None,
         kickoff_at_utc: datetime | None = None,
+        response_status: int | None = None,
+        response_headers: Mapping[str, str] | None = None,
     ) -> int:
         """Append a captured response; identical retries are idempotent."""
         for value, field in (
@@ -100,6 +119,21 @@ class ObservationLedger:
         if not payload:
             raise ValueError("raw_payload cannot be empty")
         digest = hashlib.sha256(payload).hexdigest()
+        if response_status is not None and not 100 <= response_status <= 599:
+            raise ValueError("response_status must be an HTTP status from 100 to 599")
+        allowed_headers = {
+            "content-type", "date", "etag", "last-modified", "cache-control",
+            "expires", "x-request-id", "x-provider-revision",
+        }
+        safe_headers: dict[str, str] = {}
+        for name, value in (response_headers or {}).items():
+            normalized = name.strip().lower()
+            if normalized not in allowed_headers:
+                continue
+            if not isinstance(value, str) or "\r" in value or "\n" in value:
+                raise ValueError("response header values must be single-line strings")
+            safe_headers[normalized] = value
+        headers_json = json.dumps(safe_headers, sort_keys=True, separators=(",", ":"))
 
         with self._connect() as connection:
             connection.execute(
@@ -107,13 +141,14 @@ class ObservationLedger:
                 INSERT OR IGNORE INTO provider_observations (
                     source_name, source_record_id, observed_at_utc,
                     collector_version, source_endpoint, provider_revision,
-                    result_state, kickoff_at_utc, payload_sha256, raw_payload
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    result_state, kickoff_at_utc, payload_sha256, raw_payload,
+                    response_status, response_headers_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     source_name, source_record_id, observed, collector_version,
                     source_endpoint, provider_revision, result_state, kickoff,
-                    digest, sqlite3.Binary(payload),
+                    digest, sqlite3.Binary(payload), response_status, headers_json,
                 ),
             )
             row = connection.execute(
