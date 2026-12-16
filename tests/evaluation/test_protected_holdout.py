@@ -89,3 +89,46 @@ def test_tampered_ledger_never_calls_holdout_loader(tmp_path, monkeypatch):
             evaluate=lambda rows, registered: rows,
         )
     assert calls == []
+
+
+
+def test_loader_failure_never_invokes_evaluator(tmp_path, monkeypatch):
+    ledger = _ledger(tmp_path, monkeypatch)
+    plan = _plan()
+    ledger.register(plan.to_dict())
+    calls = []
+
+    def fail_loading():
+        calls.append("load")
+        raise OSError("protected dataset unavailable")
+
+    with pytest.raises(OSError, match="protected dataset unavailable"):
+        run_preregistered_holdout_evaluation(
+            ledger, plan,
+            load_holdout=fail_loading,
+            evaluate=lambda rows, registered: calls.append("evaluate"),
+        )
+    assert calls == ["load"]
+
+
+def test_evaluator_receives_only_rows_returned_after_registration_gate(tmp_path, monkeypatch):
+    ledger = _ledger(tmp_path, monkeypatch)
+    plan = _plan()
+    ledger.register(plan.to_dict())
+    protected_rows = object()
+    calls = []
+
+    def load():
+        calls.append("load")
+        return protected_rows
+
+    def evaluate(rows, registered):
+        calls.append("evaluate")
+        assert rows is protected_rows
+        assert registered.plan_fingerprint == plan.plan_fingerprint
+        return {"scored": True}
+
+    assert run_preregistered_holdout_evaluation(
+        ledger, plan, load_holdout=load, evaluate=evaluate
+    ) == {"scored": True}
+    assert calls == ["load", "evaluate"]
