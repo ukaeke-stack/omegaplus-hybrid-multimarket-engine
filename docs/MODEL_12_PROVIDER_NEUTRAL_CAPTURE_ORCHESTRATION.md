@@ -23,12 +23,19 @@ is approved, configured, connected, or implied by this interface.
 4. The orchestrator records its receipt timestamp and appends the raw bytes,
    digest, HTTP status, allowlisted response headers, and provider metadata to
    `ObservationLedger`.
-5. Only after the append succeeds does the call return a receipt to its caller.
+5. The observation stores the approval reference, rights-review reference,
+   and exact grant validity bounds alongside the captured payload.
+6. Only after the append succeeds does the call return a receipt to its caller.
    Parsing is deliberately outside this interface and must happen downstream
    of durable capture.
 
 The ledger continues to discard authorization, cookie, and non-allowlisted
-response headers. A failed fetch or failed append produces no successful
+response headers. Authorization provenance is stored as separate structured
+columns, never as HTTP headers. Existing databases receive an additive schema
+migration; legacy rows retain NULL provenance because it cannot be reconstructed.
+Identical retries must carry identical provenance; a retry that conflicts with
+the already-recorded grant references or validity bounds is rejected rather
+than silently reusing the original observation ID. A failed fetch or failed append produces no successful
 capture receipt.
 
 ## Authorization boundary
