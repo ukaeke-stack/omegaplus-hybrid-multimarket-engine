@@ -18,7 +18,7 @@
 - `omegaplus_engine.odds.OddsQuote` is an immutable, provenance-bound pre-match price observation.
 - Quote validation requires stable fixture/source/bookmaker/market/selection identity, decimal odds greater than 1, timezone-aware quote/retrieval/kickoff timestamps, retrieval strictly before kickoff, a SHA-256 raw-payload fingerprint and a source terms reference.
 - A quote is eligible for value analysis only when its source licence status is approved. Pending/rejected observations remain non-eligible.
-- This contract records evidence only. It does not fetch from a bookmaker, infer missing odds, approve a source, place a bet or authorize execution.
+- This contract records evidence only. It does not fetch from a bookmaker, infer missing odds, approve a source, place a bet or authorize execution.\n- Added `OddsQuoteLedger`, a persistent SQLite ledger with immutable rows, update/delete-blocking triggers, idempotent identical retries, quote-ID collision rejection, point-in-time filtering and licence-gated retrieval.\n- Added freshness and coverage diagnostics with fresh/stale counts and bookmaker/market breakdowns; unapproved quotes are excluded by default.
 
 ## Required next gates
 
