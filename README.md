@@ -78,3 +78,8 @@ The tests use isolated test fixtures to verify software behaviour. Test fixtures
 The end-to-end `omegaplus-run-daily-report` command uses operator-supplied historical results, upcoming fixtures and a source-rights manifest. It fits the time-decayed venue-split Poisson/Dixon-Coles model strictly before the forecast timestamp, calculates Over 2.5 probabilities for eligible upcoming fixtures, and publishes the generated report into the same SQLite ledger used by the web application.
 
 See [daily forecast generation](docs/DAILY_FORECAST_GENERATION.md) for the required CSV schemas, rights manifest, command and recovery behaviour. The generator fails closed when data provenance, point-in-time eligibility, competition history or team venue history is missing. Its output remains research-only and the probabilities are not calibrated confidence.
+
+
+## Authorized live source capture
+
+`omegaplus-capture` performs one real HTTPS capture using an explicitly reviewed provider grant, a hostname/redirect allowlist and an optional bearer token loaded from an environment variable. Raw response bytes and rights-grant references are stored in the append-only observation ledger. See [provider capture instructions](docs/MODEL_12_PROVIDER_NEUTRAL_CAPTURE_ORCHESTRATION.md). Provider-specific parsing and scheduled polling are still separate implementation tasks.
