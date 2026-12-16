@@ -49,7 +49,7 @@ def test_flags_missing_fields_and_invalid_scores(tmp_path):
     report = audit_source_observations(source)
     assert report["invalid_score_rows"] == 1
     assert report["missing_or_invalid_field_counts"]["away_team"] == 1
-    source.write_text(json.dumps(match(season="2024/25")) + "\\n", encoding="utf-8")
+    source.write_text(json.dumps(match(season="2024/25")) + "\n", encoding="utf-8")
     explicit = audit_source_observations(source)
     assert explicit["explicit_season_match_counts"] == {"Premier Division :: 2024/25": 1}
     assert explicit["rows_without_explicit_season"] == 0
