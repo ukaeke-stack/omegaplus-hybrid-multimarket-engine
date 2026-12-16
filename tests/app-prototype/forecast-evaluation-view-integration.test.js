@@ -28,7 +28,7 @@ test("prototype does not contain invented fixtures or enabled forecast submissio
   const html = read("app-prototype/index.html");
   const app = read("app-prototype/app.js");
   assert.match(html, /No verified fixture feed is configured/);
-  assert.match(app, /forecast submission is disabled/i);
+  assert.match(app, /forecast submission remains disabled/i);
   assert.match(app, /No fixtures loaded/);
   assert.doesNotMatch(app, /fetch\s*\(|XMLHttpRequest|https?:\/\//);
 });
