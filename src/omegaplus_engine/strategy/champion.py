@@ -334,7 +334,7 @@ class ChampionRegistry:
             f"{candidate.market_id}:{candidate.candidate_id}:{artifact_fingerprint}".encode("utf-8")
         ).hexdigest()[:24]
 
-        with self._lock:
+        with eligibility_registry.promotion_guard(candidate.market_id, assessment_fingerprint), self._lock:
             self._connection.execute("BEGIN IMMEDIATE")
             try:
                 authorization = self._authorization_locked(authorization_id, occurred)
@@ -342,16 +342,6 @@ class ChampionRegistry:
                     raise PermissionError("authorization policy version does not match registered evidence policy")
                 if candidate.market_id not in authorization.allowed_market_ids:
                     raise PermissionError("market is outside the pre-authorized market allowlist")
-                market_eligibility = eligibility_registry.get_state(candidate.market_id)
-                if market_eligibility.get("eligible") is not True:
-                    raise PermissionError(
-                        "market is not approved for champion promotion: "
-                        f"{market_eligibility.get('state')}"
-                    )
-                if market_eligibility.get("evidence_fingerprint") != assessment_fingerprint:
-                    raise PermissionError(
-                        "market approval does not bind this exact promotion assessment"
-                    )
                 previous = self._connection.execute(
                     "SELECT version_id FROM champions WHERE market_id = ?", (candidate.market_id,)
                 ).fetchone()
