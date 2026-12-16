@@ -298,7 +298,7 @@ def test_audit_store_rejects_conflicting_event_replay(tmp_path):
 def test_tenant_bound_settlement_worker_writes_only_its_account_database(tmp_path):
     from omegaplus_engine.data.tenant_storage import TenantStorageRouter
 
-    template, stores, ids, template_ledger, template_audit = setup(tmp_path / "evidence")
+    evidence_root = tmp_path / "evidence"\n    evidence_root.mkdir()\n    template, stores, ids, template_ledger, template_audit = setup(evidence_root)
     router = TenantStorageRouter(tmp_path / "tenant-results")
     candidate, benchmark = strategy_candidate(), strategy_candidate(180)
     try:
