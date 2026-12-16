@@ -75,3 +75,9 @@ These operations are local-filesystem safeguards. They are not a substitute
 for scheduled off-host backups, retention policy, encryption at rest, backup
 monitoring, disaster-recovery runbooks, or tested recovery on the eventual
 production hosting platform.
+
+
+The migration runner lives in `fixture_migrations.py`. It currently contains
+only the APP-31 baseline migration; it does not yet alter application tables
+beyond validating that baseline. Any future schema transition must be added as
+a new numbered migration with forward-compatibility and rollback tests.
