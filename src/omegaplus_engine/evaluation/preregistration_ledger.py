@@ -1,0 +1,162 @@
+"""Tamper-evident SQLite ledger for pre-registered evaluation plans."""
+from __future__ import annotations
+from collections.abc import Mapping
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import re
+import sqlite3
+
+GENESIS = "0" * 64
+SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+class LedgerIntegrityError(ValueError):
+    """Invalid plan or broken audit chain."""
+
+
+def _utc_now():
+    return datetime.now(timezone.utc)
+
+
+def _canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+
+
+def _validate_plan(plan):
+    if not isinstance(plan, Mapping):
+        raise TypeError("plan must be a mapping or plan.to_dict() result")
+    data = dict(plan)
+    fingerprint = data.pop("plan_fingerprint", None)
+    if not isinstance(fingerprint, str) or SHA256.fullmatch(fingerprint) is None:
+        raise LedgerIntegrityError("invalid plan fingerprint")
+    if hashlib.sha256(_canonical(data).encode()).hexdigest() != fingerprint:
+        raise LedgerIntegrityError("plan fingerprint mismatch")
+    required = ("plan_id", "holdout_start_utc", "holdout_end_utc")
+    if any(key not in data for key in required) or not isinstance(data["plan_id"], str) or not data["plan_id"].strip():
+        raise LedgerIntegrityError("plan is missing required identity or holdout fields")
+    try:
+        start = datetime.fromisoformat(data["holdout_start_utc"].replace("Z", "+00:00"))
+        end = datetime.fromisoformat(data["holdout_end_utc"].replace("Z", "+00:00"))
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise LedgerIntegrityError("holdout timestamps must be ISO-8601") from exc
+    if start.tzinfo is None or end.tzinfo is None or end <= start:
+        raise LedgerIntegrityError("holdout window must be timezone-aware and increasing")
+    return data, fingerprint, start.astimezone(timezone.utc)
+
+
+def _hash_record(row):
+    return hashlib.sha256(_canonical({
+        "sequence": row["sequence"],
+        "plan_id": row["plan_id"],
+        "registered_at_utc": row["registered_at_utc"],
+        "plan_fingerprint": row["plan_fingerprint"],
+        "previous_record_hash": row["previous_record_hash"],
+        "plan_json": row["plan_json"],
+    }).encode()).hexdigest()
+
+
+class PreregistrationLedger:
+    """Append-only SQLite audit ledger with serialized writers and hash chaining.
+
+    Database triggers deter ordinary edits but are not a security boundary
+    against a database owner who can rewrite the file or remove the triggers.
+    """
+
+    def __init__(self, database):
+        self.database = str(database)
+        if self.database != ":memory:":
+            Path(self.database).parent.mkdir(parents=True, exist_ok=True)
+        with self._connection() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS preregistration_records (
+                    sequence INTEGER PRIMARY KEY,
+                    plan_id TEXT NOT NULL UNIQUE,
+                    registered_at_utc TEXT NOT NULL,
+                    plan_fingerprint TEXT NOT NULL,
+                    previous_record_hash TEXT NOT NULL,
+                    record_hash TEXT NOT NULL UNIQUE,
+                    plan_json TEXT NOT NULL
+                );
+                CREATE TRIGGER IF NOT EXISTS preregistration_no_update
+                BEFORE UPDATE ON preregistration_records
+                BEGIN SELECT RAISE(ABORT, 'records are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS preregistration_no_delete
+                BEFORE DELETE ON preregistration_records
+                BEGIN SELECT RAISE(ABORT, 'records are immutable'); END;
+            """)
+
+    def _connect(self):
+        db = sqlite3.connect(self.database, timeout=30, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        return db
+
+    @contextmanager
+    def _connection(self):
+        db = self._connect()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    def register(self, plan):
+        data, fingerprint, holdout_start = _validate_plan(plan)
+        plan_json = _canonical(dict(plan))
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                last = db.execute("SELECT sequence, record_hash FROM preregistration_records ORDER BY sequence DESC LIMIT 1").fetchone()
+                sequence = 1 if last is None else last["sequence"] + 1
+                previous = GENESIS if last is None else last["record_hash"]
+                now = _utc_now().astimezone(timezone.utc)
+                if now >= holdout_start:
+                    raise LedgerIntegrityError("ledger registration time must precede holdout start")
+                timestamp = now.isoformat(timespec="microseconds").replace("+00:00", "Z")
+                row = {
+                    "sequence": sequence, "plan_id": data["plan_id"],
+                    "registered_at_utc": timestamp, "plan_fingerprint": fingerprint,
+                    "previous_record_hash": previous, "plan_json": plan_json,
+                }
+                record_hash = _hash_record(row)
+                db.execute(
+                    "INSERT INTO preregistration_records VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (sequence, data["plan_id"], timestamp, fingerprint, previous, record_hash, plan_json),
+                )
+                db.execute("COMMIT")
+            except Exception:
+                db.execute("ROLLBACK")
+                raise
+        return {**row, "record_hash": record_hash}
+
+    def verify(self):
+        with self._connection() as db:
+            rows = db.execute("SELECT * FROM preregistration_records ORDER BY sequence").fetchall()
+        previous = GENESIS
+        previous_time = None
+        for index, row in enumerate(rows, 1):
+            if row["sequence"] != index or row["previous_record_hash"] != previous:
+                raise LedgerIntegrityError(f"broken sequence or hash link at record {index}")
+            try:
+                plan = json.loads(row["plan_json"])
+            except json.JSONDecodeError as exc:
+                raise LedgerIntegrityError("stored plan JSON is invalid") from exc
+            data, fingerprint, start = _validate_plan(plan)
+            if data["plan_id"] != row["plan_id"] or fingerprint != row["plan_fingerprint"]:
+                raise LedgerIntegrityError("stored plan identity or fingerprint mismatch")
+            timestamp = datetime.fromisoformat(row["registered_at_utc"].replace("Z", "+00:00"))
+            if timestamp.tzinfo is None or timestamp >= start:
+                raise LedgerIntegrityError("invalid registration chronology")
+            if previous_time is not None and timestamp < previous_time:
+                raise LedgerIntegrityError("ledger timestamps are not monotonic")
+            if _hash_record(row) != row["record_hash"]:
+                raise LedgerIntegrityError(f"record hash mismatch at {index}")
+            previous, previous_time = row["record_hash"], timestamp
+        return {"valid": True, "record_count": len(rows), "head_hash": previous}
+
+    def records(self):
+        with self._connection() as db:
+            return tuple(dict(row) for row in db.execute(
+                "SELECT * FROM preregistration_records ORDER BY sequence"
+            ).fetchall())

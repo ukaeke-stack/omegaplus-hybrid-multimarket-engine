@@ -1,0 +1,88 @@
+from datetime import datetime, timezone
+import sqlite3
+import pytest
+
+from omegaplus_engine.evaluation.preregistered_plan import create_preregistered_evaluation_plan
+from omegaplus_engine.evaluation.preregistration_ledger import LedgerIntegrityError, PreregistrationLedger
+
+UTC = timezone.utc
+
+
+def make_plan(plan_id="plan-1"):
+    return create_preregistered_evaluation_plan(
+        plan_id=plan_id,
+        registered_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+        holdout_start_utc=datetime(2027, 1, 1, tzinfo=UTC),
+        holdout_end_utc=datetime(2027, 6, 1, tzinfo=UTC),
+        candidate_ids=("poisson", "logistic"),
+        baseline_candidate_id="poisson",
+        candidate_artifact_fingerprints={"poisson": "a" * 64, "logistic": "b" * 64},
+        dataset_fingerprint="c" * 64,
+        primary_metric="log_loss",
+        paired_test_method="paired_block_permutation_v1",
+    )
+
+
+def freeze_clock(monkeypatch, date=datetime(2026, 6, 1, tzinfo=UTC)):
+    from omegaplus_engine.evaluation import preregistration_ledger as module
+    monkeypatch.setattr(module, "_utc_now", lambda: date)
+
+
+def test_append_chain_and_verify(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
+    ledger = PreregistrationLedger(tmp_path / "audit.sqlite")
+    first = ledger.register(make_plan().to_dict())
+    second = ledger.register(make_plan("plan-2").to_dict())
+    assert first["sequence"] == 1
+    assert second["sequence"] == 2
+    assert second["previous_record_hash"] == first["record_hash"]
+    assert ledger.verify()["record_count"] == 2
+
+
+def test_reject_duplicate_plan_id(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
+    ledger = PreregistrationLedger(tmp_path / "audit.sqlite")
+    plan = make_plan().to_dict()
+    ledger.register(plan)
+    with pytest.raises(sqlite3.IntegrityError):
+        ledger.register(plan)
+
+
+def test_reject_registration_after_holdout_begins(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch, datetime(2027, 1, 1, tzinfo=UTC))
+    ledger = PreregistrationLedger(tmp_path / "audit.sqlite")
+    with pytest.raises(LedgerIntegrityError, match="must precede"):
+        ledger.register(make_plan().to_dict())
+
+
+def test_reject_tampered_plan_before_insert(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
+    ledger = PreregistrationLedger(tmp_path / "audit.sqlite")
+    plan = make_plan().to_dict()
+    plan["primary_metric"] = "brier_score"
+    with pytest.raises(LedgerIntegrityError, match="fingerprint mismatch"):
+        ledger.register(plan)
+
+
+def test_database_blocks_update_and_delete(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
+    path = tmp_path / "audit.sqlite"
+    ledger = PreregistrationLedger(path)
+    ledger.register(make_plan().to_dict())
+    with sqlite3.connect(path) as db:
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute("UPDATE preregistration_records SET plan_id='changed'")
+        with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+            db.execute("DELETE FROM preregistration_records")
+
+
+def test_verify_detects_owner_level_tampering(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
+    path = tmp_path / "audit.sqlite"
+    ledger = PreregistrationLedger(path)
+    ledger.register(make_plan().to_dict())
+    with sqlite3.connect(path) as db:
+        db.execute("DROP TRIGGER preregistration_no_update")
+        db.execute("UPDATE preregistration_records SET plan_id='tampered'")
+    with pytest.raises(LedgerIntegrityError):
+        ledger.verify()
