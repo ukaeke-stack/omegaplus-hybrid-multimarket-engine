@@ -158,3 +158,25 @@ def test_expired_grant_blocks_provider_call(tmp_path):
     with pytest.raises(CaptureAuthorizationError, match="not valid"):
         orchestrator.capture(provider.provider_name, request())
     assert provider.calls == 0
+
+
+
+def test_rejects_capture_clock_moving_backwards_without_ledger_append(tmp_path):
+    provider = StubProvider(CapturedHttpResponse(200, {}, b'{"status":"scheduled"}'))
+    times = iter(
+        [
+            dt("2026-12-16T10:00:02Z"),
+            dt("2026-12-16T10:00:01Z"),
+        ]
+    )
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    orchestrator = CaptureOrchestrator(
+        ledger, collector_version="collector/test", clock=lambda: next(times)
+    )
+    orchestrator.register_provider(provider, grant())
+
+    with pytest.raises(ValueError, match="cannot precede"):
+        orchestrator.capture(provider.provider_name, request())
+
+    assert provider.calls == 1
+    assert ledger.observations_as_of(dt("2026-12-16T10:00:03Z")) == []
