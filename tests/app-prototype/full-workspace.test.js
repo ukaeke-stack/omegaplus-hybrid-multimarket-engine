@@ -47,3 +47,11 @@ test("research tools invoke OMEGAPLUS verified analytics rather than external pr
  assert.match(js,/data-analytics-kind/);
  assert.match(js,/only verified completed matches or verified observations were included/);
 });
+
+test("referee research screen uses verified event analytics",()=>{
+ const js=read("app-prototype/full-workspace.js"),core=read("app-prototype/research-analytics.js");
+ assert.match(js,/summarizeRefereeEvents/);
+ assert.match(js,/data-analytics-kind/);
+ assert.match(core,/penalty_awarded/);
+ assert.match(core,/event_not_verified/);
+});
