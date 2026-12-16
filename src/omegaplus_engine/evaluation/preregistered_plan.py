@@ -138,6 +138,6 @@ def create_preregistered_evaluation_plan(
         "minimum_holdout_rows": minimum_holdout_rows,
         "hypothesis_ids": hypotheses,
     }
-    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     plan_fp = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     return PreregisteredEvaluationPlan(**payload, plan_fingerprint=plan_fp)
