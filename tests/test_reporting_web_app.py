@@ -4,6 +4,8 @@ import base64
 from datetime import datetime, timezone
 import json
 
+import pytest
+
 from omegaplus_engine.reporting.performance_ledger import PredictionPerformanceLedger
 from omegaplus_engine.reporting.web_app import LedgerReadApplication
 
@@ -99,3 +101,43 @@ def test_unknown_report_returns_404():
     status, _, body = _call(app, "/api/v1/reports/missing", auth="reader:strong-secret")
     assert status == "404 Not Found"
     assert json.loads(body)["error"] == "report_not_found"
+
+
+def test_static_console_requires_authentication_and_serves_same_origin_assets(tmp_path):
+    (tmp_path / "index.html").write_text("<main>OMEGAPLUS</main>", encoding="utf-8")
+    (tmp_path / "app.js").write_text("window.appReady = true;", encoding="utf-8")
+    app = LedgerReadApplication(
+        _ledger(), username="reader", password="strong-secret", static_dir=tmp_path
+    )
+
+    assert _call(app, "/")[0] == "401 Unauthorized"
+    status, headers, body = _call(app, "/", auth="reader:strong-secret")
+    assert status == "200 OK"
+    assert headers["Content-Type"] == "text/html; charset=utf-8"
+    assert body == b"<main>OMEGAPLUS</main>"
+
+    status, headers, body = _call(app, "/app.js", auth="reader:strong-secret")
+    assert status == "200 OK"
+    assert headers["Content-Type"] == "text/javascript; charset=utf-8"
+    assert body == b"window.appReady = true;"
+
+
+def test_remote_server_refuses_non_persistent_database(monkeypatch):
+    from omegaplus_engine.reporting.web_app import main
+
+    monkeypatch.setenv("OMEGAPLUS_HOST", "0.0.0.0")
+    monkeypatch.setenv("OMEGAPLUS_ACCESS_USER", "reader")
+    monkeypatch.setenv("OMEGAPLUS_ACCESS_PASSWORD", "strong-secret")
+    monkeypatch.setenv("OMEGAPLUS_PERFORMANCE_DB", ":memory:")
+    with pytest.raises(SystemExit, match="persistent database under /var/data"):
+        main()
+
+
+def test_loopback_host_detection():
+    from omegaplus_engine.reporting.web_app import _is_loopback
+
+    assert _is_loopback("127.0.0.1")
+    assert _is_loopback("::1")
+    assert _is_loopback("localhost")
+    assert not _is_loopback("0.0.0.0")
+    assert not _is_loopback("192.0.2.10")
