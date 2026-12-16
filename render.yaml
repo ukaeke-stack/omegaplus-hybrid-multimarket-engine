@@ -7,7 +7,7 @@ services:
     buildCommand: pip install .
     startCommand: omegaplus-serve
     healthCheckPath: /api/v1/health
-    autoDeployTrigger: off
+    autoDeployTrigger: 'off'
     disk:
       name: omegaplus-hybrid-data
       mountPath: /var/data
