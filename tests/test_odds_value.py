@@ -92,6 +92,7 @@ def test_model_approval_must_match_prediction():
         approver_id="reviewer", approved_at_utc=GENERATED - timedelta(days=1),
         effective_from_utc=GENERATED - timedelta(days=1),
     )
+    ledger.append_model_value_approval(wrong)
     with pytest.raises(ValueError, match="does not match"):
         analyze(ledger, prediction, wrong)
 
