@@ -125,3 +125,45 @@ def test_invalid_market_confidence_timestamps_and_scores_are_rejected(tmp_path):
             settled_at_utc=dt("2026-12-16T20:00:00Z"),
             retrieved_at_utc=dt("2026-12-16T20:05:00Z"), home_goals=-1, away_goals=2,
         )
+
+
+
+def test_over25_result_adapter_derives_win_from_three_or_more_goals(tmp_path):
+    ledger = PredictionPerformanceLedger(tmp_path / "performance.sqlite")
+    publish(ledger)
+    result = ledger.settle_over25_result(
+        "sel-1", result_state="final", home_goals=2, away_goals=1,
+        source_provenance="official-match-centre:fixture-1",
+        settled_at_utc=dt("2026-12-16T20:00:00Z"),
+        retrieved_at_utc=dt("2026-12-16T20:05:00Z"),
+    )
+    assert result["status"] == "settlement_appended"
+    stats = ledger.performance(report_date_wat="2026-12-16")
+    assert stats["win"] == 1
+    assert stats["loss"] == 0
+
+
+def test_over25_result_adapter_derives_loss_at_two_total_goals(tmp_path):
+    ledger = PredictionPerformanceLedger(tmp_path / "performance.sqlite")
+    publish(ledger)
+    ledger.settle_over25_result(
+        "sel-1", result_state="full_time", home_goals=1, away_goals=1,
+        source_provenance="official-match-centre:fixture-1",
+        settled_at_utc=dt("2026-12-16T20:00:00Z"),
+        retrieved_at_utc=dt("2026-12-16T20:05:00Z"),
+    )
+    assert ledger.performance(report_date_wat="2026-12-16")["loss"] == 1
+
+
+def test_over25_result_adapter_rejects_non_final_and_unsupported_selection(tmp_path):
+    ledger = PredictionPerformanceLedger(tmp_path / "performance.sqlite")
+    publish(ledger)
+    common = dict(
+        home_goals=2, away_goals=1, source_provenance="results:sample",
+        settled_at_utc=dt("2026-12-16T20:00:00Z"),
+        retrieved_at_utc=dt("2026-12-16T20:05:00Z"),
+    )
+    with pytest.raises(ValueError, match="final result"):
+        ledger.settle_over25_result("sel-1", result_state="live", **common)
+    with pytest.raises(ValueError, match="supported Over 2.5"):
+        ledger.settle_over25_result("sel-2", result_state="final", **common)
