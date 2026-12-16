@@ -6,6 +6,7 @@ fit team strengths, evaluate predictions, or authorize forecasting/production.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from omegaplus_engine.data.source_registry import DataSource, require_source_permission
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import re
@@ -28,6 +29,9 @@ class GovernedDixonColesTrainingInputs:
     readiness_audit_fingerprint: str
     fit_cutoff_utc: datetime
     source_example_count: int
+    training_match_ids: tuple[str, ...]
+    row_sources: Mapping[str, str]
+    source_registry: Mapping[str, DataSource]
     market_scope: str = "over_2_5"
     training_authorized: bool = False
     evaluation_authorized: bool = False
@@ -53,6 +57,7 @@ def build_governed_dixon_coles_training_inputs(
     canonical_records: Sequence[CanonicalMatchV2],
     *,
     fit_cutoff_utc: datetime,
+    source_registry: Mapping[str, DataSource],
 ) -> GovernedDixonColesTrainingInputs:
     """Convert only audited train examples into point-in-time rate observations.
 
@@ -61,6 +66,8 @@ def build_governed_dixon_coles_training_inputs(
     test data are deliberately inaccessible to this function.
     """
     cutoff = _utc(fit_cutoff_utc, "fit_cutoff_utc")
+    if not isinstance(source_registry, Mapping):
+        raise PermissionError("source_registry is required for Dixon-Coles training input construction")
     if not isinstance(dataset, Mapping):
         raise ValueError("dataset must be a mapping")
     if dataset.get("dataset_schema") != _DATASET_SCHEMA:
@@ -109,6 +116,7 @@ def build_governed_dixon_coles_training_inputs(
     feature_rows: list[dict[str, object]] = []
     labels: list[MatchRecord] = []
     seen: set[str] = set()
+    row_sources: dict[str, str] = {}
     for index, example in enumerate(train_rows):
         if not isinstance(example, Mapping):
             raise ValueError(f"train example {index} must be a mapping")
@@ -119,6 +127,12 @@ def build_governed_dixon_coles_training_inputs(
         record = by_id.get(match_id)
         if record is None:
             raise ValueError(f"train target {match_id} is absent from canonical records")
+        source_id = record.upstream_source
+        source = source_registry.get(source_id)
+        if not isinstance(source, DataSource) or source.source_id != source_id:
+            raise PermissionError(f"Dixon-Coles training source {source_id!r} is missing or mismatched in the source registry")
+        require_source_permission(source, "model_training")
+        row_sources[match_id] = source_id
         if record.date_precision != "timestamp" or record.kickoff_utc is None:
             raise ValueError(f"canonical target {match_id} lacks a verified kickoff")
         kickoff = _utc(record.kickoff_utc, f"canonical kickoff[{match_id}]")
@@ -206,4 +220,7 @@ def build_governed_dixon_coles_training_inputs(
         readiness_audit_fingerprint=audit_fp,
         fit_cutoff_utc=cutoff,
         source_example_count=len(train_rows),
+        training_match_ids=tuple(example["target_match_id"] for example in train_rows),
+        row_sources=row_sources,
+        source_registry=source_registry,
     )

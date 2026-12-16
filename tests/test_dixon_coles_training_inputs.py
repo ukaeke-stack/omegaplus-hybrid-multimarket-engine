@@ -3,8 +3,9 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from omegaplus_engine.data.schema_v2 import CanonicalMatchV2
+from omegaplus_engine.data.source_registry import DataSource
 from omegaplus_engine.labels.dixon_coles_training_inputs import (
-    build_governed_dixon_coles_training_inputs,
+    build_governed_dixon_coles_training_inputs as _build_governed_dixon_coles_training_inputs,
 )
 
 UTC = timezone.utc
@@ -12,6 +13,13 @@ KICKOFF = datetime(2025, 1, 1, 15, tzinfo=UTC)
 CUTOFF = datetime(2025, 2, 1, tzinfo=UTC)
 DATASET_FP = "a" * 64
 AUDIT_FP = "b" * 64
+SOURCE = DataSource(source_id="provider", provider_name="Synthetic test provider",
+                    source_type="public_dataset", enabled=True, training_approved=True)
+
+
+def build_governed_dixon_coles_training_inputs(*args, **kwargs):
+    kwargs.setdefault("source_registry", {SOURCE.source_id: SOURCE})
+    return _build_governed_dixon_coles_training_inputs(*args, **kwargs)
 
 
 def canonical(kickoff=KICKOFF):
@@ -85,9 +93,11 @@ def readiness():
 
 def test_bridges_only_train_split_to_point_in_time_rates():
     result = build_governed_dixon_coles_training_inputs(
-        dataset(), readiness(), [canonical()], fit_cutoff_utc=CUTOFF
+        dataset(), readiness(), [canonical()], fit_cutoff_utc=CUTOFF, source_registry={SOURCE.source_id: SOURCE}
     )
     assert result.source_example_count == 1
+    assert result.training_match_ids == ("m1",)
+    assert result.row_sources == {"m1": SOURCE.source_id}
     assert len(result.observations) == 1
     assert result.observations[0].home_expected_goals == pytest.approx(2.0)
     assert result.observations[0].away_expected_goals == pytest.approx(1.0)
@@ -177,3 +187,9 @@ def test_rejects_naive_fit_cutoff_and_duplicate_canonical_records():
         build_governed_dixon_coles_training_inputs(
             dataset(), readiness(), [canonical(), canonical()], fit_cutoff_utc=CUTOFF
         )
+
+
+def test_rejects_source_without_training_approval():
+    blocked = DataSource(source_id="provider", provider_name="Test provider", source_type="public_dataset", enabled=True, training_approved=False)
+    with pytest.raises(PermissionError, match="not approved for model training"):
+        build_governed_dixon_coles_training_inputs(dataset(), readiness(), [canonical()], fit_cutoff_utc=CUTOFF, source_registry={blocked.source_id: blocked})
