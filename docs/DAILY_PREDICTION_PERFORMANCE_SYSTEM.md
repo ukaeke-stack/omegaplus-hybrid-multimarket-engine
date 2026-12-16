@@ -21,6 +21,8 @@ Publication is immutable. Repeating the exact same report is idempotent; attempt
 - A changed settlement must explicitly reference the latest event it corrects. The prior event remains preserved.
 - Daily and cumulative accuracy use wins divided by wins plus losses. Pending selections are excluded; voids are reported separately.
 - Every performance response exposes published, win, loss, void, pending, settled-decision counts, and accuracy. Accuracy is null when there are no decided selections.
+- The report-history reader returns the original report and selection fingerprints plus the complete ordered settlement/correction event chain for audit and reconstruction.
+- In-memory instances use a shared connection URI so data remains available across ledger method calls during tests or short-lived processes.
 
 ## Delivery sequence
 
