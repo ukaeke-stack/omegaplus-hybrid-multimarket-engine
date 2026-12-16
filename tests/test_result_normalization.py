@@ -31,6 +31,11 @@ def stored_evidence(tmp_path, payload, source="provider-a"):
     return store, store.persist(verified, inserted_at_utc=NOW)
 
 
+def configured_normalizer(**kwargs):
+    verifier = HMACResultEvidenceVerifier({("provider-a", "key-1"): SECRET, ("provider-b", "key-1"): SECRET})
+    return AuthenticatedResultNormalizer(fixture_map(), verifier=verifier, **kwargs)
+
+
 def fixture_map():
     identity = CanonicalFixtureIdentity(
         provider_fixture_id="provider-fixture-91",
@@ -50,7 +55,7 @@ def test_normalizes_only_finished_result_using_reviewed_fixture_identity(tmp_pat
         "home_team": "Untrusted Home Name", "competition": "Untrusted Competition",
     })
     try:
-        record = AuthenticatedResultNormalizer(fixture_map()).normalize(row)
+        record = configured_normalizer().normalize(row)
         assert record.match_id == "canonical-match-001"
         assert record.competition == "Reviewed Premier Division"
         assert record.home_team == "Home FC"
@@ -107,9 +112,7 @@ def test_supports_explicit_provider_field_mapping(tmp_path):
         fixture_id="id", status="state", home_score="home", away_score="away"
     )
     try:
-        record = AuthenticatedResultNormalizer(
-            fixture_map(), fields=fields, finished_status="complete"
-        ).normalize(row)
+        record = configured_normalizer(fields=fields, finished_status="complete").normalize(row)
         assert (record.home_goals, record.away_goals) == (3, 2)
     finally:
         store.close()
@@ -129,7 +132,7 @@ def test_rejects_duplicate_json_keys_and_evidence_before_kickoff(tmp_path):
 
     early = replace(row, verified_at_utc=KICKOFF.replace(hour=10))
     with pytest.raises(ValueError, match="predates"):
-        AuthenticatedResultNormalizer(fixture_map()).normalize(early)
+        configured_normalizer().normalize(early)
 
 
 def test_field_map_rejects_duplicate_keys():
