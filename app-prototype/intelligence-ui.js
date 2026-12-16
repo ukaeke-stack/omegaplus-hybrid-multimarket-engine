@@ -50,8 +50,10 @@
         const active = item === tab;
         item.classList.toggle("active", active);
         item.setAttribute("aria-selected", String(active));
+        item.tabIndex = active ? 0 : -1;
       });
       if (!panel) return;
+      panel.setAttribute("aria-labelledby", tab.id);
       if (!panel.dataset.overviewMarkup) panel.dataset.overviewMarkup = panel.innerHTML;
       if (key === "overview") {
         panel.innerHTML = panel.dataset.overviewMarkup;
