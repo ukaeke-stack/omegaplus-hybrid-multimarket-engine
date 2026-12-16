@@ -22,6 +22,7 @@ def fitted():
         readiness_audit_fingerprint="b" * 64,
         first_training_kickoff_utc=datetime(2025, 1, 1, tzinfo=UTC),
         last_training_kickoff_utc=datetime(2025, 4, 30, tzinfo=UTC),
+        training_fingerprint="d" * 64,
         training_authorized=True,
     )
 
