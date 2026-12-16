@@ -215,6 +215,43 @@ def test_service_settles_real_shadow_ledger_only_after_consensus(tmp_path):
         ledger.close()
         close(stores, audit)
 
+
+def test_rejects_source_store_aliasing_before_consensus(tmp_path):
+    service, stores, ids, ledger, audit = setup(tmp_path)
+    aliased = VerifiedResultSettlementService(
+        evidence_stores={
+            "provider-a": stores["provider-a"],
+            "provider-b": stores["provider-a"],
+        },
+        normalizers=service.normalizers,
+        trust_policy=service.trust_policy,
+        settlement_ledger=ledger,
+        audit_store=audit,
+    )
+    try:
+        with pytest.raises(PermissionError, match="source identity"):
+            aliased.settle("over_2_5", "candidate-1", {
+                "provider-a": ids["provider-a"].evidence_id,
+                "provider-b": ids["provider-a"].evidence_id,
+            })
+        assert ledger.calls == []
+    finally:
+        close(stores, audit)
+
+
+def test_rejects_disagreeing_authenticated_scores_before_settlement(tmp_path):
+    service, stores, ids, ledger, audit = setup(tmp_path)
+    try:
+        conflicting = add_evidence(stores["provider-b"], "provider-b", score=(1, 0))
+        with pytest.raises(ValueError, match="disagree on full-time score"):
+            service.settle("over_2_5", "candidate-1", {
+                "provider-a": ids["provider-a"].evidence_id,
+                "provider-b": conflicting.evidence_id,
+            })
+        assert ledger.calls == []
+    finally:
+        close(stores, audit)
+
 def test_audit_store_rejects_conflicting_event_replay(tmp_path):
     audit = VerifiedSettlementAuditStore(tmp_path / "audit.sqlite")
     try:
