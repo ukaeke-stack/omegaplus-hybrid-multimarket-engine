@@ -281,6 +281,78 @@ class PredictionPerformanceLedger:
             away_goals=away_goals,
         )
 
+    def settle_over25_verified_consensus(
+        self,
+        selection_id: str,
+        *,
+        consensus: object,
+        settled_at_utc: datetime,
+    ) -> dict:
+        """Settle an Over 2.5 tip from a reconciled multi-source FT consensus.
+
+        The consensus object must come from the result-reconciliation layer.
+        This method checks its structure and exact fixture identity against the
+        published selection; it does not authenticate source adapters or prove
+        that a caller-supplied consensus object is genuine.
+        """
+        match = getattr(consensus, "match_record", None)
+        source_ids = getattr(consensus, "source_ids", None)
+        fingerprint = getattr(consensus, "consensus_fingerprint", None)
+        policy_version = getattr(consensus, "policy_version", None)
+        if match is None or not isinstance(source_ids, tuple) or len(set(source_ids)) < 2:
+            raise ValueError("consensus must contain a match record and at least two distinct sources")
+        if any(not isinstance(source, str) or not source.strip() for source in source_ids):
+            raise ValueError("consensus source identifiers must be non-empty strings")
+        if not isinstance(fingerprint, str) or not fingerprint.startswith("sha256:"):
+            raise ValueError("consensus fingerprint must be a SHA-256 fingerprint")
+        if not isinstance(policy_version, str) or not policy_version.strip():
+            raise ValueError("consensus policy version must be non-empty")
+
+        required = ("match_id", "competition", "home_team", "away_team",
+                    "kickoff_utc", "home_goals", "away_goals", "retrieved_at_utc")
+        if any(not hasattr(match, field) for field in required):
+            raise ValueError("consensus match record is incomplete")
+        kickoff = _utc(match.kickoff_utc, "consensus kickoff_utc")
+        retrieved = _utc(match.retrieved_at_utc, "consensus retrieved_at_utc")
+        if retrieved < datetime.fromisoformat(kickoff):
+            raise ValueError("consensus result retrieval cannot precede fixture kickoff")
+
+        with self._connection() as connection:
+            published = connection.execute(
+                """SELECT match_id, competition, home_team, away_team, kickoff_utc
+                   FROM published_selections WHERE selection_id = ?""",
+                (selection_id,),
+            ).fetchone()
+        if published is None:
+            raise KeyError("selection_id does not exist in the published ledger")
+        actual_identity = (
+            published["match_id"], published["competition"],
+            published["home_team"], published["away_team"],
+            datetime.fromisoformat(published["kickoff_utc"]).astimezone(timezone.utc),
+        )
+        consensus_identity = (
+            match.match_id, match.competition, match.home_team, match.away_team,
+            datetime.fromisoformat(kickoff).astimezone(timezone.utc),
+        )
+        if actual_identity != consensus_identity:
+            raise ValueError("verified result consensus does not match the published fixture identity")
+
+        provenance = _canonical({
+            "kind": "reconciled_result_consensus",
+            "source_ids": sorted(source_ids),
+            "consensus_fingerprint": fingerprint,
+            "policy_version": policy_version,
+        })
+        return self.settle_over25_result(
+            selection_id,
+            result_state="full_time",
+            home_goals=match.home_goals,
+            away_goals=match.away_goals,
+            source_provenance=provenance,
+            settled_at_utc=settled_at_utc,
+            retrieved_at_utc=match.retrieved_at_utc,
+        )
+
     def append_settlement(
         self,
         selection_id: str,
