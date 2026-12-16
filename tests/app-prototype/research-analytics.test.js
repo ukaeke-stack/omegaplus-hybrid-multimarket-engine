@@ -99,3 +99,27 @@ test("match simulator requires verified home and away samples and reports an exp
  assert.ok(Math.abs(r.probabilities.home_win+r.probabilities.draw+r.probabilities.away_win-1)<1e-10);
  assert.equal(analytics.simulateMatch(rows.slice(0,2),"Alpha","Beta").available,false);
 });
+
+test("Form Edges compares OMEGAPLUS probabilities with a complete verified bookmaker book",()=>{
+ const forecast={producer:"OMEGAPLUS",forecast_id:"f1",fixture_id:"fx1",market_key:"match_winner",selection:"home",probability:0.55,model_id:"internal-model",model_version:"v2",input_snapshot_id:"snap1",generated_at:"2026-11-01T10:00:00Z"};
+ const prices=[
+  {fixture_id:"fx1",market_key:"match_winner",selection:"home",bookmaker:"book-a",decimal_odds:1.8,source_id:"price-feed",captured_at:"2026-11-01T09:55:00Z",verified:true},
+  {fixture_id:"fx1",market_key:"match_winner",selection:"draw",bookmaker:"book-a",decimal_odds:3.5,source_id:"price-feed",captured_at:"2026-11-01T09:55:00Z",verified:true},
+  {fixture_id:"fx1",market_key:"match_winner",selection:"away",bookmaker:"book-a",decimal_odds:4.5,source_id:"price-feed",captured_at:"2026-11-01T09:55:00Z",verified:true}
+ ];
+ const r=analytics.compareFormEdge(forecast,prices,{expectedSelections:["home","draw","away"]});
+ assert.equal(r.available,true);
+ assert.equal(r.classification,"research_comparison_not_betting_advice");
+ assert.ok(r.probability_edge>0);
+ assert.ok(r.market_overround>0);
+ assert.ok(Number.isFinite(r.expected_value_per_unit_stake));
+});
+test("Form Edges rejects third-party forecasts and incomplete or stale price books",()=>{
+ const forecast={producer:"external-provider",forecast_id:"f1",fixture_id:"fx1",market_key:"1x2",selection:"home",probability:0.6,model_id:"m",model_version:"1",input_snapshot_id:"s",generated_at:"2026-11-01T10:00:00Z"};
+ const prices=[{fixture_id:"fx1",market_key:"1x2",selection:"home",bookmaker:"b",decimal_odds:1.8,source_id:"s",captured_at:"2026-11-01T09:55:00Z",verified:true}];
+ assert.equal(analytics.compareFormEdge(forecast,prices,{expectedSelections:["home","draw","away"]}).reason,"invalid_forecast_contract");
+ const own={...forecast,producer:"OMEGAPLUS"};
+ assert.equal(analytics.compareFormEdge(own,prices,{expectedSelections:["home","draw","away"]}).reason,"incomplete_or_ambiguous_price_book");
+ const full=["home","draw","away"].map((selection,i)=>({...prices[0],selection,decimal_odds:[1.8,3.5,4.5][i],captured_at:"2026-11-01T08:00:00Z"}));
+ assert.equal(analytics.compareFormEdge(own,full,{expectedSelections:["home","draw","away"],maxPriceAgeMinutes:30}).reason,"stale_market_price");
+});
