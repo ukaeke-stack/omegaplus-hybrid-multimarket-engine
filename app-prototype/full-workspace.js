@@ -1,0 +1,250 @@
+/* OMEGAPLUS full football intelligence workspace.
+ * Original implementation inspired by publicly documented football research workflows.
+ * This UI never consumes third-party prediction outputs and never invents missing records.
+ */
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const safe = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const navGroups = [
+    {label:"MATCHDAY",items:[["matchday","Matchday","◷"],["tips","Tips & Results","✳"],["competitions","Competitions","▦"]]},
+    {label:"RESEARCH",items:[["teams","Teams","⌂"],["players","Players","♙"],["projections","Projections","⌁"],["research","Research Tools","⌕"]]},
+    {label:"ENGAGEMENT",items:[["assistant","OMEGAPLUS Assistant","✧"],["newsroom","Newsroom","▤"],["saved","Saved Workspace","☆"],["notifications","Notifications","♧"],["account","Account & Settings","⚙"]]}
+  ];
+  const titles = {
+    matchday:"Matchday",tips:"Tips & Results",competitions:"Competitions",teams:"Team Directory",
+    players:"Player Directory",projections:"Projections",research:"Research Tools",
+    assistant:"OMEGAPLUS Assistant",newsroom:"Newsroom",saved:"Saved Workspace",
+    notifications:"Notifications",account:"Account & Settings"
+  };
+  let current = "matchday";
+  let assistantHistory = [];
+  try { assistantHistory = JSON.parse(sessionStorage.getItem("omegaplus.assistant.history.v1") || "[]"); if (!Array.isArray(assistantHistory)) assistantHistory = []; } catch (_) { assistantHistory = []; }
+  let alertPrefs = {};
+  try { alertPrefs = JSON.parse(sessionStorage.getItem("omegaplus.alert-prefs.v1") || "{}") || {}; } catch (_) { alertPrefs = {}; }
+
+  function emptyState(title, body, meta) {
+    return '<div class="ow-empty"><span class="ow-empty-icon">⌁</span><b>' + safe(title) + '</b><p>' + safe(body) + '</p><small>' + safe(meta || "DATA STATUS · NOT CONNECTED") + '</small></div>';
+  }
+  function stat(label, value, note) {
+    return '<article class="ow-stat"><span>' + safe(label) + '</span><b>' + safe(value) + '</b><small>' + safe(note) + '</small></article>';
+  }
+  function panel(title, subtitle, body, action) {
+    return '<section class="ow-panel"><header class="ow-panel-head"><div><h2>' + safe(title) + '</h2><p>' + safe(subtitle) + '</p></div>' + (action || '') + '</header>' + body + '</section>';
+  }
+  function filterBar(placeholder, extra) {
+    return '<div class="ow-filterbar"><label class="ow-search"><span>⌕</span><input type="search" data-workspace-search placeholder="' + safe(placeholder) + '" aria-label="' + safe(placeholder) + '"></label>' + (extra || '') + '</div>';
+  }
+  function action(label, actionName, style) {
+    return '<button type="button" class="ow-button ' + (style || "secondary") + '" data-workspace-action="' + safe(actionName) + '">' + safe(label) + '</button>';
+  }
+  function hero(kicker, title, description, right) {
+    return '<div class="ow-hero"><div><span class="ow-kicker">' + safe(kicker) + '</span><h1>' + safe(title) + '</h1><p>' + safe(description) + '</p></div>' + (right || '') + '</div>';
+  }
+  function sourceBanner() {
+    return '<div class="ow-source-banner"><b>Provider connection required</b><span>Live fixtures, verified statistics, lineups, odds and production forecasts are not connected to this prototype. Missing data is shown as unavailable, not estimated.</span></div>';
+  }
+  function renderMatchday() {
+    return hero("MATCHDAY INTELLIGENCE","Football matchday","Navigate the match calendar, monitor match status and open the full Match Centre.",action("Open fixture discovery","legacy-fixtures","primary")) +
+      sourceBanner() +
+      '<div class="ow-datebar"><button type="button" data-date-shift="-1" aria-label="Previous day">‹</button><input type="date" id="ow-date" aria-label="Matchday date"><button type="button" data-date-shift="1" aria-label="Next day">›</button><button type="button" data-date-today>Today</button><div class="ow-status-tabs" role="group" aria-label="Fixture status"><button class="active" data-match-status="all">All</button><button data-match-status="upcoming">Upcoming</button><button data-match-status="live">Live</button><button data-match-status="finished">Finished</button></div></div>' +
+      '<div class="ow-stat-grid">' + stat("Scheduled fixtures","—","Awaiting verified feed") + stat("Live matches","—","Live event feed unavailable") + stat("Finished matches","—","Results provider unavailable") + stat("Competitions","—","Competition catalogue unavailable") + '</div>' +
+      panel("Fixtures by competition","Fixtures will be grouped by competition after the verified fixture feed is configured.",filterBar("Search teams or competitions",'<select aria-label="Competition filter" disabled><option>All competitions</option></select>') + emptyState("No verified fixtures to display","The prototype's inherited sample fixtures are deliberately not promoted into this matchday screen. Connect an approved fixture source to populate the calendar.","FIXTURE PROVIDER · NOT CONFIGURED")) +
+      '<div class="ow-two-col">' +
+      panel("Match Centre","Open a match to inspect form, H2H, team/player statistics, projections and lineup status.",emptyState("Match Centre awaiting fixture data","Match Centre screens are built around verified fixture IDs. No fictional team or match record is shown.")) +
+      panel("Matchday filters","Date, competition, country and match-status filters are reserved for provider-backed records.",'<div class="ow-filter-list"><label>Country<select disabled><option>All countries</option></select></label><label>Competition<select disabled><option>All competitions</option></select></label><label>Kick-off window<select disabled><option>All times · WAT</option></select></label></div>') +
+      '</div>';
+  }
+  function renderTips() {
+    return hero("PREDICTION RECORD","Tips & Results","Review published OMEGAPLUS selections, inspect their evidence and track verified settlements.") +
+      sourceBanner() +
+      '<div class="ow-tabbar" role="tablist"><button class="active" data-local-tab="daily">Daily Picks</button><button data-local-tab="settled">Settled Record</button><button data-local-tab="performance">Performance</button></div>' +
+      '<div id="ow-tips-panel">' + panel("Daily OMEGAPLUS picks","Only selections published by the OMEGAPLUS engine will appear here.",emptyState("No published picks available","No connected publication feed is configured. This screen will not substitute external provider tips or fabricated selections.","PICK REGISTRY · NOT CONNECTED")) + '</div>' +
+      '<div class="ow-stat-grid">' + stat("Published selections","—","No publication records") + stat("Settled selections","—","No verified settlements") + stat("Accuracy","—","Requires settled denominators") + stat("Return / ROI","—","Requires price and stake ledger") + '</div>';
+  }
+  function renderCompetitions() {
+    return hero("COMPETITION CENTRE","Competitions","Explore league tables, fixtures, form, statistical leaders and season trends.") + sourceBanner() +
+      filterBar("Search leagues, cups or countries") +
+      panel("Competition directory","League and cup hubs will appear when the competition catalogue is connected.",emptyState("Competition catalogue unavailable","No current competition list is connected. Competition names and standings are not invented.")) +
+      panel("Competition hub capabilities","Each competition hub will contain the season table, round fixtures, results, team form, player leaders and statistical trends.",'<div class="ow-feature-grid"><article><b>Standings</b><small>Points, goal difference and form</small></article><article><b>Fixtures & results</b><small>Rounds, dates and verified scores</small></article><article><b>Team leaders</b><small>Goals, defensive and performance metrics</small></article><article><b>Player leaders</b><small>Goals, assists and approved stat categories</small></article></div>');
+  }
+  function renderTeams() {
+    return hero("TEAM RESEARCH","Team Directory","Search team profiles, compare form and inspect season, home/away and competition statistics.") + sourceBanner() +
+      filterBar("Search a team name",'<select disabled aria-label="Competition"><option>All competitions</option></select>') +
+      panel("Teams","Team cards will include competition, season, recent results and verified profile links.",emptyState("No verified team profiles","Team profiles require an approved team identity and statistics feed. No sample team is presented as a real club.")) +
+      panel("Team profile layout","The full profile will include Overview, Fixtures, Results, Form, Season Statistics, Home/Away Splits and Squad.",'<div class="ow-feature-grid"><article><b>Overview</b><small>Club identity, competition and season</small></article><article><b>Form</b><small>Recent results and home/away form</small></article><article><b>Statistics</b><small>Goals, shots, xG and defensive metrics when sourced</small></article><article><b>Squad</b><small>Player profiles and availability status</small></article></div>');
+  }
+  function renderPlayers() {
+    return hero("PLAYER RESEARCH","Player Directory","Explore player profiles, performance history, market hit rates and OMEGAPLUS-owned projections.") + sourceBanner() +
+      filterBar("Search a player",'<select disabled aria-label="Position"><option>All positions</option></select>') +
+      panel("Players","Player directory will be populated from the approved player identity and statistics sources.",emptyState("No verified player profiles","No player identity, appearance or performance feed is connected. Predicted player values are not fabricated.")) +
+      panel("Player profile layout","Profiles will show season summary, recent form, match-by-match history, position-aware statistics, hit rates and independent OMEGAPLUS projections.",'<div class="ow-feature-grid"><article><b>Player overview</b><small>Team, position, appearances and minutes</small></article><article><b>Stat history</b><small>Match-by-match verified observations</small></article><article><b>Hit rates</b><small>Threshold, sample size and time window</small></article><article><b>Player projections</b><small>Model estimate, uncertainty and evidence</small></article></div>');
+  }
+  function renderProjections() {
+    return hero("MODEL OUTPUTS","Projections","Inspect OMEGAPLUS match and player forecasts, uncertainty, model version and evidence.") + sourceBanner() +
+      '<div class="ow-tabbar" role="tablist"><button class="active" data-projection-tab="matches">Match projections</button><button data-projection-tab="players">Player projections</button><button data-projection-tab="edges">Form edges</button><button data-projection-tab="ratings">Ratings & card risk</button></div>' +
+      '<div id="ow-projection-panel">' + panel("Match projections","Match outcome and goal-market estimates will be generated only by approved OMEGAPLUS model services.",emptyState("No OMEGAPLUS projections available","The forecast endpoint is not connected. Third-party predictions and model outputs are explicitly excluded from the production prediction path.","OMEGAPLUS MODEL · OFFLINE")) + '</div>' +
+      '<div class="ow-note"><b>Model integrity</b><span>Probability, confidence and value are separate fields. A projection must include model version, input snapshot, timestamp, calibration status and abstention reason when applicable.</span></div>';
+  }
+  function renderResearch() {
+    return hero("ANALYTICAL TOOLKIT","Research Tools","Run evidence-led statistical queries, compare teams and players, inspect referees and simulate match scenarios.") + sourceBanner() +
+      '<div class="ow-tool-grid">' +
+      '<button data-research-tool="statfinder"><b>Stat Finder</b><small>Build a query across competitions, teams and players.</small><span>Open tool →</span></button>' +
+      '<button data-research-tool="simulator"><b>Match Simulator</b><small>Explore scenario ranges using OMEGAPLUS model inputs.</small><span>Open tool →</span></button>' +
+      '<button data-research-tool="hit-rates"><b>Player Hit Rates</b><small>Threshold frequency, sample size and match history.</small><span>Open tool →</span></button>' +
+      '<button data-research-tool="referees"><b>Referee Analysis</b><small>Cards, fouls and penalty tendencies from sourced events.</small><span>Open tool →</span></button>' +
+      '<button data-research-tool="form-edges"><b>Form Edges</b><small>Compare recent form with independent market prices.</small><span>Open tool →</span></button>' +
+      '<button data-research-tool="comparison"><b>Team & Player Comparison</b><small>Side-by-side metrics with matching samples and spans.</small><span>Open tool →</span></button>' +
+      '</div><div id="ow-research-tool-panel">' + emptyState("Choose a research tool","Each tool requires source-backed observations and explicit sample definitions. Select a tool above to inspect its input contract.") + '</div>';
+  }
+  function renderAssistant() {
+    const history = assistantHistory.map((m) => '<article class="ow-chat-message ' + (m.role === "user" ? "user" : "system") + '"><b>' + (m.role === "user" ? "You" : "OMEGAPLUS") + '</b><p>' + safe(m.text) + '</p></article>').join("");
+    return hero("RESEARCH ASSISTANT","OMEGAPLUS Assistant","Ask football research questions and navigate structured OMEGAPLUS evidence.") +
+      '<div class="ow-assistant-layout"><section class="ow-panel ow-chat-panel"><header class="ow-panel-head"><div><h2>Research conversation</h2><p>Conversation history is stored in this browser session only.</p></div><button class="ow-button secondary" data-workspace-action="clear-chat">Clear history</button></header>' +
+      '<div class="ow-chat-history" id="ow-chat-history">' + (history || emptyState("Start a research conversation","Try a prompt below. The assistant service is not yet connected; this interface will not invent an answer.")) + '</div>' +
+      '<form id="ow-assistant-form" class="ow-chat-form"><label for="ow-assistant-input">Your question</label><textarea id="ow-assistant-input" rows="3" placeholder="Ask about a fixture, team, player or statistical pattern…"></textarea><button class="ow-button primary" type="submit">Send research query</button></form></section>' +
+      '<aside class="ow-panel"><header class="ow-panel-head"><div><h2>Suggested prompts</h2><p>Structured research workflows</p></div></header><div class="ow-prompt-list"><button data-prompt="Compare the last five verified performances of the two teams.">Compare recent team form</button><button data-prompt="Show the source and sample size behind this player's shots on target hit rate.">Inspect player hit rates</button><button data-prompt="Summarise the OMEGAPLUS model evidence and uncertainty for this fixture.">Explain a projection</button><button data-prompt="Find matches where the verified data is incomplete and explain why.">Find data gaps</button></div>' + sourceBanner() + '</aside></div>';
+  }
+  function renderNewsroom() {
+    return hero("FOOTBALL INTELLIGENCE","Newsroom","Read match previews, competition analysis and verified team-news context linked to fixtures and profiles.") + sourceBanner() +
+      '<div class="ow-tabbar"><button class="active" data-news-tab="all">All</button><button data-news-tab="previews">Match previews</button><button data-news-tab="analysis">Analysis</button><button data-news-tab="team-news">Team news</button></div>' +
+      panel("Latest coverage","Editorial content will be published only when an approved newsroom workflow and source review are available.",emptyState("No newsroom articles available","No article feed is connected. The application will not generate fictitious headlines, quotes, injuries or team news.")) +
+      panel("Article detail experience","Articles will link to related fixtures, competitions, teams and players, with publication time, author and source references.",'<div class="ow-feature-grid"><article><b>Match preview</b><small>Context, form and model evidence</small></article><article><b>Team news</b><small>Confirmed availability vs unconfirmed reports</small></article><article><b>Competition analysis</b><small>Standings, trends and statistical leaders</small></article><article><b>Source notes</b><small>Publication time and evidence links</small></article></div>');
+  }
+  function renderSaved() {
+    return hero("PERSONAL WORKSPACE","Saved Workspace","Keep followed teams, players, competitions, fixtures and research close at hand.") +
+      '<div class="ow-tabbar"><button class="active" data-saved-tab="all">All saved</button><button data-saved-tab="teams">Teams</button><button data-saved-tab="players">Players</button><button data-saved-tab="competitions">Competitions</button><button data-saved-tab="fixtures">Fixtures</button></div>' +
+      panel("Saved entities","Saved records are user-scoped and will appear here after verified directories are connected.",emptyState("Nothing saved yet","Save actions will be available from verified team, player, competition and fixture profiles. No unverified sample records are added automatically.")) +
+      panel("Research collections","Organise saved match research and revisit previous comparisons.",emptyState("No research collections","Collection storage and account sync are not connected. The current prototype does not claim cross-device persistence."));
+  }
+  function renderNotifications() {
+    const rows = [["fixtures","Fixture reminders","Kick-off reminders for followed fixtures"],["lineups","Confirmed lineups","Notify when official starting lineups are published"],["results","Final results","Verified full-time results for followed teams"],["tips","OMEGAPLUS picks","New published selections and updates"],["settlements","Settled predictions","Verified win, loss or void settlements"],["news","Team news","Approved updates for followed teams"]];
+    return hero("ALERT CENTRE","Notifications","Control match, lineup, result and OMEGAPLUS publication alerts.") +
+      '<div class="ow-note"><b>Prototype limitation</b><span>These preferences are saved only in this browser session. Push delivery, email, SMS and account synchronisation are not connected.</span></div>' +
+      panel("Notification preferences","Choose the categories you want enabled. No notification will be sent by this prototype.",'<div class="ow-preference-list">' + rows.map((r) => '<label class="ow-preference"><span><b>' + safe(r[1]) + '</b><small>' + safe(r[2]) + '</small></span><input type="checkbox" data-alert-pref="' + r[0] + '" ' + (alertPrefs[r[0]] ? "checked" : "") + '><i></i></label>').join("") + '</div><p class="ow-inline-status" id="ow-alert-status" role="status">Preferences are local to this session.</p>') +
+      panel("Notification inbox","Published alerts will be listed with timestamps and deep links to the relevant match or profile.",emptyState("No notifications","There are no notification delivery records in this prototype."));
+  }
+  function renderAccount() {
+    return hero("USER SETTINGS","Account & Settings","Manage profile preferences, security and product configuration.") +
+      '<div class="ow-note"><b>Account services are not connected</b><span>This prototype has no authentication, billing, subscription, account profile API or session-security backend. Do not enter real passwords or payment details here.</span></div>' +
+      '<div class="ow-two-col">' +
+      panel("Profile preferences","Display preferences are not yet linked to an authenticated account.",'<form id="ow-profile-form" class="ow-form"><label>Display name<input type="text" placeholder="Profile name" disabled></label><label>Preferred timezone<select disabled><option>Africa/Lagos · WAT (UTC+1)</option></select></label><label>Preferred language<select disabled><option>English</option></select></label><button class="ow-button secondary" type="button" disabled>Save profile</button></form>') +
+      panel("Security & subscription","Authentication, multi-factor security, subscription plans and billing must be implemented server-side.",'<div class="ow-setting-row"><span><b>Sign-in and sessions</b><small>Authentication service not connected</small></span><span class="ow-state">Unavailable</span></div><div class="ow-setting-row"><span><b>Subscription and billing</b><small>No payment provider connected</small></span><span class="ow-state">Unavailable</span></div><div class="ow-setting-row"><span><b>Privacy and data export</b><small>Account data service not connected</small></span><span class="ow-state">Unavailable</span></div>') +
+      '</div>';
+  }
+  const renderers = {matchday:renderMatchday,tips:renderTips,competitions:renderCompetitions,teams:renderTeams,players:renderPlayers,projections:renderProjections,research:renderResearch,assistant:renderAssistant,newsroom:renderNewsroom,saved:renderSaved,notifications:renderNotifications,account:renderAccount};
+
+  function installNavigation() {
+    const sidebar = document.querySelector(".sidebar");
+    const anchor = sidebar && sidebar.querySelector(".sidebar-bottom");
+    if (!sidebar || !anchor) return;
+    const host = document.createElement("div");
+    host.id = "ow-navigation";
+    host.innerHTML = navGroups.map((g) => '<div class="nav-label ow-nav-label">' + safe(g.label) + '</div>' + g.items.map((item) => '<button type="button" class="nav-item ow-nav-item" data-workspace-view="' + item[0] + '"><span>' + item[2] + '</span>' + safe(item[1]) + '</button>').join("")).join("");
+    sidebar.insertBefore(host, anchor);
+    const content = document.querySelector(".content");
+    const footer = content && content.querySelector("footer");
+    const screen = document.createElement("section");
+    screen.id = "workspace-screen";
+    screen.className = "view";
+    screen.setAttribute("aria-live", "polite");
+    if (footer) content.insertBefore(screen, footer); else content.appendChild(screen);
+    document.addEventListener("click", (event) => {
+      const nav = event.target.closest("[data-workspace-view]");
+      if (nav) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        show(nav.dataset.workspaceView);
+      }
+    }, true);
+    document.addEventListener("click", handleActions);
+    document.addEventListener("change", handleChanges);
+    document.addEventListener("submit", handleSubmit);
+    document.addEventListener("click", handlePrompt);
+    show("matchday");
+  }
+  function show(key) {
+    if (!renderers[key]) return;
+    current = key;
+    document.querySelectorAll(".content > .view").forEach((el) => el.classList.toggle("active", el.id === "workspace-screen"));
+    document.querySelectorAll(".sidebar .nav-item").forEach((el) => el.classList.toggle("active", el.dataset.workspaceView === key));
+    const screen = $("workspace-screen");
+    screen.innerHTML = renderers[key]();
+    $("page-name").textContent = titles[key];
+    const menu = $("menu-toggle");
+    if (menu) { menu.setAttribute("aria-expanded", "false"); document.querySelector(".sidebar").classList.remove("open"); }
+    window.scrollTo({top:0,behavior:"auto"});
+    if (key === "matchday") {
+      const input = $("ow-date");
+      if (input && !input.value) input.value = new Date().toLocaleDateString("en-CA");
+    }
+  }
+  function handleActions(event) {
+    const actionEl = event.target.closest("[data-workspace-action]");
+    if (!actionEl) return;
+    const name = actionEl.dataset.workspaceAction;
+    if (name === "legacy-fixtures") {
+      document.querySelectorAll(".content > .view").forEach((el) => el.classList.toggle("active", el.id === "view-fixtures"));
+      document.querySelectorAll(".sidebar .nav-item").forEach((el) => el.classList.toggle("active", el.dataset.view === "fixtures"));
+      $("page-name").textContent = "Fixtures";
+      window.scrollTo({top:0,behavior:"auto"});
+    } else if (name === "clear-chat") {
+      assistantHistory = [];
+      try { sessionStorage.removeItem("omegaplus.assistant.history.v1"); } catch (_) {}
+      show("assistant");
+    }
+    const tool = event.target.closest("[data-research-tool]");
+    if (tool) {
+      const names = {statfinder:"Stat Finder",simulator:"Match Simulator","hit-rates":"Player Hit Rates",referees:"Referee Analysis","form-edges":"Form Edges",comparison:"Team & Player Comparison"};
+      const host = $("ow-research-tool-panel");
+      host.innerHTML = panel(names[tool.dataset.researchTool], "Tool input contract", emptyState("Source data required","This tool is not enabled until approved statistical, event and identity sources are configured. OMEGAPLUS will not infer missing observations."));
+      host.scrollIntoView({behavior:"smooth",block:"nearest"});
+    }
+    const dateShift = event.target.closest("[data-date-shift]");
+    if (dateShift) {
+      const input = $("ow-date"), date = input && input.value ? new Date(input.value + "T12:00:00") : new Date();
+      date.setDate(date.getDate() + Number(dateShift.dataset.dateShift));
+      if (input) input.value = date.toLocaleDateString("en-CA");
+    }
+    if (event.target.closest("[data-date-today]")) { const input = $("ow-date"); if (input) input.value = new Date().toLocaleDateString("en-CA"); }
+    const tab = event.target.closest("[data-local-tab],[data-projection-tab],[data-news-tab],[data-saved-tab]");
+    if (tab) {
+      tab.parentElement.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === tab));
+      const key = tab.dataset.localTab || tab.dataset.projectionTab || tab.dataset.newsTab || tab.dataset.savedTab;
+      const host = $("ow-tips-panel") || $("ow-projection-panel");
+      if (host && tab.dataset.localTab) host.innerHTML = panel(key === "settled" ? "Settled prediction record" : key === "performance" ? "Performance analysis" : "Daily OMEGAPLUS picks", "Read-only records from the OMEGAPLUS publication ledger.", emptyState("No verified records","The publication and settlement ledger is not connected. No external tips are displayed."));
+      if (host && tab.dataset.projectionTab) host.innerHTML = panel(tab.textContent, "OMEGAPLUS model research", emptyState("No model output available","The production model endpoint is not connected."));
+    }
+  }
+  function handleChanges(event) {
+    const pref = event.target.closest("[data-alert-pref]");
+    if (pref) {
+      alertPrefs[pref.dataset.alertPref] = pref.checked;
+      try { sessionStorage.setItem("omegaplus.alert-prefs.v1", JSON.stringify(alertPrefs)); } catch (_) {}
+      const status = $("ow-alert-status");
+      if (status) status.textContent = "Saved for this browser session. No alert will be delivered until notification services are connected.";
+    }
+    const status = event.target.closest("[data-match-status]");
+    if (status) {
+      status.parentElement.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === status));
+    }
+  }
+  function handlePrompt(event) {
+    const button = event.target.closest("[data-prompt]");
+    if (!button) return;
+    const input = $("ow-assistant-input");
+    if (input) { input.value = button.dataset.prompt; input.focus(); }
+  }
+  function handleSubmit(event) {
+    if (event.target.id !== "ow-assistant-form") return;
+    event.preventDefault();
+    const input = $("ow-assistant-input"), query = input && input.value.trim();
+    if (!query) return;
+    assistantHistory.push({role:"user",text:query});
+    assistantHistory.push({role:"system",text:"The OMEGAPLUS Assistant service is not connected yet. Your query has not been analysed and no answer or prediction has been generated."});
+    try { sessionStorage.setItem("omegaplus.assistant.history.v1", JSON.stringify(assistantHistory.slice(-40))); } catch (_) {}
+    show("assistant");
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", installNavigation, {once:true});
+  else installNavigation();
+})();
