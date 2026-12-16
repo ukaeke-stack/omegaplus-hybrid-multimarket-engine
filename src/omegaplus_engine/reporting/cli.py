@@ -5,6 +5,7 @@ import argparse
 import json
 from pathlib import Path
 import sys
+import sqlite3
 
 from omegaplus_engine.reporting import PredictionPerformanceLedger, publish_prediction_report
 
@@ -34,7 +35,7 @@ def main(argv: list[str] | None = None) -> int:
         args.database.parent.mkdir(parents=True, exist_ok=True)
         ledger = PredictionPerformanceLedger(args.database)
         result = publish_prediction_report(ledger, payload)
-    except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError) as exc:
+    except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError, sqlite3.Error) as exc:
         print(
             json.dumps({"status": "error", "error": str(exc)}, sort_keys=True),
             file=sys.stderr,
