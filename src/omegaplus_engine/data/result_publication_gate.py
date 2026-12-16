@@ -81,12 +81,10 @@ def verify_result_for_publication(
     for index, observation in enumerate(observation_rows):
         if not isinstance(observation, MatchObservation):
             raise ValueError(f"observations[{index}] must be a MatchObservation")
-        if observation.entity_type == "result":
-            mapped = approved_canonical_ids.get((observation.source_id, observation.external_match_id))
-            if mapped != canonical_match_id:
-                raise ResultPublicationBlocked(
-                    f"result observation lacks approved canonical identity: {observation.source_id}/{observation.external_match_id}"
-                )
+    # Observation stores commonly return a batch spanning many fixtures.
+    # Unmapped rows and rows belonging to other canonical fixtures are not
+    # evidence for this publication request; the selected records below still
+    # require an exact source-scoped approved identity and matching observation.
 
     findings = detect_observation_conflicts(
         observation_rows, approved_canonical_ids=approved_canonical_ids
