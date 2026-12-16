@@ -224,6 +224,7 @@ def _verified_consensus(*, match_id="match-1"):
             competition="League One", home_team="Home A", away_team="Away A",
             home_goals=2, away_goals=1, source=source,
             retrieved_at_utc=dt("2026-12-16T20:05:00Z"),
+            result_state="full_time",
         )
         for source in ("official-results-a", "independent-results-b")
     ]
