@@ -57,7 +57,8 @@ def _validate_candidate(candidate: StrategyCandidate, name: str) -> None:
 
 
 def _candidate_probability(candidate: StrategyCandidate, training: list[MatchRecord],
-                           fold: EvaluationFold, fixture: MatchRecord) -> float:
+                           fold: EvaluationFold, fixture: MatchRecord,
+                           readiness_audit_fingerprint: str | None = None) -> float:
     params = dict(candidate.parameters)
     if candidate.strategy_family == "governed_expected_goals":
         if set(params) != {"prior_strength"}:
@@ -65,19 +66,21 @@ def _candidate_probability(candidate: StrategyCandidate, training: list[MatchRec
         training_rows = tuple(sorted(training, key=lambda row: (row.kickoff_utc, row.match_id)))
         dataset_payload = [
             [row.match_id, row.kickoff_utc.astimezone(timezone.utc).isoformat(),
-             row.home_goals, row.away_goals, row.source]
+             row.competition, row.home_team, row.away_team,
+             row.home_goals, row.away_goals, row.source,
+             row.retrieved_at_utc.astimezone(timezone.utc).isoformat()]
             for row in training_rows
         ]
         dataset_fingerprint = hashlib.sha256(
             json.dumps(dataset_payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         ).hexdigest()
-        audit_payload = f"{candidate.candidate_id}:{fold.fold_id}:{fold.fit_cutoff_utc.isoformat()}"
-        audit_fingerprint = hashlib.sha256(audit_payload.encode("utf-8")).hexdigest()
+        if readiness_audit_fingerprint is None:
+            raise ValueError("governed expected-goals evaluation requires a verified readiness audit fingerprint")
         governed = fit_governed_expected_goals(
             GovernedExpectedGoalsInputs(
                 training_records=training_rows,
                 dataset_fingerprint=dataset_fingerprint,
-                readiness_audit_fingerprint=audit_fingerprint,
+                readiness_audit_fingerprint=readiness_audit_fingerprint,
                 fit_cutoff_utc=fold.fit_cutoff_utc,
             ),
             training_authorized=True,
@@ -255,6 +258,7 @@ def evaluate_rolling_origin(
     bootstrap_iterations: int = 2000,
     confidence_level: float = 0.95,
     bootstrap_seed: int = 1729,
+    readiness_audit_fingerprint: str | None = None,
 ) -> dict:
     """Evaluate candidate, prevalence baseline and optional champion on identical fixtures.
 
@@ -342,7 +346,9 @@ def evaluate_rolling_origin(
                 "match_id": fixture.match_id,
                 "fold_id": fold.fold_id,
                 "competition": fixture.competition,
-                "probability": _candidate_probability(candidate, training, fold, fixture),
+                "probability": _candidate_probability(
+                    candidate, training, fold, fixture, readiness_audit_fingerprint
+                ),
                 "outcome": outcome,
             })
             if champion is not None:
@@ -457,6 +463,7 @@ def evaluate_candidate_cohort(
     bootstrap_iterations: int = 5000,
     confidence_level: float = 0.95,
     bootstrap_seed: int = 1729,
+    readiness_audit_fingerprint: str | None = None,
 ) -> dict:
     """Evaluate a predeclared candidate cohort with family-wise interval correction.
 
@@ -484,6 +491,7 @@ def evaluate_candidate_cohort(
             bootstrap_iterations=bootstrap_iterations,
             confidence_level=adjusted_confidence,
             bootstrap_seed=bootstrap_seed + index * 1009,
+            readiness_audit_fingerprint=readiness_audit_fingerprint,
         )
         results.append(result)
     comparison_key = "champion" if champion is not None else "league_prevalence"
