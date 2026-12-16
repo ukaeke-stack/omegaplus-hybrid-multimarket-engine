@@ -1,6 +1,6 @@
 # Phase 6 — Work Plan 35: Settlement Reconciliation Hardening
 
-**Status:** Implementation committed; awaiting automated CI and review.
+**Status:** Implementation committed; automated CI passed; independent review and merge approval remain outstanding.
 **Operating mode:** Paper-only. No bookmaker connection, live order placement, payout transfer, or production betting.
 
 ## Verified defect in the current paper ledger
@@ -24,7 +24,7 @@ The defect has been addressed in the current work branch. Settlement now reads t
 3. For a partially accepted order, reconcile only the accepted stake recorded by the latest partial-acceptance event. Never treat the unfilled requested remainder as accepted exposure. **Implemented.**
 4. Preserve append-only semantics. A correction must reference the latest settlement ID, occur no earlier than that settlement, and append a new record without mutating the prior settlement. **Existing behavior retained and covered.**
 5. Make settlement idempotency and collision checks cover the complete canonical settlement record. **Implemented.**
-6. Add regression tests for full acceptance, partial acceptance, cancellation before settlement, rejected orders, duplicate settlement IDs, correction chains, out-of-order events, and transaction rollback. **New partial/rejected/cancelled/collision/retry tests added; full-suite verification pending.**
+6. Add regression tests for full acceptance, partial acceptance, cancellation before settlement, rejected orders, duplicate settlement IDs, correction chains, out-of-order events, and transaction rollback. **New partial/rejected/cancelled/collision/retry tests added; Python test suite and mobile prototype test steps passed in GitHub Actions run #1840 on 2026-12-17.**
 7. Keep payout and bankroll P&L calculation out of scope until each market has an explicit, reviewed payout/void/push contract. Do not infer bookmaker-specific settlement rules.
 8. Keep source-signature verification separate: the current verifier is an injected protocol boundary and does not ship trusted provider keys or an authenticated trust store.
 
