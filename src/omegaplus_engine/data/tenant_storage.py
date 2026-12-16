@@ -1,7 +1,10 @@
 """Per-account SQLite routing and tenant-bound forecast/settlement workers."""
 from __future__ import annotations
 from dataclasses import dataclass
-import hashlib, os, threading
+import hashlib
+import os
+import sqlite3
+import threading
 from pathlib import Path
 from typing import Mapping
 
@@ -20,10 +23,8 @@ class AccountStorage:
         """Bind the verified settlement worker to this account's ledger and audit."""
         from omegaplus_engine.data.verified_result_settlement import VerifiedResultSettlementService
         return VerifiedResultSettlementService(
-            evidence_stores=evidence_stores,
-            normalizers=normalizers,
-            trust_policy=trust_policy,
-            settlement_ledger=self.ledger,
+            evidence_stores=evidence_stores, normalizers=normalizers,
+            trust_policy=trust_policy, settlement_ledger=self.ledger,
             audit_store=self.audit_store,
         )
 
@@ -33,10 +34,10 @@ class AccountStorage:
 
 
 class TenantStorageRouter:
-    """Give each authenticated account a separate SQLite database file.
+    """Give each authenticated account a distinct, identity-checked SQLite file.
 
-    Call the tenant-bound worker methods rather than passing a shared ledger
-    into background jobs. A legacy shared database is never auto-imported.
+    A file that exists without matching tenant metadata is rejected. Legacy or
+    unowned databases are never implicitly adopted by an account.
     """
     def __init__(self, root: str | Path):
         self.root = Path(root).expanduser().resolve()
@@ -59,20 +60,64 @@ class TenantStorageRouter:
         digest = hashlib.sha256(self._account(account_id).encode("utf-8")).hexdigest()
         return self.root / (digest + ".sqlite3")
 
+    @staticmethod
+    def _bind_database_identity(path: Path, account: str, *, was_present: bool) -> None:
+        digest = hashlib.sha256(account.encode("utf-8")).hexdigest()
+        db = sqlite3.connect(path, timeout=30, isolation_level=None)
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            table = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='tenant_identity'"
+            ).fetchone()
+            if table is None:
+                if was_present:
+                    raise PermissionError("existing tenant database has no ownership metadata")
+                db.execute("""
+                    CREATE TABLE tenant_identity (
+                        singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+                        account_id TEXT NOT NULL,
+                        account_digest TEXT NOT NULL
+                    )
+                """)
+                db.execute(
+                    "INSERT INTO tenant_identity(singleton, account_id, account_digest) VALUES (1, ?, ?)",
+                    (account, digest),
+                )
+            else:
+                row = db.execute(
+                    "SELECT account_id, account_digest FROM tenant_identity WHERE singleton=1"
+                ).fetchone()
+                if row != (account, digest):
+                    raise PermissionError("tenant database ownership metadata does not match requested account")
+            db.execute("COMMIT")
+        except Exception:
+            if db.in_transaction:
+                db.execute("ROLLBACK")
+            raise
+        finally:
+            db.close()
+
     def open_account(self, account_id: str) -> AccountStorage:
         account = self._account(account_id)
         with self._lock:
-            if account in self._accounts: return self._accounts[account]
+            if account in self._accounts:
+                return self._accounts[account]
             path = self.database_path_for(account)
             if path.is_symlink():
                 raise PermissionError("tenant database path must not be a symbolic link")
+            was_present = path.exists()
             ledger = ShadowForecastLedger(path)
-            try: audit = VerifiedSettlementAuditStore(path)
+            audit = None
+            try:
+                audit = VerifiedSettlementAuditStore(path)
+                self._bind_database_identity(path, account, was_present=was_present)
+                try: os.chmod(path, 0o600)
+                except OSError: pass
             except Exception:
+                if audit is not None:
+                    audit.close()
                 ledger.close()
                 raise
-            try: os.chmod(path, 0o600)
-            except OSError: pass
             storage = AccountStorage(account, path, ledger, audit)
             self._accounts[account] = storage
             return storage
@@ -100,10 +145,8 @@ class TenantStorageRouter:
                                            evidence_stores: Mapping,
                                            normalizers: Mapping, trust_policy):
         """Create a settlement worker whose ledger and audit store are tenant-bound."""
-        storage = self.open_account(account_id)
-        return storage.create_verified_settlement_service(
-            evidence_stores=evidence_stores,
-            normalizers=normalizers,
+        return self.open_account(account_id).create_verified_settlement_service(
+            evidence_stores=evidence_stores, normalizers=normalizers,
             trust_policy=trust_policy,
         )
 
@@ -111,4 +154,5 @@ class TenantStorageRouter:
         with self._lock:
             items = tuple(self._accounts.values())
             self._accounts.clear()
-        for item in items: item.close()
+        for item in items:
+            item.close()
