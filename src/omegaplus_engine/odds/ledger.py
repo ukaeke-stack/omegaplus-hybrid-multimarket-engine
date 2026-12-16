@@ -59,7 +59,7 @@ CREATE TRIGGER IF NOT EXISTS source_reviews_no_delete BEFORE DELETE ON source_li
 
 
 def _iso(value: datetime) -> str:
-    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return value.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 def _record(quote: OddsQuote) -> dict[str, Any]:
@@ -267,7 +267,7 @@ class OddsQuoteLedger:
         rows = self.list_quotes(
             eligible_only=eligible_only, as_of_utc=as_of_utc
         )
-        fresh_after = (as_of_utc.astimezone(timezone.utc) - max_age).isoformat().replace("+00:00", "Z")
+        fresh_after = _iso(as_of_utc.astimezone(timezone.utc) - max_age)
         fresh = [
             row for row in rows
             if row["retrieved_at_utc"] >= fresh_after
