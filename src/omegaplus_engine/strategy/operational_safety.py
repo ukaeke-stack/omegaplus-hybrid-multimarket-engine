@@ -88,3 +88,31 @@ def evaluate_publication(context: PublicationContext) -> PublicationDecision:
         reasons.append("DEPENDENCY_UNHEALTHY")
 
     return PublicationDecision(not reasons, tuple(reasons))
+
+
+def publish_forecast_if_eligible(
+    context: PublicationContext,
+    forecast: object,
+    publisher,
+) -> dict:
+    """Invoke the supplied publication callback only after the safety gate passes.
+
+    The caller must supply an already-authenticated, trusted publication
+    callback. This function does not provide authentication or durable storage.
+    """
+    if not callable(publisher):
+        raise TypeError("publisher must be callable")
+    decision = evaluate_publication(context)
+    if not decision.allowed:
+        return {
+            "status": "publication_blocked",
+            "published": False,
+            "reason_codes": decision.reason_codes,
+        }
+    publication_result = publisher(forecast)
+    return {
+        "status": "publication_submitted",
+        "published": True,
+        "reason_codes": (),
+        "publication_result": publication_result,
+    }
