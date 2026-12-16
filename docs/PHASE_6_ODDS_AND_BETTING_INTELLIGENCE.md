@@ -25,6 +25,8 @@
 - Added freshness and coverage diagnostics with fresh/stale counts and bookmaker/market breakdowns; quotes without valid source review are excluded by default.
 - Added append-only model value approvals bound to model/version/market/dataset/features and evidence references. Approval records are auditable, but reviewer identity and evidence authenticity still require trusted external governance.
 - Added binary-market value diagnostics: complete same-book/source snapshots, de-vigged implied probabilities, model edge, expected return per unit and caller-supplied probability-interval bounds. Stale quotes/predictions, missing outcomes and mismatched approvals fail closed.
+- Added conservative diagnostics that distinguish positive expected return across the full supplied interval from positive point-estimate-only results; binary uncertainty intervals must be complementary across outcomes.
+- Added paper-only exposure controls for single-position, fixture, correlation-group and total exposure, plus bankroll drawdown limits. Rejections are explicit and fingerprinted; no stake sizing or live execution is performed.
 
 ## Remaining gates
 
