@@ -373,6 +373,7 @@ class PaperExecutionLedger:
                 ).fetchone()
                 if prior is not None:
                     prior_record = json.loads(prior["record_json"])
+                    prior_record.setdefault("accepted_stake", order["accepted_stake"])
                     retry_record = {
                         "settlement_id": settlement_id, "order_id": order_id,
                         "settlement_status": settlement_status, "observed_outcome": observed_outcome,
