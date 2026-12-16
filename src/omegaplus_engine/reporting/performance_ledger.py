@@ -314,7 +314,7 @@ class PredictionPerformanceLedger:
             raise ValueError("consensus match record is incomplete")
         kickoff = _utc(match.kickoff_utc, "consensus kickoff_utc")
         retrieved = _utc(match.retrieved_at_utc, "consensus retrieved_at_utc")
-        if retrieved < datetime.fromisoformat(kickoff):
+        if datetime.fromisoformat(retrieved) < datetime.fromisoformat(kickoff):
             raise ValueError("consensus result retrieval cannot precede fixture kickoff")
 
         with self._connection() as connection:
