@@ -143,7 +143,7 @@ def test_terminal_event_releases_reservation_and_prevents_more_transitions():
     second = ledger.submit(quotes, request("key-2", stake="100", at=NOW + timedelta(seconds=2)),
                            available_balance="100")
     assert second["status"] == "accepted"
-    with pytest.raises(ValueError, match="invalid lifecycle transition"):
+    with pytest.raises(ValueError, match="unsupported paper order lifecycle status"):
         ledger.record_event(first["order_id"], "settle-1", "settled", NOW + timedelta(seconds=3))
 
 
