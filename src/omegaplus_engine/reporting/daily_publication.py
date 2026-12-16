@@ -81,7 +81,7 @@ def render_daily_report(report: dict) -> str:
         f"- Nigeria date: {metadata['report_date_wat']}",
         f"- Published (UTC): {metadata['published_at_utc'].isoformat()}",
         "- Timezone: Africa/Lagos (WAT)", "",
-        "| Kickoff (WAT) | Competition | Fixture | Market | Selection | Confidence |",
+        "| Kickoff (WAT) | Competition | Fixture | Market | Selection | Model probability |",
         "|---|---|---|---|---|---:|"]
     for item in selections:
         kickoff = item["kickoff_utc"].astimezone(_WAT).strftime("%Y-%m-%d %H:%M")
