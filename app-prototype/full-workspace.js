@@ -33,7 +33,7 @@
     return '<section class="ow-panel"><header class="ow-panel-head"><div><h2>' + safe(title) + '</h2><p>' + safe(subtitle) + '</p></div>' + (action || '') + '</header>' + body + '</section>';
   }
   function filterBar(placeholder, extra) {
-    return '<div class="ow-filterbar"><label class="ow-search"><span>⌕</span><input type="search" data-workspace-search placeholder="' + safe(placeholder) + '" aria-label="' + safe(placeholder) + '"></label>' + (extra || '') + '</div>';
+    return '<div class="ow-filterbar"><label class="ow-search"><span>⌕</span><input type="search" data-workspace-search id="ow-matchday-search" placeholder="' + safe(placeholder) + '" aria-label="' + safe(placeholder) + '"></label>' + (extra || '') + '</div>';
   }
   function action(label, actionName, style) {
     return '<button type="button" class="ow-button ' + (style || "secondary") + '" data-workspace-action="' + safe(actionName) + '">' + safe(label) + '</button>';
