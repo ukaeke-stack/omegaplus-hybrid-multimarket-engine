@@ -24,13 +24,16 @@ test("mobile shell implements navigation, command routing and explicit offline g
   ]) assert.ok(app.includes(token), token);
 });
 
-test("prototype does not contain invented fixtures or enabled forecast submission", () => {
+test("prototype keeps forecast submission blocked and reads only the authenticated ledger API", () => {
   const html = read("app-prototype/index.html");
   const app = read("app-prototype/app.js");
   assert.match(html, /No verified fixture feed is configured/);
   assert.match(app, /forecast submission remains disabled/i);
   assert.match(app, /No fixtures loaded/);
-  assert.doesNotMatch(app, /fetch\s*\(|XMLHttpRequest|https?:\/\//);
+  assert.match(app, /fetch\("\/api\/v1\/reports\?limit=50"/);
+  assert.match(app, /fetch\(`\/api\/v1\/reports\//);
+  assert.match(app, /fetch\(`\/api\/v1\/performance\?date=/);
+  assert.doesNotMatch(app, /method:\s*"POST"|method:\s*"PUT"|method:\s*"DELETE"/);
 });
 
 test("history and performance areas remain honest empty states", () => {

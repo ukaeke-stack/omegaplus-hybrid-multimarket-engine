@@ -122,6 +122,124 @@
     feedback.textContent = "Command not recognised. Try: show fixtures, open market Over 2.5, open builder, or open request history.";
   }
 
+  async function loadLedgerReports() {
+    const status = $("ledger-connection-status");
+    const list = $("forecast-result-history");
+    const detail = $("ledger-report-detail");
+    if (!status || !list) return;
+    status.replaceChildren();
+    const heading = document.createElement("b");
+    heading.textContent = "Ledger connection: loading";
+    const note = document.createElement("span");
+    note.textContent = "Requesting report summaries from the authenticated API.";
+    status.append(heading, note);
+    detail.hidden = true;
+    try {
+      const response = await fetch("/api/v1/reports?limit=50", {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+        credentials: "same-origin"
+      });
+      if (response.status === 401) throw new Error("Authentication required. Sign in through the server's HTTP authentication prompt, then refresh.");
+      if (!response.ok) throw new Error(`Ledger API returned HTTP ${response.status}.`);
+      const payload = await response.json();
+      const reports = Array.isArray(payload.reports) ? payload.reports : [];
+      status.classList.remove("blocked");
+      status.replaceChildren();
+      const ok = document.createElement("b");
+      ok.textContent = "Ledger connection: authenticated";
+      const summary = document.createElement("span");
+      summary.textContent = `${reports.length} published report(s) returned. Read-only access.`;
+      status.append(ok, summary);
+      if (!reports.length) {
+        emptyState(list, "The persistent ledger is reachable but contains no published reports yet.");
+        return;
+      }
+      const fragment = document.createDocumentFragment();
+      reports.forEach((report) => {
+        const card = document.createElement("article");
+        card.className = "history-card";
+        const title = document.createElement("b");
+        title.textContent = `${report.report_date_wat} · ${report.report_type}`;
+        const meta = document.createElement("p");
+        meta.textContent = `${report.selection_count} selection(s) · Published ${report.published_at_utc}`;
+        const open = document.createElement("button");
+        open.type = "button";
+        open.className = "text-button";
+        open.textContent = "Open report details";
+        open.addEventListener("click", () => loadLedgerReportDetail(report.report_id));
+        card.append(title, meta, open);
+        fragment.append(card);
+      });
+      list.replaceChildren(fragment);
+      const latest = reports[0];
+      const performanceResponse = await fetch(`/api/v1/performance?date=${encodeURIComponent(latest.report_date_wat)}`, {
+        headers: { Accept: "application/json" }, cache: "no-store", credentials: "same-origin"
+      });
+      if (performanceResponse.ok) {
+        const performance = await performanceResponse.json();
+        const daily = performance.daily || {};
+        const cumulative = performance.cumulative || {};
+        const panel = document.createElement("article");
+        panel.className = "history-card";
+        const label = document.createElement("b");
+        label.textContent = `Performance · ${latest.report_date_wat} WAT`;
+        const stats = document.createElement("p");
+        stats.textContent = `Daily: ${daily.win || 0} wins / ${daily.loss || 0} losses / ${daily.pending || 0} pending / ${daily.void || 0} void · Accuracy: ${daily.accuracy_pct == null ? "not yet measurable" : daily.accuracy_pct.toFixed(1) + "%"} · Cumulative decided: ${cumulative.settled_decisions || 0}`;
+        panel.append(label, stats);
+        list.prepend(panel);
+      }
+    } catch (error) {
+      status.classList.add("blocked");
+      status.replaceChildren();
+      const failed = document.createElement("b");
+      failed.textContent = "Ledger connection unavailable";
+      const reason = document.createElement("span");
+      reason.textContent = error instanceof Error ? error.message : "Unknown API error.";
+      status.append(failed, reason);
+      emptyState(list, "No server report data could be loaded. Existing ledger records were not changed.");
+    }
+  }
+
+  async function loadLedgerReportDetail(reportId) {
+    const detail = $("ledger-report-detail");
+    if (!detail) return;
+    detail.hidden = false;
+    detail.textContent = "Loading report detail…";
+    try {
+      const response = await fetch(`/api/v1/reports/${encodeURIComponent(reportId)}`, {
+        headers: { Accept: "application/json" }, cache: "no-store", credentials: "same-origin"
+      });
+      if (!response.ok) throw new Error(`Report detail request failed (HTTP ${response.status}).`);
+      const report = await response.json();
+      const heading = document.createElement("h3");
+      heading.textContent = `Report ${report.report_id}`;
+      const meta = document.createElement("p");
+      meta.textContent = `${report.report_date_wat} · ${report.report_type} · ${report.selections.length} selection(s)`;
+      const rows = document.createElement("div");
+      rows.className = "history-list";
+      report.selections.forEach((selection) => {
+        const row = document.createElement("article");
+        row.className = "history-card";
+        const title = document.createElement("b");
+        title.textContent = `${selection.home_team} vs ${selection.away_team}`;
+        const info = document.createElement("p");
+        info.textContent = `${selection.competition} · ${selection.kickoff_wat} · ${selection.selection} · Raw model probability ${Number(selection.confidence_pct).toFixed(1)}% · ${selection.selection_id}`;
+        const events = document.createElement("p");
+        events.textContent = selection.settlement_events.length
+          ? selection.settlement_events.map((event) => `${event.status}: ${event.home_goals ?? "?"}-${event.away_goals ?? "?"}`).join(" · ")
+          : "Settlement: pending";
+        row.append(title, info, events);
+        rows.append(row);
+      });
+      detail.replaceChildren(heading, meta, rows);
+    } catch (error) {
+      detail.textContent = error instanceof Error ? error.message : "Unable to load report detail.";
+    }
+  }
+
+
   document.addEventListener("click", (event) => {
     const nav = event.target.closest("[data-view]");
     const go = event.target.closest("[data-go]");
@@ -168,6 +286,7 @@
   $("export-research-set").addEventListener("click", () => {
     setStatus("builder-validation", "Export blocked", "An empty or unverified research set cannot be exported.", true);
   });
+  $("refresh-ledger-reports")?.addEventListener("click", loadLedgerReports);
   $("refresh-request-history").addEventListener("click", () => {
     emptyState($("request-history-list"), "No prepared research requests are stored in this prototype.");
     setStatus("request-history-feedback", "History refreshed", "No local request records are present.");
@@ -178,4 +297,5 @@
   setStatus("builder-validation", "Research set empty", "No verified fixture records are available.");
   setStatus("forecast-request-status", "Submission disabled", "The prototype has no deployed forecast service. Readiness checks cannot submit a request.");
   showView("overview");
+  loadLedgerReports();
 })();
