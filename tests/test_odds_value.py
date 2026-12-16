@@ -99,6 +99,19 @@ def test_model_approval_must_match_prediction():
         analyze(ledger, prediction, wrong)
 
 
+def test_prediction_fixture_mismatch_is_rejected():
+    ledger, prediction, approval = setup_case()
+    mismatched = Prediction(
+        match_id="different-match", market_id=prediction.market_id,
+        probabilities=dict(prediction.probabilities), generated_at_utc=prediction.generated_at_utc,
+        model_id=prediction.model_id, model_version=prediction.model_version,
+        fit_cutoff_utc=prediction.fit_cutoff_utc,
+        dataset_fingerprint=prediction.dataset_fingerprint, feature_version=prediction.feature_version,
+    )
+    with pytest.raises(ValueError, match="identity does not match"):
+        analyze(ledger, mismatched, approval)
+
+
 def test_prediction_staleness_is_rejected():
     ledger, prediction, approval = setup_case()
     with pytest.raises(ValueError, match="stale"):
