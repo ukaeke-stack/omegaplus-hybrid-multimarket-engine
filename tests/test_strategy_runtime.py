@@ -295,6 +295,7 @@ def test_previous_champion_snapshot_returns_full_manifest_after_promotion(monkey
     registry.promote_from_registered_evidence(
         second, experiment_registry=object(), experiment_id="experiment_" + second.candidate_id[:12],
         holdout=object(), shadow_ledger=object(), policy=object(), partitions=object(),
+        eligibility_registry=approved_eligibility_registry(evidence_fingerprint=verified["assessment_fingerprint"]),
         authorization_id="runtime-auth", occurred_at_utc=NOW + timedelta(days=2),
     )
     previous = registry.get_previous_champion("over_2_5")
@@ -318,6 +319,7 @@ def test_active_champion_health_shadow_runs_against_previous_champion(monkeypatc
     registry.promote_from_registered_evidence(
         second, experiment_registry=object(), experiment_id="experiment_" + second.candidate_id[:12],
         holdout=object(), shadow_ledger=object(), policy=object(), partitions=object(),
+        eligibility_registry=approved_eligibility_registry(evidence_fingerprint=verified["assessment_fingerprint"]),
         authorization_id="runtime-auth", occurred_at_utc=NOW + timedelta(days=2),
     )
     ledger = ShadowForecastLedger()
@@ -356,6 +358,7 @@ def test_previous_champion_lookup_uses_latest_transition_after_rollback(monkeypa
     registry.promote_from_registered_evidence(
         second, experiment_registry=object(), experiment_id="experiment_" + second.candidate_id[:12],
         holdout=object(), shadow_ledger=object(), policy=object(), partitions=object(),
+        eligibility_registry=approved_eligibility_registry(evidence_fingerprint=verified["assessment_fingerprint"]),
         authorization_id="runtime-auth", occurred_at_utc=NOW + timedelta(days=2),
     )
     rollback = registry.rollback(
