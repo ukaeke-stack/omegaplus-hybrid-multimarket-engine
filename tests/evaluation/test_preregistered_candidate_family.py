@@ -280,7 +280,7 @@ def test_rejects_training_authorization_revoked_by_loader(tmp_path, monkeypatch)
     ledger, plan, candidates, dataset = setup_plan(tmp_path, monkeypatch)
 
     def load_and_revoke():
-        candidates["challenger"].training_authorized = False
+        object.__setattr__(candidates["challenger"], "training_authorized", False)
         return dataset
 
     with pytest.raises(PermissionError, match="training authorization changed"):
