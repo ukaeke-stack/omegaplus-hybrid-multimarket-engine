@@ -5,7 +5,7 @@
 2. Every source is present in the configured registry and passes the selected source-purpose permission check (acquisition by default).
 3. Each source-scoped external match ID has an active approved crosswalk mapping to the consensus canonical match ID.
 4. Each source has a latest append-only result observation for that exact source-scoped ID.
-5. Each latest observation is timestamped after kickoff and no later than publication, marked finished/completed/FT, and agrees with the consensus score. When fixture metadata is present, competition, teams and kickoff must also agree.
+5. Each latest observation is timestamped after kickoff and no later than publication, marked finished/completed, and agrees with the consensus score. When fixture metadata is present, competition, teams and kickoff must also agree.
 6. No pending, investigating or escalated conflict exists for the canonical match.
 7. The consensus itself still passes independent-source agreement on fixture identity, kickoff and score.
 
