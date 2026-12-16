@@ -33,7 +33,7 @@
     return '<section class="ow-panel"><header class="ow-panel-head"><div><h2>' + safe(title) + '</h2><p>' + safe(subtitle) + '</p></div>' + (action || '') + '</header>' + body + '</section>';
   }
   function filterBar(placeholder, extra) {
-    return '<div class="ow-filterbar"><label class="ow-search"><span>⌕</span><input type="search" data-workspace-search placeholder="' + safe(placeholder) + '" aria-label="' + safe(placeholder) + '"></label>' + (extra || '') + '</div>';
+    return '<div class="ow-filterbar"><label class="ow-search"><span>⌕</span><input type="search" data-workspace-search id="ow-matchday-search" placeholder="' + safe(placeholder) + '" aria-label="' + safe(placeholder) + '"></label>' + (extra || '') + '</div>';
   }
   function action(label, actionName, style) {
     return '<button type="button" class="ow-button ' + (style || "secondary") + '" data-workspace-action="' + safe(actionName) + '">' + safe(label) + '</button>';
@@ -44,16 +44,48 @@
   function sourceBanner() {
     return '<div class="ow-source-banner"><b>Provider connection required</b><span>Live fixtures, verified statistics, lineups, odds and production forecasts are not connected to this prototype. Missing data is shown as unavailable, not estimated.</span></div>';
   }
+  function matchdaySourceRecords() {
+    const source=window.OmegaMatchCentreFixtureSource;
+    if(!source||typeof source.list!=="function")return {records:[],error:null,provider:null};
+    try{const records=source.list();if(!Array.isArray(records))throw new TypeError("Fixture source list() must return an array.");return {records,error:null,provider:source.name||"Configured fixture adapter"};}
+    catch(error){return {records:[],error:error.message||"Fixture source failed.",provider:null};}
+  }
+  function matchdayStatusFilter() {
+    const active=document.querySelector("[data-match-status].active"),value=active?active.dataset.matchStatus:"all";
+    return value==="upcoming"?"scheduled":value==="finished"?"completed":value;
+  }
+  function renderMatchdayResults() {
+    const host=$("ow-matchday-results"),summaryHost=$("ow-matchday-summary"),sourceHost=$("ow-matchday-source");
+    if(!host||!window.OmegaMatchCentreData)return;
+    const source=matchdaySourceRecords(),date=$("ow-date")?.value||"",query=$("ow-matchday-search")?.value||"",competitionId=$("ow-matchday-competition")?.value||"",status=matchdayStatusFilter(),now=Date.now();
+    const summary=window.OmegaMatchCentreData.summarize(source.records,{now});
+    const valid=window.OmegaMatchCentreData.validateCatalogue(source.records,{now}).filter(r=>r.valid&&r.freshness==="fresh");
+    const competitions=[...new Map(valid.map(r=>[r.fixture.competition.id,r.fixture.competition.name])).entries()].sort((a,b)=>a[1].localeCompare(b[1]));
+    const select=$("ow-matchday-competition");
+    if(select){select.innerHTML='<option value="">All competitions</option>'+competitions.map(([id,name])=>'<option value="'+safe(id)+'">'+safe(name)+'</option>').join("");select.value=competitions.some(([id])=>id===competitionId)?competitionId:"";}
+    const rows=window.OmegaMatchCentreData.filterFixtures(source.records,{date,status,query,competitionId:select?.value||"",now});
+    if(summaryHost)summaryHost.innerHTML=[stat("Source records",summary.total,"From configured adapter"),stat("Fresh records",summary.valid_fresh,"Schema-valid within six hours"),stat("Verified",summary.verified,"Verification flag retained"),stat("Rejected / stale",summary.invalid+summary.stale,summary.invalid+" invalid · "+summary.stale+" stale")].join("");
+    if(sourceHost)sourceHost.innerHTML=source.error?'<b>Fixture adapter error</b><span>'+safe(source.error)+'</span>':source.provider?'<b>'+safe(source.provider)+'</b><span>Records are validated before display. Verified and unverified states remain distinct.</span>':'<b>No fixture adapter connected</b><span>Integration contract: window.OmegaMatchCentreFixtureSource.list() returns canonical fixture records with stable IDs and source provenance. No sample fallback is loaded.</span>';
+    if(!rows.length){host.innerHTML=emptyState(source.error?"Fixture source unavailable":source.records.length?"No matching fresh fixtures":"No fixture records available",source.error||(source.records.length?"No records meet the selected date, status and search filters. Invalid or stale records are excluded.":"Connect an approved fixture adapter. No teams, fixtures, scores, lineups or statistics are manufactured."),"MATCH CENTRE · "+(source.records.length?summary.valid_fresh+" fresh valid record(s)":"SOURCE NOT CONNECTED"));return;}
+    host.innerHTML=rows.map(row=>{const f=row.fixture,kickoff=window.OmegaMatchCentreData.formatKickoffWAT(f.kickoff_utc),score=f.status==="completed"?'<b class="ow-match-score">'+f.home_goals+' – '+f.away_goals+'</b>':"",verification=f.verified?"Verified source":"Unverified source";return '<article class="ow-match-row"><div class="ow-match-time"><b>'+safe(kickoff)+' WAT</b><small>'+safe(f.status)+'</small></div><button type="button" class="ow-match-open" data-match-centre-open="'+safe(f.fixture_id)+'"><small>'+safe(f.competition.name)+' · '+safe(f.competition.country||"")+'</small><b>'+safe(f.home_team.name)+' <span>vs</span> '+safe(f.away_team.name)+'</b><small>'+safe(f.season)+' · '+safe(verification)+'</small></button>'+score+'</article>';}).join("");
+  }
   function renderMatchday() {
-    return hero("MATCHDAY INTELLIGENCE","Football matchday","Navigate the match calendar, monitor match status and open the full Match Centre.",action("Open fixture discovery","legacy-fixtures","primary")) +
-      sourceBanner() +
-      '<div class="ow-datebar"><button type="button" data-date-shift="-1" aria-label="Previous day">‹</button><input type="date" id="ow-date" aria-label="Matchday date"><button type="button" data-date-shift="1" aria-label="Next day">›</button><button type="button" data-date-today>Today</button><div class="ow-status-tabs" role="group" aria-label="Fixture status"><button class="active" data-match-status="all">All</button><button data-match-status="upcoming">Upcoming</button><button data-match-status="live">Live</button><button data-match-status="finished">Finished</button></div></div>' +
-      '<div class="ow-stat-grid">' + stat("Scheduled fixtures","—","Awaiting verified feed") + stat("Live matches","—","Live event feed unavailable") + stat("Finished matches","—","Results provider unavailable") + stat("Competitions","—","Competition catalogue unavailable") + '</div>' +
-      panel("Fixtures by competition","Fixtures will be grouped by competition after the verified fixture feed is configured.",filterBar("Search teams or competitions",'<select aria-label="Competition filter" disabled><option>All competitions</option></select>') + emptyState("No verified fixtures to display","The prototype's inherited sample fixtures are deliberately not promoted into this matchday screen. Connect an approved fixture source to populate the calendar.","FIXTURE PROVIDER · NOT CONFIGURED")) +
-      '<div class="ow-two-col">' +
-      panel("Match Centre","Open a match to inspect form, H2H, team/player statistics, projections and lineup status.",emptyState("Match Centre awaiting fixture data","Match Centre screens are built around verified fixture IDs. No fictional team or match record is shown.")) +
-      panel("Matchday filters","Date, competition, country and match-status filters are reserved for provider-backed records.",'<div class="ow-filter-list"><label>Country<select disabled><option>All countries</option></select></label><label>Competition<select disabled><option>All competitions</option></select></label><label>Kick-off window<select disabled><option>All times · WAT</option></select></label></div>') +
-      '</div>';
+    return hero("MATCHDAY INTELLIGENCE","Football matchday","Filter canonical fixtures by Nigeria date, competition and status, then inspect their provenance.")+
+      '<div id="ow-matchday-source" class="ow-source-banner" role="status" aria-live="polite"></div>'+
+      '<div class="ow-datebar"><button type="button" data-date-shift="-1" aria-label="Previous day">‹</button><input type="date" id="ow-date" aria-label="Matchday date"><button type="button" data-date-shift="1" aria-label="Next day">›</button><button type="button" data-date-today>Today</button><div class="ow-status-tabs" role="group" aria-label="Fixture status"><button class="active" data-match-status="all">All</button><button data-match-status="upcoming">Upcoming</button><button data-match-status="live">Live</button><button data-match-status="finished">Finished</button></div></div>'+
+      '<div class="ow-stat-grid" id="ow-matchday-summary"></div>'+
+      panel("Fixtures by competition","Only fresh, schema-valid records from the canonical fixture adapter are displayed.",filterBar("Search teams or competitions",'<select id="ow-matchday-competition" aria-label="Competition filter"><option value="">All competitions</option></select>')+'<div id="ow-matchday-results" aria-live="polite"></div>')+
+      '<div id="ow-match-centre-detail"></div>'+
+      '<div class="ow-two-col">'+panel("Match Centre contract","Stable fixture identity, UTC kickoff, competition/season, team IDs, status, verification and source provenance are mandatory.",'<ul class="ow-contract-list"><li>Stable fixture and team identifiers</li><li>UTC kickoff converted to Africa/Lagos</li><li>Duplicate and conflicting identities rejected</li><li>Source retrieval timestamp freshness checked</li><li>Full-time score required for completed matches</li></ul>')+
+      panel("Provider status","No fixture source is bundled with this prototype.",emptyState("No feed connected","Production credentials and an approved fixture provider are still required."))+'</div>';
+  }
+  function showMatchCentreDetail(id) {
+    const source=matchdaySourceRecords(),rows=window.OmegaMatchCentreData.validateCatalogue(source.records,{now:Date.now()}),row=rows.find(r=>r.fixture&&r.fixture.fixture_id===id&&r.valid&&r.freshness==="fresh"),host=$("ow-match-centre-detail");
+    if(!host||!row)return;
+    const f=row.fixture,score=f.status==="completed"?f.home_goals+" – "+f.away_goals:"Not available";
+    host.innerHTML=panel("Match Centre · "+f.home_team.name+" vs "+f.away_team.name,f.competition.name+" · "+f.season,
+      '<div class="ow-detail-grid"><div><small>Kickoff</small><b>'+safe(window.OmegaMatchCentreData.formatKickoffWAT(f.kickoff_utc))+' WAT</b></div><div><small>Status</small><b>'+safe(f.status)+'</b></div><div><small>Full-time score</small><b>'+safe(score)+'</b></div><div><small>Verification</small><b>'+(f.verified?"Verified":"Unverified")+'</b></div><div><small>Provider</small><b>'+safe(f.source.provider)+'</b></div><div><small>Source record</small><b>'+safe(f.source.record_id)+'</b></div><div><small>Retrieved</small><b>'+safe(f.source.retrieved_at_utc)+'</b></div><div><small>Fingerprint</small><b>'+safe(f.source.fingerprint)+'</b></div></div><p class="ow-inline-status">Form, head-to-head, lineups, event statistics and projections require their own verified services. They are not inferred from fixture metadata.</p>');
+    host.scrollIntoView({behavior:"smooth",block:"nearest"});
   }
   function renderTips() {
     return hero("PREDICTION RECORD","Tips & Results","Review published OMEGAPLUS selections, inspect their evidence and track verified settlements.") +
@@ -166,6 +198,7 @@
     }, true);
     document.addEventListener("click", handleActions);
     document.addEventListener("change", handleChanges);
+    document.addEventListener("input", handleMatchdayFilterInput);
     document.addEventListener("submit", handleSubmit);
     document.addEventListener("click", handlePrompt);
     show("matchday");
@@ -183,7 +216,8 @@
     window.scrollTo({top:0,behavior:"auto"});
     if (key === "matchday") {
       const input = $("ow-date");
-      if (input && !input.value) input.value = new Date().toLocaleDateString("en-CA");
+      if (input && !input.value) input.value = window.OmegaMatchCentreData.formatDateWAT(new Date().toISOString());
+      renderMatchdayResults();
     }
   }
   function handleActions(event) {
@@ -206,21 +240,32 @@
     if (tool) {
       const names = {statfinder:"Stat Finder",simulator:"Match Simulator","hit-rates":"Player Hit Rates",referees:"Referee Analysis","form-edges":"Form Edges",comparison:"Team & Player Comparison"};
       const host = $("ow-research-tool-panel");
-      host.innerHTML = panel(names[tool.dataset.researchTool], "Tool input contract", emptyState("Source data required","This tool is not enabled until approved statistical, event and identity sources are configured. OMEGAPLUS will not infer missing observations."));
+      const kind = tool.dataset.researchTool;
+      if (kind === "form-edges") {
+        host.innerHTML = panel(names[kind], "Compare an OMEGAPLUS-owned forecast with a complete, verified bookmaker price set", '<form id="ow-form-edges-form" class="ow-form"><label>OMEGAPLUS forecast (JSON object)<textarea name="forecast" rows="7" required placeholder=\'{"producer":"OMEGAPLUS","forecast_id":"...","fixture_id":"...","market_key":"match_winner","selection":"home","probability":0.55,"model_id":"...","model_version":"...","input_snapshot_id":"...","generated_at":"2026-11-01T10:00:00Z"}\'></textarea></label><label>Verified bookmaker prices (JSON array)<textarea name="prices" rows="8" required placeholder=\'[{"fixture_id":"...","market_key":"match_winner","selection":"home","bookmaker":"...","decimal_odds":1.8,"source_id":"...","captured_at":"2026-11-01T09:55:00Z","verified":true},{"fixture_id":"...","market_key":"match_winner","selection":"draw","bookmaker":"...","decimal_odds":3.5,"source_id":"...","captured_at":"2026-11-01T09:55:00Z","verified":true},{"fixture_id":"...","market_key":"match_winner","selection":"away","bookmaker":"...","decimal_odds":4.5,"source_id":"...","captured_at":"2026-11-01T09:55:00Z","verified":true}]\'></textarea></label><label>Complete outcome list (comma-separated)<input name="selections" required placeholder="home, draw, away"></label><label>Analysis cutoff (optional, ISO date-time)<input name="cutoff" placeholder="2026-11-01T10:00:00Z"></label><label>Maximum price age in minutes<input name="max_age" type="number" min="1" value="60" required></label><button class="ow-button primary" type="submit">Compare forecast and market</button></form><div id="ow-form-edges-output" aria-live="polite"></div>');
+      } else if (["statfinder","hit-rates","comparison","referees","simulator"].includes(kind)) {
+        const fields = kind === "statfinder"
+          ? '<label>Team name<input name="team" required placeholder="Exact team name in records"></label>'
+          : kind === "comparison"
+            ? '<label>Team A<input name="team_a" required></label><label>Team B<input name="team_b" required></label>'
+            : kind === "referees"
+              ? '<label>Referee ID<input name="referee_id" required></label>'
+              : kind === "simulator"
+                ? '<label>Home team<input name="home_team" required></label><label>Away team<input name="away_team" required></label><label>Minimum verified home/away sample<input name="min_sample" type="number" min="1" value="3" required></label>'
+                : '<label>Player ID<input name="player_id" required></label><label>Metric key<input name="metric" required placeholder="e.g. shots_on_target"></label><label>Hit threshold<input name="threshold" type="number" min="0" step="any" required></label>';
+        host.innerHTML = panel(names[kind], kind === "simulator" ? "Exploratory baseline from verified completed home/away results; not a production forecast" : "Calculate from supplied verified observations", '<form id="ow-analytics-form" class="ow-form" data-analytics-kind="' + kind + '"><label>Source-backed records (JSON array)<textarea name="records" rows="8" required placeholder="' + (kind === "hit-rates" ? '[{"fixture_id":"...","player_id":"...","metric":"shots_on_target","value":2,"observed_at":"2026-11-01T12:00:00Z","source_id":"...","verified":true}]' : kind === "referees" ? '[{"fixture_id":"...","referee_id":"...","event_type":"yellow_card","minute":35,"observed_at":"2026-11-01T12:00:00Z","source_id":"...","verified":true}]' : '[{"fixture_id":"...","kickoff_utc":"2026-11-01T12:00:00Z","retrieved_at":"2026-11-01T15:00:00Z","competition":"...","home_team":"...","away_team":"...","home_goals":2,"away_goals":1,"status":"completed","verified":true,"source_id":"..."}]') + '"></textarea></label>' + fields + '<label>Analysis cutoff (optional, ISO date-time)<input name="cutoff" placeholder="2026-11-02T00:00:00Z"></label><button class="ow-button primary" type="submit">Calculate statistics</button></form><div id="ow-analytics-output" aria-live="polite"></div>');
+      } else {
+        host.innerHTML = panel(names[kind], "Tool input contract", emptyState("Source data required","This tool remains unavailable until its event-specific source contract and calculations are implemented. No observations or model outputs are inferred."));
+      }
       host.scrollIntoView({behavior:"smooth",block:"nearest"});
     }
-    const dateShift = event.target.closest("[data-date-shift]");
-    if (dateShift) {
-      const input = $("ow-date"), date = input && input.value ? new Date(input.value + "T12:00:00") : new Date();
-      date.setDate(date.getDate() + Number(dateShift.dataset.dateShift));
-      if (input) input.value = date.getFullYear()+"-"+String(date.getMonth()+1).padStart(2,"0")+"-"+String(date.getDate()).padStart(2,"0");
-    }
-    if (event.target.closest("[data-date-today]")) {
-      const input = $("ow-date"), date = new Date();
-      if (input) input.value = date.getFullYear()+"-"+String(date.getMonth()+1).padStart(2,"0")+"-"+String(date.getDate()).padStart(2,"0");
-    }
-    const status = event.target.closest("[data-match-status]");
-    if (status) status.parentElement.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === status));
+    const matchDetail=event.target.closest("[data-match-centre-open]");
+    if(matchDetail)showMatchCentreDetail(matchDetail.dataset.matchCentreOpen);
+    const dateShift=event.target.closest("[data-date-shift]");
+    if(dateShift){const input=$("ow-date"),date=input&&input.value?new Date(input.value+"T12:00:00"):new Date();date.setDate(date.getDate()+Number(dateShift.dataset.dateShift));if(input)input.value=date.getFullYear()+"-"+String(date.getMonth()+1).padStart(2,"0")+"-"+String(date.getDate()).padStart(2,"0");renderMatchdayResults();}
+    if(event.target.closest("[data-date-today]")){const input=$("ow-date");if(input)input.value=window.OmegaMatchCentreData.formatDateWAT(new Date().toISOString());renderMatchdayResults();}
+    const status=event.target.closest("[data-match-status]");
+    if(status){status.parentElement.querySelectorAll("button").forEach(b=>b.classList.toggle("active",b===status));renderMatchdayResults();}
     const tab = event.target.closest("[data-local-tab],[data-projection-tab],[data-news-tab],[data-saved-tab],[data-builder-tab]");
     if (tab) {
       tab.parentElement.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === tab));
@@ -231,7 +276,9 @@
       if (host && tab.dataset.builderTab) host.innerHTML = panel(tab.textContent, "Builder workflow", emptyState("Market and price data required","This builder requires a verified fixture, supported market catalogue, independently sourced prices and correlation-aware calculations. No prices or probabilities are fabricated."), action("Open research-set builder","legacy-builder","primary"));
     }
   }
+  function handleMatchdayFilterInput(event) { if(event.target.matches("#ow-matchday-search"))renderMatchdayResults(); }
   function handleChanges(event) {
+    if(event.target.matches("#ow-date,#ow-matchday-competition"))renderMatchdayResults();
     const pref = event.target.closest("[data-alert-pref]");
     if (pref) {
       alertPrefs[pref.dataset.alertPref] = pref.checked;
@@ -251,6 +298,44 @@
     if (input) { input.value = button.dataset.prompt; input.focus(); }
   }
   function handleSubmit(event) {
+    if (event.target.id === "ow-form-edges-form") {
+      event.preventDefault();
+      const data = new FormData(event.target), output = $("ow-form-edges-output");
+      try {
+        const forecast = JSON.parse(data.get("forecast"));
+        const prices = JSON.parse(data.get("prices"));
+        if (!Array.isArray(prices)) throw new Error("Bookmaker prices must be a JSON array.");
+        const expectedSelections = String(data.get("selections")).split(",").map(x => x.trim()).filter(Boolean);
+        const cutoff = String(data.get("cutoff") || "").trim() || undefined;
+        const result = window.OmegaResearchAnalytics.compareFormEdge(forecast, prices, {expectedSelections,cutoff,maxPriceAgeMinutes:Number(data.get("max_age"))});
+        output.innerHTML = '<section class="ow-panel"><h2>Form Edge result</h2><p class="ow-inline-status">This is a research comparison, not betting advice. An unavailable result means the forecast or price evidence did not meet the required contract.</p><pre class="ow-analytics-result"></pre></section>';
+        output.querySelector("pre").textContent = JSON.stringify(result, null, 2);
+      } catch (error) {
+        output.innerHTML = '<div class="ow-note" role="alert"><b>Comparison not completed</b><span>' + safe(error.message || "Invalid input.") + '</span></div>';
+      }
+      return;
+    }
+    if (event.target.id === "ow-analytics-form") {
+      event.preventDefault();
+      const form = event.target, data = new FormData(form), kind = form.dataset.analyticsKind;
+      const output = $("ow-analytics-output");
+      try {
+        const records = JSON.parse(data.get("records"));
+        if (!Array.isArray(records)) throw new Error("Records must be a JSON array.");
+        const cutoff = String(data.get("cutoff") || "").trim() || undefined;
+        let result;
+        if (kind === "simulator") result = window.OmegaResearchAnalytics.simulateMatch(records, String(data.get("home_team")).trim(), String(data.get("away_team")).trim(), {cutoff,minSample:Number(data.get("min_sample"))});
+        else if (kind === "statfinder") result = window.OmegaResearchAnalytics.summarizeTeam(records, String(data.get("team")).trim(), {cutoff});
+        else if (kind === "comparison") result = window.OmegaResearchAnalytics.compareTeams(records, String(data.get("team_a")).trim(), String(data.get("team_b")).trim(), {cutoff});
+        else if (kind === "referees") result = window.OmegaResearchAnalytics.summarizeRefereeEvents(records, {referee_id:String(data.get("referee_id")).trim(),cutoff});
+        else result = window.OmegaResearchAnalytics.summarizePlayerHitRate(records, {player_id:String(data.get("player_id")).trim(),metric:String(data.get("metric")).trim(),threshold:Number(data.get("threshold")),cutoff});
+        output.innerHTML = '<section class="ow-panel"><h2>Calculated result</h2><p class="ow-inline-status">Source records are user-supplied; only verified completed matches or verified observations were included. Inspect rejected_count and sample_size before interpretation. Simulator output, if available, is an uncalibrated exploratory Poisson baseline—not a published OMEGAPLUS forecast.</p><pre class="ow-analytics-result"></pre></section>';
+        output.querySelector("pre").textContent = JSON.stringify(result, null, 2);
+      } catch (error) {
+        output.innerHTML = '<div class="ow-note" role="alert"><b>Calculation not completed</b><span>' + safe(error.message || "Invalid input.") + '</span></div>';
+      }
+      return;
+    }
     if (event.target.id !== "ow-assistant-form") return;
     event.preventDefault();
     const input = $("ow-assistant-input"), query = input && input.value.trim();

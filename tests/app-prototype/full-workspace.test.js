@@ -11,7 +11,7 @@ test("workspace exposes the complete football research navigation catalogue",()=
 });
 test("workspace screens expose empty states instead of inventing fixtures, profiles, tips or projections",()=>{
  const js=read("app-prototype/full-workspace.js");
- for(const phrase of ["No verified fixtures to display","No published picks available","No verified team profiles","No verified player profiles","No OMEGAPLUS projections available","No newsroom articles available"]) assert.ok(js.includes(phrase),phrase);
+ for(const phrase of ["No fixture records available","No published picks available","No verified team profiles","No verified player profiles","No OMEGAPLUS projections available","No newsroom articles available"]) assert.ok(js.includes(phrase),phrase);
  assert.match(js,/Third-party predictions and model outputs are explicitly excluded/);
 });
 test("workspace does not make network calls or claim unavailable account services are connected",()=>{
@@ -36,4 +36,34 @@ test("workspace stylesheet includes responsive tablet and mobile layouts",()=>{
  assert.match(css,/@media\(max-width:900px\)/);
  assert.match(css,/@media\(max-width:650px\)/);
  assert.match(css,/@media\(max-width:380px\)/);
+});
+
+test("research tools invoke OMEGAPLUS verified analytics rather than external prediction providers",()=>{
+ const js=read("app-prototype/full-workspace.js"),html=read("app-prototype/index.html");
+ assert.match(html,/research-analytics\.js/);
+ assert.match(js,/OmegaResearchAnalytics\.summarizeTeam/);
+ assert.match(js,/OmegaResearchAnalytics\.summarizePlayerHitRate/);
+ assert.match(js,/OmegaResearchAnalytics\.compareTeams/);
+ assert.match(js,/data-analytics-kind/);
+ assert.match(js,/only verified completed matches or verified observations were included/);
+});
+
+test("referee research screen uses verified event analytics",()=>{
+ const js=read("app-prototype/full-workspace.js"),core=read("app-prototype/research-analytics.js");
+ assert.match(js,/summarizeRefereeEvents/);
+ assert.match(js,/data-analytics-kind/);
+ assert.match(core,/penalty_awarded/);
+ assert.match(core,/event_not_verified/);
+});
+
+test("Match Centre uses canonical fixture adapter and functional Nigeria-time filters",()=>{
+ const js=read("app-prototype/full-workspace.js"),html=read("app-prototype/index.html"),contract=read("app-prototype/match-centre-data.js");
+ assert.ok(html.includes("match-centre-data.js"));
+ assert.match(js,/OmegaMatchCentreFixtureSource/);
+ assert.match(js,/renderMatchdayResults/);
+ assert.match(js,/data-match-centre-open/);
+ assert.match(js,/ow-matchday-search/);
+ assert.match(js,/ow-matchday-competition/);
+ assert.ok(contract.includes("Africa/Lagos"));
+ assert.match(contract,/conflicting_fixture_identity/);
 });
