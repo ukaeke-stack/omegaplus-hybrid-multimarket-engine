@@ -45,3 +45,20 @@ The database path must be on durable storage for operational use. A local or eph
 ## Scope guard
 
 This operational ledger is not a substitute for point-in-time data eligibility, chronological validation, prospective model evaluation, or model-release approval. Research-only forecasting remains the authorization boundary. No claim of calibrated predictive accuracy or production readiness is made by publication success.
+
+
+## Research forecast-to-ledger orchestration
+
+The research-only `generate_and_publish_research_over25_report` service connects the existing time-decayed Poisson/Dixon-Coles strategy runner to `DailyReportPublisher`. It accepts canonical historical `MatchRecord` values, upcoming `ResearchFixture` values, a frozen Over 2.5 candidate, an explicit fit cutoff and generation timestamp, and a reviewed source manifest.
+
+The service enforces:
+- the candidate market is exclusively `over_2_5` and the strategy family is supported by the executable research runner;
+- historical kickoff and retrieval timestamps are both strictly earlier than the fit cutoff;
+- report generation is earlier than every fixture kickoff;
+- fixtures are unique and each has at least one source reference;
+- the source manifest explicitly records `rights_review_status: approved`, `permitted_use: research_forecasting` (or a list containing it), and a timezone-aware `reviewed_at_utc` no later than report generation;
+- the Nigeria report date is derived from the generation timestamp in `Africa/Lagos`.
+
+The service records a fingerprint of the eligible historical rows and candidate artifact identity in the report manifest. The percentage written to the ledger is the model's raw Over 2.5 probability, not a calibrated confidence estimate. The report is marked research-only and not validated; successful publication does not mean a model passed validation or is production-authorized.
+
+This orchestration is a callable service, not a live data connector or scheduled worker. It requires the operator to supply real, rights-reviewed historical data and verified upcoming fixtures. No sample or synthetic fixture is bundled as a live prediction.
