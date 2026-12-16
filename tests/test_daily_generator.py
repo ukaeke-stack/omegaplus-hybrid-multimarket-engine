@@ -161,3 +161,16 @@ def test_rejects_credentials_in_source_manifest_before_publication(tmp_path):
     with pytest.raises(ValueError, match="credential-like field"):
         run_generation(tmp_path, inputs)
     assert not (tmp_path / "data" / "performance.sqlite").exists()
+
+
+def test_generator_rejects_output_path_collisions_with_inputs(tmp_path):
+    inputs = write_inputs(tmp_path)
+    history, fixtures, rights = inputs
+    with pytest.raises(ValueError, match="must not overwrite any source input"):
+        generate_and_publish_daily_report(
+            history_csv=history, fixtures_csv=fixtures, source_manifest_json=rights,
+            report_id="collision-report", minimum_training_rows=10,
+            json_output=history, markdown_output=tmp_path / "published.md",
+            ledger_path=tmp_path / "ledger.sqlite",
+            forecast_at_utc=datetime(2026, 12, 16, 7, 0, tzinfo=UTC),
+        )
