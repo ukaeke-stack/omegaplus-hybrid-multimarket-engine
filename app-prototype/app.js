@@ -114,7 +114,14 @@
     }
     if (command.includes("clear")) {
       selected.clear();
-    
+      refreshEmptyStates();
+      showView("builder");
+      feedback.textContent = "The research set is already empty.";
+      return;
+    }
+    feedback.textContent = "Command not recognised. Try: show fixtures, open market Over 2.5, open builder, or open request history.";
+  }
+
   async function loadLedgerReports() {
     const status = $("ledger-connection-status");
     const list = $("forecast-result-history");
@@ -232,14 +239,6 @@
     }
   }
 
-  refreshEmptyStates();
-  loadLedgerReports();
-      showView("builder");
-      feedback.textContent = "The research set is already empty.";
-      return;
-    }
-    feedback.textContent = "Command not recognised. Try: show fixtures, open market Over 2.5, open builder, or open request history.";
-  }
 
   document.addEventListener("click", (event) => {
     const nav = event.target.closest("[data-view]");
@@ -298,4 +297,5 @@
   setStatus("builder-validation", "Research set empty", "No verified fixture records are available.");
   setStatus("forecast-request-status", "Submission disabled", "The prototype has no deployed forecast service. Readiness checks cannot submit a request.");
   showView("overview");
+  loadLedgerReports();
 })();
