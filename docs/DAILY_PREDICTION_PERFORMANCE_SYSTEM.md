@@ -2,38 +2,46 @@
 
 ## Purpose and boundary
 
-This workstream provides a durable record of user-facing daily prediction reports, their original selections, verified outcomes, and reproducible performance summaries. It is separate from MODEL-11/MODEL-12 research validation and does not confer forecasting authorization or production readiness on a research model.
+This workstream records user-facing daily prediction reports, their original selections, verified outcomes, and reproducible performance summaries. It is separate from MODEL-11/MODEL-12 research validation and does not confer forecasting authorization or production readiness on a research model.
 
-The initial implementation is a local SQLite ledger contract. It does not yet fetch fixtures or results, verify provider identity, schedule workers, publish reports, or connect the daily report generators. Provider adapters, source-rights approval, automated workers, and UI integrations remain separate work. A validated daily publisher adapter now accepts upstream selections and writes immutable reports; it does not itself generate fixtures or predictions.
+The SQLite ledger stores immutable reports and settlement events. The canonical publication bridge and CLI accept a finalized JSON report envelope and append it to the ledger. They do not generate predictions, fetch fixtures or results, authenticate provider identity, schedule workers, or automatically connect the OMEGAPLUS and Daily Deep Football Picks generators.
 
 ## Permanent record
 
-Each published report stores its unique report ID, Nigeria calendar date (Africa/Lagos), report type, publication timestamp, source manifest, and fingerprint. Each selection stores a unique selection ID, fixture identity, competition, UTC and WAT kickoff, market, selected outcome, confidence percentage, source references, and content fingerprint.
+Each report stores its unique report ID, Nigeria calendar date (Africa/Lagos), report type, timezone-aware publication timestamp, source manifest, and fingerprint. Each selection stores a unique selection ID, fixture identity, competition, UTC and WAT kickoff, market, selected outcome, confidence percentage, source references, and content fingerprint.
 
-Publication is immutable. Repeating the exact same report is idempotent; attempting to reuse a report ID with changed content is rejected. A later correction is a new report/version with a new ID, not a rewrite.
+Publication is immutable. Repeating identical report content under the same ID is idempotent; reusing an ID with changed content is rejected. Corrections require a new report/version or explicit append-only settlement correction event.
+
+## Publish a finalized report
+
+Install the package, prepare a finalized JSON envelope matching the publish_prediction_report contract, then run:
+
+```bash
+omegaplus-publish-report --input path/to/finalized-report.json --database /var/data/omegaplus-performance.sqlite
+```
+
+The envelope requires stable report_id and selection_id values, an ISO report_date_wat, a timezone-aware ISO-8601 published_at_utc, and a non-empty selections array. Each selection requires fixture identity, competition, team names, timezone-aware kickoff, market, selection, and confidence percentage. Every selection must include at least one source reference, and the report must include a non-empty source manifest. The OMEGAPLUS report type accepts only the over_2_5 market. The command does not invent missing evidence or selections.
+
+The database path must be on durable storage for operational use. A local or ephemeral filesystem is not a permanent ledger. Back up the database as operational data.
 
 ## Settlement and performance rules
 
-- Each selection is pending until a settlement event is appended.
-- Settlement events require an explicit source-provenance reference, settlement time, retrieval time, and result status.
-- Win/loss events require a non-negative full-time score; void events do not carry a score.
-- The Over 2.5 settlement adapter requires an explicit final-result state and derives win at three or more total goals, loss at two or fewer. It does not authenticate the source; source verification remains the caller's responsibility.
-- `settle_over25_verified_consensus` accepts the result-reconciliation contract, checks that its fixture identity exactly matches the published selection, and stores the independent source IDs, policy version, and consensus fingerprint as settlement provenance. This is an adapter boundary, not cryptographic proof that the consensus object or upstream sources are genuine.
-- A changed settlement must explicitly reference the latest event it corrects. The prior event remains preserved.
-- Daily and cumulative accuracy use wins divided by wins plus losses. Pending selections are excluded; voids are reported separately.
-- Every performance response exposes published, win, loss, void, pending, settled-decision counts, and accuracy. Accuracy is null when there are no decided selections.
-- The report-history reader returns the original report and selection fingerprints plus the complete ordered settlement/correction event chain for audit and reconstruction.
-- In-memory instances use a shared connection URI so data remains available across ledger method calls during tests or short-lived processes.
+- Selections remain pending until a verified settlement event is appended.
+- Win/loss events require a non-negative full-time score; voids are reported separately.
+- The Over 2.5 settlement adapter requires explicit full-time state and derives a win at three or more total goals, a loss at two or fewer.
+- Result reconciliation requires at least two trusted independent sources under the configured trust policy. Provider adapters must still authenticate and establish the provenance of their own source responses.
+- A changed settlement must explicitly reference the event it corrects; prior events remain preserved.
+- Accuracy is wins divided by wins plus losses. Pending selections are excluded; voids are reported separately. Accuracy is null when there are no settled decisions.
 
-## Delivery sequence
+## Delivery status
 
-1. Establish append-only report and selection publication storage. **Implemented in this draft.**
-2. Add immutable settlement events, explicit corrections, daily/cumulative aggregation, and a score-derived Over 2.5 settlement adapter. **Implemented in this draft.**
-3. Connect verified fixture/result capture and provider-rights evidence. **Partially implemented:** the operational ledger can consume the reconciled multi-source full-time result contract and reject fixture mismatches; authenticated provider adapters, rights evidence enforcement, and automated capture are not implemented.
-4. Add scheduled result polling, retries, failure alerts, and reconciliation. **Not implemented.**
-5. Add a validated daily publication adapter with deterministic report/selection identities, evidence-reference requirements, idempotent retries, and an Over 2.5-only guard for the OMEGAPLUS report type. **Adapter implemented; upstream report-generator integration not yet connected.**
-6. Add a read-only performance snapshot service for report-specific, daily WAT, and cumulative-through-day metrics. **Service implemented; HTTP API, interactive dashboard, and export endpoint remain unimplemented.**
+1. Append-only report and selection storage: implemented.
+2. Immutable settlement events, explicit corrections, and daily/cumulative aggregation: implemented.
+3. Provider-authenticated fixture/result capture and source-rights enforcement: not complete.
+4. Scheduled result polling, retries, alerts, and reconciliation orchestration: not complete.
+5. Manual/producer-invoked finalized-report publication CLI: implemented. Automatic wiring from the OMEGAPLUS Over 2.5 and Daily Deep Football Picks generators: not complete.
+6. Read-only performance snapshots and research console display: implemented. Automated export and live scheduled reporting: not complete.
 
 ## Scope guard
 
-This reporting ledger tracks operational tip-report outcomes only. It must not be used as a substitute for WFD point-in-time eligibility, chronological validation, prospective model evaluation, or model-release approval. Current scientific status remains: zero strict WFD-eligible records; chronological validation not established; predictive accuracy not established; forecasting authorization none; production readiness not established.
+This operational ledger is not a substitute for point-in-time data eligibility, chronological validation, prospective model evaluation, or model-release approval. Research-only forecasting remains the authorization boundary. No claim of calibrated predictive accuracy or production readiness is made by publication success.
