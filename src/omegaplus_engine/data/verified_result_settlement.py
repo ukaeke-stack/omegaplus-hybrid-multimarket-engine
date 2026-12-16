@@ -120,8 +120,8 @@ class VerifiedResultSettlementService:
             raise ValueError("normalizers must map trusted source IDs to configured normalizers")
         if not isinstance(trust_policy, ResultSourceTrustPolicy):
             raise ValueError("trust_policy must be a ResultSourceTrustPolicy")
-        if not callable(getattr(settlement_ledger, "settle_from_match_record", None)):
-            raise ValueError("settlement_ledger must expose settle_from_match_record")
+        if not callable(getattr(settlement_ledger, "_settle_from_verified_match_record", None)):
+            raise ValueError("settlement_ledger must expose the verified internal settlement sink")
         if not isinstance(audit_store, VerifiedSettlementAuditStore):
             raise ValueError("audit_store must be a VerifiedSettlementAuditStore")
         configured = set(trust_policy.trusted_source_ids)

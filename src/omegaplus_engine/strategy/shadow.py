@@ -275,6 +275,23 @@ class ShadowForecastLedger:
     ) -> dict:
         if not self._allow_unverified_settlement:
             raise PermissionError("direct unverified settlement is disabled; use VerifiedResultSettlementService")
+        return self._settle_fixture_impl(
+            market_id, candidate_id, match_id, outcome=outcome,
+            source_provenance=source_provenance, settled_at_utc=settled_at_utc,
+            retrieved_at_utc=retrieved_at_utc,
+        )
+
+    def _settle_fixture_impl(
+        self,
+        market_id: str,
+        candidate_id: str,
+        match_id: str,
+        *,
+        outcome: bool | int,
+        source_provenance: str,
+        settled_at_utc: datetime,
+        retrieved_at_utc: datetime,
+    ) -> dict:
         for name, value in (("market_id", market_id), ("candidate_id", candidate_id), ("match_id", match_id)):
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{name} must be non-empty")
@@ -393,7 +410,7 @@ class ShadowForecastLedger:
             or expected_kickoff != kickoff
         ):
             raise ValueError("result record fixture identity does not match the frozen shadow forecast")
-        return self.settle_fixture(
+        return self._settle_fixture_impl(
             market_id,
             candidate_id,
             match.match_id,
