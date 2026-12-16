@@ -54,6 +54,8 @@ def create_match_centre_app(
         include_stale: bool = Query(default=False),
         principal: Any = Depends(principal_dependency),
     ) -> dict[str, Any]:
+        if principal is None:
+            raise HTTPException(status_code=401, detail="Authentication required")
         try:
             return service.list_fixtures(
                 principal=principal,
