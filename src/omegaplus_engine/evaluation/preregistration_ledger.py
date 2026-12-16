@@ -170,7 +170,7 @@ class PreregistrationLedger:
 
     def register(self, plan):
         data, fingerprint, holdout_start = _validate_plan(plan)
-        plan_json = _canonical(dict(plan))
+        plan_json = _canonical({**data, "plan_fingerprint": fingerprint})
         with self._connection() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
@@ -236,7 +236,7 @@ class PreregistrationLedger:
                     raise LedgerIntegrityError(
                         "registered plan fingerprint does not match the requested plan"
                     )
-                if _canonical(json.loads(record["plan_json"])) != _canonical(plan_data):
+                if _canonical(json.loads(record["plan_json"])) != _canonical({**data, "plan_fingerprint": fingerprint}):
                     raise LedgerIntegrityError(
                         "registered plan does not exactly match the requested evaluation plan"
                     )
