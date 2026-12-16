@@ -198,6 +198,20 @@ def run_preregistered_expected_goals_candidate_family(
                 "metrics": binary_classification_metrics(labels, values),
             })
 
+        # Prediction is executable candidate code. Recompute the protected
+        # dataset digest and every artifact fingerprint after scoring so a
+        # mutable nested model or hostile predict implementation cannot alter
+        # the evaluated artifact/data while the report retains pre-score IDs.
+        if ProtectedHoldoutDataset.compute_fingerprint(dataset.records) != registered_plan.dataset_fingerprint:
+            raise ValueError("protected dataset changed during candidate evaluation")
+        for candidate_id, candidate in candidates.items():
+            if candidate.artifact_fingerprint != expected_artifacts[candidate_id]:
+                raise ValueError(f"candidate {candidate_id} artifact changed during evaluation")
+            if candidate.training_authorized is not True:
+                raise PermissionError(f"candidate {candidate_id} training authorization changed during evaluation")
+            if candidate.evaluation_authorized or candidate.forecasting_authorized or candidate.production_authorized:
+                raise PermissionError(f"candidate {candidate_id} downstream authorization changed during evaluation")
+
         baseline_id = registered_plan.baseline_candidate_id
         comparisons = []
         for candidate_id in registered_plan.candidate_ids:
