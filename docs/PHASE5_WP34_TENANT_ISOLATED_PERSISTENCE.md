@@ -2,7 +2,7 @@
 
 ## Implemented boundary
 - TenantStorageRouter maps each validated account ID to a distinct SQLite database file.
-- Filenames use SHA-256 account digests; untrusted account IDs are never path components.
+- Filenames use SHA-256 account digests; untrusted account IDs are never path components. Each database also stores an ownership metadata row containing the account ID and digest; an unowned, mismatched, or copied database is rejected.
 - File and directory permissions are restricted where the host OS permits.
 - Forecast rows, settlements, and verified-settlement audit events share only that account's database file.
 - Authorization occurs before open_account(account_id); denied requests do not open tenant storage.
