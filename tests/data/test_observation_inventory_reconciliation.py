@@ -26,6 +26,10 @@ def test_maps_only_explicit_labels_and_preserves_states(tmp_path):
         {"priority": "P2", "inventory_competition_count": 2, "with_observed_source_rows": 1, "without_mapped_source_observations": 1},
     ]
     assert report["highest_priority_unobserved_competitions"][0]["competition_id"] == "spain-la-liga"
+    assert report["priority_gap_summary"] == [
+        {"priority": "P2", "inventory_competition_count": 2, "with_observed_source_rows": 1, "without_mapped_source_observations": 1},
+    ]
+    assert report["highest_priority_unobserved_competitions"][0]["competition_id"] == "spain-la-liga"
     assert report["state_changes"] == []
     assert report["training_eligibility"] == "not_approved"
 
