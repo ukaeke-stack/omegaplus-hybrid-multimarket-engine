@@ -348,7 +348,7 @@ def test_registered_promotion_assessment_rejects_unfinished_experiment():
     registry.register(manifest, created_at_utc=FROZEN)
     with pytest.raises(ValueError, match="fully evaluated registered experiment"):
         assess_registered_promotion_eligibility_with_partitions(
-            registry, manifest.experiment_id, holdout(), ShadowForecastLedger(allow_unverified_settlement=True), policy(),
+            registry, manifest.experiment_id, holdout(), ShadowForecastLedger(), policy(),
             registered_partitions(),
         )
     registry.close()
