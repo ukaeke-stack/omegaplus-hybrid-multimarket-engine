@@ -15,3 +15,20 @@ Use `require_source_permission(source, purpose)` at the boundary where a workflo
 Football-Data.co.uk and Open-matchday remain in the source inventory. Neither is enabled or approved by this change. Open-matchday's exact provider identity and terms still require verification. Public accessibility alone is not treated as permission.
 
 This gate is an enforcement primitive, not a legal determination. Approval flags must only be changed after recording a documented review of the exact dataset release, terms, attribution obligations, redistribution restrictions, and intended use. No model-training or commercial approval is inferred from a source's display name or licence label.
+
+
+## Training feature-construction boundary
+
+For canonical v2 historical match records, model-training feature construction
+must use `build_approved_v2_feature_dataset`. It requires a registry entry
+matching every distinct row-level `source` identifier and calls
+`require_source_permission(source, "model_training")` before constructing
+features. Missing entries, disabled sources, and sources without explicit
+training approval fail closed.
+
+The lower-level `build_v2_feature_dataset` remains available for research
+inspection and deterministic unit tests; it is not the governed training
+entry point. This wrapper enforces the repository's declared source approval
+flags. It does not independently establish that the approval decision is
+legally correct, authenticate the provider, or verify the factual accuracy of
+upstream records. Those reviews and provenance checks remain prerequisites.
