@@ -109,3 +109,18 @@ def test_service_rejects_fixture_identity_mismatch():
             settled_at_utc=datetime(2026, 12, 1, 17, 0, tzinfo=UTC),
         )
     assert ledger.performance(report_date_wat="2026-12-01")["pending"] == 1
+
+def test_service_rejects_non_final_result_state_before_settlement():
+    ledger = published_ledger()
+    worker = service(ledger)
+    with pytest.raises(ValueError, match="explicitly declare a final result state"):
+        worker.settle_selection(
+            "selection-1",
+            [
+                record("provider-a", result_state="in_play"),
+                record("provider-b", result_state="in_play"),
+            ],
+            settled_at_utc=datetime(2026, 12, 1, 17, 0, tzinfo=UTC),
+        )
+    assert ledger.performance(report_date_wat="2026-12-01")["pending"] == 1
+
