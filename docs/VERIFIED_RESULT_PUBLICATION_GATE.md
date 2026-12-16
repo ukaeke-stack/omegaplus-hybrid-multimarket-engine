@@ -1,20 +1,19 @@
 # Verified Result Publication Gate
 
-## Decision contract
-`verify_result_for_publication` returns a canonical `VerifiedResultConsensus` only after all gates pass. Any missing or inconsistent evidence fails closed with `ResultPublicationBlocked`.
+## Required gates
+1. The input is an independently reconciled `VerifiedResultConsensus` with at least two unique source IDs.
+2. Every source is present in the configured registry and passes the selected source-purpose permission check (acquisition by default).
+3. Each source-scoped external match ID has an active approved crosswalk mapping to the consensus canonical match ID.
+4. Each source has a latest append-only result observation for that exact source-scoped ID.
+5. Each latest observation is timestamped after kickoff and no later than publication, marked finished/completed/FT, and agrees with the consensus score. When fixture metadata is present, competition, teams and kickoff must also agree.
+6. No pending, investigating or escalated conflict exists for the canonical match.
+7. The consensus itself still passes independent-source agreement on fixture identity, kickoff and score.
 
-## Gates
-1. Every provider result record has a source-scoped match ID explicitly mapped to the requested canonical match by the caller's active approved crosswalk.
-2. Every result source is in the configured result-source trust policy and is unique.
-3. Result observations must also map to the same canonical match.
-4. Cross-provider fixture/result observation disagreements are detected and persisted in the conflict review queue.
-5. Any disagreement still present in the latest observations blocks publication, even if a reviewer has resolved the historical queue case. A review decision is not a source-data correction.
-6. Every result record must have a matching latest source-attributed observation marked finished/completed, with an identical score.
-7. Pending, investigating or escalated historical conflicts for the target canonical match block publication.
-8. The independent result records must still agree on fixture identity, kickoff and full-time score under `reconcile_result_sources`.
+## Review does not rewrite source evidence
+Resolving a historical conflict only changes the review state. It does not alter observations. The latest source-attributed observations must independently agree with the consensus before publication can proceed.
 
-## Resolution does not override consensus
-A reviewer may resolve a conflict only with recorded reviewer identity, evidence reference and rationale. Resolution changes the queue state but does not correct source observations. The gate therefore continues to block while the same disagreement remains in current observations. Publication can proceed only after a later source observation removes the discrepancy and all source records match their latest observations.
+## Persistence and correction policy
+Publication receipts are SQLite-backed and immutable. Repeating the same consensus is idempotent. A different consensus for an already-published canonical match is rejected. Corrections require a separately designed, explicitly reviewed supersession workflow; this gate never overwrites a prior publication.
 
-## Integration boundary
-The caller must supply a current approved identity mapping, authorized observations and a correctly governed trust policy. This module does not itself query the crosswalk database, authenticate reviewers, verify external evidence, publish to an API, settle bets, or grant data/model rights. It is a pure gate around the existing consensus function plus the local review ledger; production wiring and authorization remain separate tasks.
+## Boundaries
+This is a local gate, not an authenticated multi-user service. Reviewer identity and evidence references are not independently authenticated or dereferenced. Provider identity, external evidence authenticity, source-rights grants, training/commercial permission, betting settlement and production API publication remain separate controls. Registry acquisition permission does not imply model-training or commercial-use permission.
