@@ -179,7 +179,7 @@ def test_shadow_runtime_rejects_forecasts_before_champion_activation(monkeypatch
 def test_research_candidate_is_shadowed_against_active_champion_and_persisted(monkeypatch):
     registry, active_champion = register_champion(monkeypatch)
     research_candidate = candidate(180)
-    ledger = ShadowForecastLedger()
+    ledger = ShadowForecastLedger(allow_unverified_settlement=True)
     result = run_candidate_shadow_forecast(
         registry, research_candidate, active_champion, records(),
         ledger=ledger,
@@ -219,7 +219,7 @@ def test_research_candidate_shadow_rejects_non_active_benchmark(monkeypatch):
     with pytest.raises(ValueError, match="does not match the active market champion"):
         run_candidate_shadow_forecast(
             registry, research_candidate, wrong_benchmark, records(),
-            ledger=ShadowForecastLedger(),
+            ledger=ShadowForecastLedger(allow_unverified_settlement=True),
             match_id="wrong-benchmark-fixture",
             competition="League",
             kickoff_utc=NOW + timedelta(days=2),
@@ -291,7 +291,7 @@ def test_active_champion_health_shadow_runs_against_previous_champion(monkeypatc
         holdout=object(), shadow_ledger=object(), policy=object(), partitions=object(),
         authorization_id="runtime-auth", occurred_at_utc=NOW + timedelta(days=2),
     )
-    ledger = ShadowForecastLedger()
+    ledger = ShadowForecastLedger(allow_unverified_settlement=True)
     forecast = run_active_champion_health_shadow_forecast(
         registry, "over_2_5", records(),
         ledger=ledger, match_id="post-promotion-fixture",
