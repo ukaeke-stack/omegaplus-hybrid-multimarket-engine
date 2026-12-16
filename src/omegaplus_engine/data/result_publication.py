@@ -11,7 +11,9 @@ from typing import Any, Mapping
 
 from omegaplus_engine.data.conflict_review_queue import ConflictReviewQueue
 from omegaplus_engine.data.match_identity import MatchIdentityCrosswalk
-from omegaplus_engine.data.results_verification import VerifiedResultConsensus
+from omegaplus_engine.data.results_verification import VerifiedResultConsensus, ResultSourceTrustPolicy
+from omegaplus_engine.data.result_publication_gate import verify_result_for_publication
+from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.data.observation_store import MatchObservationStore
 from omegaplus_engine.data.source_registry import DataSource, SourcePurpose, require_source_permission
 
@@ -77,6 +79,7 @@ class VerifiedResultPublicationGate:
         *,
         source_identities: Mapping[str, str],
         source_registry: Mapping[str, DataSource],
+        trust_policy: ResultSourceTrustPolicy,
         identity_crosswalk: MatchIdentityCrosswalk,
         conflict_queue: ConflictReviewQueue,
         observation_store: MatchObservationStore,
@@ -87,6 +90,8 @@ class VerifiedResultPublicationGate:
             raise ValueError("consensus must be a VerifiedResultConsensus")
         if not isinstance(source_identities, Mapping) or not isinstance(source_registry, Mapping):
             raise ValueError("source identities and registry must be mappings")
+        if not isinstance(trust_policy, ResultSourceTrustPolicy):
+            raise ValueError("trust_policy must be a ResultSourceTrustPolicy")
         if not isinstance(identity_crosswalk, MatchIdentityCrosswalk):
             raise ValueError("identity_crosswalk must be a MatchIdentityCrosswalk")
         if not isinstance(conflict_queue, ConflictReviewQueue):
@@ -110,6 +115,8 @@ class VerifiedResultPublicationGate:
         published = _stamp(published_dt)
         checked_identities: dict[str, str] = {}
         checked_observations: list[dict[str, Any]] = []
+        observation_rows = []
+        approved_ids: dict[tuple[str, str], str] = {}
         for source_id in source_ids:
             external_id = source_identities[source_id]
             if not isinstance(external_id, str) or not external_id.strip():
@@ -125,12 +132,14 @@ class VerifiedResultPublicationGate:
                     f"for canonical match {canonical_id}"
                 )
             checked_identities[source_id] = external_id.strip()
+            approved_ids[(source_id, external_id.strip())] = canonical_id
             observation = observation_store.latest(source_id, "result", external_id.strip())
             if observation is None:
                 raise PermissionError(
                     f"source {source_id} has no latest result observation for {external_id}"
                 )
             observed_at = _utc(observation.observed_at_utc)
+            observation_rows.append(observation)
             if observed_at < _utc(match.kickoff_utc) or observed_at > published_dt:
                 raise PermissionError(
                     f"source {source_id} result observation is outside the publication time window"
@@ -157,6 +166,43 @@ class VerifiedResultPublicationGate:
                 "payload_sha256": observation.payload_sha256,
                 "observed_at_utc": _stamp(observed_at),
             })
+
+        # Reuse the established evidence gate so current cross-source
+        # disagreements are persisted before any publication receipt is written.
+        source_records = [
+            MatchRecord(
+                match_id=checked_identities[source_id],
+                kickoff_utc=match.kickoff_utc,
+                competition=match.competition,
+                home_team=match.home_team,
+                away_team=match.away_team,
+                home_goals=match.home_goals,
+                away_goals=match.away_goals,
+                source=source_id,
+                retrieved_at_utc=observation.observed_at_utc,
+            )
+            for source_id, observation in zip(source_ids, observation_rows, strict=True)
+        ]
+        checked_consensus = verify_result_for_publication(
+            source_records,
+            canonical_match_id=canonical_id,
+            approved_canonical_ids=approved_ids,
+            observations=observation_rows,
+            trust_policy=trust_policy,
+            conflict_queue=conflict_queue,
+            checked_at_utc=published_dt,
+        )
+        if (
+            checked_consensus.source_ids != source_ids
+            or checked_consensus.match_record.home_goals != match.home_goals
+            or checked_consensus.match_record.away_goals != match.away_goals
+            or checked_consensus.match_record.kickoff_utc != match.kickoff_utc
+            or checked_consensus.match_record.competition != match.competition
+            or checked_consensus.match_record.home_team != match.home_team
+            or checked_consensus.match_record.away_team != match.away_team
+            or checked_consensus.policy_version != consensus.policy_version
+        ):
+            raise PermissionError("latest evidence does not reproduce the supplied consensus")
 
         blocking = [
             item for item in conflict_queue.list_conflicts(blocking_only=True)
