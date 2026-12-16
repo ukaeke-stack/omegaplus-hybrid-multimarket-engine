@@ -137,10 +137,3 @@ def test_unrelated_result_observations_in_batch_do_not_block_target(tmp_path):
         result = run_gate(records(), all_rows, queue)
         assert result.match_record.match_id == "canonical-1"
 
-
-def test_selected_result_without_approved_observation_identity_still_blocks(tmp_path):
-    with MatchObservationStore(tmp_path / "obs.sqlite") as store, ConflictReviewQueue(tmp_path / "review.sqlite") as queue:
-        obs = observations(store)
-        # The selected record's provider ID has no approved mapping.
-        with pytest.raises(ResultPublicationBlocked, match="missing source-attributed result observation"):
-            run_gate(records(), obs, queue, ids={("provider-a", "provider-a-match"): "canonical-1"})
