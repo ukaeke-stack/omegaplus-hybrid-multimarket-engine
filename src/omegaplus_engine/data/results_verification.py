@@ -77,6 +77,11 @@ def reconcile_result_sources(
     for index, record in enumerate(rows):
         if not isinstance(record, MatchRecord):
             raise ValueError(f"records[{index}] must be a MatchRecord")
+        state = record.result_state
+        if not isinstance(state, str) or state.strip().lower() not in {"final", "finished", "full_time"}:
+            raise ValueError(
+                f"records[{index}] must explicitly declare a final result state"
+            )
         source = record.source
         if not isinstance(source, str) or not source.strip():
             raise ValueError(f"records[{index}].source must be non-empty")
@@ -132,6 +137,7 @@ def reconcile_result_sources(
             "kickoff_utc": first_kickoff.isoformat().replace("+00:00", "Z"),
             "home_goals": score[0],
             "away_goals": score[1],
+            "result_state": "full_time",
         },
         "sources": [
             {
@@ -154,6 +160,7 @@ def reconcile_result_sources(
         away_goals=score[1],
         source=f"consensus:{fingerprint}",
         retrieved_at_utc=latest_retrieval,
+        result_state="full_time",
     )
     return VerifiedResultConsensus(
         match_record=canonical,
