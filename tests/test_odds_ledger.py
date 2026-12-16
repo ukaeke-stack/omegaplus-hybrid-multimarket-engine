@@ -1,0 +1,105 @@
+import sqlite3
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from omegaplus_engine.odds import OddsQuote
+from omegaplus_engine.odds.ledger import OddsQuoteLedger
+
+UTC = timezone.utc
+KICKOFF = datetime(2026, 12, 20, 18, 0, tzinfo=UTC)
+
+
+def make_quote(**overrides):
+    values = {
+        "quote_id": "q-001",
+        "match_id": "match-001",
+        "source_id": "feed-a",
+        "bookmaker_id": "book-a",
+        "market_id": "over_2_5",
+        "selection": "over",
+        "decimal_odds": 1.91,
+        "quoted_at_utc": KICKOFF - timedelta(hours=2, minutes=1),
+        "retrieved_at_utc": KICKOFF - timedelta(hours=2),
+        "kickoff_utc": KICKOFF,
+        "source_record_id": "event-001",
+        "raw_payload_sha256": "a" * 64,
+        "source_terms_reference": "https://provider.example/terms",
+        "licence_status": "pending",
+        "line": 2.5,
+    }
+    values.update(overrides)
+    return OddsQuote(**values)
+
+
+def test_append_and_read_persisted_quote(tmp_path):
+    path = tmp_path / "odds.sqlite"
+    ledger = OddsQuoteLedger(path)
+    assert ledger.append(make_quote()) == "q-001"
+    ledger.close()
+
+    reopened = OddsQuoteLedger(path)
+    assert reopened.get("q-001")["decimal_odds"] == 1.91
+    assert reopened.count() == 1
+
+
+def test_identical_retry_is_idempotent():
+    ledger = OddsQuoteLedger()
+    quote = make_quote()
+    assert ledger.append(quote) == ledger.append(quote)
+    assert ledger.count() == 1
+
+
+def test_conflicting_quote_id_reuse_is_rejected():
+    ledger = OddsQuoteLedger()
+    ledger.append(make_quote())
+    with pytest.raises(ValueError, match="collision"):
+        ledger.append(make_quote(decimal_odds=2.05))
+    assert ledger.count() == 1
+
+
+def test_ledger_rejects_update_and_delete(tmp_path):
+    path = tmp_path / "odds.sqlite"
+    ledger = OddsQuoteLedger(path)
+    ledger.append(make_quote())
+    with sqlite3.connect(path) as connection:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            connection.execute("UPDATE odds_quotes SET decimal_odds=2.0")
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            connection.execute("DELETE FROM odds_quotes")
+
+
+def test_filters_and_licence_gate():
+    ledger = OddsQuoteLedger()
+    ledger.append(make_quote(quote_id="pending"))
+    ledger.append(make_quote(
+        quote_id="approved", source_id="feed-b", licence_status="approved",
+        quoted_at_utc=KICKOFF - timedelta(hours=1, minutes=1),
+        retrieved_at_utc=KICKOFF - timedelta(hours=1),
+    ))
+    assert ledger.count(eligible_only=True) == 1
+    assert [q["quote_id"] for q in ledger.list_quotes(eligible_only=True)] == ["approved"]
+    assert len(ledger.list_quotes(match_id="match-001", market_id="over_2_5")) == 2
+
+
+def test_as_of_filter_excludes_later_retrievals():
+    ledger = OddsQuoteLedger()
+    ledger.append(make_quote(
+        quote_id="early",
+        quoted_at_utc=KICKOFF - timedelta(hours=3, minutes=1),
+        retrieved_at_utc=KICKOFF - timedelta(hours=3),
+    ))
+    ledger.append(make_quote(
+        quote_id="late",
+        quoted_at_utc=KICKOFF - timedelta(hours=1, minutes=1),
+        retrieved_at_utc=KICKOFF - timedelta(hours=1),
+    ))
+    result = ledger.list_quotes(as_of_utc=KICKOFF - timedelta(hours=2))
+    assert [q["quote_id"] for q in result] == ["early"]
+
+
+def test_naive_as_of_timestamp_is_rejected():
+    ledger = OddsQuoteLedger()
+    with pytest.raises(ValueError, match="timezone-aware"):
+        ledger.list_quotes(as_of_utc=datetime(2026, 12, 20, 15, 0))
