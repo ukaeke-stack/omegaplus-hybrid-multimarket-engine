@@ -17,6 +17,7 @@ from pathlib import Path
 
 from omegaplus_engine.data.football_txt import match_to_dict, parse_football_txt
 from omegaplus_engine.data.free_sources import ALLOWED_REPOSITORIES, build_archive_url
+from omegaplus_engine.data.source_observation_audit import audit_source_observations
 
 MAX_ARCHIVE_BYTES = 250 * 1024 * 1024
 MAX_MEMBER_BYTES = 5 * 1024 * 1024
@@ -148,6 +149,7 @@ def process_archive(
 
     output.parent.mkdir(parents=True, exist_ok=True)
     payload_lines = [json.dumps(row, ensure_ascii=False, sort_keys=True) for row in parsed_rows]
+    observation_audit = audit_source_observations(output)
     report: dict[str, object] = {
         "batch_parser": "openfootball_archive_batch_v1",
         "repository": provenance.get("repository"),
@@ -165,6 +167,7 @@ def process_archive(
         "timezone_conversion": "not_performed",
         "team_alias_resolution": "not_performed",
         "training_eligibility": "not_approved",
+        "source_observation_audit": observation_audit,
     }
     with output.open("x", encoding="utf-8", newline="\n") as handle:
         handle.write("\n".join(payload_lines))
