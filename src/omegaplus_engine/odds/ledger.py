@@ -303,7 +303,10 @@ class OddsQuoteLedger:
         records = [json.loads(row["record_json"]) for row in rows]
         if eligible_only:
             records = [r for r in records if r["licence_status"] == "approved"
-                and self._source_approved_at(r["source_id"], r["source_terms_reference"], r["retrieved_at_utc"])]
+                and self._source_approved_at(r["source_id"], r["source_terms_reference"], r["retrieved_at_utc"])
+                and (as_of_utc is None or self._source_approved_at(
+                    r["source_id"], r["source_terms_reference"], _iso(as_of_utc)
+                ))]
         return records
 
     def count(self, *, eligible_only: bool = False) -> int:
