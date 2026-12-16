@@ -12,6 +12,7 @@ from typing import Any, Mapping
 from omegaplus_engine.data.conflict_review_queue import ConflictReviewQueue
 from omegaplus_engine.data.match_identity import MatchIdentityCrosswalk
 from omegaplus_engine.data.results_verification import VerifiedResultConsensus
+from omegaplus_engine.data.observation_store import MatchObservationStore
 from omegaplus_engine.data.source_registry import DataSource, SourcePurpose, require_source_permission
 
 
@@ -78,6 +79,7 @@ class VerifiedResultPublicationGate:
         source_registry: Mapping[str, DataSource],
         identity_crosswalk: MatchIdentityCrosswalk,
         conflict_queue: ConflictReviewQueue,
+        observation_store: MatchObservationStore,
         published_at_utc: datetime,
         source_purpose: SourcePurpose = "acquisition",
     ) -> dict[str, Any]:
@@ -89,6 +91,8 @@ class VerifiedResultPublicationGate:
             raise ValueError("identity_crosswalk must be a MatchIdentityCrosswalk")
         if not isinstance(conflict_queue, ConflictReviewQueue):
             raise ValueError("conflict_queue must be a ConflictReviewQueue")
+        if not isinstance(observation_store, MatchObservationStore):
+            raise ValueError("observation_store must be a MatchObservationStore")
         if source_purpose not in {"acquisition", "research", "model_training", "commercial_use"}:
             raise ValueError("unsupported source purpose")
 
@@ -102,7 +106,10 @@ class VerifiedResultPublicationGate:
         if set(source_identities) != set(source_ids):
             raise ValueError("source_identities must cover exactly the consensus sources")
 
+        published_dt = _utc(published_at_utc)
+        published = _stamp(published_dt)
         checked_identities: dict[str, str] = {}
+        checked_observations: list[dict[str, Any]] = []
         for source_id in source_ids:
             external_id = source_identities[source_id]
             if not isinstance(external_id, str) or not external_id.strip():
@@ -118,6 +125,38 @@ class VerifiedResultPublicationGate:
                     f"for canonical match {canonical_id}"
                 )
             checked_identities[source_id] = external_id.strip()
+            observation = observation_store.latest(source_id, "result", external_id.strip())
+            if observation is None:
+                raise PermissionError(
+                    f"source {source_id} has no latest result observation for {external_id}"
+                )
+            observed_at = _utc(observation.observed_at_utc)
+            if observed_at < _utc(match.kickoff_utc) or observed_at > published_dt:
+                raise PermissionError(
+                    f"source {source_id} result observation is outside the publication time window"
+                )
+            payload = observation.payload
+            status = payload.get("status")
+            if not isinstance(status, str) or status.strip().lower() not in {"finished", "completed", "ft"}:
+                raise PermissionError(f"source {source_id} latest result observation is not finished")
+            if payload.get("home_goals") != match.home_goals or payload.get("away_goals") != match.away_goals:
+                raise PermissionError(f"source {source_id} latest result observation score differs from consensus")
+            for field in ("competition", "home_team", "away_team"):
+                if field in payload and payload[field] != getattr(match, field):
+                    raise PermissionError(f"source {source_id} latest result observation {field} differs from consensus")
+            if "kickoff_utc" in payload:
+                try:
+                    observed_kickoff = _utc(datetime.fromisoformat(str(payload["kickoff_utc"]).replace("Z", "+00:00")))
+                except (TypeError, ValueError) as exc:
+                    raise PermissionError(f"source {source_id} latest result observation has invalid kickoff_utc") from exc
+                if observed_kickoff != _utc(match.kickoff_utc):
+                    raise PermissionError(f"source {source_id} latest result observation kickoff differs from consensus")
+            checked_observations.append({
+                "source_id": source_id,
+                "observation_id": observation.observation_id,
+                "payload_sha256": observation.payload_sha256,
+                "observed_at_utc": _stamp(observed_at),
+            })
 
         blocking = [
             item for item in conflict_queue.list_conflicts(blocking_only=True)
@@ -128,13 +167,13 @@ class VerifiedResultPublicationGate:
                 f"canonical match {canonical_id} has {len(blocking)} unresolved observation conflict(s)"
             )
 
-        published = _stamp(published_at_utc)
         payload = {
             "canonical_match_id": canonical_id,
             "consensus_fingerprint": consensus.consensus_fingerprint,
             "policy_version": consensus.policy_version,
             "source_ids": list(source_ids),
             "source_identities": checked_identities,
+            "latest_observations": checked_observations,
             "fixture": {
                 "kickoff_utc": _stamp(match.kickoff_utc),
                 "competition": match.competition,
