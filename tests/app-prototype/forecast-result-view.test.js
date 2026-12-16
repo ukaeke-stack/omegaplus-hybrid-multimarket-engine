@@ -49,3 +49,20 @@ test("failed job distinguishes non-retryable outcomes and escapes error text",()
  assert.match(html,/not eligible for retry/i);assert.match(html,/&lt;script&gt;/);
  assert.doesNotMatch(html,/<script>/);
 });
+
+test("validated job identity, state and update time are visible for every job outcome",()=>{
+ for(const status of ["accepted","queued","processing","failed","abstained","completed"]){
+  const payload=status==="failed"?{error:{code:"timeout",retryable:true}}:status==="abstained"?{abstention:{reason_code:"insufficient_data"}}:status==="completed"?{result}: {};
+  const html=renderJobState(job(status,payload),options);
+  assert.match(html,/forecast-job-tracking/);
+  assert.match(html,/Request ID/);assert.match(html,/req-20/);
+  assert.match(html,/Job ID/);assert.match(html,/job-20/);
+  assert.match(html,/Job status/);assert.match(html,new RegExp(status.charAt(0).toUpperCase()+status.slice(1)));
+  assert.match(html,/Last updated/);assert.match(html,/14 Dec 2026/);
+ }
+});
+test("job tracking escapes untrusted identifiers",()=>{
+ const html=renderJobState(job("queued",{request_id:"<img src=x>",job_id:"<script>bad</script>"}),options);
+ assert.match(html,/&lt;img src=x&gt;/);assert.match(html,/&lt;script&gt;bad&lt;\/script&gt;/);
+ assert.doesNotMatch(html,/<img|<script>/);
+});
