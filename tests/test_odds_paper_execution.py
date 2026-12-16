@@ -154,7 +154,10 @@ def test_lifecycle_events_are_idempotent_and_append_only():
     event = ledger.record_event(first["order_id"], "cancel-1", "cancelled", NOW + timedelta(seconds=1))
     assert ledger.record_event(first["order_id"], "cancel-1", "cancelled", NOW + timedelta(seconds=1)) == event
     with pytest.raises(ValueError, match="collision"):
-        ledger.record_event(first["order_id"], "cancel-1", "void", NOW + timedelta(seconds=1))
+        ledger.record_event(
+            first["order_id"], "cancel-1", "partially_accepted",
+            NOW + timedelta(seconds=1), accepted_stake="5",
+        )
 
 
 def test_zero_available_balance_is_a_clean_rejection():
