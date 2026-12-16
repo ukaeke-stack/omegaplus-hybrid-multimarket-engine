@@ -1,0 +1,127 @@
+from datetime import datetime, timezone
+import sqlite3
+
+import pytest
+
+from omegaplus_engine.reporting import PredictionPerformanceLedger
+
+UTC = timezone.utc
+
+
+def dt(value):
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def publish(ledger):
+    return ledger.publish_report(
+        report_id="over25-2026-12-16",
+        report_date_wat="2026-12-16",
+        report_type="OMEGAPLUS OVER 2.5 GOALS",
+        published_at_utc=dt("2026-12-16T08:00:00Z"),
+        source_manifest={"fixture_source": "verified-feed:sample"},
+        selections=[
+            {
+                "selection_id": "sel-1", "match_id": "match-1",
+                "competition": "League One", "home_team": "Home A", "away_team": "Away A",
+                "kickoff_utc": dt("2026-12-16T15:00:00Z"),
+                "market": "over_2_5", "selection": "Over 2.5",
+                "confidence_pct": 72.5, "source_refs": ["fixture-source:1"],
+            },
+            {
+                "selection_id": "sel-2", "match_id": "match-2",
+                "competition": "League Two", "home_team": "Home B", "away_team": "Away B",
+                "kickoff_utc": dt("2026-12-16T17:00:00Z"),
+                "market": "over_2_5", "selection": "Over 2.5",
+                "confidence_pct": 68.0, "source_refs": ["fixture-source:2"],
+            },
+        ],
+    )
+
+
+def settle(ledger, selection_id, status, score):
+    return ledger.append_settlement(
+        selection_id, status=status, source_provenance="verified-results:sample",
+        settled_at_utc=dt("2026-12-16T20:00:00Z"),
+        retrieved_at_utc=dt("2026-12-16T20:05:00Z"),
+        home_goals=score[0] if score else None,
+        away_goals=score[1] if score else None,
+    )
+
+
+def test_published_selections_are_immutable_and_retries_are_idempotent(tmp_path):
+    ledger = PredictionPerformanceLedger(tmp_path / "performance.sqlite")
+    first = publish(ledger)
+    repeated = publish(ledger)
+    assert first["status"] == "report_published"
+    assert repeated["status"] == "existing_report_reused"
+    with sqlite3.connect(tmp_path / "performance.sqlite") as connection:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            connection.execute("UPDATE published_selections SET confidence_pct=99")
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            connection.execute("DELETE FROM published_reports")
+
+
+def test_daily_accuracy_excludes_pending_and_reports_void_separately(tmp_path):
+    ledger = PredictionPerformanceLedger(tmp_path / "performance.sqlite")
+    publish(ledger)
+    settle(ledger, "sel-1", "win", (2, 1))
+    settle(ledger, "sel-2", "void", None)
+    result = ledger.performance(report_date_wat="2026-12-16")
+    assert result == {
+        "published": 2, "win": 1, "loss": 0, "void": 1,
+        "pending": 0, "settled_decisions": 1, "accuracy_pct": 100.0,
+    }
+
+
+def test_cumulative_accuracy_and_pending_count_are_separate(tmp_path):
+    ledger = PredictionPerformanceLedger(tmp_path / "performance.sqlite")
+    publish(ledger)
+    settle(ledger, "sel-1", "win", (2, 1))
+    result = ledger.performance(through_date_wat="2026-12-16")
+    assert result["published"] == 2
+    assert result["win"] == 1
+    assert result["pending"] == 1
+    assert result["accuracy_pct"] == 100.0
+
+
+def test_settlement_correction_is_appended_not_overwritten(tmp_path):
+    ledger = PredictionPerformanceLedger(tmp_path / "performance.sqlite")
+    publish(ledger)
+    first = settle(ledger, "sel-1", "win", (2, 1))
+    with pytest.raises(ValueError, match="explicitly correct"):
+        ledger.append_settlement(
+            "sel-1", status="loss", source_provenance="verified-results:corrected",
+            settled_at_utc=dt("2026-12-16T20:00:00Z"),
+            retrieved_at_utc=dt("2026-12-16T20:10:00Z"),
+            home_goals=0, away_goals=1,
+        )
+    corrected = ledger.append_settlement(
+        "sel-1", status="loss", source_provenance="verified-results:corrected",
+        settled_at_utc=dt("2026-12-16T20:00:00Z"),
+        retrieved_at_utc=dt("2026-12-16T20:10:00Z"),
+        home_goals=0, away_goals=1, correction_of_event_id=first["event_id"],
+    )
+    assert corrected["status"] == "settlement_appended"
+    assert ledger.performance(report_date_wat="2026-12-16")["loss"] == 1
+
+
+def test_invalid_market_confidence_timestamps_and_scores_are_rejected(tmp_path):
+    ledger = PredictionPerformanceLedger(tmp_path / "performance.sqlite")
+    with pytest.raises(ValueError, match="confidence_pct"):
+        ledger.publish_report(
+            report_id="bad", report_date_wat="2026-12-16", report_type="test",
+            published_at_utc=dt("2026-12-16T08:00:00Z"),
+            selections=[{
+                "selection_id": "bad-1", "match_id": "m1", "competition": "L",
+                "home_team": "A", "away_team": "B", "kickoff_utc": dt("2026-12-16T15:00:00Z"),
+                "market": "over_2_5", "selection": "Over 2.5",
+                "confidence_pct": 101, "source_refs": [],
+            }],
+        )
+    publish(ledger)
+    with pytest.raises(ValueError, match="non-negative integer"):
+        ledger.append_settlement(
+            "sel-1", status="win", source_provenance="results:test",
+            settled_at_utc=dt("2026-12-16T20:00:00Z"),
+            retrieved_at_utc=dt("2026-12-16T20:05:00Z"), home_goals=-1, away_goals=2,
+        )
