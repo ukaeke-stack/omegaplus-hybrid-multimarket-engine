@@ -255,26 +255,19 @@ def test_managed_app_rejects_database_already_open(tmp_path):
         database.close()
 
 
-def test_managed_app_closes_database_if_startup_service_construction_fails(tmp_path):
-    class BrokenAuthorizer:
-        def authorize(self, principal, permission):
-            return False
 
-    database = FixtureDatabase(FixtureDatabaseSettings(tmp_path / "startup-failure.sqlite3"))
-
-    class BrokenServiceFactoryAuthorizer:
-        def __getattribute__(self, name):
-            if name == "authorize":
-                raise RuntimeError("authorizer should not be invoked during construction")
-            return super().__getattribute__(name)
-
+def test_managed_app_leaves_database_closed_when_startup_fails(tmp_path):
+    database_path = tmp_path / "not-a-database-file"
+    database_path.mkdir()
+    database = FixtureDatabase(FixtureDatabaseSettings(database_path))
     app = create_match_centre_app(
         None,
         principal_dependency=lambda: "signed-in-user",
         database=database,
-        authorizer=BrokenServiceFactoryAuthorizer(),
+        authorizer=AllowSignedIn(),
     )
-    # Service construction is intentionally side-effect free; startup succeeds.
-    with TestClient(app):
-        assert database.store is not None
+
+    with pytest.raises(ValueError, match="must not be a directory"):
+        with TestClient(app):
+            pass
     assert database.store is None
