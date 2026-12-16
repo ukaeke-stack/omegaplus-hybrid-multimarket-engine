@@ -1,0 +1,148 @@
+"""Fail-closed, append-only eligibility state for each prediction market.
+
+This registry is a control-plane record. It does not validate external evidence,
+approve model quality, or deploy a champion. Approval requires a separately
+verified evidence fingerprint and an accountable human actor.
+"""
+from __future__ import annotations
+from datetime import datetime, timezone
+from enum import Enum
+import hashlib
+import json
+import sqlite3
+import threading
+
+
+class MarketEligibilityState(str, Enum):
+    BENCHMARK_BLOCKED = "benchmark_blocked"
+    VALIDATION_PENDING = "validation_pending"
+    AWAITING_HUMAN_APPROVAL = "awaiting_human_approval"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    SUSPENDED = "suspended"
+
+
+def _aware_utc(value: datetime) -> str:
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("occurred_at_utc must be timezone-aware")
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _fingerprint(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.startswith("sha256:") or len(value) != 71:
+        raise ValueError("evidence_fingerprint must be a SHA-256 fingerprint")
+    try:
+        int(value[7:], 16)
+    except ValueError as exc:
+        raise ValueError("evidence_fingerprint must be a SHA-256 fingerprint") from exc
+    return value
+
+
+class MarketEligibilityRegistry:
+    """SQLite-backed market gate; missing records are blocked, never approved."""
+
+    def __init__(self, database: str = ":memory:") -> None:
+        self._db = sqlite3.connect(database, check_same_thread=False, isolation_level=None)
+        self._db.row_factory = sqlite3.Row
+        self._lock = threading.RLock()
+        self._db.executescript("""
+            CREATE TABLE IF NOT EXISTS market_eligibility_events (
+                event_id TEXT PRIMARY KEY,
+                market_id TEXT NOT NULL,
+                state TEXT NOT NULL CHECK(state IN (
+                    'benchmark_blocked', 'validation_pending',
+                    'awaiting_human_approval', 'approved', 'rejected', 'suspended'
+                )),
+                reason TEXT NOT NULL,
+                evidence_fingerprint TEXT,
+                actor TEXT NOT NULL,
+                occurred_at_utc TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_market_eligibility_latest
+                ON market_eligibility_events(market_id, occurred_at_utc, event_id);
+            CREATE TRIGGER IF NOT EXISTS market_eligibility_events_no_update
+                BEFORE UPDATE ON market_eligibility_events
+                BEGIN SELECT RAISE(ABORT, 'market eligibility events are append-only'); END;
+            CREATE TRIGGER IF NOT EXISTS market_eligibility_events_no_delete
+                BEFORE DELETE ON market_eligibility_events
+                BEGIN SELECT RAISE(ABORT, 'market eligibility events are append-only'); END;
+        """)
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
+
+    def set_state(
+        self, market_id: str, state: MarketEligibilityState | str, *,
+        reason: str, actor: str, occurred_at_utc: datetime,
+        evidence_fingerprint: str | None = None,
+    ) -> dict:
+        if not isinstance(market_id, str) or not market_id.strip():
+            raise ValueError("market_id must be non-empty")
+        market = market_id.strip()
+        try:
+            selected = MarketEligibilityState(state)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("unknown market eligibility state") from exc
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("reason must be non-empty")
+        if not isinstance(actor, str) or not actor.strip():
+            raise ValueError("actor must be non-empty and accountable")
+        if actor.strip().casefold() in {"system", "automated", "anonymous"}:
+            raise ValueError("state changes require an accountable actor")
+        evidence = _fingerprint(evidence_fingerprint)
+        if selected is MarketEligibilityState.APPROVED:
+            if evidence is None:
+                raise PermissionError("approval requires a verified evidence fingerprint")
+            if actor.strip().casefold() in {"benchmark", "workflow", "ci"}:
+                raise PermissionError("automated benchmark actors cannot approve a market")
+        if not isinstance(occurred_at_utc, datetime) or occurred_at_utc.tzinfo is None or occurred_at_utc.utcoffset() is None:
+            raise ValueError("occurred_at_utc must be timezone-aware")
+        occurred = occurred_at_utc.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        payload = {
+            "market_id": market, "state": selected.value, "reason": reason.strip(),
+            "evidence_fingerprint": evidence, "actor": actor.strip(),
+            "occurred_at_utc": occurred,
+        }
+        encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        event_id = "market_eligibility_" + hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:24]
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO market_eligibility_events VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (event_id, market, selected.value, reason.strip(), evidence, actor.strip(), occurred),
+            )
+        return {"event_id": event_id, **payload}
+
+    def get_state(self, market_id: str) -> dict:
+        if not isinstance(market_id, str) or not market_id.strip():
+            raise ValueError("market_id must be non-empty")
+        market = market_id.strip()
+        with self._lock:
+            row = self._db.execute(
+                "SELECT event_id, market_id, state, reason, evidence_fingerprint, actor, occurred_at_utc "
+                "FROM market_eligibility_events WHERE market_id = ? "
+                "ORDER BY occurred_at_utc DESC, event_id DESC LIMIT 1", (market,),
+            ).fetchone()
+        if row is None:
+            return {
+                "market_id": market, "state": "benchmark_blocked",
+                "reason": "no eligibility record exists; fail-closed default",
+                "evidence_fingerprint": None, "actor": "registry",
+                "occurred_at_utc": None, "eligible": False,
+            }
+        result = dict(row)
+        result["eligible"] = result["state"] == MarketEligibilityState.APPROVED.value
+        return result
+
+    def list_events(self, market_id: str) -> list[dict]:
+        if not isinstance(market_id, str) or not market_id.strip():
+            raise ValueError("market_id must be non-empty")
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT event_id, market_id, state, reason, evidence_fingerprint, actor, occurred_at_utc "
+                "FROM market_eligibility_events WHERE market_id = ? "
+                "ORDER BY occurred_at_utc, event_id", (market_id.strip(),),
+            ).fetchall()
+        return [dict(row) for row in rows]
