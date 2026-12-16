@@ -90,7 +90,17 @@ class ImmutableSourceArtifactArchive:
         }
         encoded = (json.dumps(metadata, sort_keys=True, indent=2) + "\n").encode("utf-8")
         _write_exclusive(blob_path, payload)
-        _write_exclusive(metadata_path, encoded)
+        try:
+            _write_exclusive(metadata_path, encoded)
+        except ValueError:
+            # Re-archiving identical bytes preserves the original archive time.
+            existing = json.loads(metadata_path.read_text(encoding="utf-8"))
+            stable_keys = (
+                "archive_version", "artifact_kind", "source_id",
+                "original_filename", "sha256", "byte_count", "media_type",
+            )
+            if any(existing.get(key) != metadata.get(key) for key in stable_keys):
+                raise
         if hashlib.sha256(blob_path.read_bytes()).hexdigest() != digest:
             raise ValueError("archived source artifact failed SHA-256 verification")
         return ArchivedSourceArtifact(
