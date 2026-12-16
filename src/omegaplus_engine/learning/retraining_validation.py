@@ -126,6 +126,7 @@ def validate_retraining_evidence(evidence: Mapping, *, minimum_sample_size: int 
     payload = {
         "report_schema": "omegaplus-retraining-validation-report-v1",
         "evaluation_id": data["evaluation_id"],
+        "evaluated_at_utc": data["evaluated_at_utc"],
         "evidence_fingerprint": hashlib.sha256(_canonical(data).encode()).hexdigest(),
         "holdout_dataset_fingerprint": data["holdout_dataset_fingerprint"],
         "baseline_model_fingerprint": data["baseline_model_fingerprint"],
@@ -186,7 +187,7 @@ class RetrainingValidationRegistry:
             raise ValueError("report fingerprint mismatch")
         if report_id != "retrainval_" + fingerprint[:24]:
             raise ValueError("report ID mismatch")
-        recorded = _timestamp(data["limitations"] and data.get("recorded_at_utc", "1970-01-01T00:00:00Z"), "recorded_at_utc")
+        recorded = _timestamp(data["evaluated_at_utc"], "evaluated_at_utc")
         encoded = _canonical(data)
         self._db.execute("BEGIN IMMEDIATE")
         try:
