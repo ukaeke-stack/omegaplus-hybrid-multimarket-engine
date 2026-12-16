@@ -47,10 +47,38 @@ function saveSelection(){try{sessionStorage.setItem(storeKey,JSON.stringify([...
 function go(view){if(!names[view])return;document.querySelectorAll(".view").forEach(x=>x.classList.toggle("active",x.id==="view-"+view));document.querySelectorAll(".nav-item").forEach(x=>x.classList.toggle("active",x.dataset.view===view));$("page-name").textContent=names[view];$("menu-toggle").setAttribute("aria-expanded","false");document.querySelector(".sidebar").classList.remove("open");if(view==="builder")renderSelected();if(view==="history"){renderRequestHistory();renderForecastResultHistory();renderForecastEvaluationDashboard();}window.scrollTo({top:0,behavior:"smooth"});}
 function row(f){const on=selected.has(f.id);return `<article class="fixture-row"><button class="fixture-open" data-detail="${escapeHTML(f.id)}" aria-label="View details for ${escapeHTML(f.home)} versus ${escapeHTML(f.away)}"><div class="fixture-main"><b>${escapeHTML(f.home)} <span style="color:#8294aa">vs</span> ${escapeHTML(f.away)}</b><small>${escapeHTML(f.competition)} · ${escapeHTML(f.country)} · ${escapeHTML(f.date)}</small></div></button><div class="fixture-meta">${escapeHTML(f.kickoff)} WAT<small>Kick-off</small></div><div class="fixture-status">${escapeHTML(f.status)}</div><button class="select-fixture ${on?"selected":""}" data-select="${escapeHTML(f.id)}">${on?"✓ Added":"+ Add to set"}</button></article>`;}
 function filteredFixtures(){const q=$("fixture-search").value.trim().toLowerCase(),comp=$("competition-filter").value,country=$("country-filter").value,status=$("status-filter").value,date=$("date-filter").value;return DataProviders.fixture.list().filter(f=>(!q||[f.home,f.away,f.competition,f.country].join(" ").toLowerCase().includes(q))&&(!comp||f.competition===comp)&&(!country||f.country===country)&&(!status||f.status===status)&&(!date||f.date===date));}
-function renderFixtures(){const list=filteredFixtures();$("all-fixtures").innerHTML=list.length?list.map(row).join(""):'<div class="empty-state">No sample fixtures match these filters.</div>';$("result-count").textContent=list.length+" sample fixtures";const detail=$("fixture-detail");if(!detail.hidden&&!list.some(f=>f.id===detail.dataset.fixtureId))detail.hidden=true;}
+function renderFixtures(){
+ const list=filteredFixtures().slice().sort((a,b)=>(a.date+" "+a.kickoff).localeCompare(b.date+" "+b.kickoff));
+ if(!list.length){$("all-fixtures").innerHTML='<div class="empty-state">No fixtures match this view. A verified fixture feed is required for real matchday data.</div>';}
+ else{
+  const groups=new Map();
+  list.forEach(f=>{const key=f.date+"|"+f.competition+"|"+f.country;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(f);});
+  $("all-fixtures").innerHTML=[...groups.entries()].map(([key,items])=>{
+   const [date,competition,country]=key.split("|");
+   return '<section class="fixture-group"><header class="fixture-group-heading"><span>'+escapeHTML(date)+'</span><b>'+escapeHTML(competition)+'</b><small>'+escapeHTML(country)+' · '+items.length+' match'+(items.length===1?'':'es')+'</small></header>'+items.map(row).join("")+'</section>';
+  }).join("");
+ }
+ $("result-count").textContent=list.length+" fixture record(s) · provider verification shown per record";
+ const detail=$("fixture-detail");if(!detail.hidden&&!list.some(f=>f.id===detail.dataset.fixtureId))detail.hidden=true;
+}
 function renderSelected(){const list=fixtures.filter(f=>selected.has(f.id));$("selected-fixtures").innerHTML=list.length?list.map(row).join(""):'<div class="empty-state">No fixtures selected. Open Fixture Discovery and add fixtures to this research set.</div>';$("builder-total").textContent=list.length;$("builder-subtitle").textContent=list.length?list.length+" fixture(s) in this session.":"No fixtures selected yet.";$("slip-count").textContent=list.length;$("overview-selections").textContent=String(list.length).padStart(2,"0");}
 function renderOverview(){$("overview-fixtures").innerHTML=fixtures.slice(0,3).map(row).join("");$("fixture-count").textContent=fixtures.length;}
-function showDetail(id){const f=fixtures.find(item=>item.id===id);if(!f)return;const panel=$("fixture-detail");panel.dataset.fixtureId=id;panel.hidden=false;panel.innerHTML=`<div class="detail-heading"><div><span class="eyebrow">FIXTURE DETAILS · SAMPLE RECORD</span><h2>${escapeHTML(f.home)} vs ${escapeHTML(f.away)}</h2><p>${escapeHTML(f.competition)} · ${escapeHTML(f.country)}</p></div><button class="text-button" data-close-detail>Close ×</button></div><div class="detail-grid"><div><small>Date</small><b>${escapeHTML(f.date)}</b></div><div><small>Kick-off</small><b>${escapeHTML(f.kickoff)} WAT</b></div><div><small>Status</small><b>${escapeHTML(f.status)}</b></div><div><small>Venue (illustrative)</small><b>${escapeHTML(f.venue)}</b></div></div><p class="detail-warning">Illustrative sample only. Team, venue, competition, date and status are not verified fixture information.</p><button class="button button-primary" data-select="${escapeHTML(f.id)}">${selected.has(f.id)?"Remove from research set":"Add to research set"}</button>`;}
+function showDetail(id){
+ const f=fixtures.find(item=>item.id===id);if(!f)return;
+ const panel=$("fixture-detail");panel.dataset.fixtureId=id;panel.hidden=false;
+ panel.innerHTML=`<div class="detail-heading"><div><span class="eyebrow">MATCH CENTRE · SAMPLE RECORD</span><h2>${escapeHTML(f.home)} vs ${escapeHTML(f.away)}</h2><p>${escapeHTML(f.competition)} · ${escapeHTML(f.country)}</p></div><button class="text-button" data-close-detail>Close ×</button></div>
+ <div class="match-centre-tabs" role="tablist" aria-label="Match analysis sections">
+  <button type="button" class="match-tab active" role="tab" aria-selected="true" data-match-tab="overview">Overview</button>
+  <button type="button" class="match-tab" role="tab" aria-selected="false" data-match-tab="statistics">Statistics</button>
+  <button type="button" class="match-tab" role="tab" aria-selected="false" data-match-tab="projections">Projections</button>
+  <button type="button" class="match-tab" role="tab" aria-selected="false" data-match-tab="lineups">Lineups</button>
+ </div>
+ <div class="match-centre-panel" id="match-centre-panel" role="tabpanel">
+  <div class="detail-grid"><div><small>Date</small><b>${escapeHTML(f.date)}</b></div><div><small>Kick-off</small><b>${escapeHTML(f.kickoff)} WAT</b></div><div><small>Status</small><b>${escapeHTML(f.status)}</b></div><div><small>Venue (illustrative)</small><b>${escapeHTML(f.venue)}</b></div></div>
+  <p class="detail-warning">Illustrative sample only. Team, venue, competition, date and status are not verified fixture information.</p>
+  <button class="button button-primary" data-select="${escapeHTML(f.id)}">${selected.has(f.id)?"Remove from research set":"Add to research set"}</button>
+ </div>`;
+}
 function toggle(id){if(!fixtures.some(f=>f.id===id))return;if(selected.has(id))selected.delete(id);else selected.add(id);saveSelection();renderFixtures();renderSelected();renderOverview();if($("fixture-detail").dataset.fixtureId===id)showDetail(id);}
 
 function commandFeedback(message,kind="info"){const el=$("command-feedback");el.textContent=message;el.dataset.kind=kind;}
