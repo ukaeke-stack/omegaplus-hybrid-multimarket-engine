@@ -200,3 +200,20 @@ def test_value_diagnostic_requires_positive_lower_bound_for_robust_label():
     result = analyze(ledger, prediction, approval)
     assert result["outcomes"]["over"]["diagnostic_classification"] == "positive_at_point_estimate_only"
     assert result["outcomes"]["over"]["break_even_probability"] == pytest.approx(1 / 1.8)
+
+
+def test_probability_intervals_must_be_jointly_feasible():
+    ledger, prediction, approval = setup_case()
+    with pytest.raises(ValueError, match="jointly infeasible"):
+        analyze(
+            ledger, prediction, approval,
+            probability_intervals={"over": (0.60, 0.80), "under": (0.50, 0.70)},
+        )
+
+
+def test_value_report_names_de_vig_method_and_edge_interval():
+    ledger, prediction, approval = setup_case()
+    result = analyze(ledger, prediction, approval)
+    assert result["de_vig_method"] == "proportional_normalization"
+    assert result["outcomes"]["over"]["probability_edge_interval"][0] <= result["outcomes"]["over"]["probability_edge"]
+    assert result["outcomes"]["over"]["probability_edge_interval"][1] >= result["outcomes"]["over"]["probability_edge"]
