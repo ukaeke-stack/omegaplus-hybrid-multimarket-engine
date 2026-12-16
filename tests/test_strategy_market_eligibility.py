@@ -87,3 +87,16 @@ def test_approval_cannot_skip_human_review_queue_state():
             actor="named-reviewer", occurred_at_utc=NOW, evidence_fingerprint=EVIDENCE)
     assert registry.get_state("over_2_5")["eligible"] is False
     registry.close()
+
+
+def test_approval_must_bind_the_same_evidence_that_was_reviewed():
+    registry = MarketEligibilityRegistry()
+    registry.set_state("over_2_5", "awaiting_human_approval",
+        reason="package A sent for review", actor="research-operator",
+        occurred_at_utc=NOW, evidence_fingerprint=EVIDENCE)
+    with pytest.raises(PermissionError, match="must match the reviewed evidence"):
+        registry.set_state("over_2_5", "approved", reason="approve different package",
+            actor="named-reviewer", occurred_at_utc=NOW.replace(minute=1),
+            evidence_fingerprint="sha256:" + "b" * 64)
+    assert registry.get_state("over_2_5")["eligible"] is False
+    registry.close()
