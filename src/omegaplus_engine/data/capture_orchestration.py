@@ -172,6 +172,8 @@ class CaptureOrchestrator:
 
         observed_at = self._clock()
         _require_aware(observed_at, "clock result")
+        if observed_at.astimezone(timezone.utc) < request_started_at.astimezone(timezone.utc):
+            raise ValueError("capture receipt time cannot precede request authorization time")
         observation_id = self._ledger.append_observation(
             source_name=provider.provider_name,
             source_record_id=request.source_record_id,
