@@ -387,6 +387,27 @@ class ShadowForecastLedger:
             retrieved_at_utc=retrieved,
         )
 
+
+    def list_settlements(self, market_id: str, candidate_id: str) -> list[dict]:
+        """List immutable settlement rows for one candidate cohort."""
+        for name, value in (("market_id", market_id), ("candidate_id", candidate_id)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be non-empty")
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT * FROM shadow_settlements WHERE market_id = ? AND candidate_id = ? "
+                "ORDER BY settled_at_utc, match_id",
+                (market_id.strip(), candidate_id.strip()),
+            ).fetchall()
+        return [
+            {key: row[key] for key in (
+                "market_id", "candidate_id", "match_id", "outcome",
+                "source_provenance", "settled_at_utc", "retrieved_at_utc",
+                "settlement_fingerprint",
+            )}
+            for row in rows
+        ]
+
     def build_evidence(
         self,
         market_id: str,
