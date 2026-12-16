@@ -89,8 +89,9 @@ async function refresh() {
     $("connection").textContent = "Connected";
     $("connection").className = "connection online";
     $("system-mode").textContent = status.mode.toUpperCase();
-    $("system-note").textContent = status.forecast_authorization === "not_granted"
-      ? "Live forecasting is not authorized" : status.forecast_authorization;
+    $("system-note").textContent = status.research_forecast_generation === "enabled"
+      ? "Research-only Over 2.5 generation and publication enabled · production disabled"
+      : "Research forecast generation unavailable";
     renderMetrics(status.performance_through_today_wat);
     renderReports(list.reports);
     $("updated").textContent = `Updated ${new Date(health.checked_at_wat).toLocaleString("en-GB", { timeZone: "Africa/Lagos" })} WAT`;
