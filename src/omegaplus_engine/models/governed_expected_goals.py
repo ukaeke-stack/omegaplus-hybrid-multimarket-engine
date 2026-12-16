@@ -56,6 +56,44 @@ class GovernedExpectedGoalsCandidate:
     forecasting_authorized: bool = False
     production_authorized: bool = False
 
+    @property
+    def artifact_fingerprint(self) -> str:
+        """Fingerprint the complete fitted estimator and its frozen training contract."""
+        model = self.model
+        payload = {
+            "schema": "omegaplus-governed-expected-goals-candidate-v1",
+            "dataset_fingerprint": self.dataset_fingerprint,
+            "readiness_audit_fingerprint": self.readiness_audit_fingerprint,
+            "training_fingerprint": self.training_fingerprint,
+            "fit_cutoff_utc": self.fit_cutoff_utc.astimezone(timezone.utc).isoformat(),
+            "training_rows": self.training_rows,
+            "fitted_parameter_families": list(self.fitted_parameter_families),
+            "model": {
+                "fit_cutoff_utc": model.fit_cutoff_utc.astimezone(timezone.utc).isoformat(),
+                "prior_strength": model.prior_strength,
+                "global_home_goals": model.global_home_goals,
+                "global_away_goals": model.global_away_goals,
+                "competition_rates": [
+                    [key, values[0], values[1]]
+                    for key, values in sorted(model.competition_rates.items())
+                ],
+                "team_home": [
+                    [key[0], key[1], value.matches, value.goals_for, value.goals_against]
+                    for key, value in sorted(model.team_home.items())
+                ],
+                "team_away": [
+                    [key[0], key[1], value.matches, value.goals_for, value.goals_against]
+                    for key, value in sorted(model.team_away.items())
+                ],
+                "training_rows": model.training_rows,
+            },
+        }
+        encoded = json.dumps(
+            payload, sort_keys=True, separators=(",", ":"),
+            ensure_ascii=False, allow_nan=False,
+        )
+        return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
     def predict(self, *, home_team: str, away_team: str, competition: str) -> dict:
         """Return candidate rates; caller must enforce separate forecast gates."""
         return self.model.predict(
