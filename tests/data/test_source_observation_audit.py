@@ -16,7 +16,7 @@ def match(**changes):
 
 
 def write_jsonl(path, rows):
-    path.write_text("\\n".join(json.dumps(row) for row in rows) + "\\n", encoding="utf-8")
+    path.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
 
 
 def test_reports_observed_competition_month_and_precision(tmp_path):
@@ -48,7 +48,7 @@ def test_flags_missing_fields_and_invalid_scores(tmp_path):
 
 def test_records_malformed_lines_and_writes_immutable_new_report(tmp_path):
     source = tmp_path / "batch.jsonl"
-    source.write_text(json.dumps(match()) + "\\n{bad json\\n", encoding="utf-8")
+    source.write_text(json.dumps(match()) + "\n{bad json\n", encoding="utf-8")
     output = tmp_path / "audit.json"
     report = audit_source_observations(source, output)
     assert len(report["malformed_json_lines"]) == 1
