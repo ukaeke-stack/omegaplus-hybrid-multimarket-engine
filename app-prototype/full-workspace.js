@@ -206,7 +206,17 @@
     if (tool) {
       const names = {statfinder:"Stat Finder",simulator:"Match Simulator","hit-rates":"Player Hit Rates",referees:"Referee Analysis","form-edges":"Form Edges",comparison:"Team & Player Comparison"};
       const host = $("ow-research-tool-panel");
-      host.innerHTML = panel(names[tool.dataset.researchTool], "Tool input contract", emptyState("Source data required","This tool is not enabled until approved statistical, event and identity sources are configured. OMEGAPLUS will not infer missing observations."));
+      const kind = tool.dataset.researchTool;
+      if (["statfinder","hit-rates","comparison"].includes(kind)) {
+        const fields = kind === "statfinder"
+          ? '<label>Team name<input name="team" required placeholder="Exact team name in records"></label>'
+          : kind === "comparison"
+            ? '<label>Team A<input name="team_a" required></label><label>Team B<input name="team_b" required></label>'
+            : '<label>Player ID<input name="player_id" required></label><label>Metric key<input name="metric" required placeholder="e.g. shots_on_target"></label><label>Hit threshold<input name="threshold" type="number" min="0" step="any" required></label>';
+        host.innerHTML = panel(names[kind], "Calculate from supplied verified observations", '<form id="ow-analytics-form" class="ow-form" data-analytics-kind="' + kind + '"><label>Source-backed records (JSON array)<textarea name="records" rows="8" required placeholder="' + (kind === "hit-rates" ? '[{"fixture_id":"...","player_id":"...","metric":"shots_on_target","value":2,"observed_at":"2026-11-01T12:00:00Z","source_id":"...","verified":true}]' : '[{"fixture_id":"...","kickoff_utc":"2026-11-01T12:00:00Z","retrieved_at":"2026-11-01T15:00:00Z","competition":"...","home_team":"...","away_team":"...","home_goals":2,"away_goals":1,"status":"completed","verified":true,"source_id":"..."}]') + '"></textarea></label>' + fields + '<label>Analysis cutoff (optional, ISO date-time)<input name="cutoff" placeholder="2026-11-02T00:00:00Z"></label><button class="ow-button primary" type="submit">Calculate statistics</button></form><div id="ow-analytics-output" aria-live="polite"></div>');
+      } else {
+        host.innerHTML = panel(names[kind], "Tool input contract", emptyState("Source data required","This tool remains unavailable until its event-specific source contract and calculations are implemented. No observations or model outputs are inferred."));
+      }
       host.scrollIntoView({behavior:"smooth",block:"nearest"});
     }
     const dateShift = event.target.closest("[data-date-shift]");
@@ -251,6 +261,25 @@
     if (input) { input.value = button.dataset.prompt; input.focus(); }
   }
   function handleSubmit(event) {
+    if (event.target.id === "ow-analytics-form") {
+      event.preventDefault();
+      const form = event.target, data = new FormData(form), kind = form.dataset.analyticsKind;
+      const output = $("ow-analytics-output");
+      try {
+        const records = JSON.parse(data.get("records"));
+        if (!Array.isArray(records)) throw new Error("Records must be a JSON array.");
+        const cutoff = String(data.get("cutoff") || "").trim() || undefined;
+        let result;
+        if (kind === "statfinder") result = window.OmegaResearchAnalytics.summarizeTeam(records, String(data.get("team")).trim(), {cutoff});
+        else if (kind === "comparison") result = window.OmegaResearchAnalytics.compareTeams(records, String(data.get("team_a")).trim(), String(data.get("team_b")).trim(), {cutoff});
+        else result = window.OmegaResearchAnalytics.summarizePlayerHitRate(records, {player_id:String(data.get("player_id")).trim(),metric:String(data.get("metric")).trim(),threshold:Number(data.get("threshold")),cutoff});
+        output.innerHTML = '<section class="ow-panel"><h2>Calculated result</h2><p class="ow-inline-status">Source records are user-supplied; only verified completed matches or verified observations were included. Inspect rejected_count and sample_size before interpretation.</p><pre class="ow-analytics-result"></pre></section>';
+        output.querySelector("pre").textContent = JSON.stringify(result, null, 2);
+      } catch (error) {
+        output.innerHTML = '<div class="ow-note" role="alert"><b>Calculation not completed</b><span>' + safe(error.message || "Invalid input.") + '</span></div>';
+      }
+      return;
+    }
     if (event.target.id !== "ow-assistant-form") return;
     event.preventDefault();
     const input = $("ow-assistant-input"), query = input && input.value.trim();
