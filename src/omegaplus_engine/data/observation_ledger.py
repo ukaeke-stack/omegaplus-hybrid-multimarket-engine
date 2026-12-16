@@ -148,14 +148,14 @@ class ObservationLedger:
             SELECT observation.* FROM provider_observations AS observation
             JOIN (
                 SELECT source_name, source_record_id,
-                       MAX(observed_at_utc) AS latest_observed
+                       MAX(observation_id) AS latest_observation_id
                 FROM provider_observations
                 WHERE observed_at_utc <= ?
                 GROUP BY source_name, source_record_id
             ) AS latest
               ON observation.source_name = latest.source_name
              AND observation.source_record_id = latest.source_record_id
-             AND observation.observed_at_utc = latest.latest_observed
+             AND observation.observation_id = latest.latest_observation_id
             ORDER BY observation.source_name, observation.source_record_id,
                      observation.observation_id
         """
