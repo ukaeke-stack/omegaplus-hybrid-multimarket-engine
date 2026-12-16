@@ -74,3 +74,12 @@ def test_naive_timestamps_and_unaccountable_actors_are_rejected():
         registry.set_state("btts", "validation_pending", reason="pending",
             actor="anonymous", occurred_at_utc=NOW)
     registry.close()
+
+
+def test_approval_cannot_skip_human_review_queue_state():
+    registry = MarketEligibilityRegistry()
+    with pytest.raises(PermissionError, match="prior awaiting_human_approval"):
+        registry.set_state("over_2_5", "approved", reason="skip review",
+            actor="named-reviewer", occurred_at_utc=NOW, evidence_fingerprint=EVIDENCE)
+    assert registry.get_state("over_2_5")["eligible"] is False
+    registry.close()
