@@ -13,6 +13,7 @@ from omegaplus_engine.data.ingestion_ledger import (
 )
 from omegaplus_engine.data.manifest import sha256_file
 from omegaplus_engine.data.pipeline import import_registered_source
+from omegaplus_engine.data.raw_archive import ImmutableSourceArtifactArchive
 from omegaplus_engine.data.source_registry import (
     load_source_registry,
     require_source_permission,
@@ -121,10 +122,24 @@ def _process_claim(
                 / run.run_id
                 / f"attempt-{run.attempt_count:03d}"
             )
+            source_path = getattr(adapter, "path", None)
+            if source_path is None:
+                raise ValueError("adapter must expose an acquired source artifact path")
+            archived = ImmutableSourceArtifactArchive(
+                Path(output_root) / "_raw_source_archive"
+            ).archive_file(source_path, source_id=run.source_id)
             artifacts = import_registered_source(adapter, registry_path, destination)
             manifest = artifacts.manifest_path
+            import json
+            manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
+            if manifest_data.get("source_sha256") != archived.sha256:
+                raise ValueError("source file changed between archive and canonical import")
             result = {
                 "source_id": run.source_id,
+                "raw_source_sha256": archived.sha256,
+                "raw_source_path": str(archived.blob_path),
+                "raw_source_metadata_path": str(archived.metadata_path),
+                "raw_source_byte_count": archived.byte_count,
                 "row_count": artifacts.row_count,
                 "dataset_path": str(artifacts.dataset_path),
                 "dataset_sha256": sha256_file(artifacts.dataset_path),
