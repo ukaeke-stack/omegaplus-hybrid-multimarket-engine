@@ -148,6 +148,7 @@ class PaperExecutionLedger:
                     self._connection.execute("COMMIT")
                     return json.loads(existing["result_json"])
 
+                reserved = self._reserved_balance(request.portfolio_id)
                 eligible = {
                     row["quote_id"]: row
                     for row in quote_ledger.list_quotes(
@@ -169,7 +170,7 @@ class PaperExecutionLedger:
                         reason = "fixture_already_started"
                     elif abs(actual_odds / request.expected_decimal_odds - Decimal("1")) > request.max_price_drift_fraction:
                         reason = "price_moved_beyond_tolerance"
-                    elif request.requested_stake > balance:
+                    elif request.requested_stake > balance - reserved:
                         reason = "insufficient_paper_balance"
                     else:
                         accepted_odds = str(actual_odds)
@@ -183,6 +184,9 @@ class PaperExecutionLedger:
                     "requested_stake": str(request.requested_stake),
                     "accepted_stake": str(request.requested_stake) if status == "accepted" else "0",
                     "accepted_decimal_odds": accepted_odds,
+                    "available_balance_before": str(balance),
+                    "reserved_balance_before": str(reserved),
+                    "available_balance_after": str(balance - reserved - (request.requested_stake if status == "accepted" else Decimal("0"))),
                     "paper_only": True, "live_execution": False,
                 }
                 result["result_fingerprint"] = "sha256:" + hashlib.sha256(
@@ -207,9 +211,32 @@ class PaperExecutionLedger:
                 self._connection.execute("ROLLBACK")
                 raise
 
+    def _reserved_balance(self, portfolio_id: str) -> Decimal:
+        rows = self._connection.execute(
+            "SELECT order_id, result_json FROM paper_orders WHERE portfolio_id = ?",
+            (portfolio_id,),
+        ).fetchall()
+        reserved = Decimal("0")
+        for row in rows:
+            result = json.loads(row["result_json"])
+            events = self._connection.execute(
+                """SELECT event_json FROM paper_order_events WHERE order_id = ?
+                ORDER BY occurred_at_utc DESC, event_id DESC LIMIT 1""",
+                (row["order_id"],),
+            ).fetchone()
+            if events is None:
+                continue
+            latest = json.loads(events["event_json"])
+            if latest["status"] == "accepted":
+                reserved += Decimal(result["accepted_stake"])
+            elif latest["status"] == "partially_accepted":
+                reserved += Decimal(latest["accepted_stake"])
+        return reserved
+
     def record_event(
         self, order_id: str, event_id: str, status: str, occurred_at_utc: datetime,
         *, reason: str | None = None,
+        accepted_stake: Decimal | str | int | float | None = None,
     ) -> dict[str, Any]:
         """Append a valid paper-order lifecycle transition."""
         if not all(isinstance(v, str) and v.strip() for v in (order_id, event_id)):
@@ -218,14 +245,28 @@ class PaperExecutionLedger:
         if status not in allowed:
             raise ValueError("unsupported paper order lifecycle status")
         occurred = _iso(_utc(occurred_at_utc, "occurred_at_utc"))
+        partial_amount = _decimal(accepted_stake, "accepted_stake") if accepted_stake is not None else None
+        if status == "partially_accepted" and partial_amount is None:
+            raise ValueError("partially_accepted events require accepted_stake")
+        if status != "partially_accepted" and partial_amount is not None:
+            raise ValueError("accepted_stake is only valid for partially_accepted events")
         with self._lock:
             self._connection.execute("BEGIN IMMEDIATE")
             try:
                 prior = self._connection.execute(
                     "SELECT event_json FROM paper_order_events WHERE event_id = ?", (event_id,)
                 ).fetchone()
+                order_row = self._connection.execute(
+                    "SELECT result_json FROM paper_orders WHERE order_id = ?", (order_id,)
+                ).fetchone()
+                if order_row is None:
+                    raise KeyError(f"unknown paper order: {order_id}")
+                order_result = json.loads(order_row["result_json"])
+                if partial_amount is not None and partial_amount >= Decimal(order_result["requested_stake"]):
+                    raise ValueError("partial accepted_stake must be less than requested_stake")
                 event = {"event_id": event_id, "order_id": order_id, "status": status,
-                         "occurred_at_utc": occurred, "reason": reason}
+                         "occurred_at_utc": occurred, "reason": reason,
+                         "accepted_stake": str(partial_amount) if partial_amount is not None else None}
                 encoded = json.dumps(event, sort_keys=True, separators=(",", ":"))
                 if prior is not None:
                     if prior["event_json"] != encoded:
@@ -256,6 +297,22 @@ class PaperExecutionLedger:
             except Exception:
                 self._connection.execute("ROLLBACK")
                 raise
+
+    def get_order(self, order_id: str) -> dict[str, Any]:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT result_json FROM paper_orders WHERE order_id = ?", (order_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(f"unknown paper order: {order_id}")
+            result = json.loads(row["result_json"])
+            latest = self._connection.execute(
+                """SELECT event_json FROM paper_order_events WHERE order_id = ?
+                ORDER BY occurred_at_utc DESC, event_id DESC LIMIT 1""",
+                (order_id,),
+            ).fetchone()
+        result["current_status"] = json.loads(latest["event_json"])["status"]
+        return result
 
     def events(self, order_id: str) -> list[dict[str, Any]]:
         with self._lock:
