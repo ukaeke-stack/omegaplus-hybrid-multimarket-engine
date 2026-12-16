@@ -44,7 +44,7 @@ The eventual authenticated API should expose separate resources, not a single mu
    - Include sample-size policy and explicit `insufficient_sample` status. Never convert missing metrics to zero.
 
 4. `GET /v1/forecasts` and `GET /v1/performance/reports`
-   - Bounded, paginated, filterable listings. Stable cursor pagination and deterministic ordering are required.
+   - Bounded, paginated, filterable listings. Stable cursor pagination and deterministic ordering are required. The shadow forecast ledger now has a bounded keyset-pagination primitive ordered by `(kickoff_utc, match_id)`; this is a storage read primitive, not yet an authenticated HTTP endpoint.
    - Filters must be validated and must not permit cross-account access.
 
 ## Data authority and invariants
