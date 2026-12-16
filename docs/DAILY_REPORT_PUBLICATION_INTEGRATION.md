@@ -9,7 +9,7 @@ The input must include:
 - A non-empty source manifest identifying the actual fixture and prediction run provenance.
 - At least one selection with stable selection/fixture IDs, teams, competition, timezone-aware kickoff, market, outcome, confidence and source references.
 
-The command renders the exact supplied selections to Markdown using Africa/Lagos kickoff times, atomically replaces the publication file, and then appends the same report to the SQLite performance ledger. Identical retries reuse the immutable ledger record. Reusing a report ID with changed content is rejected.
+The command validates that the publication timestamp falls on the declared Nigeria date, renders the exact supplied selections in Africa/Lagos time, and stages the Markdown file atomically. It records the immutable report in the SQLite ledger before replacing the visible publication file. Identical retries reuse the ledger record. Reusing a report ID with changed content is rejected before the existing publication file can be overwritten.
 
 Example:
 
@@ -26,6 +26,6 @@ The repository's existing `app-prototype/index.html` explicitly labels itself as
 
 This service establishes a real publication-and-ledger path for actual generated report payloads. The upstream daily prediction generator must call this service or emit the documented JSON contract. Until that upstream producer is identified and connected, automatic daily report integration remains incomplete. The command can be used immediately with a genuine report export; synthetic test fixtures are test-only.
 
-## Recovery
+## Recovery and failure ordering
 
-Publication is atomic at the file level. If ledger recording fails after the Markdown file is replaced, rerun the exact same input; the immutable report ID and fingerprint make the ledger operation idempotent. Never edit an issued report in place; issue a new report ID for corrections.
+The SQLite ledger is authoritative for report identity and immutability. If ledger insertion succeeds but the final file replacement fails, rerun the exact same input: the ledger recognizes the identical fingerprint and the retry completes the file publication. A changed payload under the same report ID is rejected before the publication target is touched. Corrections require a new report ID; issued reports are never edited in place.
