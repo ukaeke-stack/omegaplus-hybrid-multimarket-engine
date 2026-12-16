@@ -6,6 +6,7 @@ import pytest
 
 from omegaplus_engine.odds import OddsQuote
 from omegaplus_engine.odds.ledger import OddsQuoteLedger
+from omegaplus_engine.odds.source_reviews import SourceLicenceReview
 
 UTC = timezone.utc
 KICKOFF = datetime(2026, 12, 20, 18, 0, tzinfo=UTC)
@@ -70,6 +71,11 @@ def test_ledger_rejects_update_and_delete(tmp_path):
             connection.execute("DELETE FROM odds_quotes")
 
 
+
+def approve(ledger, source_id='feed-a', terms='https://provider.example/terms', effective=None, expires=None, review_id='review-1'):
+    when = effective or KICKOFF - timedelta(hours=5)
+    ledger.append_source_review(SourceLicenceReview(review_id=review_id, source_id=source_id, decision='approved', terms_reference=terms, evidence_reference='audit:licence-check-001', reviewer_id='compliance-reviewer-1', reviewed_at_utc=when, effective_from_utc=when, expires_at_utc=expires))
+
 def test_filters_and_licence_gate():
     ledger = OddsQuoteLedger()
     ledger.append(make_quote(quote_id="pending"))
@@ -78,6 +84,7 @@ def test_filters_and_licence_gate():
         quoted_at_utc=KICKOFF - timedelta(hours=1, minutes=1),
         retrieved_at_utc=KICKOFF - timedelta(hours=1),
     ))
+    approve(ledger, source_id="feed-b", review_id="review-feed-b")
     assert ledger.count(eligible_only=True) == 1
     assert [q["quote_id"] for q in ledger.list_quotes(eligible_only=True)] == ["approved"]
     assert len(ledger.list_quotes(match_id="match-001", market_id="over_2_5")) == 2
@@ -126,6 +133,7 @@ def test_coverage_report_separates_fresh_and_stale_approved_quotes():
         retrieved_at_utc=cutoff - timedelta(minutes=15),
     ))
 
+    approve(ledger, effective=KICKOFF - timedelta(hours=5))
     report = ledger.coverage_report(
         as_of_utc=cutoff, max_age=timedelta(hours=1)
     )
