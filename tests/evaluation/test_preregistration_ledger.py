@@ -117,3 +117,35 @@ def test_rejects_noncanonical_plan_fields_even_with_valid_fingerprint(tmp_path, 
     plan["plan_fingerprint"] = hashlib.sha256(encoded.encode()).hexdigest()
     with pytest.raises(LedgerIntegrityError, match="complete MODEL-18 schema"):
         ledger.register(plan)
+
+
+
+def test_in_memory_database_persists_across_operations(monkeypatch):
+    freeze_clock(monkeypatch)
+    ledger = PreregistrationLedger(":memory:")
+    first = ledger.register(make_plan().to_dict())
+    second = ledger.register(make_plan("plan-2").to_dict())
+    assert first["sequence"] == 1
+    assert second["sequence"] == 2
+    assert ledger.verify()["record_count"] == 2
+    assert len(ledger.records()) == 2
+    ledger.close()
+
+
+def test_in_memory_databases_are_isolated(monkeypatch):
+    freeze_clock(monkeypatch)
+    first = PreregistrationLedger(":memory:")
+    second = PreregistrationLedger(":memory:")
+    first.register(make_plan().to_dict())
+    assert first.verify()["record_count"] == 1
+    assert second.verify()["record_count"] == 0
+    first.close()
+    second.close()
+
+
+def test_closed_in_memory_ledger_rejects_operations(monkeypatch):
+    freeze_clock(monkeypatch)
+    ledger = PreregistrationLedger(":memory:")
+    ledger.close()
+    with pytest.raises(RuntimeError, match="ledger is closed"):
+        ledger.verify()
