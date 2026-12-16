@@ -325,3 +325,25 @@ def test_health_window_fingerprint_is_scoped_to_selected_fixture_window():
     assert second.sample_size == 4
     assert first.evidence_fingerprint != second.evidence_fingerprint
     ledger.close()
+
+
+def test_unverified_settlement_entry_points_are_disabled_by_default():
+    from omegaplus_engine.data.ingest import MatchRecord
+
+    ledger = ShadowForecastLedger()
+    with pytest.raises(PermissionError, match="direct unverified settlement is disabled"):
+        ledger.settle_fixture(
+            "over_2_5", "candidate", "fixture", outcome=True,
+            source_provenance="caller-asserted",
+            settled_at_utc=NOW + timedelta(days=2),
+            retrieved_at_utc=NOW + timedelta(days=2, minutes=1),
+        )
+    match = MatchRecord(
+        match_id="fixture", kickoff_utc=NOW + timedelta(days=1),
+        competition="League", home_team="Home", away_team="Away",
+        home_goals=2, away_goals=1, source="caller-asserted",
+        retrieved_at_utc=NOW + timedelta(days=1, hours=3),
+    )
+    with pytest.raises(PermissionError, match="direct MatchRecord settlement is disabled"):
+        ledger.settle_from_match_record("over_2_5", "candidate", match)
+    ledger.close()
