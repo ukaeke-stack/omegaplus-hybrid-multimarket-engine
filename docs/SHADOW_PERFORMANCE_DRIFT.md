@@ -11,7 +11,7 @@ non-overlapping kickoff windows for one frozen candidate cohort. It reports:
 - A cohort fingerprint and report fingerprint for reproducibility.
 
 The analyzer requires a minimum settled sample count in each window. Thresholds
-for probability-distribution and outcome-rate shifts are explicit inputs.
+for mean-prediction and outcome-rate shifts are explicit inputs.
 Signals are descriptive diagnostics, not causal proof. They do not
 automatically disable, promote, or roll back strategies. Sparse windows are
 rejected rather than assigned confident drift labels.
