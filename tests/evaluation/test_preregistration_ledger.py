@@ -188,3 +188,36 @@ def test_verify_rejects_stored_ledger_time_before_declared_plan_time(tmp_path, m
         )
     with pytest.raises(LedgerIntegrityError, match="predates the plan's declared"):
         ledger.verify()
+
+
+def test_register_persists_the_validated_mapping_snapshot(tmp_path, monkeypatch):
+    from collections.abc import Mapping
+    import json
+
+    freeze_clock(monkeypatch)
+    plan = make_plan("stable-snapshot").to_dict()
+
+    class ChangingMapping(Mapping):
+        def __init__(self, values):
+            self.values = values
+            self.iterations = 0
+
+        def __iter__(self):
+            self.iterations += 1
+            return iter(self.values)
+
+        def __len__(self):
+            return len(self.values)
+
+        def __getitem__(self, key):
+            if self.iterations >= 2 and key == "plan_id":
+                return "mutated-after-validation"
+            return self.values[key]
+
+    supplied = ChangingMapping(plan)
+    ledger = PreregistrationLedger(tmp_path / "snapshot.sqlite")
+    record = ledger.register(supplied)
+
+    assert supplied.iterations == 1
+    assert json.loads(record["plan_json"]) == plan
+    assert ledger.verify_plan(plan)["plan_id"] == "stable-snapshot"
