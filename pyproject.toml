@@ -17,6 +17,7 @@ dev = ["pytest>=8.0"]
 [project.scripts]
 omegaplus-import = "omegaplus_engine.data.cli:main"
 omegaplus-serve = "omegaplus_engine.app_server:main"
+omegaplus-run-daily-report = "omegaplus_engine.reporting.daily_generator:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
