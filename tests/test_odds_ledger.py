@@ -103,3 +103,51 @@ def test_naive_as_of_timestamp_is_rejected():
     ledger = OddsQuoteLedger()
     with pytest.raises(ValueError, match="timezone-aware"):
         ledger.list_quotes(as_of_utc=datetime(2026, 12, 20, 15, 0))
+
+
+def test_coverage_report_separates_fresh_and_stale_approved_quotes():
+    from datetime import timedelta
+
+    ledger = OddsQuoteLedger()
+    cutoff = KICKOFF - timedelta(hours=1)
+    ledger.append(make_quote(
+        quote_id="fresh", licence_status="approved",
+        quoted_at_utc=cutoff - timedelta(minutes=10),
+        retrieved_at_utc=cutoff - timedelta(minutes=5),
+    ))
+    ledger.append(make_quote(
+        quote_id="stale", licence_status="approved",
+        quoted_at_utc=cutoff - timedelta(hours=3, minutes=1),
+        retrieved_at_utc=cutoff - timedelta(hours=3),
+    ))
+    ledger.append(make_quote(
+        quote_id="unapproved", licence_status="pending",
+        quoted_at_utc=cutoff - timedelta(minutes=20),
+        retrieved_at_utc=cutoff - timedelta(minutes=15),
+    ))
+
+    report = ledger.coverage_report(
+        as_of_utc=cutoff, max_age=timedelta(hours=1)
+    )
+    assert report["total_quotes"] == 2
+    assert report["fresh_quotes"] == 1
+    assert report["stale_quotes"] == 1
+    assert report["freshness_ratio"] == 0.5
+    assert report["fresh_by_bookmaker"] == {"book-a": 1}
+
+
+def test_coverage_report_handles_empty_sample_and_rejects_invalid_age():
+    from datetime import timedelta
+
+    ledger = OddsQuoteLedger()
+    report = ledger.coverage_report(
+        as_of_utc=KICKOFF - timedelta(hours=1),
+        max_age=timedelta(minutes=30),
+    )
+    assert report["total_quotes"] == 0
+    assert report["freshness_ratio"] is None
+    with pytest.raises(ValueError, match="positive timedelta"):
+        ledger.coverage_report(
+            as_of_utc=KICKOFF - timedelta(hours=1),
+            max_age=timedelta(0),
+        )
