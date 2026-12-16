@@ -13,6 +13,8 @@ import math
 import re
 from typing import Mapping, Sequence
 
+from omegaplus_engine.data.source_registry import DataSource, require_source_permission
+
 FEATURES = (
     "home_goals_for_avg",
     "home_goals_against_avg",
@@ -102,6 +104,8 @@ def fit_over25_logistic_candidate(
     dataset_fingerprint: str,
     fit_cutoff_utc: datetime,
     training_authorized: bool = False,
+    row_sources: Mapping[str, str] | None = None,
+    source_registry: Mapping[str, DataSource] | None = None,
     minimum_rows: int = 200,
     l2_strength: float = 1.0,
     max_iterations: int = 100,
@@ -109,12 +113,28 @@ def fit_over25_logistic_candidate(
     """Fit regularized logistic regression on a chronological train partition only."""
     if training_authorized is not True:
         raise PermissionError("explicit training_authorized=True approval is required")
+    if not isinstance(rows, Sequence) or isinstance(rows, (str, bytes)):
+        raise ValueError("rows must be a sequence of Over25TrainingRow records")
+    if not isinstance(row_sources, Mapping) or not isinstance(source_registry, Mapping):
+        raise PermissionError("row_sources and source_registry are required for governed model training")
+    row_ids = [row.match_id for row in rows if isinstance(row, Over25TrainingRow)]
+    if len(row_ids) != len(rows) or len(set(row_ids)) != len(row_ids):
+        raise ValueError("training rows must have valid, unique match IDs before source approval")
+    if set(row_sources) != set(row_ids):
+        raise PermissionError("row_sources must identify exactly one approved source for every training row")
+    if any(not isinstance(source_id, str) or not source_id.strip() for source_id in row_sources.values()):
+        raise PermissionError("every training row must map to a non-empty source ID")
+    for source_id in sorted(set(row_sources.values())):
+        source = source_registry.get(source_id)
+        if not isinstance(source, DataSource) or source.source_id != source_id:
+            raise PermissionError(f"training source {source_id!r} is missing or mismatched in the source registry")
+        require_source_permission(source, "model_training")
     if not isinstance(dataset_fingerprint, str) or _SHA256.fullmatch(dataset_fingerprint) is None:
         raise ValueError("dataset_fingerprint must be a lowercase SHA-256 fingerprint")
     if not isinstance(fit_cutoff_utc, datetime) or fit_cutoff_utc.tzinfo is None or fit_cutoff_utc.utcoffset() is None:
         raise ValueError("fit_cutoff_utc must be timezone-aware")
     cutoff = fit_cutoff_utc.astimezone(timezone.utc)
-    if not isinstance(rows, Sequence) or isinstance(rows, (str, bytes)) or len(rows) < minimum_rows:
+    if len(rows) < minimum_rows:
         raise ValueError(f"at least {minimum_rows} training rows are required")
     if isinstance(minimum_rows, bool) or not isinstance(minimum_rows, int) or minimum_rows < 20:
         raise ValueError("minimum_rows must be an integer >= 20")
@@ -191,6 +211,7 @@ def fit_over25_logistic_candidate(
         "dataset_fingerprint": dataset_fingerprint,
         "fit_cutoff_utc": cutoff.isoformat(),
         "features": list(FEATURES),
+        "row_sources": {match_id: row_sources[match_id] for match_id in sorted(row_sources)},
         "rows": canonical,
     }
     fingerprint = hashlib.sha256(

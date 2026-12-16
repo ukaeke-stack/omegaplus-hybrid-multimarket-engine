@@ -32,3 +32,15 @@ entry point. This wrapper enforces the repository's declared source approval
 flags. It does not independently establish that the approval decision is
 legally correct, authenticate the provider, or verify the factual accuracy of
 upstream records. Those reviews and provenance checks remain prerequisites.
+
+
+## Model-fitting source-approval boundary
+
+The Over 2.5 logistic candidate fitter requires a row-to-source mapping and
+source registry in addition to explicit training authorization. Every training
+row must map to exactly one registered source, and every distinct source must
+be acquisition-enabled and explicitly approved for model training. Missing,
+extra, unregistered, disabled, or unapproved source evidence fails closed.
+The row-to-source mapping is included in the candidate training fingerprint.
+This checks declared governance metadata; it does not independently verify
+provider identity, licence interpretation, factual accuracy, or provenance.
