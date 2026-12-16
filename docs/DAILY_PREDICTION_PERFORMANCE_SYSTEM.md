@@ -32,7 +32,7 @@ Publication is immutable. Repeating the exact same report is idempotent; attempt
 3. Connect verified fixture/result capture and provider-rights evidence. **Partially implemented:** the operational ledger can consume the reconciled multi-source full-time result contract and reject fixture mismatches; authenticated provider adapters, rights evidence enforcement, and automated capture are not implemented.
 4. Add scheduled result polling, retries, failure alerts, and reconciliation. **Not implemented.**
 5. Add a validated daily publication adapter with deterministic report/selection identities, evidence-reference requirements, idempotent retries, and an Over 2.5-only guard for the OMEGAPLUS report type. **Adapter implemented; upstream report-generator integration not yet connected.**
-6. Add a historical performance API/dashboard and exportable audit report. **Not implemented.**
+6. Add a read-only performance snapshot service for report-specific, daily WAT, and cumulative-through-day metrics. **Service implemented; HTTP API, interactive dashboard, and export endpoint remain unimplemented.**
 
 ## Scope guard
 
