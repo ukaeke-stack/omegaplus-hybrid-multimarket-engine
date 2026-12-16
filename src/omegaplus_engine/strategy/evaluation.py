@@ -15,6 +15,10 @@ import random
 from typing import Iterable, Sequence
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.markets.goal_distribution import goal_market_probabilities
+from omegaplus_engine.models.governed_expected_goals import (
+    GovernedExpectedGoalsInputs, fit_governed_expected_goals,
+)
 from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.runner import fit_decayed_goal_rate_model
 
@@ -48,30 +52,68 @@ def _validate_candidate(candidate: StrategyCandidate, name: str) -> None:
         raise ValueError(f"{name} must be a StrategyCandidate")
     if candidate.market_id != "over_2_5":
         raise ValueError(f"{name} must use the over_2_5 market contract")
-    if candidate.strategy_family not in {"poisson_decay", "dixon_coles_decay"}:
+    if candidate.strategy_family not in {"poisson_decay", "dixon_coles_decay", "governed_expected_goals"}:
         raise ValueError(f"{name} uses a strategy family unsupported by the evaluator")
 
 
 def _candidate_probability(candidate: StrategyCandidate, training: list[MatchRecord],
-                           fold: EvaluationFold, fixture: MatchRecord) -> float:
+                           fold: EvaluationFold, fixture: MatchRecord,
+                           readiness_audit_fingerprint: str | None = None) -> float:
     params = dict(candidate.parameters)
-    allowed = {"half_life_days", "prior_strength"}
-    if candidate.strategy_family == "dixon_coles_decay":
-        allowed.add("rho")
-    if set(params) != allowed:
-        raise ValueError(f"candidate {candidate.candidate_id} parameters do not match its family")
-    model = fit_decayed_goal_rate_model(
-        training,
-        fit_cutoff_utc=fold.fit_cutoff_utc,
-        half_life_days=params["half_life_days"],
-        prior_strength=params["prior_strength"],
-        rho=params.get("rho", 0.0),
-    )
-    prediction = model.predict(
-        home_team=fixture.home_team,
-        away_team=fixture.away_team,
-        competition=fixture.competition,
-    )["over_2_5_probability"]
+    if candidate.strategy_family == "governed_expected_goals":
+        if set(params) != {"prior_strength"}:
+            raise ValueError(f"candidate {candidate.candidate_id} parameters do not match its family")
+        training_rows = tuple(sorted(training, key=lambda row: (row.kickoff_utc, row.match_id)))
+        dataset_payload = [
+            [row.match_id, row.kickoff_utc.astimezone(timezone.utc).isoformat(),
+             row.competition, row.home_team, row.away_team,
+             row.home_goals, row.away_goals, row.source,
+             row.retrieved_at_utc.astimezone(timezone.utc).isoformat()]
+            for row in training_rows
+        ]
+        dataset_fingerprint = hashlib.sha256(
+            json.dumps(dataset_payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+        if readiness_audit_fingerprint is None:
+            raise ValueError("governed expected-goals evaluation requires a verified readiness audit fingerprint")
+        governed = fit_governed_expected_goals(
+            GovernedExpectedGoalsInputs(
+                training_records=training_rows,
+                dataset_fingerprint=dataset_fingerprint,
+                readiness_audit_fingerprint=readiness_audit_fingerprint,
+                fit_cutoff_utc=fold.fit_cutoff_utc,
+            ),
+            training_authorized=True,
+            minimum_rows=2,
+            prior_strength=params["prior_strength"],
+        )
+        rates = governed.predict(
+            home_team=fixture.home_team,
+            away_team=fixture.away_team,
+            competition=fixture.competition,
+        )
+        prediction = goal_market_probabilities(
+            rates["home_expected_goals"], rates["away_expected_goals"],
+            total_goal_lines=(2.5,), team_goal_lines=(0.5,),
+        )["markets"]["total_goals"]["2.5"]["over"]
+    else:
+        allowed = {"half_life_days", "prior_strength"}
+        if candidate.strategy_family == "dixon_coles_decay":
+            allowed.add("rho")
+        if set(params) != allowed:
+            raise ValueError(f"candidate {candidate.candidate_id} parameters do not match its family")
+        model = fit_decayed_goal_rate_model(
+            training,
+            fit_cutoff_utc=fold.fit_cutoff_utc,
+            half_life_days=params["half_life_days"],
+            prior_strength=params["prior_strength"],
+            rho=params.get("rho", 0.0),
+        )
+        prediction = model.predict(
+            home_team=fixture.home_team,
+            away_team=fixture.away_team,
+            competition=fixture.competition,
+        )["over_2_5_probability"]
     if not math.isfinite(prediction) or not 0.0 <= prediction <= 1.0:
         raise ArithmeticError("candidate emitted an invalid Over 2.5 probability")
     return prediction
@@ -216,6 +258,7 @@ def evaluate_rolling_origin(
     bootstrap_iterations: int = 2000,
     confidence_level: float = 0.95,
     bootstrap_seed: int = 1729,
+    readiness_audit_fingerprint: str | None = None,
 ) -> dict:
     """Evaluate candidate, prevalence baseline and optional champion on identical fixtures.
 
@@ -303,7 +346,9 @@ def evaluate_rolling_origin(
                 "match_id": fixture.match_id,
                 "fold_id": fold.fold_id,
                 "competition": fixture.competition,
-                "probability": _candidate_probability(candidate, training, fold, fixture),
+                "probability": _candidate_probability(
+                    candidate, training, fold, fixture, readiness_audit_fingerprint
+                ),
                 "outcome": outcome,
             })
             if champion is not None:
@@ -418,6 +463,7 @@ def evaluate_candidate_cohort(
     bootstrap_iterations: int = 5000,
     confidence_level: float = 0.95,
     bootstrap_seed: int = 1729,
+    readiness_audit_fingerprint: str | None = None,
 ) -> dict:
     """Evaluate a predeclared candidate cohort with family-wise interval correction.
 
@@ -445,6 +491,7 @@ def evaluate_candidate_cohort(
             bootstrap_iterations=bootstrap_iterations,
             confidence_level=adjusted_confidence,
             bootstrap_seed=bootstrap_seed + index * 1009,
+            readiness_audit_fingerprint=readiness_audit_fingerprint,
         )
         results.append(result)
     comparison_key = "champion" if champion is not None else "league_prevalence"
