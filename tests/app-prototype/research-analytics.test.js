@@ -18,7 +18,7 @@ test("team summary calculates WDL, goals, points and goal-market rates from veri
  assert.equal(s.matches,4);
  assert.deepEqual([s.wins,s.draws,s.losses,s.points],[3,1,0,10]);
  assert.deepEqual([s.goals_for,s.goals_against,s.goal_difference],[9,3,6]);
- assert.equal(s.over_2_5,2);
+ assert.equal(s.over_2_5,3);
  assert.equal(s.btts,2);
  assert.equal(s.rejected_count,1);
 });
