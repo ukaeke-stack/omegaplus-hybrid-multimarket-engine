@@ -31,7 +31,7 @@ class FakeLedger:
     def __init__(self):
         self.calls = []
 
-    def settle_from_match_record(self, market_id, candidate_id, match):
+    def _settle_from_verified_match_record(self, market_id, candidate_id, match):
         self.calls.append((market_id, candidate_id, match))
         return {"status": "settlement_recorded", "settlement_fingerprint": "sha256:" + "a" * 64}
 
