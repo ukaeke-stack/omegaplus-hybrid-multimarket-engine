@@ -24,7 +24,7 @@
    let token;
    try{token=await tokenProvider();}catch(_){return {ok:false,status:"authentication_unavailable",error:{code:"authentication_unavailable",message:"An access token could not be obtained."}};}
    if(typeof token!=="string"||!token.trim())return {ok:false,status:"unauthenticated",error:{code:"unauthenticated",message:"Sign in is required before an API request can be made."}};
-   if(!/^[A-Za-z0-9._~+\\/-]+=*$/.test(token))return {ok:false,status:"authentication_unavailable",error:{code:"authentication_unavailable",message:"The access token format is invalid."}};
+   if(!/^[A-Za-z0-9._~+\/-]+=*$/.test(token))return {ok:false,status:"authentication_unavailable",error:{code:"authentication_unavailable",message:"The access token format is invalid."}};
    let response;
    try{
     response=await transport({
