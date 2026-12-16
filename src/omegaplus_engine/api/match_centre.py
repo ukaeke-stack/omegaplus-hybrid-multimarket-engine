@@ -11,6 +11,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 
+from omegaplus_engine.data.fixture_database import FixtureDatabase
 from omegaplus_engine.services.match_centre import (
     MatchCentreAccessDenied,
     MatchCentreReadService,
@@ -23,6 +24,7 @@ def create_match_centre_app(
     service: MatchCentreReadService,
     *,
     principal_dependency: PrincipalDependency,
+    database: FixtureDatabase | None = None,
 ) -> FastAPI:
     """Build an API app around an existing service and host-owned auth dependency.
 
@@ -41,6 +43,25 @@ def create_match_centre_app(
             "are supplied by the hosting application."
         ),
     )
+
+    @app.get("/health/live")
+    def liveness() -> dict[str, str]:
+        """Report that the HTTP process is running; no dependencies are checked."""
+        return {"status": "alive"}
+
+    @app.get("/health/ready")
+    def readiness() -> dict[str, str]:
+        """Report readiness only when the host supplied an open database is healthy."""
+        if database is None:
+            raise HTTPException(status_code=503, detail={"status": "not_ready"})
+        health = database.health()
+        if health.get("status") != "ready":
+            # Do not expose database paths, environment values, or internal exceptions.
+            raise HTTPException(
+                status_code=503,
+                detail={"status": "not_ready", "reason": health.get("reason", "database_unavailable")},
+            )
+        return {"status": "ready"}
 
     @app.get("/api/v1/match-centre/fixtures")
     def list_fixtures(
