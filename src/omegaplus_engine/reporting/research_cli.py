@@ -54,7 +54,13 @@ def main(argv: list[str] | None = None) -> int:
         fixture_payload = json.loads(args.fixtures.read_text(encoding="utf-8"))
         if not isinstance(fixture_payload, list):
             raise ValueError("fixtures JSON root must be an array")
-        fixtures = [ResearchFixture(**item) for item in fixture_payload]
+        fixtures = []
+        for index, item in enumerate(fixture_payload):
+            if not isinstance(item, dict):
+                raise ValueError(f"fixtures[{index}] must be an object")
+            fixture_data = dict(item)
+            fixture_data["kickoff_utc"] = _timestamp(fixture_data.get("kickoff_utc", ""), f"fixtures[{index}].kickoff_utc")
+            fixtures.append(ResearchFixture(**fixture_data))
         source_manifest = json.loads(args.source_manifest.read_text(encoding="utf-8"))
         if not isinstance(source_manifest, dict):
             raise ValueError("source manifest JSON root must be an object")
