@@ -5,6 +5,7 @@ approve model quality, or deploy a champion. Approval requires a separately
 verified evidence fingerprint and an accountable human actor.
 """
 from __future__ import annotations
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from enum import Enum
 import hashlib
@@ -132,6 +133,42 @@ class MarketEligibilityRegistry:
                 self._db.execute("ROLLBACK")
                 raise
         return {"event_id": event_id, **payload}
+
+
+    @contextmanager
+    def promotion_guard(self, market_id: str, evidence_fingerprint: str):
+        """Serialize champion promotion against eligibility changes.
+
+        BEGIN IMMEDIATE holds SQLite's writer reservation until the caller has
+        committed its champion update. Other processes cannot suspend or reject
+        this market between the eligibility check and that update. The ledgers
+        remain separate transactions; this is safe ordering, not distributed
+        atomic commit.
+        """
+        if not isinstance(market_id, str) or not market_id.strip():
+            raise ValueError("market_id must be non-empty")
+        evidence = _fingerprint(evidence_fingerprint)
+        if evidence is None:
+            raise ValueError("promotion requires an evidence fingerprint")
+        market = market_id.strip()
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._db.execute(
+                    "SELECT event_id, market_id, state, reason, evidence_fingerprint, actor, occurred_at_utc "
+                    "FROM market_eligibility_events WHERE market_id = ? "
+                    "ORDER BY sequence_id DESC LIMIT 1", (market,),
+                ).fetchone()
+                if row is None or row["state"] != MarketEligibilityState.APPROVED.value:
+                    state = row["state"] if row is not None else MarketEligibilityState.BENCHMARK_BLOCKED.value
+                    raise PermissionError(f"market is not approved for champion promotion: {state}")
+                if row["evidence_fingerprint"] != evidence:
+                    raise PermissionError("market approval does not bind this exact promotion assessment")
+                yield dict(row)
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
 
     def get_state(self, market_id: str) -> dict:
         if not isinstance(market_id, str) or not market_id.strip():
