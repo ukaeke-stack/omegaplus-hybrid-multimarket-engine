@@ -32,7 +32,7 @@ test("rejects malformed results rather than rendering their values",()=>{
 });
 test("failed job displays failure state and stable error code, not a fake pick",()=>{
  const html=renderJobState(job("failed",{error:{code:"provider_timeout",retryable:true}}),options);
- assert.match(html,/Forecast failed/);assert.match(html,/provider_timeout/);assert.match(html,/Retryable: Yes/);assert.doesNotMatch(html,/Probability/);
+ assert.match(html,/Forecast failed/);assert.match(html,/provider_timeout/);assert.match(html,/Retry eligible: Yes/);assert.match(html,/data-retryable="true"/);assert.match(html,/new job/);assert.doesNotMatch(html,/Probability/);
 });
 test("abstained job explains no selection and reason",()=>{
  const html=renderJobState(job("abstained",{abstention:{reason_code:"insufficient_data",explanation:"Recent inputs are incomplete."}}),options);
@@ -42,3 +42,10 @@ test("active job states never imply a result is ready",()=>{
  for(const status of ["accepted","queued","processing"]){const html=renderJobState(job(status),options);assert.match(html,/not complete/i);assert.doesNotMatch(html,/forecast-card/);}
 });
 test("empty state does not imply a forecast was generated",()=>assert.match(renderEmpty(),/Live submission is disabled/));
+
+test("failed job distinguishes non-retryable outcomes and escapes error text",()=>{
+ const html=renderJobState(job("failed",{error:{code:"<script>bad</script>",retryable:false}}),options);
+ assert.match(html,/Retry eligible: No/);assert.match(html,/data-retryable="false"/);
+ assert.match(html,/not eligible for retry/i);assert.match(html,/&lt;script&gt;/);
+ assert.doesNotMatch(html,/<script>/);
+});
