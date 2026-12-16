@@ -15,7 +15,8 @@ dependencies = []
 dev = ["pytest>=8.0"]
 
 [project.scripts]
-omegaplus-import = "omegaplus_engine.data.cli:main"\nomegaplus-publish-report = "omegaplus_engine.reporting.cli:main"
+omegaplus-import = "omegaplus_engine.data.cli:main"
+omegaplus-publish-report = "omegaplus_engine.reporting.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
