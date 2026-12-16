@@ -1,0 +1,45 @@
+# Canonical fixture persistence
+
+## Scope
+
+`FixtureStore` is the server-side persistence boundary for source observations used by Match Centre. It is separate from the historical completed-match v1 dataset contract: live and upcoming fixtures have no final score, and postponed/cancelled states must remain representable.
+
+This implementation does not connect to a football provider or create an HTTP endpoint. It provides an append-only SQLite store for a future approved adapter/service to write to and for a read API to query.
+
+## Record contract
+
+Each observation contains:
+- Stable canonical fixture ID and UTC kickoff.
+- Canonical competition ID/name/country and home/away team IDs/names.
+- Season and an explicit lifecycle status.
+- Provider source ID/name, provider record ID, content fingerprint and retrieval timestamp.
+- A separate boolean verification assertion.
+- Both full-time scores only when supplied; completed fixtures require both non-negative integer scores.
+
+All timestamps are timezone-aware ISO-8601 and normalized to UTC. Matchday filtering converts kickoff to `Africa/Lagos` before comparing the calendar date.
+
+## Trust and provenance
+
+- `verified=True` is rejected unless the source ID is included in the operator-configured `trusted_source_ids` allowlist.
+- Passing schema validation never marks a record verified.
+- An identical source record/fingerprint retry is idempotent.
+- Reusing the same source record ID and fingerprint with changed content is rejected as a fingerprint collision.
+- A changed fingerprint appends a new observation; prior observations remain queryable.
+- Each batch is validated before a single SQLite transaction, so invalid batches write nothing.
+- Database triggers prohibit update and delete of source observations.
+
+## Conflict handling
+
+Canonical identity is defined by competition ID, UTC kickoff, home-team ID and away-team ID. If multiple canonical fixture IDs claim the same identity, the group is flagged as conflicting and omitted from normal reads. An explicit diagnostic option can return conflicting rows for reconciliation. The store does not silently merge provider IDs or choose a winning result.
+
+## Remaining production gates
+
+1. Select a real provider and approve its coverage, terms, rate limits and storage rights.
+2. Implement its adapter against the fixture source contract; credentials stay in deployment secrets.
+3. Configure the trusted source allowlist through reviewed deployment configuration.
+4. Add an authenticated read/write service API and operational health/metrics.
+5. Add provider-specific contract tests against real responses with credentials removed.
+6. Add source-to-canonical identity mapping and human-reviewed reconciliation for collisions.
+7. Deploy a managed database with backups and migration/restore procedures before production use.
+
+No provider, credentials, fixtures or statistics are bundled in this change.
