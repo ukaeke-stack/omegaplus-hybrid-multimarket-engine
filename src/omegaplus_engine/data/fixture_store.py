@@ -112,7 +112,9 @@ def _normalise_record(
 
 
 def _canonical_json(value: Mapping[str, Any]) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    )
 
 
 def _identity_key(record: Mapping[str, Any]) -> str:
@@ -193,7 +195,11 @@ class FixtureStore:
         if not normalized:
             raise ValueError("at least one fixture observation is required")
         source_keys = [
-            (item["source"]["source_id"], item["source"]["record_id"], item["source"]["fingerprint"])
+            (
+                item["source"]["source_id"],
+                item["source"]["record_id"],
+                item["source"]["fingerprint"],
+            )
             for item in normalized
         ]
         if len(source_keys) != len(set(source_keys)):
@@ -222,7 +228,8 @@ class FixtureStore:
                             prior_content["source"].pop("retrieved_at_utc", None)
                             if _canonical_json(prior_content) != content_payload:
                                 raise ValueError(
-                                    "source fingerprint collision: same source record and fingerprint "
+                                    "source fingerprint collision: same source record and "
+                                    "fingerprint "
                                     "produced different canonical content"
                                 )
                         if any(prior["payload_json"] == payload for prior in existing):
@@ -268,7 +275,7 @@ class FixtureStore:
             SELECT o.* FROM fixture_observations o
             WHERE o.rowid = (
                 SELECT o2.rowid FROM fixture_observations o2
-                WHERE o2.source_id = o.source_id AND o2.source_record_id = o.source_record_id
+                WHERE o2.source_id = o.source_id\n                          AND o2.source_record_id = o.source_record_id
                 ORDER BY o2.retrieved_at_utc DESC, o2.rowid DESC LIMIT 1
             )
             ORDER BY o.retrieved_at_utc DESC, o.fixture_id, o.source_id
