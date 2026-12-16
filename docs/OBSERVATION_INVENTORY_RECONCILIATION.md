@@ -15,9 +15,9 @@ omegaplus-reconcile-observations \\
   --observations build/source-observation-audit.json \\
   --inventory config/competition_inventory.global.json \\
   --coverage config/source_competition_coverage.example.json \\
-  --sources config/data_sources.json \\
+  --sources config/data_sources.example.json \\
   --mappings config/source_observation_competition_mapping.example.json \\
   --output build/observation-inventory-reconciliation.json
 ```
 
-The command fails closed for unknown source or competition IDs, malformed registries, and missing explicit mappings only remain visible as unmapped observations. It does not change the registries. Replace the example paths with the reviewed production registry paths used in the deployment environment.
+The command fails closed for unknown source or competition IDs and malformed registries. Valid source/label pairs without an explicit mapping remain visible as unmapped observations. It does not change the registries. Replace the example paths with the reviewed production registry paths used in the deployment environment.
