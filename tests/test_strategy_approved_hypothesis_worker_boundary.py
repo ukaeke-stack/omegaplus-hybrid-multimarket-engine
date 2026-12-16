@@ -418,6 +418,30 @@ def test_reconciliation_detects_worker_claimed_job_without_execution_start(tmp_p
     registry.close()
 
 
+def test_expired_pre_execution_lease_is_reclaimed_and_remains_auditable(tmp_path):
+    registry, queue, job = approved_job(tmp_path)
+    first = queue.claim_next("crashed-worker", now_utc=NOW, lease_seconds=30)
+    assert first["attempts"] == 1
+
+    recovered = queue.claim_next(
+        "recovery-worker", now_utc=NOW.replace(second=31), lease_seconds=300
+    )
+    assert recovered["job_id"] == job["job_id"]
+    assert recovered["status"] == "running"
+    assert recovered["attempts"] == 2
+    queue_events = queue.list_events(job["job_id"])
+    expired = [event for event in queue_events if event["event_type"] == "lease_expired"]
+    assert len(expired) == 1
+    assert expired[0]["details"]["requeued"] is True
+
+    reconciled = registry.reconcile_executions(queue)
+    assert len(reconciled) == 1
+    assert reconciled[0]["lifecycle_status"] == "not_started"
+    assert reconciled[0]["queue_status"] == "running"
+    assert reconciled[0]["reconciliation_status"] == "queue_job_without_execution"
+    registry.close()
+
+
 def test_reconciliation_reports_missing_queue_job_without_crashing(tmp_path):
     registry, queue, job = approved_job(tmp_path)
     hypothesis_id = job["payload"]["hypothesis_id"]
