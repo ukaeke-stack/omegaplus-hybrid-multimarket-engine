@@ -312,7 +312,7 @@ function inspectResearchRequest(id){
  '<div class="history-detail-grid"><div><small>Correlation ID</small><b>'+escapeHistoryText(record.correlation_id)+'</b></div><div><small>Created</small><b>'+escapeHistoryText(record.created_at)+'</b></div><div><small>Updated</small><b>'+escapeHistoryText(record.updated_at)+'</b></div><div><small>Submission</small><b>Disabled · not submitted</b></div></div>'+
  '<h3>Fixtures ('+fixtures.length+')</h3><ul>'+fixtures.map(f=>'<li>'+escapeHistoryText(f.home_team)+' vs '+escapeHistoryText(f.away_team)+' · '+escapeHistoryText(f.market_key)+'</li>').join("")+'</ul>'+
  (errors.length?'<h3>Validation errors</h3><ul>'+errors.map(e=>'<li>'+escapeHistoryText(e.code)+' · '+escapeHistoryText(e.path)+' · '+escapeHistoryText(e.message)+'</li>').join("")+'</ul>':'')+
- '<h3>Lifecycle events</h3><ol>'+record.events.map(e=>'<li>'+escapeHistoryText(e.type)+' · '+escapeHistoryText(e.at)+'</li>').join("")+'</ol>'+
+ '<section class="request-event-timeline" aria-label="Request lifecycle timeline"><h3>Lifecycle events ('+record.events.length+')</h3>'+(record.events.length?'<ol>'+record.events.map((e,index)=>'<li><span class="timeline-step">'+(index+1)+'</span><div><b>'+escapeHistoryText(e.type.replaceAll("_"," "))+'</b><time datetime="'+escapeHistoryText(e.at)+'">'+escapeHistoryText(e.at)+'</time>'+(e.details&&Object.keys(e.details).length?'<small>'+escapeHistoryText(JSON.stringify(e.details))+'</small>':"")+'</div></li>').join("")+'</ol>':'<p>No lifecycle events are recorded.</p>')+'</section>'+
  (record.status==="prepared"?'<button class="button button-primary" data-request-download="'+record.request_id+'">Recover prepared export</button>':'');
 }
 document.addEventListener("click",e=>{
