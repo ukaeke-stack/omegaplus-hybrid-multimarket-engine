@@ -165,8 +165,24 @@ def test_over25_result_adapter_rejects_non_final_and_unsupported_selection(tmp_p
     )
     with pytest.raises(ValueError, match="final result"):
         ledger.settle_over25_result("sel-1", result_state="live", **common)
+
+    unsupported = PredictionPerformanceLedger(tmp_path / "unsupported.sqlite")
+    unsupported.publish_report(
+        report_id="unsupported-report", report_date_wat="2026-12-16",
+        report_type="unsupported-market",
+        published_at_utc=dt("2026-12-16T08:00:00Z"),
+        selections=[{
+            "selection_id": "winner-1", "match_id": "winner-match",
+            "competition": "League", "home_team": "Home", "away_team": "Away",
+            "kickoff_utc": dt("2026-12-16T15:00:00Z"),
+            "market": "match_winner", "selection": "Home",
+            "confidence_pct": 60, "source_refs": ["fixture-source:3"],
+        }],
+    )
     with pytest.raises(ValueError, match="supported Over 2.5"):
-        ledger.settle_over25_result("sel-2", result_state="final", **common)
+        unsupported.settle_over25_result(
+            "winner-1", result_state="final", **common
+        )
 
 
 
