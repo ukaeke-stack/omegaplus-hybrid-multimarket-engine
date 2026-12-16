@@ -111,15 +111,15 @@ def test_settlement_requires_reverified_independent_evidence_and_records_provena
         close(stores, audit)
 
 
-def test_rejects_alias_sources_from_same_independence_group(tmp_path):
-    service, stores, ids, ledger, audit = setup(tmp_path, same_group=True)
-    try:
-        with pytest.raises(ValueError, match="not independent"):
-            service.settle("over_2_5", "candidate-1",
-                           {source: row.evidence_id for source, row in ids.items()})
-        assert ledger.calls == []
-    finally:
-        close(stores, audit)
+def test_rejects_trust_policy_with_too_few_independent_groups():
+    with pytest.raises(ValueError, match="independent group count"):
+        ResultSourceTrustPolicy(
+            frozenset(SOURCES),
+            source_independence_groups={
+                "provider-a": "same-upstream",
+                "provider-b": "same-upstream",
+            },
+        )
 
 
 def test_rejects_missing_source_or_duplicate_evidence_id(tmp_path):
