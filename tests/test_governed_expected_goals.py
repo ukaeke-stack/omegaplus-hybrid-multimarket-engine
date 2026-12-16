@@ -22,7 +22,7 @@ def rows():
     ]
     return tuple(
         MatchRecord(mid, base + timedelta(days=i), "League", home, away,
-                    hg, ag, "test", base + timedelta(days=40))
+                    hg, ag, "test", base + timedelta(days=10))
         for i, (mid, home, away, hg, ag) in enumerate(fixtures)
     )
 
@@ -81,6 +81,18 @@ def test_rejects_cutoff_leakage_and_naive_cutoff():
         fit_governed_expected_goals(
             inputs(fit_cutoff_utc=datetime(2025, 9, 1)),
             training_authorized=True, minimum_rows=5,
+        )
+
+
+def test_rejects_training_result_retrieved_at_or_after_cutoff():
+    valid = rows()
+    late = valid[:-1] + (
+        MatchRecord("late", valid[-1].kickoff_utc, "League", "C", "A", 2, 1,
+                    "test", CUTOFF),
+    )
+    with pytest.raises(ValueError, match="not available before fit cutoff"):
+        fit_governed_expected_goals(
+            inputs(late), training_authorized=True, minimum_rows=5
         )
 
 
