@@ -19,7 +19,6 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from omegaplus_engine.data.ingest import load_matches_csv
-from omegaplus_engine.models.serialization import save_model
 from omegaplus_engine.reporting.daily_publication import publish_daily_report
 from omegaplus_engine.reporting.performance_ledger import PredictionPerformanceLedger
 from omegaplus_engine.strategy.runner import fit_decayed_goal_rate_model
@@ -30,6 +29,7 @@ _FIXTURE_COLUMNS = {
     "source", "retrieved_at_utc", "status",
 }
 _ALLOWED_FIXTURE_STATES = {"scheduled", "not_started", "upcoming"}
+_EXCLUDED_FIXTURE_STATES = {"live", "in_progress", "finished", "full_time", "completed", "postponed", "cancelled", "abandoned", "suspended"}
 
 
 def _timestamp(value: Any, field: str) -> datetime:
@@ -94,9 +94,11 @@ def _load_fixtures(path: Path, *, source_id: str, forecast_at: datetime) -> tupl
             if source != source_id:
                 raise ValueError(f"line {line}: fixture source does not match rights manifest")
             status = _required(row.get("status"), f"line {line}: status").casefold()
-            if status not in _ALLOWED_FIXTURE_STATES:
+            if status in _EXCLUDED_FIXTURE_STATES:
                 excluded += 1
                 continue
+            if status not in _ALLOWED_FIXTURE_STATES:
+                raise ValueError(f"line {line}: unsupported fixture status {status!r}")
             if fixture_id in seen_ids:
                 raise ValueError(f"line {line}: duplicate fixture_id {fixture_id!r}")
             seen_ids.add(fixture_id)
