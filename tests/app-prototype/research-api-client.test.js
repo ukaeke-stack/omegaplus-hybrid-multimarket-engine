@@ -44,7 +44,7 @@ test("does not call transport when token is missing or token provider fails",asy
 });
 
 test("rejects malformed bearer tokens before calling transport",async()=>{
- for(const token of ["bad token","token\\r\\nX-Injected: yes","token:with:colon","token\\u00a0space"]){
+ for(const token of ["bad token","token\r\nX-Injected: yes","token:with:colon","token\u00a0space"]){
   let calls=0;
   const {client}=setup({tokenProvider:async()=>token,transport:async()=>{calls++;return {status:202,data:{}};}});
   const result=await client.createResearchRequest(validRequest);
