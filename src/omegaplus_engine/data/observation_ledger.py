@@ -180,19 +180,27 @@ class ObservationLedger:
         """Return the last captured version of each source record at a cutoff."""
         cutoff = _utc_iso(cutoff_utc, "cutoff_utc")
         query = """
-            SELECT observation.* FROM provider_observations AS observation
-            JOIN (
+            WITH latest_time AS (
                 SELECT source_name, source_record_id,
-                       MAX(observation_id) AS latest_observation_id
+                       MAX(observed_at_utc) AS latest_observed_at
                 FROM provider_observations
                 WHERE observed_at_utc <= ?
                 GROUP BY source_name, source_record_id
-            ) AS latest
-              ON observation.source_name = latest.source_name
-             AND observation.source_record_id = latest.source_record_id
-             AND observation.observation_id = latest.latest_observation_id
-            ORDER BY observation.source_name, observation.source_record_id,
-                     observation.observation_id
+            ),
+            latest_event AS (
+                SELECT observation.source_name, observation.source_record_id,
+                       MAX(observation.observation_id) AS latest_observation_id
+                FROM provider_observations AS observation
+                JOIN latest_time AS latest
+                  ON observation.source_name = latest.source_name
+                 AND observation.source_record_id = latest.source_record_id
+                 AND observation.observed_at_utc = latest.latest_observed_at
+                GROUP BY observation.source_name, observation.source_record_id
+            )
+            SELECT observation.* FROM provider_observations AS observation
+            JOIN latest_event AS latest
+              ON observation.observation_id = latest.latest_observation_id
+            ORDER BY observation.source_name, observation.source_record_id
         """
         with self._connect() as connection:
             rows = connection.execute(query, (cutoff,)).fetchall()
