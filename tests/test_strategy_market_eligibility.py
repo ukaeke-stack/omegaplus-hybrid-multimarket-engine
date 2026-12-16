@@ -102,3 +102,63 @@ def test_approval_must_bind_the_same_evidence_that_was_reviewed():
             evidence_fingerprint="sha256:" + "b" * 64)
     assert registry.get_state("over_2_5")["eligible"] is False
     registry.close()
+
+
+def test_promotion_guard_serializes_suspension_across_registry_connections(tmp_path):
+    import threading
+
+    database = str(tmp_path / "eligibility.sqlite")
+    promoting = MarketEligibilityRegistry(database)
+    suspending = MarketEligibilityRegistry(database)
+    promoting.set_state("over_2_5", "awaiting_human_approval",
+        reason="review package ready", actor="research-operator",
+        occurred_at_utc=NOW, evidence_fingerprint=EVIDENCE)
+    promoting.set_state("over_2_5", "approved", reason="reviewed",
+        actor="named-reviewer", occurred_at_utc=NOW.replace(minute=1),
+        evidence_fingerprint=EVIDENCE)
+
+    attempting = threading.Event()
+    finished = threading.Event()
+    errors = []
+
+    def suspend():
+        attempting.set()
+        try:
+            suspending.set_state("over_2_5", "suspended",
+                reason="concurrent integrity alert", actor="safety-operator",
+                occurred_at_utc=NOW.replace(minute=2))
+        except Exception as exc:
+            errors.append(exc)
+        finally:
+            finished.set()
+
+    worker = threading.Thread(target=suspend)
+    with promoting.promotion_guard("over_2_5", EVIDENCE):
+        worker.start()
+        assert attempting.wait(timeout=1)
+        assert not finished.wait(timeout=0.1)
+
+    worker.join(timeout=2)
+    assert not worker.is_alive()
+    assert not errors
+    assert finished.is_set()
+    assert promoting.get_state("over_2_5")["state"] == "suspended"
+    promoting.close()
+    suspending.close()
+
+
+def test_promotion_guard_rejects_unapproved_or_mismatched_evidence():
+    registry = MarketEligibilityRegistry()
+    with pytest.raises(PermissionError, match="not approved"):
+        with registry.promotion_guard("over_2_5", EVIDENCE):
+            pass
+    registry.set_state("over_2_5", "awaiting_human_approval",
+        reason="package A", actor="research-operator",
+        occurred_at_utc=NOW, evidence_fingerprint=EVIDENCE)
+    registry.set_state("over_2_5", "approved", reason="package A reviewed",
+        actor="named-reviewer", occurred_at_utc=NOW.replace(minute=1),
+        evidence_fingerprint=EVIDENCE)
+    with pytest.raises(PermissionError, match="does not bind"):
+        with registry.promotion_guard("over_2_5", "sha256:" + "b" * 64):
+            pass
+    registry.close()
