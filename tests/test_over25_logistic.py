@@ -170,3 +170,16 @@ def test_fit_requires_exact_row_to_source_mapping():
             training_authorized=True, row_sources=mapping,
             source_registry={SOURCE.source_id: SOURCE},
         )
+
+
+def test_fit_rejects_empty_or_non_string_source_identifiers():
+    data = rows()
+    for invalid_source_id in ("", "   ", None, []):
+        mapping = {row.match_id: SOURCE.source_id for row in data}
+        mapping[data[0].match_id] = invalid_source_id
+        with pytest.raises(PermissionError, match="non-empty source ID"):
+            fit_over25_logistic_candidate(
+                data, dataset_fingerprint=FP, fit_cutoff_utc=CUTOFF,
+                training_authorized=True, row_sources=mapping,
+                source_registry={SOURCE.source_id: SOURCE},
+            )
