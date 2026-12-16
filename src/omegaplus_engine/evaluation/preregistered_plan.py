@@ -105,7 +105,7 @@ def create_preregistered_evaluation_plan(
     )
     dataset_fp = _fingerprint(dataset_fingerprint, "dataset_fingerprint")
 
-    if primary_metric not in _ALLOWED_METRICS:
+    if not isinstance(primary_metric, str) or primary_metric not in _ALLOWED_METRICS:
         raise ValueError("primary_metric must be log_loss or brier_score")
     if not isinstance(paired_test_method, str) or not paired_test_method.strip():
         raise ValueError("paired_test_method must identify a pre-specified paired test")
