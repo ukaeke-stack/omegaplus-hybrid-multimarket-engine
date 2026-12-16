@@ -51,7 +51,7 @@ def test_worker_claims_imports_and_completes_registered_adapter(tmp_path):
         assert completed.result["row_count"] == 1
         assert len(completed.result["dataset_sha256"]) == 64
         assert len(completed.result["manifest_sha256"]) == 64
-        assert (tmp_path / "artifacts" / "demo" / queued.run_id / "normalized-matches.csv").is_file()
+        assert (tmp_path / "artifacts" / "demo" / queued.run_id / "attempt-001" / "normalized-matches.csv").is_file()
         assert [event["event_type"] for event in ledger.list_events(queued.run_id)] == [
             "enqueued", "claimed", "succeeded"
         ]
