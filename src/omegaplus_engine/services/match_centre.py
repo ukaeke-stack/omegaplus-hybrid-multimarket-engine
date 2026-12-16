@@ -55,14 +55,14 @@ class MatchCentreReadService:
         if max_page_size < 1:
             raise ValueError("max_page_size must be positive")
         self._store = store
+        self._authorizer = authorizer
+        self._freshness_window = freshness_window
+        self._max_page_size = max_page_size
 
     @property
     def store(self) -> FixtureStore:
         """Expose the backing store identity for host wiring validation."""
         return self._store
-        self._authorizer = authorizer
-        self._freshness_window = freshness_window
-        self._max_page_size = max_page_size
 
     def list_fixtures(
         self,
