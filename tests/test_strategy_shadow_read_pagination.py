@@ -65,6 +65,7 @@ def test_forecast_history_pages_reject_bad_limits_and_foreign_cursors():
     ledger = ShadowForecastLedger()
     item, benchmark = candidate(), candidate(180)
     record(ledger, item, benchmark, 0)
+    record(ledger, item, benchmark, 1)
     page = ledger.list_forecasts_page(item.market_id, item.candidate_id, limit=1)
 
     with pytest.raises(ValueError, match="between 1 and 100"):
