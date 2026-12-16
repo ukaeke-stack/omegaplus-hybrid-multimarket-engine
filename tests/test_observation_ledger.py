@@ -95,3 +95,14 @@ def test_empty_payload_is_rejected(tmp_path):
     ledger = ObservationLedger(tmp_path / "observations.sqlite")
     with pytest.raises(ValueError, match="cannot be empty"):
         append(ledger, observed="2026-12-16T10:00:00Z", payload="")
+
+
+def test_same_timestamp_conflicting_payloads_use_last_append_as_tiebreaker(tmp_path):
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    append(ledger, observed="2026-12-16T10:00:00Z", payload='{"status":"scheduled"}')
+    append(ledger, observed="2026-12-16T10:00:00Z", payload='{"status":"finished"}',
+           state="finished")
+
+    latest = ledger.latest_by_record_as_of(dt("2026-12-16T10:00:00Z"))
+    assert len(latest) == 1
+    assert latest[0]["result_state"] == "finished"
