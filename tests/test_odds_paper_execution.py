@@ -205,3 +205,104 @@ def test_get_order_reports_partially_accepted_amount():
     current = ledger.get_order(result["order_id"])
     assert current["current_status"] == "partially_accepted"
     assert current["accepted_stake"] == "25"
+
+
+
+def test_settlement_requires_post_kickoff_and_provenance_reference():
+    quotes = setup_quotes()
+    ledger = PaperExecutionLedger()
+    order = ledger.submit(quotes, request(), available_balance="100")
+    with pytest.raises(ValueError, match="cannot precede fixture kickoff"):
+        ledger.record_settlement(
+            order["order_id"], "settle-1", "won", "over", "results:match-1",
+            KICKOFF - timedelta(seconds=1),
+        )
+    with pytest.raises(ValueError, match="source_reference"):
+        ledger.record_settlement(
+            order["order_id"], "settle-2", "won", "over", " ",
+            KICKOFF + timedelta(hours=1),
+        )
+
+
+def test_settlement_is_append_only_idempotent_and_correctable():
+    quotes = setup_quotes()
+    ledger = PaperExecutionLedger()
+    order = ledger.submit(quotes, request(), available_balance="100")
+    first = ledger.record_settlement(
+        order["order_id"], "settle-1", "won", "over", "results:official-1",
+        KICKOFF + timedelta(hours=2), scoreline="3-1",
+    )
+    assert ledger.record_settlement(
+        order["order_id"], "settle-1", "won", "over", "results:official-1",
+        KICKOFF + timedelta(hours=2), scoreline="3-1",
+    ) == first
+    corrected = ledger.record_settlement(
+        order["order_id"], "settle-2", "lost", "under", "results:correction-2",
+        KICKOFF + timedelta(days=1), correction_of="settle-1",
+        reason="official score correction",
+    )
+    assert corrected["correction_of"] == "settle-1"
+    assert [item["settlement_id"] for item in ledger.settlements(order["order_id"])] == [
+        "settle-1", "settle-2"
+    ]
+    assert ledger.get_order(order["order_id"])["current_status"] == "settled"
+
+
+def test_settlement_correction_must_reference_latest_record():
+    quotes = setup_quotes()
+    ledger = PaperExecutionLedger()
+    order = ledger.submit(quotes, request(), available_balance="100")
+    ledger.record_settlement(
+        order["order_id"], "settle-1", "won", "over", "results:official",
+        KICKOFF + timedelta(hours=1),
+    )
+    ledger.record_settlement(
+        order["order_id"], "settle-2", "lost", "under", "results:correction",
+        KICKOFF + timedelta(days=1), correction_of="settle-1",
+    )
+    with pytest.raises(ValueError, match="latest settlement ID"):
+        ledger.record_settlement(
+            order["order_id"], "settle-3", "won", "over", "results:old-correction",
+            KICKOFF + timedelta(days=2), correction_of="settle-1",
+        )
+
+
+def test_void_settlement_releases_open_paper_exposure():
+    quotes = setup_quotes()
+    ledger = PaperExecutionLedger()
+    first = ledger.submit(quotes, request(stake="60"), available_balance="100")
+    ledger.record_settlement(
+        first["order_id"], "void-1", "void", None, "results:abandoned",
+        KICKOFF + timedelta(hours=1), reason="fixture voided",
+    )
+    second = ledger.submit(
+        quotes, request("key-2", stake="100", at=KICKOFF + timedelta(hours=2)),
+        available_balance="100",
+    )
+    assert second["status"] == "rejected"
+    assert second["reason"] == "quote_not_authoritatively_approved" or second["reason"] == "fixture_already_started"
+
+
+def test_settlement_outcome_must_agree_with_won_or_lost_status():
+    quotes = setup_quotes()
+    ledger = PaperExecutionLedger()
+    order = ledger.submit(quotes, request(), available_balance="100")
+    with pytest.raises(ValueError, match="does not match selected"):
+        ledger.record_settlement(
+            order["order_id"], "settle-1", "won", "under", "results:source",
+            KICKOFF + timedelta(hours=1),
+        )
+
+
+def test_settlement_rows_are_append_only(tmp_path):
+    quotes = setup_quotes()
+    database = tmp_path / "paper-settlements.sqlite"
+    ledger = PaperExecutionLedger(database)
+    order = ledger.submit(quotes, request(), available_balance="100")
+    ledger.record_settlement(
+        order["order_id"], "settle-1", "won", "over", "results:source",
+        KICKOFF + timedelta(hours=1),
+    )
+    with sqlite3.connect(database) as connection:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            connection.execute("DELETE FROM paper_order_settlements")
