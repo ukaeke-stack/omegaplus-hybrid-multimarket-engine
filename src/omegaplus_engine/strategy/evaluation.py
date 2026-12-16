@@ -263,6 +263,7 @@ def evaluate_rolling_origin(
     confidence_level: float = 0.95,
     bootstrap_seed: int = 1729,
     readiness_audit_fingerprint: str | None = None,
+    source_registry: dict[str, DataSource] | None = None,
 ) -> dict:
     """Evaluate candidate, prevalence baseline and optional champion on identical fixtures.
 
@@ -351,7 +352,7 @@ def evaluate_rolling_origin(
                 "fold_id": fold.fold_id,
                 "competition": fixture.competition,
                 "probability": _candidate_probability(
-                    candidate, training, fold, fixture, readiness_audit_fingerprint
+                    candidate, training, fold, fixture, readiness_audit_fingerprint, source_registry
                 ),
                 "outcome": outcome,
             })
@@ -468,6 +469,7 @@ def evaluate_candidate_cohort(
     confidence_level: float = 0.95,
     bootstrap_seed: int = 1729,
     readiness_audit_fingerprint: str | None = None,
+    source_registry: dict[str, DataSource] | None = None,
 ) -> dict:
     """Evaluate a predeclared candidate cohort with family-wise interval correction.
 
@@ -496,6 +498,7 @@ def evaluate_candidate_cohort(
             confidence_level=adjusted_confidence,
             bootstrap_seed=bootstrap_seed + index * 1009,
             readiness_audit_fingerprint=readiness_audit_fingerprint,
+            source_registry=source_registry,
         )
         results.append(result)
     comparison_key = "champion" if champion is not None else "league_prevalence"
