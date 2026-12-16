@@ -73,7 +73,7 @@ def test_api_serves_actual_published_report_and_performance():
     assert detail["selections"][0]["home_team"] == "Home Club"
     assert detail["source_manifest"]["upstream_run"] == "verified-run-001"
 
-    response, body = request(app, "/api/v1/performance?date=2026-12-16")
+    response, body = request(app, "/api/v1/performance", query="date=2026-12-16")
     assert response["status"] == "200 OK"
     assert json.loads(body)["pending"] == 1
 
