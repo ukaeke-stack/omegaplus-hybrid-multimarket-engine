@@ -207,13 +207,15 @@
       const names = {statfinder:"Stat Finder",simulator:"Match Simulator","hit-rates":"Player Hit Rates",referees:"Referee Analysis","form-edges":"Form Edges",comparison:"Team & Player Comparison"};
       const host = $("ow-research-tool-panel");
       const kind = tool.dataset.researchTool;
-      if (["statfinder","hit-rates","comparison"].includes(kind)) {
+      if (["statfinder","hit-rates","comparison","referees"].includes(kind)) {
         const fields = kind === "statfinder"
           ? '<label>Team name<input name="team" required placeholder="Exact team name in records"></label>'
           : kind === "comparison"
             ? '<label>Team A<input name="team_a" required></label><label>Team B<input name="team_b" required></label>'
-            : '<label>Player ID<input name="player_id" required></label><label>Metric key<input name="metric" required placeholder="e.g. shots_on_target"></label><label>Hit threshold<input name="threshold" type="number" min="0" step="any" required></label>';
-        host.innerHTML = panel(names[kind], "Calculate from supplied verified observations", '<form id="ow-analytics-form" class="ow-form" data-analytics-kind="' + kind + '"><label>Source-backed records (JSON array)<textarea name="records" rows="8" required placeholder="' + (kind === "hit-rates" ? '[{"fixture_id":"...","player_id":"...","metric":"shots_on_target","value":2,"observed_at":"2026-11-01T12:00:00Z","source_id":"...","verified":true}]' : '[{"fixture_id":"...","kickoff_utc":"2026-11-01T12:00:00Z","retrieved_at":"2026-11-01T15:00:00Z","competition":"...","home_team":"...","away_team":"...","home_goals":2,"away_goals":1,"status":"completed","verified":true,"source_id":"..."}]') + '"></textarea></label>' + fields + '<label>Analysis cutoff (optional, ISO date-time)<input name="cutoff" placeholder="2026-11-02T00:00:00Z"></label><button class="ow-button primary" type="submit">Calculate statistics</button></form><div id="ow-analytics-output" aria-live="polite"></div>');
+            : kind === "referees"
+              ? '<label>Referee ID<input name="referee_id" required></label>'
+              : '<label>Player ID<input name="player_id" required></label><label>Metric key<input name="metric" required placeholder="e.g. shots_on_target"></label><label>Hit threshold<input name="threshold" type="number" min="0" step="any" required></label>';
+        host.innerHTML = panel(names[kind], "Calculate from supplied verified observations", '<form id="ow-analytics-form" class="ow-form" data-analytics-kind="' + kind + '"><label>Source-backed records (JSON array)<textarea name="records" rows="8" required placeholder="' + (kind === "hit-rates" ? '[{"fixture_id":"...","player_id":"...","metric":"shots_on_target","value":2,"observed_at":"2026-11-01T12:00:00Z","source_id":"...","verified":true}]' : kind === "referees" ? '[{"fixture_id":"...","referee_id":"...","event_type":"yellow_card","minute":35,"observed_at":"2026-11-01T12:00:00Z","source_id":"...","verified":true}]' : '[{"fixture_id":"...","kickoff_utc":"2026-11-01T12:00:00Z","retrieved_at":"2026-11-01T15:00:00Z","competition":"...","home_team":"...","away_team":"...","home_goals":2,"away_goals":1,"status":"completed","verified":true,"source_id":"..."}]') + '"></textarea></label>' + fields + '<label>Analysis cutoff (optional, ISO date-time)<input name="cutoff" placeholder="2026-11-02T00:00:00Z"></label><button class="ow-button primary" type="submit">Calculate statistics</button></form><div id="ow-analytics-output" aria-live="polite"></div>');
       } else {
         host.innerHTML = panel(names[kind], "Tool input contract", emptyState("Source data required","This tool remains unavailable until its event-specific source contract and calculations are implemented. No observations or model outputs are inferred."));
       }
@@ -272,6 +274,7 @@
         let result;
         if (kind === "statfinder") result = window.OmegaResearchAnalytics.summarizeTeam(records, String(data.get("team")).trim(), {cutoff});
         else if (kind === "comparison") result = window.OmegaResearchAnalytics.compareTeams(records, String(data.get("team_a")).trim(), String(data.get("team_b")).trim(), {cutoff});
+        else if (kind === "referees") result = window.OmegaResearchAnalytics.summarizeRefereeEvents(records, {referee_id:String(data.get("referee_id")).trim(),cutoff});
         else result = window.OmegaResearchAnalytics.summarizePlayerHitRate(records, {player_id:String(data.get("player_id")).trim(),metric:String(data.get("metric")).trim(),threshold:Number(data.get("threshold")),cutoff});
         output.innerHTML = '<section class="ow-panel"><h2>Calculated result</h2><p class="ow-inline-status">Source records are user-supplied; only verified completed matches or verified observations were included. Inspect rejected_count and sample_size before interpretation.</p><pre class="ow-analytics-result"></pre></section>';
         output.querySelector("pre").textContent = JSON.stringify(result, null, 2);
