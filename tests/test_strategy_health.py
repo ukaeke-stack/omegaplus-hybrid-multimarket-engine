@@ -74,7 +74,7 @@ def promote_verified(registry, item, authorization, when, monkeypatch):
         lambda *args: verified,
     )
     eligibility = MarketEligibilityRegistry()
-    fingerprint = "sha256:" + "a" * 64
+    fingerprint = verified["assessment_fingerprint"]
     eligibility.set_state(item.market_id, "awaiting_human_approval", reason="ready",
         actor="research-operator", occurred_at_utc=when, evidence_fingerprint=fingerprint)
     eligibility.set_state(item.market_id, "approved", reason="reviewed",
