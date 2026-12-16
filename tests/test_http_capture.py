@@ -161,3 +161,12 @@ def test_orchestrator_requires_provider_host_allowlist_to_match_grant():
     )
     with pytest.raises(ValueError, match="must exactly match"):
         orchestrator.register_provider(provider, grant())
+
+
+def test_adapter_rejects_nonstandard_https_ports():
+    provider = UrllibCaptureProvider("provider", allowed_hosts={"feed.example"})
+    request = CaptureRequest(
+        source_record_id="one", endpoint="https://feed.example:8443/fixtures", purpose="fixtures"
+    )
+    with pytest.raises(ValueError, match="HTTPS host allowlist"):
+        provider.fetch(request)
