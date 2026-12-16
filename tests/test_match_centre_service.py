@@ -149,6 +149,30 @@ def test_conflicting_records_are_excluded_but_counted():
     store.close()
 
 
+def test_unverified_page_scope_count_tracks_only_returned_page():
+    records = [
+        fixture("verified-first", kickoff="2026-12-16T12:00:00Z", verified=True),
+        fixture("unverified-second", kickoff="2026-12-16T13:00:00Z", verified=False),
+    ]
+    store, service = service_with_records(records)
+    first_page = service.list_fixtures(
+        principal="signed-in-user",
+        as_of_utc="2026-12-16T12:00:00Z",
+        limit=1,
+        offset=0,
+    )
+    second_page = service.list_fixtures(
+        principal="signed-in-user",
+        as_of_utc="2026-12-16T12:00:00Z",
+        limit=1,
+        offset=1,
+    )
+    assert first_page["source"]["unverified_records_in_page_scope"] == 0
+    assert second_page["source"]["unverified_records_in_page_scope"] == 1
+    assert first_page["pagination"]["total"] == second_page["pagination"]["total"] == 2
+    store.close()
+
+
 def test_unverified_records_remain_labelled():
     store, service = service_with_records([fixture("one", verified=False)])
     result = service.list_fixtures(
