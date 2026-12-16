@@ -224,6 +224,7 @@ def _verified_consensus(*, match_id="match-1"):
             competition="League One", home_team="Home A", away_team="Away A",
             home_goals=2, away_goals=1, source=source,
             retrieved_at_utc=dt("2026-12-16T20:05:00Z"),
+            result_state="full_time",
         )
         for source in ("official-results-a", "independent-results-b")
     ]
@@ -258,3 +259,33 @@ def test_verified_consensus_rejects_different_fixture_identity(tmp_path):
             "sel-1", consensus=_verified_consensus(match_id="different-match"),
             settled_at_utc=dt("2026-12-16T20:00:00Z"),
         )
+
+
+@pytest.mark.parametrize(
+    ("status", "score"),
+    [("win", (1, 1)), ("loss", (2, 1))],
+)
+def test_direct_over25_settlement_rejects_status_inconsistent_with_score(
+    tmp_path, status, score
+):
+    ledger = PredictionPerformanceLedger(tmp_path / "performance.sqlite")
+    publish(ledger)
+    with pytest.raises(ValueError, match="must agree with the recorded full-time score"):
+        ledger.append_settlement(
+            "sel-1", status=status, source_provenance="results:direct",
+            settled_at_utc=dt("2026-12-16T20:00:00Z"),
+            retrieved_at_utc=dt("2026-12-16T20:05:00Z"),
+            home_goals=score[0], away_goals=score[1],
+        )
+
+
+def test_direct_over25_settlement_accepts_score_consistent_status(tmp_path):
+    ledger = PredictionPerformanceLedger(tmp_path / "performance.sqlite")
+    publish(ledger)
+    result = ledger.append_settlement(
+        "sel-1", status="win", source_provenance="results:direct",
+        settled_at_utc=dt("2026-12-16T20:00:00Z"),
+        retrieved_at_utc=dt("2026-12-16T20:05:00Z"),
+        home_goals=2, away_goals=1,
+    )
+    assert result["status"] == "settlement_appended"

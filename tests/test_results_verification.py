@@ -13,11 +13,12 @@ KICKOFF = datetime(2026, 12, 1, 15, 0, tzinfo=UTC)
 
 
 def result(source, *, home_goals=2, away_goals=1, match_id="fixture-1",
-           home="Home FC", away="Away FC", kickoff=KICKOFF, retrieved=None):
+           home="Home FC", away="Away FC", kickoff=KICKOFF, retrieved=None, result_state="full_time"):
     return MatchRecord(
         match_id=match_id, kickoff_utc=kickoff, competition="Premier Division",
         home_team=home, away_team=away, home_goals=home_goals, away_goals=away_goals,
         source=source, retrieved_at_utc=retrieved or kickoff + timedelta(hours=3),
+        result_state=result_state,
     )
 
 
@@ -75,3 +76,12 @@ def test_reconcile_rejects_pre_kickoff_retrieval_and_malformed_scores():
 def test_trust_policy_requires_at_least_two_sources():
     with pytest.raises(ValueError, match="at least 2"):
         ResultSourceTrustPolicy(frozenset({"provider-a"}), minimum_independent_sources=1)
+
+
+def test_reconcile_rejects_scores_without_explicit_final_state():
+    with pytest.raises(ValueError, match="explicitly declare a final result state"):
+        reconcile_result_sources(
+            [result("provider-a", result_state="in_play"),
+             result("provider-b", result_state="in_play")],
+            policy(),
+        )
