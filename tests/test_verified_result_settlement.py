@@ -61,7 +61,7 @@ def test_verified_consensus_is_ingested_and_settlement_is_idempotent():
     ledger = published_ledger()
     worker = service(ledger)
     evidence = [record("provider-a"), record("provider-b")]
-    settled_at = datetime(2026, 12, 1, 20, 0, tzinfo=UTC)
+    settled_at = datetime(2026, 12, 1, 17, 0, tzinfo=UTC)
 
     first = worker.settle_selection("selection-1", evidence, settled_at_utc=settled_at)
     retry = worker.settle_selection("selection-1", evidence, settled_at_utc=settled_at)
@@ -79,7 +79,7 @@ def test_verified_consensus_is_ingested_and_settlement_is_idempotent():
 def test_service_rejects_untrusted_or_disagreeing_sources_without_settlement():
     ledger = published_ledger()
     worker = service(ledger)
-    settled_at = datetime(2026, 12, 1, 20, 0, tzinfo=UTC)
+    settled_at = datetime(2026, 12, 1, 17, 0, tzinfo=UTC)
 
     with pytest.raises(ValueError, match="untrusted result source"):
         worker.settle_selection(
@@ -102,6 +102,6 @@ def test_service_rejects_fixture_identity_mismatch():
         worker.settle_selection(
             "selection-1",
             [record("provider-a"), record("provider-b", home="Different FC")],
-            settled_at_utc=datetime(2026, 12, 1, 20, 0, tzinfo=UTC),
+            settled_at_utc=datetime(2026, 12, 1, 17, 0, tzinfo=UTC),
         )
     assert ledger.performance(report_date_wat="2026-12-01")["pending"] == 1
