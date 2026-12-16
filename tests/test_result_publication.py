@@ -6,6 +6,7 @@ import pytest
 from omegaplus_engine.data.conflict_review_queue import ConflictReviewQueue
 from omegaplus_engine.data.match_identity import MatchIdentityCrosswalk
 from omegaplus_engine.data.observation_reconciliation import ConflictValue, ObservationConflict
+from omegaplus_engine.data.observation_store import MatchObservationStore
 from omegaplus_engine.data.results_verification import ResultSourceTrustPolicy, reconcile_result_sources
 from omegaplus_engine.data.source_registry import DataSource
 from omegaplus_engine.data.ingest import MatchRecord
@@ -32,6 +33,20 @@ def registry():
     }
 
 
+def seed_observations(store):
+    for source_id, external_id in (("provider-a", "a-100"), ("provider-b", "b-200")):
+        store.append(
+            source_id=source_id, entity_type="result", external_match_id=external_id,
+            observed_at_utc=NOW, idempotency_key=f"result:{source_id}",
+            payload={
+                "status": "finished", "competition": "Premier Division",
+                "home_team": "Home FC", "away_team": "Away FC",
+                "kickoff_utc": KICKOFF.isoformat().replace("+00:00", "Z"),
+                "home_goals": 2, "away_goals": 1,
+            },
+        )
+
+
 def crosswalk(db):
     value = MatchIdentityCrosswalk(db)
     candidate = value.propose_link(
@@ -51,12 +66,14 @@ def test_publication_requires_consensus_sources_registry_and_approved_identity(t
     with (
         VerifiedResultPublicationGate(tmp_path / "pub.sqlite") as gate,
         ConflictReviewQueue(tmp_path / "conflicts.sqlite") as conflicts,
+        MatchObservationStore(tmp_path / "observations.sqlite") as observations,
         crosswalk(tmp_path / "identity.sqlite") as identities,
     ):
+        seed_observations(observations)
         receipt = gate.publish(
             consensus(), source_identities={"provider-a": "a-100", "provider-b": "b-200"},
             source_registry=registry(), identity_crosswalk=identities,
-            conflict_queue=conflicts, published_at_utc=NOW,
+            conflict_queue=conflicts, observation_store=observations, published_at_utc=NOW,
         )
         assert receipt["canonical_match_id"] == CANONICAL
         assert receipt["payload"]["fixture"]["home_goals"] == 2
@@ -73,7 +90,7 @@ def test_publication_fails_closed_for_unregistered_disabled_or_unmapped_source(t
             consensus=consensus(),
             source_identities={"provider-a": "a-100", "provider-b": "b-200"},
             source_registry=registry(), identity_crosswalk=identities,
-            conflict_queue=conflicts, published_at_utc=NOW,
+            conflict_queue=conflicts, observation_store=observations, published_at_utc=NOW,
         )
         with pytest.raises(PermissionError, match="not registered"):
             gate.publish(**{**args, "source_registry": {"provider-a": registry()["provider-a"]}})
