@@ -37,6 +37,7 @@ def audit_source_observations(input_path: str | Path, output_path: str | Path | 
     by_month: Counter[str] = Counter()
     by_precision: Counter[str] = Counter()
     by_explicit_season: Counter[tuple[str, str]] = Counter()
+    by_source_competition: Counter[tuple[str, str]] = Counter()
     competition_months: dict[str, set[str]] = defaultdict(set)
     competition_sources: dict[str, set[str]] = defaultdict(set)
     competition_dates: dict[str, list[date]] = defaultdict(list)
@@ -54,8 +55,11 @@ def audit_source_observations(input_path: str | Path, output_path: str | Path | 
                 missing[field] += 1
         competition = str(row.get("competition") or "").strip()
         source_path = str(row.get("source_path") or "").strip()
+        source_id = str(row.get("source_id") or "").strip()
         if competition:
             by_competition[competition] += 1
+            if source_id:
+                by_source_competition[(source_id, competition)] += 1
             season_value = str(row.get("season") or "").strip()
             if season_value:
                 by_explicit_season[(competition, season_value)] += 1
@@ -114,6 +118,10 @@ def audit_source_observations(input_path: str | Path, output_path: str | Path | 
         "rows_read": len(rows),
         "malformed_json_lines": malformed,
         "competition_match_counts": dict(sorted(by_competition.items())),
+        "source_competition_match_counts": [
+            {"source_id": source_id, "competition_label": label, "observed_match_rows": count}
+            for (source_id, label), count in sorted(by_source_competition.items())
+        ],
         "competition_observed_coverage": {
             name: {
                 "observed_match_rows": count,
