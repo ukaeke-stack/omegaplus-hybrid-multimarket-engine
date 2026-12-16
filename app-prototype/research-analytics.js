@@ -96,9 +96,41 @@
   const hits=accepted.filter(o=>o.value>=threshold).length,n=accepted.length;
   return {player_id,metric,threshold,sample_size:n,hits,hit_rate:n?hits/n:null,confidence_interval:wilsonInterval(hits,n),fixture_ids:accepted.map(o=>o.fixture_id),rejected_count:rejected.length};
  }
+
+ function summarizeRefereeEvents(events,{referee_id,cutoff}={}){
+  if(!Array.isArray(events))throw new TypeError("Referee event records must be an array.");
+  if(!nonEmpty(referee_id))throw new TypeError("A referee ID is required.");
+  if(cutoff!==undefined&&!validDate(cutoff))throw new TypeError("Cutoff must be an ISO date-time.");
+  const accepted=[],rejected=[];
+  events.forEach((e,index)=>{
+   const errors=[];
+   if(!isObject(e))errors.push("record_must_be_object");
+   else{
+    for(const key of ["fixture_id","referee_id","event_type","source_id","observed_at"])if(!nonEmpty(e[key]))errors.push("missing_"+key);
+    if(!validDate(e.observed_at))errors.push("invalid_observed_at");
+    if(e.verified!==true)errors.push("event_not_verified");
+    if(!["yellow_card","red_card","foul","penalty_awarded"].includes(e.event_type))errors.push("unsupported_event_type");
+    if(e.minute!==undefined&&(!Number.isInteger(e.minute)||e.minute<0||e.minute>130))errors.push("invalid_minute");
+   }
+   if(errors.length){rejected.push({index,errors});return;}
+   if(e.referee_id!==referee_id)return;
+   if(cutoff&&Date.parse(e.observed_at)>Date.parse(cutoff)){rejected.push({index,errors:["after_cutoff"]});return;}
+   accepted.push(e);
+  });
+  const fixtures=[...new Set(accepted.map(e=>e.fixture_id))];
+  const counts={yellow_cards:0,red_cards:0,fouls:0,penalties_awarded:0};
+  accepted.forEach(e=>{
+   if(e.event_type==="yellow_card")counts.yellow_cards++;
+   if(e.event_type==="red_card")counts.red_cards++;
+   if(e.event_type==="foul")counts.fouls++;
+   if(e.event_type==="penalty_awarded")counts.penalties_awarded++;
+  });
+  const n=fixtures.length;
+  return {referee_id,fixtures:n,events:accepted.length,...counts,yellow_cards_per_match:n?counts.yellow_cards/n:null,red_cards_per_match:n?counts.red_cards/n:null,fouls_per_match:n?counts.fouls/n:null,penalties_per_match:n?counts.penalties_awarded/n:null,source_fixture_ids:fixtures,rejected_count:rejected.length};
+ }
  function compareTeams(records,teamA,teamB,options={}){
   if(teamA.toLowerCase()===teamB.toLowerCase())throw new TypeError("Choose two different teams.");
   return {team_a:summarizeTeam(records,teamA,options),team_b:summarizeTeam(records,teamB,options),cutoff:options.cutoff||null};
  }
- return Object.freeze({validateMatch,summarizeTeam,summarizePlayerHitRate,wilsonInterval,compareTeams});
+ return Object.freeze({validateMatch,summarizeTeam,summarizePlayerHitRate,summarizeRefereeEvents,wilsonInterval,compareTeams});
 });
