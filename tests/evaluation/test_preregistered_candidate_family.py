@@ -50,7 +50,7 @@ def candidate(prior_strength):
     )
 
 
-def setup_plan(tmp_path, monkeypatch):
+def setup_plan(tmp_path, monkeypatch, rows=None):
     from omegaplus_engine.evaluation import preregistration_ledger as ledger_module
 
     monkeypatch.setattr(
@@ -61,10 +61,11 @@ def setup_plan(tmp_path, monkeypatch):
         "baseline": candidate(8.0),
         "challenger": candidate(12.0),
     }
-    rows = tuple(
-        record(f"holdout-{i}", 520 + i, hg=i % 4, ag=i % 2)
-        for i in range(12)
-    )
+    if rows is None:
+        rows = tuple(
+            record(f"holdout-{i}", 520 + i, hg=i % 4, ag=i % 2)
+            for i in range(12)
+        )
     dataset_fp = ProtectedHoldoutDataset.compute_fingerprint(rows)
     plan = create_preregistered_evaluation_plan(
         plan_id="candidate-family-test-v1",
@@ -169,26 +170,26 @@ def test_rejects_dataset_fingerprint_mismatch_after_loading(tmp_path, monkeypatc
 
 
 def test_rejects_holdout_row_outside_registered_window(tmp_path, monkeypatch):
-    ledger, plan, candidates, dataset = setup_plan(tmp_path, monkeypatch)
-    rows = (record("early", 517),) + dataset.records[1:]
-    outside = ProtectedHoldoutDataset(
-        ProtectedHoldoutDataset.compute_fingerprint(rows), rows
+    rows = (record("early", 517),) + tuple(
+        record(f"holdout-{i}", 520 + i, hg=i % 4, ag=i % 2)
+        for i in range(1, 12)
     )
+    ledger, plan, candidates, dataset = setup_plan(tmp_path, monkeypatch, rows=rows)
     with pytest.raises(ValueError, match="outside preregistered"):
         run_preregistered_expected_goals_candidate_family(
-            ledger, plan, candidates=candidates, load_holdout=lambda: outside,
+            ledger, plan, candidates=candidates, load_holdout=lambda: dataset,
         )
 
 
 def test_rejects_holdout_below_preregistered_minimum(tmp_path, monkeypatch):
-    ledger, plan, candidates, dataset = setup_plan(tmp_path, monkeypatch)
-    rows = dataset.records[:8]
-    short = ProtectedHoldoutDataset(
-        ProtectedHoldoutDataset.compute_fingerprint(rows), rows
+    rows = tuple(
+        record(f"holdout-{i}", 520 + i, hg=i % 4, ag=i % 2)
+        for i in range(8)
     )
+    ledger, plan, candidates, dataset = setup_plan(tmp_path, monkeypatch, rows=rows)
     with pytest.raises(ValueError, match="fewer rows"):
         run_preregistered_expected_goals_candidate_family(
-            ledger, plan, candidates=candidates, load_holdout=lambda: short,
+            ledger, plan, candidates=candidates, load_holdout=lambda: dataset,
         )
 
 
