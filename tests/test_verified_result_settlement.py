@@ -101,7 +101,7 @@ def test_service_rejects_fixture_identity_mismatch():
     with pytest.raises(ValueError, match="does not match the published fixture identity"):
         worker.settle_selection(
             "selection-1",
-            [record("provider-a"), record("provider-b", home="Different FC")],
+            [record("provider-a", home="Different FC"), record("provider-b", home="Different FC")],
             settled_at_utc=datetime(2026, 12, 1, 17, 0, tzinfo=UTC),
         )
     assert ledger.performance(report_date_wat="2026-12-01")["pending"] == 1
