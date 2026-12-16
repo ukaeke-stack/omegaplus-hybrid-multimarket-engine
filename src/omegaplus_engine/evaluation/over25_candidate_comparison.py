@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 import re
+import random
 
 from omegaplus_engine.validation.metrics import binary_classification_metrics
 
@@ -32,6 +33,9 @@ def compare_over25_candidates_on_common_holdout(
     minimum_rows: int = 100,
     probability_threshold: float = 0.5,
     calibration_bins: int = 10,
+    bootstrap_resamples: int = 2000,
+    bootstrap_seed: int = 1729,
+    confidence_level: float = 0.95,
 ) -> dict:
     """Compare candidate probabilities on exactly the same ordered fixtures.
 
@@ -54,6 +58,12 @@ def compare_over25_candidates_on_common_holdout(
     if len(rows) < minimum_rows:
         raise ValueError(f"at least {minimum_rows} common holdout rows are required")
 
+    if isinstance(bootstrap_resamples, bool) or not isinstance(bootstrap_resamples, int) or not 200 <= bootstrap_resamples <= 10000:
+        raise ValueError("bootstrap_resamples must be an integer from 200 to 10000")
+    if isinstance(bootstrap_seed, bool) or not isinstance(bootstrap_seed, int):
+        raise ValueError("bootstrap_seed must be an integer")
+    if isinstance(confidence_level, bool) or not isinstance(confidence_level, (int, float)) or not math.isfinite(float(confidence_level)) or not 0.80 <= confidence_level <= 0.99:
+        raise ValueError("confidence_level must be between 0.80 and 0.99")
     cutoffs = {key: _utc(value, f"fit_cutoffs_utc[{key}]") for key, value in fit_cutoffs_utc.items()}
     evaluation_cutoff = _utc(evaluation_cutoff_utc, "evaluation_cutoff_utc")
     if any(evaluation_cutoff <= cutoff for cutoff in cutoffs.values()):
@@ -129,6 +139,53 @@ def compare_over25_candidates_on_common_holdout(
         item["metrics"]["brier_score"],
         item["candidate_id"],
     ))
+    # Paired bootstrap resamples fixture indices, preserving the same sampled
+    # matches for both candidates. Negative deltas favour the compared candidate.
+    baseline_id = ids[0]
+    epsilon = 1e-15
+    per_fixture_losses = {}
+    for candidate_id in ids:
+        candidate_losses = []
+        for label, probability in zip(labels, probabilities[candidate_id], strict=True):
+            clipped = min(1.0 - epsilon, max(epsilon, probability))
+            log_loss = -(label * math.log(clipped) + (1 - label) * math.log(1 - clipped))
+            brier = (probability - label) ** 2
+            candidate_losses.append((log_loss, brier))
+        per_fixture_losses[candidate_id] = candidate_losses
+
+    rng = random.Random(bootstrap_seed)
+    alpha_tail = (1.0 - float(confidence_level)) / 2.0
+    pairwise_uncertainty = []
+    sample_size = len(labels)
+    for candidate_id in ids[1:]:
+        log_deltas = [
+            per_fixture_losses[candidate_id][i][0] - per_fixture_losses[baseline_id][i][0]
+            for i in range(sample_size)
+        ]
+        brier_deltas = [
+            per_fixture_losses[candidate_id][i][1] - per_fixture_losses[baseline_id][i][1]
+            for i in range(sample_size)
+        ]
+        log_samples, brier_samples = [], []
+        for _ in range(bootstrap_resamples):
+            indices = [rng.randrange(sample_size) for _ in range(sample_size)]
+            log_samples.append(sum(log_deltas[i] for i in indices) / sample_size)
+            brier_samples.append(sum(brier_deltas[i] for i in indices) / sample_size)
+        log_samples.sort()
+        brier_samples.sort()
+        lower_index = int(alpha_tail * (bootstrap_resamples - 1))
+        upper_index = int((1.0 - alpha_tail) * (bootstrap_resamples - 1))
+        pairwise_uncertainty.append({
+            "candidate_id": candidate_id,
+            "baseline_candidate_id": baseline_id,
+            "delta_convention": "candidate_minus_baseline; negative favours candidate",
+            "mean_log_loss_delta": sum(log_deltas) / sample_size,
+            "log_loss_delta_interval": [log_samples[lower_index], log_samples[upper_index]],
+            "mean_brier_score_delta": sum(brier_deltas) / sample_size,
+            "brier_score_delta_interval": [brier_samples[lower_index], brier_samples[upper_index]],
+            "confidence_level": float(confidence_level),
+        })
+
     evidence_payload = {
         "schema": "omegaplus-over25-common-holdout-comparison-v1",
         "market_scope": "over_2_5",
@@ -137,6 +194,8 @@ def compare_over25_candidates_on_common_holdout(
         },
         "evaluation_cutoff_utc": evaluation_cutoff.isoformat().replace("+00:00", "Z"),
         "candidate_results": results,
+        "paired_bootstrap_uncertainty_vs_first_candidate": pairwise_uncertainty,
+        "bootstrap": {"resamples": bootstrap_resamples, "seed": bootstrap_seed, "confidence_level": float(confidence_level)},
         "common_holdout_rows": common_rows,
     }
     encoded = json.dumps(evidence_payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -154,7 +213,7 @@ def compare_over25_candidates_on_common_holdout(
             "All candidates are scored on the same fixture IDs, labels, chronology and feature-evidence fingerprints.",
             "The caller must supply probabilities from frozen candidates and a genuinely untouched common holdout.",
             "Feature evidence fingerprints do not authenticate source provenance, completeness or licensing.",
-            "The descriptive metric ordering is not a significance test, robust champion selection, or profitability claim.",
+            "Paired bootstrap intervals quantify sampling uncertainty only; they are not proof of prospective stability, statistical superiority, or profitability.",
             "No candidate is fitted, calibrated, tuned, promoted, or authorized by this comparison.",
         ],
     }
