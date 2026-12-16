@@ -3,12 +3,15 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.source_registry import DataSource
 from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.evaluation import (
     EvaluationFold, evaluate_candidate_cohort, evaluate_rolling_origin,
 )
 
 UTC = timezone.utc
+TEST_SOURCE = DataSource(source_id="test-source", provider_name="Synthetic test source",
+                        source_type="public_dataset", enabled=True, training_approved=True)
 BASE = datetime(2025, 1, 1, tzinfo=UTC)
 
 
