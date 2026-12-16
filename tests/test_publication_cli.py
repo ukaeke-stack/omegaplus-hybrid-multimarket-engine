@@ -39,8 +39,8 @@ def test_publish_report_cli_persists_report_and_is_idempotent(tmp_path, capsys):
     assert second["status"] == "existing_report_reused"
 
     ledger = PredictionPerformanceLedger(database)
-    history = ledger.get_report_history("cli-report-2026-12-16")
-    assert history["report"]["report_id"] == "cli-report-2026-12-16"
+    history = ledger.report_history("cli-report-2026-12-16")
+    assert history["report_id"] == "cli-report-2026-12-16"
 
 
 def test_publish_report_cli_rejects_non_object_json(tmp_path, capsys):
