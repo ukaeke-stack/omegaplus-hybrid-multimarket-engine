@@ -9,7 +9,7 @@ from omegaplus_engine.evaluation.protected_holdout import run_preregistered_hold
 UTC = timezone.utc
 
 
-def _plan(plan_id="protected-plan-1"):
+def _plan(plan_id="protected-plan-1", dataset_fingerprint="c" * 64):
     return create_preregistered_evaluation_plan(
         plan_id=plan_id,
         registered_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
@@ -18,7 +18,7 @@ def _plan(plan_id="protected-plan-1"):
         candidate_ids=("candidate-a", "candidate-b"),
         baseline_candidate_id="candidate-a",
         candidate_artifact_fingerprints={"candidate-a": "a" * 64, "candidate-b": "b" * 64},
-        dataset_fingerprint="c" * 64,
+        dataset_fingerprint=dataset_fingerprint,
         primary_metric="log_loss",
         paired_test_method="paired_block_permutation_v1",
     )
@@ -65,7 +65,7 @@ def test_mismatched_plan_never_calls_holdout_loader(tmp_path, monkeypatch):
     calls = []
     with pytest.raises(LedgerIntegrityError, match="does not exactly match"):
         run_preregistered_holdout_evaluation(
-            ledger, _plan("different-plan"),
+            ledger, _plan(dataset_fingerprint="d" * 64),
             load_holdout=lambda: calls.append("load"),
             evaluate=lambda rows, registered: rows,
         )
