@@ -106,7 +106,6 @@ class ShadowPerformanceReportService:
         ]
         settlements = self.ledger.list_settlements(market_id.strip(), candidate_id.strip())
         settlement_by_id = {row["match_id"]: row for row in settlements}
-        selected_ids = {row["match_id"] for row in selected}
         settled = [row for row in selected if row["match_id"] in settlement_by_id]
         if len({row["match_id"] for row in settled}) != len(settled):
             raise ValueError("report cohort contains duplicate settled fixture identities")
