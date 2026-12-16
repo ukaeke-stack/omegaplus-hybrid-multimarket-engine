@@ -396,8 +396,11 @@ class ResearchHypothesisRegistry:
                 "ORDER BY x.started_at_utc, x.execution_id"
             ).fetchall()
         reconciled = []
+        linked_job_ids = set()
         for row in rows:
             item = dict(row)
+            if row["job_id"] is not None:
+                linked_job_ids.add(row["job_id"])
             lifecycle = row["latest_event_type"] if row["latest_event_type"] in {"completed", "failed"} else "unresolved"
             item["lifecycle_status"] = lifecycle
             if queue is not None and row["job_id"] is not None:
@@ -432,6 +435,28 @@ class ResearchHypothesisRegistry:
                 item["queue_status"] = "unlinked"
                 item["reconciliation_status"] = "missing_queue_link"
             reconciled.append(item)
+        list_jobs = getattr(queue, "list_jobs", None) if queue is not None else None
+        if callable(list_jobs):
+            for job in list_jobs():
+                payload = job.get("payload")
+                if (not isinstance(payload, dict)
+                        or payload.get("job_type") != "approved_hypothesis_validation"):
+                    continue
+                job_id = job.get("job_id")
+                if job_id in linked_job_ids:
+                    continue
+                queue_status = job.get("status", "unknown")
+                reconciled.append({
+                    "execution_id": None,
+                    "hypothesis_id": payload.get("hypothesis_id"),
+                    "approval_event_id": None,
+                    "started_at_utc": None,
+                    "latest_event_type": None,
+                    "lifecycle_status": "not_started",
+                    "job_id": job_id,
+                    "queue_status": queue_status,
+                    "reconciliation_status": "queue_job_without_execution",
+                })
         return reconciled
 
     def list_executions(self, hypothesis_id: str | None = None) -> list[dict]:
