@@ -97,9 +97,11 @@ class DailyReportPublisher:
                 "source_refs": source_refs,
             })
 
+        publication_timestamp = published_at_utc.isoformat()
         report_payload = {
             "report_date_wat": report_date_wat,
             "report_type": report_type,
+            "published_at_utc": publication_timestamp,
             "selections": normalized,
         }
         report_id = "daily-" + sha256(
