@@ -37,3 +37,13 @@ test("workspace stylesheet includes responsive tablet and mobile layouts",()=>{
  assert.match(css,/@media\(max-width:650px\)/);
  assert.match(css,/@media\(max-width:380px\)/);
 });
+
+test("research tools invoke OMEGAPLUS verified analytics rather than external prediction providers",()=>{
+ const js=read("app-prototype/full-workspace.js"),html=read("app-prototype/index.html");
+ assert.match(html,/research-analytics\.js/);
+ assert.match(js,/OmegaResearchAnalytics\.summarizeTeam/);
+ assert.match(js,/OmegaResearchAnalytics\.summarizePlayerHitRate/);
+ assert.match(js,/OmegaResearchAnalytics\.compareTeams/);
+ assert.match(js,/data-analytics-kind/);
+ assert.match(js,/only verified completed matches or verified observations were included/);
+});
