@@ -309,7 +309,7 @@ class VerifiedResultSettlementService:
             "consensus_fingerprint": consensus.consensus_fingerprint,
         })
         self.audit_store.append(event_key, "settlement_authorized", provenance)
-        settlement = self.settlement_ledger.settle_from_match_record(
+        settlement = self.settlement_ledger._settle_from_verified_match_record(
             market_id, candidate_id, match
         )
         recorded = {
