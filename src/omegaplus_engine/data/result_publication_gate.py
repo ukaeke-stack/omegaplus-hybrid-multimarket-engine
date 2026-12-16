@@ -91,6 +91,25 @@ def verify_result_for_publication(
                     f"result observation lacks approved canonical identity: {observation.source_id}/{observation.external_match_id}"
                 )
 
+    findings = detect_observation_conflicts(
+        observation_rows, approved_canonical_ids=approved_canonical_ids
+    )
+    current_findings = [
+        finding for finding in findings
+        if finding.canonical_match_id == canonical_match_id
+    ]
+    for finding in current_findings:
+        conflict_queue.record(finding, detected_at_utc=checked_at_utc)
+
+    # A reviewer decision is not a source-data correction. Even a resolved
+    # historical case remains a publication blocker while the same disagreement
+    # is still present in the latest source observations.
+    if current_findings:
+        fields = sorted({finding.field for finding in current_findings})
+        raise ResultPublicationBlocked(
+            "current source observations still disagree: " + ", ".join(fields)
+        )
+
     latest_by_identity: dict[tuple[str, str], MatchObservation] = {}
     for observation in observation_rows:
         if observation.entity_type != "result":
@@ -114,25 +133,6 @@ def verify_result_for_publication(
             raise ResultPublicationBlocked(
                 f"result record does not match its source observation: {identity[0]}"
             )
-
-    findings = detect_observation_conflicts(
-        observation_rows, approved_canonical_ids=approved_canonical_ids
-    )
-    current_findings = [
-        finding for finding in findings
-        if finding.canonical_match_id == canonical_match_id
-    ]
-    for finding in current_findings:
-        conflict_queue.record(finding, detected_at_utc=checked_at_utc)
-
-    # A reviewer decision is not a source-data correction. Even a resolved
-    # historical case remains a publication blocker while the same disagreement
-    # is still present in the latest source observations.
-    if current_findings:
-        fields = sorted({finding.field for finding in current_findings})
-        raise ResultPublicationBlocked(
-            "current source observations still disagree: " + ", ".join(fields)
-        )
 
     blocking = [
         item for item in conflict_queue.list_conflicts(blocking_only=True)
