@@ -54,6 +54,10 @@ The tool:
 6. Keep the raw source and normalized output separate; retain source file path and row-level provenance.
 7. Approve training eligibility only after licence, provenance, time-availability and quality gates pass.
 
+## Observed batch audit output
+
+The OpenFootball batch importer writes a source-observation audit alongside its JSONL output. It reports observed rows by exact competition label, source file, year-month and kickoff precision; per-competition observed date span, month count and source-file count; explicit season values only when the parsed source row actually contains a separate `season` field; malformed rows, missing fields, invalid scores and duplicate/conflicting fixtures. An absent season field remains unassigned. Competition headings and calendar dates are not split or interpreted to manufacture season labels, and observed date spans do not certify season completeness. Every report remains `training_eligibility: not_approved` until independent licence, provenance, time and quality gates are reviewed.
+
 ## No-budget data boundary
 
 These public-domain result repositories provide a starting results/fixtures corpus. They do not automatically supply historical odds, xG, injuries, lineups or all advanced statistics. No synthetic values may be added to fill those gaps. No model-performance claim is justified until real records are imported, audited and evaluated chronologically.

@@ -17,6 +17,7 @@ from pathlib import Path
 
 from omegaplus_engine.data.football_txt import match_to_dict, parse_football_txt
 from omegaplus_engine.data.free_sources import ALLOWED_REPOSITORIES, build_archive_url
+from omegaplus_engine.data.source_observation_audit import audit_source_observations
 
 MAX_ARCHIVE_BYTES = 250 * 1024 * 1024
 MAX_MEMBER_BYTES = 5 * 1024 * 1024
@@ -170,6 +171,7 @@ def process_archive(
         handle.write("\n".join(payload_lines))
         if payload_lines:
             handle.write("\n")
+    report["source_observation_audit"] = audit_source_observations(output)
     try:
         with report_path.open("x", encoding="utf-8") as handle:
             json.dump(report, handle, indent=2, ensure_ascii=False, sort_keys=True)
