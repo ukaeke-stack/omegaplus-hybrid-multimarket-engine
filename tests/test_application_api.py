@@ -86,3 +86,15 @@ def test_api_rejects_invalid_limit_and_non_get_requests():
 
     response, body = request(app, "/api/v1/reports", method="POST")
     assert response["status"] == "405 Method Not Allowed"
+
+
+def test_application_serves_bundled_web_interface_assets():
+    app = create_application(PredictionPerformanceLedger())
+    response, body = request(app, "/")
+    assert response["status"] == "200 OK"
+    assert b"OMEGAPLUS" in body
+    assert b"Research console" in body
+
+    response, body = request(app, "/assets/app.js")
+    assert response["status"] == "200 OK"
+    assert b"/api/v1/reports" in body
