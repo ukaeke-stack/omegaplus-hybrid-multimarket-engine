@@ -87,7 +87,9 @@ def test_evaluator_runs_governed_expected_goals_candidate_on_identical_fixture_w
         code_version="test:governed-eg",
         hypothesis="Evaluate governed venue-split expected-goals model.",
     )
-    result = evaluate_rolling_origin(governed, dataset(), folds())
+    result = evaluate_rolling_origin(
+        governed, dataset(), folds(), readiness_audit_fingerprint="b" * 64
+    )
     assert result["sample_size"] == 13
     assert result["metrics"]["candidate"]["sample_size"] == 13
     assert result["promotion_eligible"] is False
