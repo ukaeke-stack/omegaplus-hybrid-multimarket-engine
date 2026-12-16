@@ -93,3 +93,21 @@ def test_policy_can_disable_exposure_by_zero_cap():
     )
     assert result["accepted"] is False
     assert "single_stake_limit_exceeded" in result["violations"]
+
+
+def test_drawdown_is_reported_even_when_within_limit():
+    result = evaluate([], position("p-1"), current_bankroll="950", peak_bankroll="1000")
+    assert result["accepted"] is True
+    assert Decimal(result["drawdown_fraction"]) == Decimal("0.05")
+
+
+def test_drawdown_exactly_at_limit_is_allowed():
+    result = evaluate([], position("p-1"), current_bankroll="800", peak_bankroll="1000")
+    assert result["accepted"] is True
+    assert Decimal(result["drawdown_fraction"]) == Decimal("0.2")
+
+
+def test_drawdown_above_limit_is_rejected_and_correlation_basis_disclosed():
+    result = evaluate([], position("p-1"), current_bankroll="799", peak_bankroll="1000")
+    assert result["accepted"] is False
+    assert result["correlation_basis"] == "caller_assigned_group; not statistically inferred"
