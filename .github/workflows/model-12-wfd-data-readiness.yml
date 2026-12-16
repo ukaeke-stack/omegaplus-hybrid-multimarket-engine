@@ -3,17 +3,17 @@ name: MODEL-12 WFD chronological data-readiness audit
 on:
   push:
     branches: ["feature/model-12-data-readiness-audit"]
-  pull_request:
-    branches: ["**"]
-    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
 
 permissions:
   contents: read
   actions: read
 
+# This is an optional research-data diagnostic, not a pull-request gate.
+# It runs only on its dedicated branch or by explicit manual dispatch.
+# A skipped or failed audit must never be interpreted as model approval.
 jobs:
   data-readiness:
-    if: github.ref == 'refs/heads/feature/model-12-data-readiness-audit' || github.event.pull_request.head.ref == 'feature/model-12-data-readiness-audit'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
