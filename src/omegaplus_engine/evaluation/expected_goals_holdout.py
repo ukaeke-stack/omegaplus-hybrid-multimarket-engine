@@ -50,8 +50,6 @@ def evaluate_expected_goals_holdout(
     """
     if not isinstance(candidate, GovernedExpectedGoalsCandidate):
         raise ValueError("candidate must be a GovernedExpectedGoalsCandidate")
-    if candidate.market_scope if hasattr(candidate, "market_scope") else False:
-        raise ValueError("unexpected candidate scope metadata")
     if candidate.forecasting_authorized or candidate.production_authorized:
         raise PermissionError("candidate is not authorized for forecasting or production")
     if candidate.evaluation_authorized:
