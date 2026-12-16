@@ -33,8 +33,15 @@ remain authoritative for the settlement itself.
 The audit event store uses SQLite update/delete triggers and is application-
 level append-only, not tamper-proof WORM storage. It does not replace encrypted
 backups, restricted filesystem access, external immutable retention or audit
-monitoring. The service does not acquire provider data, provision credentials,
-validate provider licensing, or create fixture mappings.
+monitoring. The service also exposes an on-demand `settle_available` batch operation. It
+scans the configured evidence stores and pending shadow fixtures, but skips a
+fixture when one source has multiple stored rows, when sources share an
+independence group, when evidence is missing, or when reconciliation fails.
+This prevents silent selection among potentially conflicting provider updates.
+The batch operation is not a polling scheduler and does not acquire provider
+data, provision credentials, validate provider licensing, or create fixture
+mappings. An external scheduler may invoke it only after a separately reviewed
+acquisition adapter has populated the evidence stores.
 
 ## Current scope
 
