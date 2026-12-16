@@ -12,7 +12,7 @@ import uuid
 
 from omegaplus_engine.evaluation.preregistered_plan import create_preregistered_evaluation_plan
 
-GENESISGENESIS = "0" * 64
+GENESIS = "0" * 64
 SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
