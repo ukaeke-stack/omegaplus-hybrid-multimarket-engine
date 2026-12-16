@@ -154,3 +154,87 @@ def test_rejects_wrong_registered_test_method(tmp_path, monkeypatch):
             ledger, wrong_plan, candidates=candidates,
             load_holdout=lambda: dataset,
         )
+
+
+def test_rejects_dataset_fingerprint_mismatch_after_loading(tmp_path, monkeypatch):
+    ledger, plan, candidates, dataset = setup_plan(tmp_path, monkeypatch)
+    wrong_rows = tuple(record(f"wrong-{i}", 520 + i) for i in range(12))
+    wrong = ProtectedHoldoutDataset(
+        ProtectedHoldoutDataset.compute_fingerprint(wrong_rows), wrong_rows
+    )
+    with pytest.raises(ValueError, match="fingerprint does not match"):
+        run_preregistered_expected_goals_candidate_family(
+            ledger, plan, candidates=candidates, load_holdout=lambda: wrong,
+        )
+
+
+def test_rejects_holdout_row_outside_registered_window(tmp_path, monkeypatch):
+    ledger, plan, candidates, dataset = setup_plan(tmp_path, monkeypatch)
+    rows = (record("early", 519),) + dataset.records[1:]
+    outside = ProtectedHoldoutDataset(
+        ProtectedHoldoutDataset.compute_fingerprint(rows), rows
+    )
+    with pytest.raises(ValueError, match="outside preregistered"):
+        run_preregistered_expected_goals_candidate_family(
+            ledger, plan, candidates=candidates, load_holdout=lambda: outside,
+        )
+
+
+def test_rejects_holdout_below_preregistered_minimum(tmp_path, monkeypatch):
+    ledger, plan, candidates, dataset = setup_plan(tmp_path, monkeypatch)
+    rows = dataset.records[:8]
+    short = ProtectedHoldoutDataset(
+        ProtectedHoldoutDataset.compute_fingerprint(rows), rows
+    )
+    with pytest.raises(ValueError, match="fewer rows"):
+        run_preregistered_expected_goals_candidate_family(
+            ledger, plan, candidates=candidates, load_holdout=lambda: short,
+        )
+
+
+def test_rechecks_candidate_artifact_after_loader_returns(tmp_path, monkeypatch):
+    ledger, plan, candidates, dataset = setup_plan(tmp_path, monkeypatch)
+    replacement = candidate(20.0)
+
+    def load_and_mutate():
+        candidates["challenger"] = replacement
+        return dataset
+
+    with pytest.raises(ValueError, match="changed after holdout loading"):
+        run_preregistered_expected_goals_candidate_family(
+            ledger, plan, candidates=candidates, load_holdout=load_and_mutate,
+        )
+
+
+def test_block_sign_flip_monte_carlo_is_deterministic():
+    from omegaplus_engine.evaluation.preregistered_candidate_family import (
+        _block_permutation_p_value,
+    )
+
+    differences = [(-1.0 if i % 3 else 0.5) for i in range(1_000)]
+    first = _block_permutation_p_value(differences, seed=12345)
+    second = _block_permutation_p_value(differences, seed=12345)
+    assert first == second
+    assert first["permutation_method"] == "monte_carlo_block_sign_flip"
+    assert first["permutation_draws"] == 20_000
+    assert first["block_count"] > 16
+    assert 0 < first["raw_p_value"] <= 1
+
+
+def test_holm_adjustment_is_monotonic_in_sorted_p_value_order():
+    from omegaplus_engine.evaluation.preregistered_candidate_family import (
+        _holm_adjust,
+    )
+
+    comparisons = [
+        {"raw_p_value": 0.03},
+        {"raw_p_value": 0.001},
+        {"raw_p_value": 0.02},
+    ]
+    adjusted = _holm_adjust(comparisons, 0.05)
+    by_raw = sorted(adjusted, key=lambda item: item["raw_p_value"])
+    values = [item["holm_adjusted_p_value"] for item in by_raw]
+    assert values == sorted(values)
+    assert by_raw[0]["holm_adjusted_p_value"] == pytest.approx(0.003)
+    assert by_raw[1]["holm_adjusted_p_value"] == pytest.approx(0.04)
+    assert by_raw[2]["holm_adjusted_p_value"] == pytest.approx(0.04)
