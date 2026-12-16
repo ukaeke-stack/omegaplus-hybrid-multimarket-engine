@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from omegaplus_engine.odds.ledger import OddsQuoteLedger
+from omegaplus_engine.markets.catalog import get_market
 
 
 def _decimal(value: Decimal | str | int | float, field: str) -> Decimal:
@@ -349,14 +350,13 @@ class PaperExecutionLedger:
         if not all(isinstance(value, str) and value.strip()
                    for value in (order_id, settlement_id, source_reference)):
             raise ValueError("order_id, settlement_id and source_reference must be non-empty")
-        if settlement_status not in {"won", "lost", "push", "void"}:
-            raise ValueError("settlement_status must be won, lost, push or void")
+        if settlement_status not in {"won", "lost", "void"}:
+            raise ValueError("settlement_status must be won, lost or void")
         if settlement_status == "void":
             if observed_outcome is not None:
                 raise ValueError("void settlement must not declare an observed outcome")
-        else:
-            if not isinstance(observed_outcome, str) or not observed_outcome.strip():
-                raise ValueError("settled outcomes require observed_outcome")
+        elif not isinstance(observed_outcome, str) or not observed_outcome.strip():
+            raise ValueError("settled outcomes require observed_outcome")
         settled = _iso(_utc(settled_at_utc, "settled_at_utc"))
         with self._lock:
             self._connection.execute("BEGIN IMMEDIATE")
@@ -389,12 +389,14 @@ class PaperExecutionLedger:
                 settled_dt = datetime.fromisoformat(settled.replace("Z", "+00:00"))
                 if settled_dt < kickoff:
                     raise ValueError("settlement cannot precede fixture kickoff")
-                if settlement_status == "won" and observed_outcome != order["selection"]:
-                    raise ValueError("won settlement outcome does not match selected outcome")
-                if settlement_status == "lost" and observed_outcome == order["selection"]:
-                    raise ValueError("lost settlement outcome matches selected outcome")
-                if settlement_status == "push" and observed_outcome != "push":
-                    raise ValueError("push settlement requires observed_outcome='push'")
+                if settlement_status != "void":
+                    market = get_market(order["market_id"])
+                    if order["selection"] not in market.outcomes or observed_outcome not in market.outcomes:
+                        raise ValueError("settlement outcome must match the registered market outcome contract")
+                    if settlement_status == "won" and observed_outcome != order["selection"]:
+                        raise ValueError("won settlement outcome does not match selected outcome")
+                    if settlement_status == "lost" and observed_outcome == order["selection"]:
+                        raise ValueError("lost settlement outcome matches selected outcome")
                 latest = self._connection.execute(
                     """SELECT settlement_id, settled_at_utc FROM paper_order_settlements
                     WHERE order_id = ? ORDER BY settled_at_utc DESC, settlement_id DESC LIMIT 1""",
