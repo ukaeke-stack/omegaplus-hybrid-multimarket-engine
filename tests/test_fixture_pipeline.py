@@ -38,13 +38,17 @@ class FakeFixtureAdapter:
         return self.records
 
 
-def registry_file(tmp_path, *, enabled=True):
+def registry_file(tmp_path, *, enabled=True, terms_status="approved", permitted_uses=None):
     path = tmp_path / "sources.json"
     path.write_text(json.dumps([{
         "source_id": "approved-source",
         "provider_name": "Approved Provider",
         "source_type": "official_api",
         "enabled": enabled,
+        "terms_status": terms_status,
+        "terms_reviewed_at_utc": "2026-12-16T12:00:00Z" if terms_status == "approved" else None,
+        "terms_review_reference": "https://provider.example/terms-review" if terms_status == "approved" else None,
+        "permitted_uses": permitted_uses if permitted_uses is not None else (["fixture_ingestion"] if terms_status == "approved" else []),
     }]), encoding="utf-8")
     return path
 
@@ -116,6 +120,29 @@ def test_store_trust_allowlist_still_controls_verified_records(tmp_path):
         import_registered_fixtures(
             FakeFixtureAdapter([source_fixture(verified=True)]),
             str(registry_file(tmp_path)), store,
+        )
+    assert store.summary()["observations"] == 0
+    store.close()
+
+
+
+def test_import_rejects_source_without_approved_terms(tmp_path):
+    store = FixtureStore()
+    path = registry_file(tmp_path, terms_status="pending")
+    with pytest.raises(ValueError, match="terms are not approved"):
+        import_registered_fixtures(
+            FakeFixtureAdapter([source_fixture()]), str(path), store
+        )
+    assert store.summary()["observations"] == 0
+    store.close()
+
+
+def test_import_rejects_source_without_fixture_ingestion_permission(tmp_path):
+    store = FixtureStore()
+    path = registry_file(tmp_path, permitted_uses=["research"])
+    with pytest.raises(ValueError, match="fixture ingestion is not an approved use"):
+        import_registered_fixtures(
+            FakeFixtureAdapter([source_fixture()]), str(path), store
         )
     assert store.summary()["observations"] == 0
     store.close()
