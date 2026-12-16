@@ -144,6 +144,6 @@ class UrllibCaptureProvider:
             status=status,
             headers=response_headers,
             body=body,
-            provider_revision=response_headers.get("ETag") or response_headers.get("Last-Modified"),
-            result_state=response_headers.get("X-Result-State"),
+            provider_revision=response.headers.get("ETag") or response.headers.get("Last-Modified"),
+            result_state=response.headers.get("X-Result-State"),
         )
