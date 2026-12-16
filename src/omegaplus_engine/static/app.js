@@ -49,7 +49,7 @@ function renderReport(report) {
     const card = el("article", "selection-card");
     const fixture = el("strong", "fixture", `${selection.home_team} vs ${selection.away_team}`);
     const meta = el("p", "selection-meta", `${selection.competition} · ${new Date(selection.kickoff_utc).toLocaleString("en-GB", { timeZone: "Africa/Lagos" })} WAT`);
-    const pick = el("div", "pick-line", `${selection.selection} · ${Number(selection.confidence_pct).toFixed(1)}%`);
+    const pick = el("div", "pick-line", `${selection.selection} · model probability ${Number(selection.confidence_pct).toFixed(1)}%`);
     const status = selection.settlement_events.length
       ? selection.settlement_events[selection.settlement_events.length - 1].status.toUpperCase()
       : "PENDING";
