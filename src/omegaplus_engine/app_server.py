@@ -15,7 +15,8 @@ import os
 import sqlite3
 from pathlib import Path
 from urllib.parse import parse_qs
-from wsgiref.simple_server import make_server
+from socketserver import ThreadingMixIn
+from wsgiref.simple_server import WSGIServer, make_server
 from zoneinfo import ZoneInfo
 
 from omegaplus_engine.reporting.performance_ledger import PredictionPerformanceLedger
@@ -208,11 +209,17 @@ def create_application(ledger: PredictionPerformanceLedger | None = None):
     return application
 
 
+class ThreadingWSGIServer(ThreadingMixIn, WSGIServer):
+    """Serve concurrent read-only requests during private QA."""
+
+    daemon_threads = True
+
+
 def main() -> None:
     host = os.environ.get("OMEGAPLUS_HOST", "127.0.0.1")
-    port = int(os.environ.get("OMEGAPLUS_PORT", "8080"))
+    port = int(os.environ.get("OMEGAPLUS_PORT", os.environ.get("PORT", "8080")))
     app = create_application()
-    with make_server(host, port, app) as server:
+    with make_server(host, port, app, server_class=ThreadingWSGIServer) as server:
         print(f"OMEGAPLUS read-only application listening on http://{host}:{port}")
         server.serve_forever()
 
