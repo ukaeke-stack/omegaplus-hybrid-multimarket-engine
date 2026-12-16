@@ -27,7 +27,7 @@
 - Added binary-market value diagnostics: complete same-book/source snapshots, proportional de-vigged implied probabilities, model edge, break-even probability, expected return per unit and caller-supplied probability-interval bounds. Proportional normalization is an explicit de-vigging convention, not a universal estimate of true market probabilities. Stale quotes/predictions, missing outcomes and mismatched approvals fail closed.
 - Added conservative diagnostics that distinguish positive expected return across the full supplied interval from positive point-estimate-only results; binary uncertainty intervals must be complementary across outcomes.
 - Added paper-only portfolio exposure checks for single-position, per-fixture, caller-assigned correlation group, total exposure and bankroll drawdown limits. Rejections are explicit and fingerprinted; no stake sizing or live execution is performed.
-- Added a persistent paper-order ledger with idempotency keys, quote freshness/licence/price checks, simulated balance reservations, partial-fill/cancel/settle/void lifecycle events and append-only audit records. It has no bookmaker transport or live account integration.
+- Added a persistent paper-order ledger with idempotency keys, quote freshness/licence/price checks, simulated balance reservations and append-only lifecycle events. Settlement records require a post-kickoff outcome, market-contract validation and source reference; corrections append a new record linked to the latest settlement. Source references are recorded but not authenticated. The ledger has no bookmaker transport or live account integration.
 
 ## Remaining gates
 
@@ -35,4 +35,4 @@
 - Independently authenticate model approvers/evidence outside this data contract. Persisted approval records are audit records, not cryptographic attestations.
 - Add provider-specific parsers only after source terms review and approval; no live transport is enabled by this phase.
 - Correlation groups are caller-assigned and not statistically inferred; a validated correlation model remains a separate requirement.
-- Keep paper execution separate from live execution; live execution requires distinct explicit authorization.
+- Independently authenticate settlement-source references and reconcile financial results/payouts; this paper ledger records outcomes but does not calculate bankroll P&L.\n- Keep paper execution separate from live execution; live execution requires distinct explicit authorization.
