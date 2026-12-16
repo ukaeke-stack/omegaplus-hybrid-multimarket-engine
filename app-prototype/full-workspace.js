@@ -8,12 +8,12 @@
   const safe = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   const navGroups = [
     {label:"MATCHDAY",items:[["matchday","Matchday","◷"],["tips","Tips & Results","✳"],["competitions","Competitions","▦"]]},
-    {label:"RESEARCH",items:[["teams","Teams","⌂"],["players","Players","♙"],["projections","Projections","⌁"],["research","Research Tools","⌕"]]},
+    {label:"RESEARCH",items:[["teams","Teams","⌂"],["players","Players","♙"],["projections","Projections","⌁"],["builders","Bet Builders","▤"],["research","Research Tools","⌕"]]},
     {label:"ENGAGEMENT",items:[["assistant","OMEGAPLUS Assistant","✧"],["newsroom","Newsroom","▤"],["saved","Saved Workspace","☆"],["notifications","Notifications","♧"],["account","Account & Settings","⚙"]]}
   ];
   const titles = {
     matchday:"Matchday",tips:"Tips & Results",competitions:"Competitions",teams:"Team Directory",
-    players:"Player Directory",projections:"Projections",research:"Research Tools",
+    players:"Player Directory",projections:"Projections",builders:"Bet Builders",research:"Research Tools",
     assistant:"OMEGAPLUS Assistant",newsroom:"Newsroom",saved:"Saved Workspace",
     notifications:"Notifications",account:"Account & Settings"
   };
@@ -86,6 +86,13 @@
       '<div id="ow-projection-panel">' + panel("Match projections","Match outcome and goal-market estimates will be generated only by approved OMEGAPLUS model services.",emptyState("No OMEGAPLUS projections available","The forecast endpoint is not connected. Third-party predictions and model outputs are explicitly excluded from the production prediction path.","OMEGAPLUS MODEL · OFFLINE")) + '</div>' +
       '<div class="ow-note"><b>Model integrity</b><span>Probability, confidence and value are separate fields. A projection must include model version, input snapshot, timestamp, calibration status and abstention reason when applicable.</span></div>';
   }
+  function renderBuilders() {
+    return hero("COMBINATION RESEARCH","Bet Builders","Construct match, team, same-game and multi-match research combinations with transparent probability and price checks.") +
+      sourceBanner() +
+      '<div class="ow-tabbar"><button class="active" data-builder-tab="match">Match Builder</button><button data-builder-tab="team">Team Builder</button><button data-builder-tab="same-game">Same-Game Builder</button><button data-builder-tab="acca">Acca Builder</button></div>' +
+      '<div id="ow-builder-panel">' + panel("Match Builder","Choose a verified fixture and inspect eligible markets.",emptyState("Builder is waiting for verified fixture data","No fixture catalogue, market prices or approved event data is connected. The existing Multi-Match Builder remains available for non-submittable research-set preparation.", "BUILDER DATA · NOT CONNECTED"), action("Open research-set builder","legacy-builder","primary")) + '</div>' +
+      '<div class="ow-note"><b>No bet placement or fabricated prices</b><span>Combined probabilities must account for event correlation. Combined odds require current, independently sourced prices. This interface does not place bets or access bookmaker accounts.</span></div>';
+  }
   function renderResearch() {
     return hero("ANALYTICAL TOOLKIT","Research Tools","Run evidence-led statistical queries, compare teams and players, inspect referees and simulate match scenarios.") + sourceBanner() +
       '<div class="ow-tool-grid">' +
@@ -132,7 +139,7 @@
       panel("Security & subscription","Authentication, multi-factor security, subscription plans and billing must be implemented server-side.",'<div class="ow-setting-row"><span><b>Sign-in and sessions</b><small>Authentication service not connected</small></span><span class="ow-state">Unavailable</span></div><div class="ow-setting-row"><span><b>Subscription and billing</b><small>No payment provider connected</small></span><span class="ow-state">Unavailable</span></div><div class="ow-setting-row"><span><b>Privacy and data export</b><small>Account data service not connected</small></span><span class="ow-state">Unavailable</span></div>') +
       '</div>';
   }
-  const renderers = {matchday:renderMatchday,tips:renderTips,competitions:renderCompetitions,teams:renderTeams,players:renderPlayers,projections:renderProjections,research:renderResearch,assistant:renderAssistant,newsroom:renderNewsroom,saved:renderSaved,notifications:renderNotifications,account:renderAccount};
+  const renderers = {matchday:renderMatchday,tips:renderTips,competitions:renderCompetitions,teams:renderTeams,players:renderPlayers,projections:renderProjections,builders:renderBuilders,research:renderResearch,assistant:renderAssistant,newsroom:renderNewsroom,saved:renderSaved,notifications:renderNotifications,account:renderAccount};
 
   function installNavigation() {
     const sidebar = document.querySelector(".sidebar");
@@ -181,17 +188,19 @@
   }
   function handleActions(event) {
     const actionEl = event.target.closest("[data-workspace-action]");
-    if (!actionEl) return;
-    const name = actionEl.dataset.workspaceAction;
-    if (name === "legacy-fixtures") {
-      document.querySelectorAll(".content > .view").forEach((el) => el.classList.toggle("active", el.id === "view-fixtures"));
-      document.querySelectorAll(".sidebar .nav-item").forEach((el) => el.classList.toggle("active", el.dataset.view === "fixtures"));
-      $("page-name").textContent = "Fixtures";
-      window.scrollTo({top:0,behavior:"auto"});
-    } else if (name === "clear-chat") {
-      assistantHistory = [];
-      try { sessionStorage.removeItem("omegaplus.assistant.history.v1"); } catch (_) {}
-      show("assistant");
+    if (actionEl) {
+      const name = actionEl.dataset.workspaceAction;
+      if (name === "legacy-fixtures" || name === "legacy-builder") {
+        const view = name === "legacy-fixtures" ? "fixtures" : "builder";
+        document.querySelectorAll(".content > .view").forEach((el) => el.classList.toggle("active", el.id === "view-" + view));
+        document.querySelectorAll(".sidebar .nav-item").forEach((el) => el.classList.toggle("active", el.dataset.view === view));
+        $("page-name").textContent = view === "fixtures" ? "Fixtures" : "Multi-Match Builder";
+        window.scrollTo({top:0,behavior:"auto"});
+      } else if (name === "clear-chat") {
+        assistantHistory = [];
+        try { sessionStorage.removeItem("omegaplus.assistant.history.v1"); } catch (_) {}
+        show("assistant");
+      }
     }
     const tool = event.target.closest("[data-research-tool]");
     if (tool) {
@@ -204,16 +213,22 @@
     if (dateShift) {
       const input = $("ow-date"), date = input && input.value ? new Date(input.value + "T12:00:00") : new Date();
       date.setDate(date.getDate() + Number(dateShift.dataset.dateShift));
-      if (input) input.value = date.toLocaleDateString("en-CA");
+      if (input) input.value = date.getFullYear()+"-"+String(date.getMonth()+1).padStart(2,"0")+"-"+String(date.getDate()).padStart(2,"0");
     }
-    if (event.target.closest("[data-date-today]")) { const input = $("ow-date"); if (input) input.value = new Date().toLocaleDateString("en-CA"); }
-    const tab = event.target.closest("[data-local-tab],[data-projection-tab],[data-news-tab],[data-saved-tab]");
+    if (event.target.closest("[data-date-today]")) {
+      const input = $("ow-date"), date = new Date();
+      if (input) input.value = date.getFullYear()+"-"+String(date.getMonth()+1).padStart(2,"0")+"-"+String(date.getDate()).padStart(2,"0");
+    }
+    const status = event.target.closest("[data-match-status]");
+    if (status) status.parentElement.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === status));
+    const tab = event.target.closest("[data-local-tab],[data-projection-tab],[data-news-tab],[data-saved-tab],[data-builder-tab]");
     if (tab) {
       tab.parentElement.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === tab));
-      const key = tab.dataset.localTab || tab.dataset.projectionTab || tab.dataset.newsTab || tab.dataset.savedTab;
-      const host = $("ow-tips-panel") || $("ow-projection-panel");
+      const key = tab.dataset.localTab || tab.dataset.projectionTab || tab.dataset.newsTab || tab.dataset.savedTab || tab.dataset.builderTab;
+      const host = $("ow-tips-panel") || $("ow-projection-panel") || $("ow-builder-panel");
       if (host && tab.dataset.localTab) host.innerHTML = panel(key === "settled" ? "Settled prediction record" : key === "performance" ? "Performance analysis" : "Daily OMEGAPLUS picks", "Read-only records from the OMEGAPLUS publication ledger.", emptyState("No verified records","The publication and settlement ledger is not connected. No external tips are displayed."));
       if (host && tab.dataset.projectionTab) host.innerHTML = panel(tab.textContent, "OMEGAPLUS model research", emptyState("No model output available","The production model endpoint is not connected."));
+      if (host && tab.dataset.builderTab) host.innerHTML = panel(tab.textContent, "Builder workflow", emptyState("Market and price data required","This builder requires a verified fixture, supported market catalogue, independently sourced prices and correlation-aware calculations. No prices or probabilities are fabricated."), action("Open research-set builder","legacy-builder","primary"));
     }
   }
   function handleChanges(event) {
