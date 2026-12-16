@@ -348,6 +348,10 @@ class ChampionRegistry:
                         "market is not approved for champion promotion: "
                         f"{market_eligibility.get('state')}"
                     )
+                if market_eligibility.get("evidence_fingerprint") != assessment_fingerprint:
+                    raise PermissionError(
+                        "market approval does not bind this exact promotion assessment"
+                    )
                 previous = self._connection.execute(
                     "SELECT version_id FROM champions WHERE market_id = ?", (candidate.market_id,)
                 ).fetchone()
