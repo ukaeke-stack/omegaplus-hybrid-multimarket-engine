@@ -4,7 +4,7 @@
 
 `FixtureStore` is the server-side persistence boundary for source observations used by Match Centre. It is separate from the historical completed-match v1 dataset contract: live and upcoming fixtures have no final score, and postponed/cancelled states must remain representable.
 
-A provider-neutral `FixtureSourceAdapter` protocol and `import_registered_fixtures` orchestration function enforce the existing source registry: the source must be registered and enabled, and every record must carry the matching source ID and provider name. Normalized observations are written to an append-only SQLite store. This implementation does not connect to a football provider or create an HTTP endpoint; it is the controlled ingestion and persistence layer for a future approved provider and read API.
+A provider-neutral `FixtureSourceAdapter` protocol and `import_registered_fixtures` orchestration function enforce the source registry: the source must be registered and enabled, its terms status must be approved with a dated review reference, and `fixture_ingestion` must be among its explicitly permitted uses. Every record must carry the matching source ID and provider name. Normalized observations are written to an append-only SQLite store. This implementation does not connect to a football provider or create an HTTP endpoint; it is the controlled ingestion and persistence layer for a future approved provider and read API.
 
 ## Record contract
 
@@ -33,6 +33,10 @@ All timestamps are timezone-aware ISO-8601 and normalized to UTC. Matchday filte
 ## Conflict handling
 
 Canonical identity is defined by competition ID, UTC kickoff, home-team ID and away-team ID. If multiple canonical fixture IDs claim the same competition/kickoff/home/away identity, the group is flagged as an identity conflict and omitted from normal reads. If multiple providers disagree on canonical fixture facts (kickoff, season, team/competition IDs, status or score) for the same fixture ID, that fixture is flagged as a source conflict and also omitted from normal reads. Separate diagnostic options expose either conflict class for reconciliation. Matching observations from multiple sources remain visible with their own provenance. The store does not silently merge provider IDs or choose a winning result.
+
+## Provider terms and permitted uses
+
+The registry defaults every source to `terms_status=pending` with no permitted uses. Enabling a source does not itself authorize ingestion. An approved source must include a timezone-aware `terms_reviewed_at_utc`, a `terms_review_reference`, and one or more enumerated permitted uses. Fixture imports additionally require the specific `fixture_ingestion` permission. `historical_training`, `forecast_features`, `odds_ingestion`, `match_centre_display`, `research`, and `independent_benchmark` are separate permissions and are not implied by fixture ingestion. These fields record an operator review decision; they do not constitute legal advice or independently verify a provider's rights.
 
 ## Remaining production gates
 
