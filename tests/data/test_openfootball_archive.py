@@ -8,6 +8,9 @@ from omegaplus_engine.data.openfootball_archive import process_archive
 
 
 COMMIT = "b" * 40
+REPOSITORY = "openfootball/world"
+LICENSE = "CC0-1.0"
+ARCHIVE_URL = f"https://codeload.github.com/openfootball/world/zip/{COMMIT}"
 MATCH = """= Nigeria Professional League 2024/25
 
 # Date       Mon Jan 01 2024 - Tue Dec 31 2024
@@ -26,8 +29,13 @@ def make_archive(tmp_path, members):
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     manifest = tmp_path / "openfootball.zip.manifest.json"
     manifest.write_text(json.dumps({
-        "repository": "openfootball/world",
+        "repository": REPOSITORY,
+        "source_id": REPOSITORY,
         "commit": COMMIT,
+        "archive_url": ARCHIVE_URL,
+        "declared_repository_license": LICENSE,
+        "archive_file": archive.name,
+        "processing_status": "raw_archive_only_not_parsed_or_training_approved",
         "archive_sha256": digest,
     }), encoding="utf-8")
     return archive, manifest
@@ -58,7 +66,10 @@ def test_batch_parses_nested_competitions_and_writes_provenance(tmp_path):
 def test_batch_rejects_archive_checksum_mismatch(tmp_path):
     archive, manifest = make_archive(tmp_path, {"league.txt": MATCH})
     manifest.write_text(json.dumps({
-        "repository": "openfootball/world", "commit": COMMIT,
+        "repository": REPOSITORY, "source_id": REPOSITORY, "commit": COMMIT,
+        "archive_url": ARCHIVE_URL, "declared_repository_license": LICENSE,
+        "archive_file": archive.name,
+        "processing_status": "raw_archive_only_not_parsed_or_training_approved",
         "archive_sha256": "0" * 64,
     }), encoding="utf-8")
     with pytest.raises(ValueError, match="does not match"):
@@ -72,7 +83,10 @@ def test_batch_records_malformed_encoding_without_losing_valid_file(tmp_path):
         zf.writestr("world/bad.txt", b"= League\n\xff")
     manifest = tmp_path / "mixed.zip.manifest.json"
     manifest.write_text(json.dumps({
-        "repository": "openfootball/world", "commit": COMMIT,
+        "repository": REPOSITORY, "source_id": REPOSITORY, "commit": COMMIT,
+        "archive_url": ARCHIVE_URL, "declared_repository_license": LICENSE,
+        "archive_file": archive.name,
+        "processing_status": "raw_archive_only_not_parsed_or_training_approved",
         "archive_sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
     }), encoding="utf-8")
     report = process_archive(archive, manifest, tmp_path / "mixed.jsonl")
@@ -92,3 +106,34 @@ def test_batch_refuses_overwriting_output(tmp_path):
     output.write_text("keep", encoding="utf-8")
     with pytest.raises(FileExistsError):
         process_archive(archive, manifest, output)
+
+
+def test_batch_rejects_unapproved_repository_or_misrepresented_license(tmp_path):
+    archive, manifest = make_archive(tmp_path, {"league.txt": MATCH})
+    payload = json.loads(manifest.read_text(encoding="utf-8"))
+    payload["repository"] = "unknown/provider"
+    payload["source_id"] = "unknown/provider"
+    manifest.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="allowlist"):
+        process_archive(archive, manifest, tmp_path / "out.jsonl")
+
+    archive, manifest = make_archive(tmp_path, {"league.txt": MATCH})
+    payload = json.loads(manifest.read_text(encoding="utf-8"))
+    payload["declared_repository_license"] = "MIT"
+    manifest.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="licence"):
+        process_archive(archive, manifest, tmp_path / "out.jsonl")
+
+
+def test_batch_rejects_wrong_pinned_url_archive_name_or_processing_status(tmp_path):
+    for field, value, message in (
+        ("archive_url", "https://example.com/archive.zip", "archive_url"),
+        ("archive_file", "other.zip", "archive_file"),
+        ("processing_status", "training_approved", "processing status"),
+    ):
+        archive, manifest = make_archive(tmp_path, {"league.txt": MATCH})
+        payload = json.loads(manifest.read_text(encoding="utf-8"))
+        payload[field] = value
+        manifest.write_text(json.dumps(payload), encoding="utf-8")
+        with pytest.raises(ValueError, match=message):
+            process_archive(archive, manifest, tmp_path / f"{field}.jsonl")
