@@ -145,8 +145,8 @@ class VerifiedResultSettlementService:
     ) -> dict:
         if not isinstance(evidence_ids_by_source, Mapping) or not evidence_ids_by_source:
             raise ValueError("evidence_ids_by_source must select stored evidence for each source")
-        if len(set(evidence_ids_by_source.values())) != len(evidence_ids_by_source):
-            raise ValueError("one evidence row cannot be reused for multiple sources")
+        # Evidence IDs are scoped to their source-specific SQLite stores; equal
+        # integer IDs across different stores are valid and not row reuse.
         records = []
         evidence_provenance = []
         for source_id, evidence_id in evidence_ids_by_source.items():
