@@ -1,0 +1,25 @@
+# MODEL-19 — Persistent pre-registration audit ledger
+
+The SQLite ledger stores each complete pre-registration plan, its plan fingerprint,
+a ledger-generated UTC registration timestamp, a sequence number, the previous
+record hash, and a hash of the complete record.
+
+- Writers use BEGIN IMMEDIATE to serialize concurrent appends.
+- Plan IDs are unique.
+- UPDATE and DELETE triggers reject ordinary record edits.
+- Verification recomputes the plan fingerprint and every record hash, checks
+  sequence continuity, hash linkage, monotonic timestamps, and registration
+  strictly before the declared holdout start.
+- Caller-supplied registration timestamps remain part of the plan protocol but
+  are not treated as the ledger's independent registration timestamp.
+
+## Security boundary
+
+This is tamper-evident, not tamper-proof. A database owner can remove triggers,
+rewrite the database, and recompute the chain. Stronger auditability requires
+restricted write access, off-host immutable backups, and an independently
+trusted timestamp or signed checkpoint. It cannot prove the holdout was never
+inspected, establish source licensing, or authorize evaluation or promotion.
+
+Tests use a controlled clock to validate mechanics only. They are not football
+performance evidence.
