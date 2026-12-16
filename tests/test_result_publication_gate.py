@@ -75,7 +75,7 @@ def test_untrusted_source_blocks(tmp_path):
 def test_current_observation_conflict_is_persisted_and_blocks(tmp_path):
     with MatchObservationStore(tmp_path / "obs.sqlite") as store, ConflictReviewQueue(tmp_path / "review.sqlite") as queue:
         obs = observations(store, away_a=1, away_b=0)
-        with pytest.raises(ResultPublicationBlocked, match="unresolved observation conflicts"):
+        with pytest.raises(ResultPublicationBlocked, match="current source observations still disagree"):
             run_gate(records(), obs, queue)
         items = queue.list_conflicts(blocking_only=True)
         assert len(items) == 1
