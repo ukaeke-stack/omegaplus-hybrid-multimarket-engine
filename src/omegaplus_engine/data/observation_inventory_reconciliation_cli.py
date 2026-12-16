@@ -32,7 +32,7 @@ def main(argv: list[str] | None = None) -> int:
         coverage = load_source_coverage(args.coverage, known_source_ids=known_sources, known_competition_ids=set(inventory))
         mappings = load_observation_mappings(args.mappings, known_source_ids=set(coverage), known_competition_ids=set(inventory))
         report = assess_observation_coverage(observation_report, inventory, coverage, mappings)
-        rendered = json.dumps(report, indent=2, ensure_ascii=False, sort_keys=True) + "\\n"
+        rendered = json.dumps(report, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
         if args.output:
             Path(args.output).write_text(rendered, encoding="utf-8")
     except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
