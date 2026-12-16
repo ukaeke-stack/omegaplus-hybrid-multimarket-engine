@@ -177,3 +177,33 @@ def test_status_exposes_research_only_authorization_without_production_access(mo
     assert status["production_authorization"] == "not_granted"
     assert status["model_promotion"] is False
     assert status["betting_automation"] is False
+
+
+def test_report_performance_endpoint_returns_wat_daily_and_cumulative_snapshot(monkeypatch):
+    monkeypatch.delenv("OMEGAPLUS_ACCESS_USER", raising=False)
+    monkeypatch.delenv("OMEGAPLUS_ACCESS_PASSWORD", raising=False)
+    ledger = PredictionPerformanceLedger()
+    publish_real_report(ledger)
+    app = create_application(ledger)
+
+    response, body = request(app, "/api/v1/reports/integration-report-001/performance")
+
+    snapshot = json.loads(body)
+    assert response["status"] == "200 OK"
+    assert snapshot["report_date_wat"] == "2026-12-16"
+    assert snapshot["timezone"] == "Africa/Lagos"
+    assert snapshot["daily"]["published"] == 1
+    assert snapshot["daily"]["pending"] == 1
+    assert snapshot["report_history"]["report_id"] == "integration-report-001"
+    assert snapshot["status"] == "ledger_derived"
+
+
+def test_report_performance_endpoint_returns_404_for_unknown_report(monkeypatch):
+    monkeypatch.delenv("OMEGAPLUS_ACCESS_USER", raising=False)
+    monkeypatch.delenv("OMEGAPLUS_ACCESS_PASSWORD", raising=False)
+    app = create_application(PredictionPerformanceLedger())
+
+    response, body = request(app, "/api/v1/reports/missing-report/performance")
+
+    assert response["status"] == "404 Not Found"
+    assert json.loads(body)["error"] == "record_not_found"
