@@ -32,10 +32,10 @@ def quote(**overrides):
     return OddsQuote(**values)
 
 
-def test_valid_quote_is_normalized_to_utc_and_eligible():
+def test_valid_quote_is_normalized_to_utc_but_not_self_authorizing():
     item = quote()
     assert item.retrieved_at_utc.tzinfo == UTC
-    assert item.is_eligible_for_value_analysis is True
+    assert item.is_eligible_for_value_analysis is False
 
 
 def test_pending_or_rejected_source_is_not_value_eligible():
