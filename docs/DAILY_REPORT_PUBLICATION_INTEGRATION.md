@@ -29,3 +29,10 @@ This service establishes a real publication-and-ledger path for actual generated
 ## Recovery and failure ordering
 
 The SQLite ledger is authoritative for report identity and immutability. If ledger insertion succeeds but the final file replacement fails, rerun the exact same input: the ledger recognizes the identical fingerprint and the retry completes the file publication. A changed payload under the same report ID is rejected before the publication target is touched. Corrections require a new report ID; issued reports are never edited in place.
+
+
+## Verified result settlement batches
+
+`VerifiedResultSettlementService.settle_batch` accepts a batch of immutable selection IDs paired with provider-supplied result records. Each selection is independently reconciled against the configured trusted-source policy and exact published fixture identity before settlement. One rejected fixture does not block other valid settlements in the same batch. The response records attempted, settled/reused and rejected counts with a reason for each rejected item.
+
+The batch is intentionally not a cross-selection database transaction. Successfully appended settlement events remain immutable if another item fails. Re-running the same batch is safe; identical settlement evidence is reused. Duplicate selection IDs are rejected before any item is processed. This is settlement orchestration only: result collection, adapter authentication and scheduled polling remain upstream responsibilities.
