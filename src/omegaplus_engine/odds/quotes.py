@@ -91,5 +91,9 @@ class OddsQuote:
 
     @property
     def is_eligible_for_value_analysis(self) -> bool:
-        """Whether this observation has passed the source-licence gate."""
-        return self.licence_status == "approved"
+        """Standalone quote records cannot prove authoritative source approval.
+
+        Use OddsQuoteLedger.list_quotes(eligible_only=True), which checks the
+        append-only source review history at the quote retrieval timestamp.
+        """
+        return False
