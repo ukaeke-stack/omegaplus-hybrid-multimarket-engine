@@ -11,9 +11,10 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import re
-from typing import Sequence
+from collections.abc import Mapping, Sequence
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.source_registry import DataSource, require_source_permission
 from omegaplus_engine.models.expected_goals import (
     ExpectedGoalsModel,
     fit_expected_goals_model,
@@ -30,6 +31,8 @@ class GovernedExpectedGoalsInputs:
     dataset_fingerprint: str
     readiness_audit_fingerprint: str
     fit_cutoff_utc: datetime
+    row_sources: Mapping[str, str]
+    source_registry: Mapping[str, DataSource]
     market_scope: str = "over_2_5"
     evaluation_authorized: bool = False
     forecasting_authorized: bool = False
@@ -69,7 +72,7 @@ def _validate_fingerprint(value: str, name: str) -> str:
     return value
 
 
-def _training_fingerprint(records: Sequence[MatchRecord]) -> str:
+def _training_fingerprint(records: Sequence[MatchRecord], row_sources: Mapping[str, str]) -> str:
     rows = []
     for record in records:
         rows.append({
@@ -82,7 +85,10 @@ def _training_fingerprint(records: Sequence[MatchRecord]) -> str:
             "away_goals": record.away_goals,
             "source": record.source,
         })
-    payload = json.dumps(rows, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    payload = json.dumps({
+        "rows": rows,
+        "row_sources": {match_id: row_sources[match_id] for match_id in sorted(row_sources)},
+    }, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -123,6 +129,20 @@ def fit_governed_expected_goals(
         raise ValueError("minimum_rows must be an integer >= 2")
     if len(rows) < minimum_rows:
         raise ValueError(f"at least {minimum_rows} training records are required")
+    if not isinstance(inputs.row_sources, Mapping) or not isinstance(inputs.source_registry, Mapping):
+        raise PermissionError("row_sources and source_registry are required for governed expected-goals training")
+    row_ids = [row.match_id for row in rows if isinstance(row, MatchRecord)]
+    if len(row_ids) != len(rows) or len(set(row_ids)) != len(row_ids):
+        raise ValueError("training records must have valid, unique match IDs before source approval")
+    if set(inputs.row_sources) != set(row_ids):
+        raise PermissionError("row_sources must identify exactly one approved source for every training record")
+    if any(not isinstance(source_id, str) or not source_id.strip() for source_id in inputs.row_sources.values()):
+        raise PermissionError("every training record must map to a non-empty source ID")
+    for source_id in sorted(set(inputs.row_sources.values())):
+        source = inputs.source_registry.get(source_id)
+        if not isinstance(source, DataSource) or source.source_id != source_id:
+            raise PermissionError(f"training source {source_id!r} is missing or mismatched in the source registry")
+        require_source_permission(source, "model_training")
 
     seen: set[str] = set()
     previous: datetime | None = None
@@ -154,7 +174,7 @@ def fit_governed_expected_goals(
         model=model,
         dataset_fingerprint=dataset_fp,
         readiness_audit_fingerprint=audit_fp,
-        training_fingerprint=_training_fingerprint(rows),
+        training_fingerprint=_training_fingerprint(rows, inputs.row_sources),
         fit_cutoff_utc=cutoff,
         training_rows=len(rows),
     )

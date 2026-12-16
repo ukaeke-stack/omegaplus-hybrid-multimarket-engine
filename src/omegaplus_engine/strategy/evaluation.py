@@ -15,6 +15,7 @@ import random
 from typing import Iterable, Sequence
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.source_registry import DataSource
 from omegaplus_engine.markets.goal_distribution import goal_market_probabilities
 from omegaplus_engine.models.governed_expected_goals import (
     GovernedExpectedGoalsInputs, fit_governed_expected_goals,
@@ -58,7 +59,8 @@ def _validate_candidate(candidate: StrategyCandidate, name: str) -> None:
 
 def _candidate_probability(candidate: StrategyCandidate, training: list[MatchRecord],
                            fold: EvaluationFold, fixture: MatchRecord,
-                           readiness_audit_fingerprint: str | None = None) -> float:
+                           readiness_audit_fingerprint: str | None = None,
+                           source_registry: dict[str, DataSource] | None = None) -> float:
     params = dict(candidate.parameters)
     if candidate.strategy_family == "governed_expected_goals":
         if set(params) != {"prior_strength"}:
@@ -82,6 +84,8 @@ def _candidate_probability(candidate: StrategyCandidate, training: list[MatchRec
                 dataset_fingerprint=dataset_fingerprint,
                 readiness_audit_fingerprint=readiness_audit_fingerprint,
                 fit_cutoff_utc=fold.fit_cutoff_utc,
+                row_sources={row.match_id: row.source for row in training_rows},
+                source_registry=source_registry,
             ),
             training_authorized=True,
             minimum_rows=2,
@@ -259,6 +263,7 @@ def evaluate_rolling_origin(
     confidence_level: float = 0.95,
     bootstrap_seed: int = 1729,
     readiness_audit_fingerprint: str | None = None,
+    source_registry: dict[str, DataSource] | None = None,
 ) -> dict:
     """Evaluate candidate, prevalence baseline and optional champion on identical fixtures.
 
@@ -347,7 +352,7 @@ def evaluate_rolling_origin(
                 "fold_id": fold.fold_id,
                 "competition": fixture.competition,
                 "probability": _candidate_probability(
-                    candidate, training, fold, fixture, readiness_audit_fingerprint
+                    candidate, training, fold, fixture, readiness_audit_fingerprint, source_registry
                 ),
                 "outcome": outcome,
             })
@@ -464,6 +469,7 @@ def evaluate_candidate_cohort(
     confidence_level: float = 0.95,
     bootstrap_seed: int = 1729,
     readiness_audit_fingerprint: str | None = None,
+    source_registry: dict[str, DataSource] | None = None,
 ) -> dict:
     """Evaluate a predeclared candidate cohort with family-wise interval correction.
 
@@ -492,6 +498,7 @@ def evaluate_candidate_cohort(
             confidence_level=adjusted_confidence,
             bootstrap_seed=bootstrap_seed + index * 1009,
             readiness_audit_fingerprint=readiness_audit_fingerprint,
+            source_registry=source_registry,
         )
         results.append(result)
     comparison_key = "champion" if champion is not None else "league_prevalence"

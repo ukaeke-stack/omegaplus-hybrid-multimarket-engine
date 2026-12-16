@@ -44,3 +44,14 @@ extra, unregistered, disabled, or unapproved source evidence fails closed.
 The row-to-source mapping is included in the candidate training fingerprint.
 This checks declared governance metadata; it does not independently verify
 provider identity, licence interpretation, factual accuracy, or provenance.
+
+
+## Expected-goals model-fitting boundary
+
+The governed expected-goals fitter also requires an exact row-to-source mapping
+and source registry. Every training record must map to one registered source
+that is acquisition-enabled and explicitly approved for model training. Missing,
+extra, malformed, unregistered, disabled, or unapproved mappings fail closed.
+The mapping is included in the fitted candidate's training fingerprint.
+Synthetic test sources validate the enforcement mechanism only; they are not
+approved real-world datasets or historical performance evidence.
