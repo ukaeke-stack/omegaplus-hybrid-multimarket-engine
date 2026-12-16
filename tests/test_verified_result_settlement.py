@@ -13,7 +13,7 @@ KICKOFF = datetime(2026, 12, 1, 15, 0, tzinfo=UTC)
 
 
 def record(source, *, home_goals=2, away_goals=1, match_id="fixture-1",
-           home="Home FC", away="Away FC"):
+           home="Home FC", away="Away FC", result_state="full_time"):
     return MatchRecord(
         match_id=match_id,
         kickoff_utc=KICKOFF,
@@ -23,7 +23,8 @@ def record(source, *, home_goals=2, away_goals=1, match_id="fixture-1",
         home_goals=home_goals,
         away_goals=away_goals,
         source=source,
-        retrieved_at_utc=KICKOFF + timedelta(hours=3),
+        retrieved_at_utc=KICKOFF + timedelta(hours=6),
+        result_state=result_state,
     )
 
 
