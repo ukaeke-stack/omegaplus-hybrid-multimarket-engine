@@ -1,0 +1,135 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+
+from omegaplus_engine.data.fixture_store import FixtureStore
+from omegaplus_engine.api.match_centre import create_match_centre_app
+from omegaplus_engine.services.match_centre import MatchCentreReadService
+
+
+class AllowSignedIn:
+    def authorize(self, principal, permission):
+        return principal == "signed-in-user" and permission == "match_centre:read"
+
+
+class DenyAll:
+    def authorize(self, principal, permission):
+        return False
+
+
+def _record(fixture_id, kickoff, retrieved):
+    return {
+        "fixture_id": fixture_id,
+        "kickoff_utc": kickoff,
+        "status": "scheduled",
+        "season": "2026/27",
+        "competition": {"id": "league-1", "name": "Premier Division", "country": "Nigeria"},
+        "home_team": {"id": "team-a", "name": "Alpha FC"},
+        "away_team": {"id": "team-b", "name": "Beta FC"},
+        "source": {
+            "source_id": "approved-feed",
+            "provider": "Approved Feed",
+            "record_id": fixture_id,
+            "fingerprint": "fingerprint-" + fixture_id,
+            "retrieved_at_utc": retrieved,
+        },
+        "verified": False,
+    }
+
+
+def _setup(authorizer=None):
+    now = datetime.now(timezone.utc)
+    retrieved = now.isoformat()
+    store = FixtureStore()
+    store.record_observations([
+        _record("fixture-one", (now + timedelta(hours=1)).isoformat(), retrieved),
+        _record("fixture-two", (now + timedelta(hours=2)).isoformat(), retrieved),
+    ])
+    service = MatchCentreReadService(store, authorizer or AllowSignedIn())
+    return store, create_match_centre_app(service, principal_dependency=lambda: "signed-in-user")
+
+
+def test_http_adapter_returns_service_data_and_pagination():
+    store, app = _setup()
+    try:
+        response = TestClient(app).get(
+            "/api/v1/match-centre/fixtures",
+            params=[("statuses", "scheduled"), ("limit", "1")],
+        )
+        assert response.status_code == 200
+        payload = response.json()
+        assert len(payload["data"]) == 1
+        assert payload["pagination"]["total"] == 2
+        assert payload["pagination"]["has_more"] is True
+        assert payload["source"]["state"] == "available"
+    finally:
+        store.close()
+
+
+def test_host_authentication_dependency_rejects_anonymous_request():
+    store = FixtureStore()
+    try:
+        service = MatchCentreReadService(store, AllowSignedIn())
+
+        def require_login():
+            raise HTTPException(status_code=401, detail="Authentication required")
+
+        app = create_match_centre_app(service, principal_dependency=require_login)
+        response = TestClient(app).get("/api/v1/match-centre/fixtures")
+        assert response.status_code == 401
+    finally:
+        store.close()
+
+
+def test_service_permission_failure_maps_to_forbidden():
+    store, _ = _setup()
+    try:
+        service = MatchCentreReadService(store, DenyAll())
+        app = create_match_centre_app(
+            service, principal_dependency=lambda: "signed-in-user"
+        )
+        response = TestClient(app).get("/api/v1/match-centre/fixtures")
+        assert response.status_code == 403
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"date_wat": "20261216"},
+        {"sort": "unsupported"},
+        {"limit": "0"},
+        {"offset": "-1"},
+    ],
+)
+def test_invalid_query_parameters_return_422(params):
+    store, app = _setup()
+    try:
+        response = TestClient(app).get("/api/v1/match-centre/fixtures", params=params)
+        assert response.status_code == 422
+    finally:
+        store.close()
+
+
+def test_app_factory_requires_a_host_authentication_dependency():
+    store = FixtureStore()
+    try:
+        service = MatchCentreReadService(store, AllowSignedIn())
+        with pytest.raises(TypeError, match="principal_dependency"):
+            create_match_centre_app(service, principal_dependency=None)
+    finally:
+        store.close()
+
+
+def test_authentication_dependency_must_return_a_principal():
+    store = FixtureStore()
+    try:
+        service = MatchCentreReadService(store, AllowSignedIn())
+        app = create_match_centre_app(service, principal_dependency=lambda: None)
+        response = TestClient(app).get("/api/v1/match-centre/fixtures")
+        assert response.status_code == 401
+    finally:
+        store.close()
