@@ -31,6 +31,10 @@ def _validate_plan(plan):
     if not isinstance(plan, Mapping):
         raise TypeError("plan must be a mapping or plan.to_dict() result")
     supplied = dict(plan)
+    try:
+        _canonical(supplied)
+    except (TypeError, ValueError) as exc:
+        raise LedgerIntegrityError("plan must contain finite JSON-compatible values") from exc
     fingerprint = supplied.pop("plan_fingerprint", None)
     if not isinstance(fingerprint, str) or SHA256.fullmatch(fingerprint) is None:
         raise LedgerIntegrityError("invalid plan fingerprint")
@@ -45,10 +49,7 @@ def _validate_plan(plan):
         raise LedgerIntegrityError("plan does not match the complete MODEL-18 schema")
     if supplied["schema"] != "omegaplus-preregistered-evaluation-plan-v1":
         raise LedgerIntegrityError("unsupported pre-registration plan schema")
-    try:
-        canonical_supplied = _canonical(supplied)
-    except (TypeError, ValueError) as exc:
-        raise LedgerIntegrityError("plan must contain finite JSON-compatible values") from exc
+    canonical_supplied = _canonical(supplied)
     if hashlib.sha256(canonical_supplied.encode()).hexdigest() != fingerprint:
         raise LedgerIntegrityError("plan fingerprint mismatch")
 
