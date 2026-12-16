@@ -137,6 +137,115 @@ class VerifiedResultSettlementService:
         self.settlement_ledger = settlement_ledger
         self.audit_store = audit_store
 
+
+    def settle_available(
+        self,
+        market_id: str,
+        candidate_id: str,
+        *,
+        evidence_limit_per_source: int = 1000,
+    ) -> dict:
+        """Settle pending shadow fixtures from unambiguous stored evidence.
+
+        This is an on-demand batch operation, not a polling scheduler or data
+        acquisition adapter. Conflicting/multiple evidence for one source and
+        fixture is reported as ambiguous rather than silently selecting a row.
+        """
+        for name, value in (("market_id", market_id), ("candidate_id", candidate_id)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be non-empty")
+        if (isinstance(evidence_limit_per_source, bool)
+                or not isinstance(evidence_limit_per_source, int)
+                or not 1 <= evidence_limit_per_source <= 1000):
+            raise ValueError("evidence_limit_per_source must be between 1 and 1000")
+        list_forecasts = getattr(self.settlement_ledger, "list_forecasts", None)
+        list_settlements = getattr(self.settlement_ledger, "list_settlements", None)
+        if not callable(list_forecasts) or not callable(list_settlements):
+            raise ValueError("settlement ledger must expose list_forecasts and list_settlements")
+        forecasts = list_forecasts(market_id, candidate_id)
+        settled_ids = {
+            row["match_id"] for row in list_settlements(market_id, candidate_id)
+        }
+        pending = {
+            row["match_id"] for row in forecasts
+            if row["match_id"] not in settled_ids
+        }
+        if not pending:
+            return {"settled": [], "skipped": [], "pending_count": 0,
+                    "invalid_evidence": []}
+
+        by_match: dict[str, dict[str, list[tuple[int, object]]]] = {}
+        invalid_evidence = []
+        for source_id, store in self.evidence_stores.items():
+            for row in store.list_for_source(source_id, limit=evidence_limit_per_source):
+                try:
+                    record = self.normalizers[source_id].normalize(row)
+                except (ValueError, PermissionError, UnicodeError) as exc:
+                    invalid_evidence.append({
+                        "source_id": source_id,
+                        "evidence_id": row.evidence_id,
+                        "reason": str(exc),
+                    })
+                    continue
+                if record.match_id not in pending:
+                    continue
+                by_match.setdefault(record.match_id, {}).setdefault(source_id, []).append(
+                    (row.evidence_id, record)
+                )
+
+        settled, skipped = [], []
+        for match_id in sorted(pending):
+            source_rows = by_match.get(match_id, {})
+            if not source_rows:
+                skipped.append({"match_id": match_id, "reason": "no_valid_stored_evidence"})
+                continue
+            duplicate_sources = sorted(
+                source for source, rows in source_rows.items() if len(rows) != 1
+            )
+            if duplicate_sources:
+                skipped.append({
+                    "match_id": match_id,
+                    "reason": "ambiguous_multiple_evidence_rows_for_source",
+                    "source_ids": duplicate_sources,
+                })
+                continue
+            selected_groups = [
+                self.trust_policy.source_independence_groups[source]
+                for source in source_rows
+            ]
+            if len(set(selected_groups)) != len(selected_groups):
+                skipped.append({
+                    "match_id": match_id,
+                    "reason": "duplicate_upstream_independence_group",
+                })
+                continue
+            if len(source_rows) < self.trust_policy.minimum_independent_sources:
+                skipped.append({
+                    "match_id": match_id,
+                    "reason": "insufficient_independent_sources",
+                    "available_sources": sorted(source_rows),
+                })
+                continue
+            evidence_ids = {
+                source: rows[0][0] for source, rows in source_rows.items()
+            }
+            try:
+                result = self.settle(market_id, candidate_id, evidence_ids)
+            except (ValueError, PermissionError, LookupError, KeyError) as exc:
+                skipped.append({
+                    "match_id": match_id,
+                    "reason": "verified_settlement_rejected",
+                    "detail": str(exc),
+                })
+                continue
+            settled.append({"match_id": match_id, **result})
+        return {
+            "settled": settled,
+            "skipped": skipped,
+            "pending_count": len(pending),
+            "invalid_evidence": invalid_evidence,
+        }
+
     def settle(
         self,
         market_id: str,
