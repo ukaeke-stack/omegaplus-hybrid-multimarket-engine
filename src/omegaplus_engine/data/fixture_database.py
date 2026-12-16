@@ -37,6 +37,7 @@ class FixtureDatabaseSettings:
             raise ValueError("trusted source IDs must be non-empty")
         if len(normalized) != len(set(normalized)):
             raise ValueError("trusted source IDs must be unique")
+        object.__setattr__(self, "database_path", Path(path_text).expanduser())
         object.__setattr__(self, "trusted_source_ids", normalized)
 
     @classmethod
@@ -75,7 +76,7 @@ class FixtureDatabase(AbstractContextManager["FixtureDatabase"]):
                 path, trusted_source_ids=self.settings.trusted_source_ids
             )
             self._initialize_schema_version(path)
-        except (OSError, sqlite3.Error, ValueError):
+        except (OSError, sqlite3.Error, ValueError, RuntimeError):
             if "store" in locals():
                 store.close()
             raise
