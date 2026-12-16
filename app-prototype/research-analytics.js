@@ -157,7 +157,7 @@
   const normalize=v=>v/total;
   return {available:true,classification:"exploratory_poisson_baseline_not_production_forecast",home_team:homeTeam,away_team:awayTeam,expected_goals:{home:Number(lambdaHome.toFixed(4)),away:Number(lambdaAway.toFixed(4))},probabilities:{home_win:normalize(homeWin),draw:normalize(draw),away_win:normalize(awayWin),over_2_5:normalize(over25),both_teams_to_score:normalize(btts)},most_likely_score_grid_cell:best,home_sample:home.length,away_sample:away.length,source_fixture_ids:{home:home.map(m=>m.fixture_id),away:away.map(m=>m.fixture_id)},rejected_count:rejected,cutoff:cutoff||null,model_notes:"Independent Poisson goal counts; expected goals are simple averages of verified home attack/away defence and away attack/home defence. No lineup, injury, strength adjustment, calibration or market data is included. Grid is truncated at "+maxGoals+" goals and normalized within that grid."};
  }
-\n function compareTeams(records,teamA,teamB,options={}){
+ function compareTeams(records,teamA,teamB,options={}){
   if(teamA.toLowerCase()===teamB.toLowerCase())throw new TypeError("Choose two different teams.");
   return {team_a:summarizeTeam(records,teamA,options),team_b:summarizeTeam(records,teamB,options),cutoff:options.cutoff||null};
  }
