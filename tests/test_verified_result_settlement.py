@@ -198,10 +198,11 @@ def test_service_settles_real_shadow_ledger_only_after_consensus(tmp_path):
         settlement_ledger=ledger, audit_store=audit,
     )
     try:
-        result = service.settle(
-            candidate.market_id, candidate.candidate_id,
-            {source: row.evidence_id for source, row in ids.items()},
-        )
+        batch = service.settle_available(candidate.market_id, candidate.candidate_id)
+        assert batch["pending_count"] == 1
+        assert batch["skipped"] == []
+        assert len(batch["settled"]) == 1
+        result = batch["settled"][0]
         assert result["status"] == "settlement_recorded"
         assert result["match_id"] == "canonical-1"
         evidence = ledger.build_evidence(
