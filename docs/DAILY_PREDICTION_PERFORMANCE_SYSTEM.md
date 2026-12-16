@@ -17,6 +17,7 @@ Publication is immutable. Repeating the exact same report is idempotent; attempt
 - Each selection is pending until a settlement event is appended.
 - Settlement events require an explicit source-provenance reference, settlement time, retrieval time, and result status.
 - Win/loss events require a non-negative full-time score; void events do not carry a score.
+- The Over 2.5 settlement adapter requires an explicit final-result state and derives win at three or more total goals, loss at two or fewer. It does not authenticate the source; source verification remains the caller's responsibility.
 - A changed settlement must explicitly reference the latest event it corrects. The prior event remains preserved.
 - Daily and cumulative accuracy use wins divided by wins plus losses. Pending selections are excluded; voids are reported separately.
 - Every performance response exposes published, win, loss, void, pending, settled-decision counts, and accuracy. Accuracy is null when there are no decided selections.
@@ -24,7 +25,7 @@ Publication is immutable. Repeating the exact same report is idempotent; attempt
 ## Delivery sequence
 
 1. Establish append-only report and selection publication storage. **Implemented in this draft.**
-2. Add immutable settlement events, explicit corrections, and daily/cumulative aggregation. **Implemented in this draft.**
+2. Add immutable settlement events, explicit corrections, daily/cumulative aggregation, and a score-derived Over 2.5 settlement adapter. **Implemented in this draft.**
 3. Connect verified fixture/result capture and provider-rights evidence. **Not implemented.**
 4. Add scheduled result polling, retries, failure alerts, and reconciliation. **Not implemented.**
 5. Connect the OMEGAPLUS Over 2.5 report and Daily Deep Football Picks publication paths. **Not implemented.**
