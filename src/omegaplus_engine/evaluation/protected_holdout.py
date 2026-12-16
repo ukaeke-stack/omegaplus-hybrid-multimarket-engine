@@ -136,6 +136,8 @@ def run_preregistered_expected_goals_holdout(
         raise TypeError("candidate must be a GovernedExpectedGoalsCandidate")
     if not isinstance(candidate_id, str) or not candidate_id.strip():
         raise ValueError("candidate_id must be a non-empty string")
+    if candidate.training_authorized is not True:
+        raise PermissionError("candidate must retain its explicit training authorization")
     if candidate.forecasting_authorized or candidate.production_authorized:
         raise PermissionError("holdout candidate must not be forecasting or production authorized")
     if candidate.evaluation_authorized:
