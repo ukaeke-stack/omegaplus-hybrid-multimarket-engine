@@ -260,6 +260,27 @@ def registered_partitions():
     )
 
 
+
+def test_registered_promotion_rejects_ledger_configured_for_unverified_settlement():
+    registry = ExperimentRegistry()
+    candidate, benchmark, manifest, _ = registered_research(registry)
+    ledger = ShadowForecastLedger(allow_unverified_settlement=True)
+    try:
+        with pytest.raises(PermissionError, match="promotion evidence cannot use a ledger configured for unverified settlement"):
+            assess_registered_promotion_eligibility_with_partitions(
+                registry, manifest.experiment_id,
+                holdout(
+                    candidate_id=candidate.candidate_id,
+                    candidate_artifact_fingerprint=candidate.artifact_fingerprint,
+                    benchmark_id=benchmark.candidate_id,
+                ),
+                ledger, policy(minimum_shadow_settled_samples=2), registered_partitions(),
+            )
+    finally:
+        ledger.close()
+        registry.close()
+
+
 def test_registered_promotion_assessment_binds_artifact_candidate_and_exact_fixture_sets():
     registry = ExperimentRegistry()
     candidate, benchmark, manifest, evidence = registered_research(registry)
