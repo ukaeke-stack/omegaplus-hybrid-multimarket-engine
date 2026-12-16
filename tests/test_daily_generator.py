@@ -143,3 +143,21 @@ def test_changed_generation_cannot_overwrite_published_report_artifacts(tmp_path
 
     assert json_path.read_text(encoding="utf-8") == original_json
     assert markdown_path.read_text(encoding="utf-8") == original_markdown
+
+
+def test_identical_generation_retry_reuses_immutable_report(tmp_path):
+    inputs = write_inputs(tmp_path)
+    first = run_generation(tmp_path, inputs)
+    second = run_generation(tmp_path, inputs)
+    assert first["publication"]["report_fingerprint"] == second["publication"]["report_fingerprint"]
+    assert second["publication"]["ledger_status"] == "existing_report_reused"
+
+
+def test_rejects_credentials_in_source_manifest_before_publication(tmp_path):
+    inputs = write_inputs(tmp_path)
+    rights = json.loads(inputs[2].read_text(encoding="utf-8"))
+    rights["api_key"] = "must-not-be-persisted"
+    inputs[2].write_text(json.dumps(rights), encoding="utf-8")
+    with pytest.raises(ValueError, match="credential-like field"):
+        run_generation(tmp_path, inputs)
+    assert not (tmp_path / "data" / "performance.sqlite").exists()
