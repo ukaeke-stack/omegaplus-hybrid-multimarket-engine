@@ -8,8 +8,10 @@ caller has never inspected the holdout through another route.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Callable, Sequence, TypeVar
+from datetime import datetime, timezone
+import hashlib
+import json
+from typing import Callable, TypeVar
 
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.evaluation.preregistered_plan import PreregisteredEvaluationPlan
@@ -23,20 +25,60 @@ R = TypeVar("R")
 
 @dataclass(frozen=True, slots=True)
 class ProtectedHoldoutDataset:
-    """An independently fingerprinted immutable batch returned by the protected loader."""
+    """An immutable batch whose fingerprint is recomputed from canonical match rows."""
 
     dataset_fingerprint: str
     records: tuple[MatchRecord, ...]
+
+    @staticmethod
+    def compute_fingerprint(records: tuple[MatchRecord, ...]) -> str:
+        """Return the canonical SHA-256 digest for this protected record schema."""
+        if not isinstance(records, tuple) or not records:
+            raise ValueError("protected holdout records must be a non-empty tuple")
+        rows = []
+        seen: set[str] = set()
+        for row in records:
+            if not isinstance(row, MatchRecord):
+                raise ValueError("protected holdout records must contain only MatchRecord values")
+            if not isinstance(row.match_id, str) or not row.match_id.strip() or row.match_id in seen:
+                raise ValueError("protected holdout records require unique non-empty match IDs")
+            seen.add(row.match_id)
+            for field, value in (
+                ("kickoff_utc", row.kickoff_utc),
+                ("retrieved_at_utc", row.retrieved_at_utc),
+            ):
+                if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+                    raise ValueError(f"protected record {row.match_id} has invalid {field}")
+            rows.append({
+                "match_id": row.match_id,
+                "kickoff_utc": row.kickoff_utc.astimezone(timezone.utc).isoformat(),
+                "competition": row.competition,
+                "home_team": row.home_team,
+                "away_team": row.away_team,
+                "home_goals": row.home_goals,
+                "away_goals": row.away_goals,
+                "source": row.source,
+                "retrieved_at_utc": row.retrieved_at_utc.astimezone(timezone.utc).isoformat(),
+            })
+        rows.sort(key=lambda item: item["match_id"])
+        payload = {
+            "schema": "omegaplus-protected-match-records-v1",
+            "records": rows,
+        }
+        encoded = json.dumps(
+            payload, sort_keys=True, separators=(",", ":"),
+            ensure_ascii=False, allow_nan=False,
+        )
+        return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
     def __post_init__(self) -> None:
         if not isinstance(self.dataset_fingerprint, str) or len(self.dataset_fingerprint) != 64:
             raise ValueError("protected dataset fingerprint must be a SHA-256 hex digest")
         if any(ch not in "0123456789abcdef" for ch in self.dataset_fingerprint):
             raise ValueError("protected dataset fingerprint must be lowercase SHA-256 hex")
-        if not isinstance(self.records, tuple) or not self.records:
-            raise ValueError("protected holdout records must be a non-empty tuple")
-        if any(not isinstance(row, MatchRecord) for row in self.records):
-            raise ValueError("protected holdout records must contain only MatchRecord values")
+        actual = self.compute_fingerprint(self.records)
+        if actual != self.dataset_fingerprint:
+            raise ValueError("protected dataset fingerprint does not match canonical records")
 
 
 def run_preregistered_holdout_evaluation(
