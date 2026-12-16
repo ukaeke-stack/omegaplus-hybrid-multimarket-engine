@@ -219,5 +219,6 @@ def test_register_persists_the_validated_mapping_snapshot(tmp_path, monkeypatch)
     record = ledger.register(supplied)
 
     assert supplied.iterations == 1
-    assert json.loads(record["plan_json"]) == plan
+    # JSON storage normalizes tuples to arrays; compare the canonical JSON snapshot.
+    assert json.loads(record["plan_json"]) == json.loads(json.dumps(plan))
     assert ledger.verify_plan(plan)["plan_id"] == "stable-snapshot"
