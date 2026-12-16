@@ -58,7 +58,7 @@ def test_expired_lease_is_reclaimed_and_old_worker_cannot_acknowledge():
     fresh = store.claim("worker-new", lease_seconds=20, now=BASE + timedelta(seconds=7))
     assert fresh["item_id"] == queued["item_id"]
     assert fresh["lease_token"] != old["lease_token"]
-    with pytest.raises(OutboxConflict, match="expired or owned"):
+    with pytest.raises(OutboxConflict, match="expired, or owned"):
         store.acknowledge(
             old["item_id"], old["lease_token"], worker="worker-old",
             external_receipt="late", now=BASE + timedelta(seconds=8),
@@ -71,7 +71,7 @@ def test_expired_lease_cannot_be_acknowledged_before_reclaim():
     store = TransactionalOutbox()
     store.enqueue("expired-before-reclaim", {"fixture": "fx-4"}, now=BASE)
     claim = store.claim("worker-a", lease_seconds=5, now=BASE + timedelta(seconds=1))
-    with pytest.raises(OutboxConflict, match="expired or owned"):
+    with pytest.raises(OutboxConflict, match="expired, or owned"):
         store.acknowledge(
             claim["item_id"], claim["lease_token"], worker="worker-a",
             external_receipt="too-late", now=BASE + timedelta(seconds=7),
@@ -163,7 +163,7 @@ def test_expired_lease_cannot_be_released_for_retry():
     store = TransactionalOutbox()
     store.enqueue("expired-retry", {"fixture": "fx-9"}, now=BASE)
     claim = store.claim("worker-a", lease_seconds=5, now=BASE + timedelta(seconds=1))
-    with pytest.raises(OutboxConflict, match="expired or owned"):
+    with pytest.raises(OutboxConflict, match="expired, or owned"):
         store.retry_or_dead_letter(
             claim["item_id"], claim["lease_token"], worker="worker-a",
             error="late retry", now=BASE + timedelta(seconds=7),
