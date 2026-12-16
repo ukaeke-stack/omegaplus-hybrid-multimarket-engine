@@ -18,3 +18,32 @@ The readiness response deliberately excludes filesystem paths, environment varia
 - No identity provider, login/session implementation, deployment configuration, metrics exporter, alerting, backup system, or database migration runner is introduced.
 - Existing Match Centre authentication and permission checks are unchanged.
 - The host must still configure lifecycle startup/shutdown and production storage operations.
+
+## Managed application lifecycle (APP-37)
+
+For a host that wants the FastAPI application to own the local SQLite
+connection lifecycle, call the existing app factory with no prebuilt service,
+a closed `FixtureDatabase`, the host's authorization policy, and its
+authentication dependency:
+
+```python
+app = create_match_centre_app(
+    None,
+    principal_dependency=require_authenticated_principal,
+    database=database,
+    authorizer=match_centre_authorizer,
+)
+```
+
+During FastAPI startup, the application opens the database and constructs
+`MatchCentreReadService` using that exact store. During shutdown, it closes
+the database, including when startup or request handling exits through an
+exception. The readiness endpoint therefore checks the same database used by
+the Match Centre service.
+
+The host still owns configuration, authentication, authorization policy,
+process hosting, and the decision to use this managed lifecycle. The existing
+prebuilt-service mode remains available for hosts that manage storage
+themselves. Managed mode rejects a database that is already open so ownership
+is explicit. No identity provider, credential scheme, deployment vendor, or
+production storage topology is selected by this change.
