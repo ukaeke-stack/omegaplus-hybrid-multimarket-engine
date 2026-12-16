@@ -49,7 +49,8 @@ class MarketEligibilityRegistry:
         self._lock = threading.RLock()
         self._db.executescript("""
             CREATE TABLE IF NOT EXISTS market_eligibility_events (
-                event_id TEXT PRIMARY KEY,
+                sequence_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_id TEXT NOT NULL UNIQUE,
                 market_id TEXT NOT NULL,
                 state TEXT NOT NULL CHECK(state IN (
                     'benchmark_blocked', 'validation_pending',
@@ -61,7 +62,7 @@ class MarketEligibilityRegistry:
                 occurred_at_utc TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_market_eligibility_latest
-                ON market_eligibility_events(market_id, occurred_at_utc, event_id);
+                ON market_eligibility_events(market_id, sequence_id);
             CREATE TRIGGER IF NOT EXISTS market_eligibility_events_no_update
                 BEFORE UPDATE ON market_eligibility_events
                 BEGIN SELECT RAISE(ABORT, 'market eligibility events are append-only'); END;
@@ -109,10 +110,25 @@ class MarketEligibilityRegistry:
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
         event_id = "market_eligibility_" + hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:24]
         with self._lock:
-            self._db.execute(
-                "INSERT INTO market_eligibility_events VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (event_id, market, selected.value, reason.strip(), evidence, actor.strip(), occurred),
-            )
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                latest = self._db.execute(
+                    "SELECT state FROM market_eligibility_events WHERE market_id = ? "
+                    "ORDER BY sequence_id DESC LIMIT 1", (market,),
+                ).fetchone()
+                if selected is MarketEligibilityState.APPROVED:
+                    if latest is None or latest["state"] != MarketEligibilityState.AWAITING_HUMAN_APPROVAL.value:
+                        raise PermissionError("approval requires a prior awaiting_human_approval state")
+                self._db.execute(
+                    "INSERT INTO market_eligibility_events "
+                    "(event_id, market_id, state, reason, evidence_fingerprint, actor, occurred_at_utc) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (event_id, market, selected.value, reason.strip(), evidence, actor.strip(), occurred),
+                )
+                self._db.execute("COMMIT")
+            except Exception:
+                self._db.execute("ROLLBACK")
+                raise
         return {"event_id": event_id, **payload}
 
     def get_state(self, market_id: str) -> dict:
@@ -123,7 +139,7 @@ class MarketEligibilityRegistry:
             row = self._db.execute(
                 "SELECT event_id, market_id, state, reason, evidence_fingerprint, actor, occurred_at_utc "
                 "FROM market_eligibility_events WHERE market_id = ? "
-                "ORDER BY occurred_at_utc DESC, event_id DESC LIMIT 1", (market,),
+                "ORDER BY sequence_id DESC LIMIT 1", (market,),
             ).fetchone()
         if row is None:
             return {
@@ -143,6 +159,6 @@ class MarketEligibilityRegistry:
             rows = self._db.execute(
                 "SELECT event_id, market_id, state, reason, evidence_fingerprint, actor, occurred_at_utc "
                 "FROM market_eligibility_events WHERE market_id = ? "
-                "ORDER BY occurred_at_utc, event_id", (market_id.strip(),),
+                "ORDER BY sequence_id", (market_id.strip(),),
             ).fetchall()
         return [dict(row) for row in rows]
