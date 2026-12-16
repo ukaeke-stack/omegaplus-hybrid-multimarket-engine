@@ -1,0 +1,62 @@
+from __future__ import annotations
+
+import io
+import json
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from omegaplus_engine.data.free_sources import (
+    acquire_archive,
+    build_archive_url,
+    sha256_bytes,
+)
+
+COMMIT = "a" * 40
+ZIP_BYTES = b"PK\x03\x04test-archive"
+
+
+def test_build_archive_url_requires_allowlisted_repo_and_full_sha():
+    assert build_archive_url("openfootball/world", COMMIT).endswith(f"/{COMMIT}")
+    with pytest.raises(ValueError):
+        build_archive_url("someone/unknown", COMMIT)
+    with pytest.raises(ValueError):
+        build_archive_url("openfootball/world", "main")
+
+
+def test_acquire_archive_writes_immutable_archive_and_manifest(tmp_path: Path):
+    response = io.BytesIO(ZIP_BYTES)
+    response.headers = {"Content-Length": str(len(ZIP_BYTES))}  # type: ignore[attr-defined]
+    with patch("omegaplus_engine.data.free_sources.urllib.request.urlopen", return_value=response):
+        result = acquire_archive("openfootball/world", COMMIT, tmp_path / "world.zip")
+
+    archive = tmp_path / "world.zip"
+    manifest = tmp_path / "world.zip.manifest.json"
+    assert archive.read_bytes() == ZIP_BYTES
+    assert result["archive_sha256"] == sha256_bytes(ZIP_BYTES)
+    assert json.loads(manifest.read_text())["commit"] == COMMIT
+    assert json.loads(manifest.read_text())["processing_status"] == "raw_archive_only_not_parsed_or_training_approved"
+
+
+def test_acquire_archive_refuses_overwrite(tmp_path: Path):
+    target = tmp_path / "world.zip"
+    target.write_bytes(b"existing")
+    with pytest.raises(FileExistsError):
+        acquire_archive("openfootball/world", COMMIT, target)
+
+
+def test_acquire_archive_rejects_non_zip_payload(tmp_path: Path):
+    response = io.BytesIO(b"not a zip")
+    response.headers = {"Content-Length": "9"}  # type: ignore[attr-defined]
+    with patch("omegaplus_engine.data.free_sources.urllib.request.urlopen", return_value=response):
+        with pytest.raises(ValueError, match="ZIP archive"):
+            acquire_archive("openfootball/world", COMMIT, tmp_path / "world.zip")
+
+
+def test_acquire_archive_enforces_size_limit(tmp_path: Path):
+    response = io.BytesIO(ZIP_BYTES)
+    response.headers = {"Content-Length": str(len(ZIP_BYTES))}  # type: ignore[attr-defined]
+    with patch("omegaplus_engine.data.free_sources.urllib.request.urlopen", return_value=response):
+        with pytest.raises(ValueError, match="maximum size"):
+            acquire_archive("openfootball/world", COMMIT, tmp_path / "world.zip", max_bytes=4)
