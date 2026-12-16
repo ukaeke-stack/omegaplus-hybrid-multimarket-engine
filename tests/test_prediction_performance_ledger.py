@@ -167,3 +167,29 @@ def test_over25_result_adapter_rejects_non_final_and_unsupported_selection(tmp_p
         ledger.settle_over25_result("sel-1", result_state="live", **common)
     with pytest.raises(ValueError, match="supported Over 2.5"):
         ledger.settle_over25_result("sel-2", result_state="final", **common)
+
+
+
+def test_in_memory_ledger_persists_across_method_connections():
+    ledger = PredictionPerformanceLedger()
+    publish(ledger)
+    settle(ledger, "sel-1", "win", (2, 1))
+    assert ledger.performance(report_date_wat="2026-12-16")["win"] == 1
+
+
+def test_report_history_returns_original_selection_and_all_corrections(tmp_path):
+    ledger = PredictionPerformanceLedger(tmp_path / "performance.sqlite")
+    publish(ledger)
+    first = settle(ledger, "sel-1", "win", (2, 1))
+    ledger.append_settlement(
+        "sel-1", status="loss", source_provenance="verified-results:corrected",
+        settled_at_utc=dt("2026-12-16T20:00:00Z"),
+        retrieved_at_utc=dt("2026-12-16T20:10:00Z"),
+        home_goals=0, away_goals=1, correction_of_event_id=first["event_id"],
+    )
+    history = ledger.report_history("over25-2026-12-16")
+    selection = history["selections"][0]
+    assert selection["selection_id"] == "sel-1"
+    assert selection["source_refs"] == ["fixture-source:1"]
+    assert [event["status"] for event in selection["settlement_events"]] == ["win", "loss"]
+    assert selection["settlement_events"][1]["correction_of_event_id"] == first["event_id"]
