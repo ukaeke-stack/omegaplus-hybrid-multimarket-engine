@@ -1,0 +1,75 @@
+"""Optional FastAPI transport adapter for the Match Centre read service.
+
+The host application must inject its own authentication dependency. This module
+never accepts a client-supplied identity or creates sessions/tokens.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import datetime, timezone
+from typing import Any
+
+from fastapi import Depends, FastAPI, HTTPException, Query
+
+from omegaplus_engine.services.match_centre import (
+    MatchCentreAccessDenied,
+    MatchCentreReadService,
+)
+
+PrincipalDependency = Callable[..., Any]
+
+
+def create_match_centre_app(
+    service: MatchCentreReadService,
+    *,
+    principal_dependency: PrincipalDependency,
+) -> FastAPI:
+    """Build an API app around an existing service and host-owned auth dependency.
+
+    `principal_dependency` must authenticate the request and return a principal.
+    It should raise HTTP 401 for missing/invalid credentials. The service's
+    authorizer independently enforces the match_centre:read permission.
+    """
+    if not callable(principal_dependency):
+        raise TypeError("principal_dependency must be a callable host authentication dependency")
+
+    app = FastAPI(
+        title="OMEGAPLUS Match Centre API",
+        version="0.1.0",
+        description=(
+            "Read-only Match Centre transport. Authentication and identity "
+            "are supplied by the hosting application."
+        ),
+    )
+
+    @app.get("/api/v1/match-centre/fixtures")
+    def list_fixtures(
+        date_wat: str | None = Query(default=None, description="Nigeria calendar date (YYYY-MM-DD)"),
+        statuses: list[str] | None = Query(default=None),
+        competition_id: str | None = Query(default=None),
+        search: str | None = Query(default=None),
+        sort: str = Query(default="kickoff_asc"),
+        limit: int = Query(default=50, ge=1, le=100),
+        offset: int = Query(default=0, ge=0),
+        include_stale: bool = Query(default=False),
+        principal: Any = Depends(principal_dependency),
+    ) -> dict[str, Any]:
+        try:
+            return service.list_fixtures(
+                principal=principal,
+                as_of_utc=datetime.now(timezone.utc).isoformat(),
+                date_wat=date_wat,
+                statuses=statuses,
+                competition_id=competition_id,
+                search=search,
+                sort=sort,
+                limit=limit,
+                offset=offset,
+                include_stale=include_stale,
+            )
+        except MatchCentreAccessDenied as exc:
+            raise HTTPException(status_code=403, detail="Match Centre access denied") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    return app
