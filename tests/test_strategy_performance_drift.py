@@ -77,7 +77,7 @@ def test_reports_window_metrics_coverage_and_deterministic_drift_signals():
         assert first["changes_recent_minus_baseline"]["mean_predicted_probability"] > 0
         assert first["changes_recent_minus_baseline"]["brier_score"] > 0
         assert first["bootstrap_confidence_intervals_95"]["brier_score_delta"][0] <= first["bootstrap_confidence_intervals_95"]["brier_score_delta"][1]
-        assert "probability_distribution_shift" in first["drift_signals"]
+        assert "mean_prediction_shift" in first["drift_signals"]
     finally:
         ledger.close()
 
