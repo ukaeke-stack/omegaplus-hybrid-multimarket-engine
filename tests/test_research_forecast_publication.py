@@ -142,3 +142,10 @@ def test_rejects_naive_fit_cutoff_and_missing_fixture_source_refs():
         source_refs=("https://fixtures.example.test/match/2",),
     )
     assert bad_fixture.source_refs
+    with pytest.raises(ValueError, match="at least one source reference"):
+        ResearchFixture(
+            match_id="upcoming-3", competition="Test League",
+            home_team="Home FC", away_team="Away FC",
+            kickoff_utc=datetime(2026, 12, 20, 15, tzinfo=timezone.utc),
+            source_refs=(),
+        )
