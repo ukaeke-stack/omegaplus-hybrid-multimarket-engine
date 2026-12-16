@@ -217,6 +217,50 @@ class PredictionPerformanceLedger:
                 raise
         return {"report_id": report_id, "status": "report_published", "report_fingerprint": report_fp}
 
+    def settle_over25_result(
+        self,
+        selection_id: str,
+        *,
+        result_state: str,
+        home_goals: int,
+        away_goals: int,
+        source_provenance: str,
+        settled_at_utc: datetime,
+        retrieved_at_utc: datetime,
+    ) -> dict:
+        """Derive an Over 2.5 settlement from an explicitly final full-time score.
+
+        This validates the result-state declaration and computes win/loss from
+        the immutable published selection. It does not authenticate the source;
+        callers must independently verify source identity and result evidence.
+        """
+        if result_state not in {"final", "finished", "full_time"}:
+            raise ValueError("result_state must explicitly indicate a final result")
+        for value, field in ((home_goals, "home_goals"), (away_goals, "away_goals")):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{field} must be a non-negative integer")
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT market, selection FROM published_selections WHERE selection_id = ?",
+                (selection_id,),
+            ).fetchone()
+        if row is None:
+            raise KeyError("selection_id does not exist in the published ledger")
+        if row["market"] != "over_2_5" or row["selection"].strip().lower() not in {
+            "over 2.5", "over 2.5 goals"
+        }:
+            raise ValueError("selection is not a supported Over 2.5 goals prediction")
+        status = "win" if home_goals + away_goals >= 3 else "loss"
+        return self.append_settlement(
+            selection_id,
+            status=status,
+            source_provenance=source_provenance,
+            settled_at_utc=settled_at_utc,
+            retrieved_at_utc=retrieved_at_utc,
+            home_goals=home_goals,
+            away_goals=away_goals,
+        )
+
     def append_settlement(
         self,
         selection_id: str,
