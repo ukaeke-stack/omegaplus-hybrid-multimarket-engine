@@ -187,12 +187,13 @@ class TransactionalOutbox:
             self._db.execute("BEGIN IMMEDIATE")
             try:
                 row = self._db.execute(
-                    "SELECT state,lease_owner,lease_token FROM outbox_items WHERE item_id=?", (item_id,)
+                    "SELECT state,lease_owner,lease_token,lease_until FROM outbox_items WHERE item_id=?", (item_id,)
                 ).fetchone()
                 if row is None:
                     raise KeyError(item_id)
-                if row["state"] != "leased" or row["lease_owner"] != owner or row["lease_token"] != lease_token:
-                    raise OutboxConflict("lease token is stale or owned by another worker")
+                if (row["state"] != "leased" or row["lease_owner"] != owner
+                        or row["lease_token"] != lease_token or row["lease_until"] <= at):
+                    raise OutboxConflict("lease token is stale, expired, or owned by another worker")
                 self._db.execute(
                     "UPDATE outbox_items SET state='delivered',lease_owner=NULL,lease_token=NULL,"
                     "lease_until=NULL WHERE item_id=?", (item_id,)
