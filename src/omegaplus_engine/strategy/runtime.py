@@ -6,6 +6,7 @@ from typing import Iterable
 
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.champion import ChampionRegistry
+from omegaplus_engine.strategy.market_eligibility import MarketEligibilityRegistry
 from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.runner import run_strategy_candidate
 from omegaplus_engine.strategy.shadow import ShadowForecastLedger
@@ -16,6 +17,7 @@ def run_champion_shadow_forecast(
     market_id: str,
     history: Iterable[MatchRecord],
     *,
+    eligibility_registry: MarketEligibilityRegistry,
     fit_cutoff_utc: datetime,
     forecast_at_utc: datetime,
     expected_code_version: str,
@@ -32,6 +34,8 @@ def run_champion_shadow_forecast(
     """
     if not isinstance(registry, ChampionRegistry):
         raise ValueError("registry must be a ChampionRegistry")
+    if not isinstance(eligibility_registry, MarketEligibilityRegistry):
+        raise ValueError("eligibility_registry must be a MarketEligibilityRegistry")
     if not isinstance(market_id, str) or not market_id.strip():
         raise ValueError("market_id must be non-empty")
     if not isinstance(expected_code_version, str) or not expected_code_version.strip():
@@ -44,6 +48,9 @@ def run_champion_shadow_forecast(
     if cutoff >= forecast_at:
         raise ValueError("fit_cutoff_utc must be earlier than forecast_at_utc")
 
+    eligibility = eligibility_registry.get_state(market_id)
+    if eligibility.get("eligible") is not True:
+        raise PermissionError(f"market is not approved for forecasting: {eligibility.get('state')}")
     champion = registry.get_champion(market_id)
     if champion is None:
         raise LookupError(f"no registered champion exists for market: {market_id}")
@@ -99,6 +106,7 @@ def run_candidate_shadow_forecast(
     benchmark: StrategyCandidate,
     history: Iterable[MatchRecord],
     *,
+    eligibility_registry: MarketEligibilityRegistry,
     ledger: ShadowForecastLedger,
     match_id: str,
     competition: str,
@@ -119,12 +127,17 @@ def run_candidate_shadow_forecast(
     """
     if not isinstance(champion_registry, ChampionRegistry):
         raise ValueError("champion_registry must be a ChampionRegistry")
+    if not isinstance(eligibility_registry, MarketEligibilityRegistry):
+        raise ValueError("eligibility_registry must be a MarketEligibilityRegistry")
     if not isinstance(ledger, ShadowForecastLedger):
         raise ValueError("ledger must be a ShadowForecastLedger")
     if not isinstance(candidate, StrategyCandidate) or not isinstance(benchmark, StrategyCandidate):
         raise ValueError("candidate and benchmark must be StrategyCandidate values")
     if candidate.market_id != benchmark.market_id:
         raise ValueError("candidate and benchmark must use the same market")
+    eligibility = eligibility_registry.get_state(candidate.market_id)
+    if eligibility.get("eligible") is not True:
+        raise PermissionError(f"market is not approved for forecasting: {eligibility.get('state')}")
     if candidate.market_id != "over_2_5":
         raise NotImplementedError("paired shadow runtime currently supports only the over_2_5 market")
     if candidate.candidate_id == benchmark.candidate_id:
@@ -210,6 +223,7 @@ def run_active_champion_health_shadow_forecast(
     market_id: str,
     history: Iterable[MatchRecord],
     *,
+    eligibility_registry: MarketEligibilityRegistry,
     ledger: ShadowForecastLedger,
     match_id: str,
     competition: str,
@@ -229,12 +243,17 @@ def run_active_champion_health_shadow_forecast(
     """
     if not isinstance(registry, ChampionRegistry):
         raise ValueError("registry must be a ChampionRegistry")
+    if not isinstance(eligibility_registry, MarketEligibilityRegistry):
+        raise ValueError("eligibility_registry must be a MarketEligibilityRegistry")
     if not isinstance(ledger, ShadowForecastLedger):
         raise ValueError("ledger must be a ShadowForecastLedger")
     if not isinstance(market_id, str) or not market_id.strip():
         raise ValueError("market_id must be non-empty")
     if market_id.strip() != "over_2_5":
         raise NotImplementedError("active champion health shadow currently supports only over_2_5")
+    eligibility = eligibility_registry.get_state(market_id.strip())
+    if eligibility.get("eligible") is not True:
+        raise PermissionError(f"market is not approved for forecasting: {eligibility.get('state')}")
     for name, value in (
         ("kickoff_utc", kickoff_utc), ("fit_cutoff_utc", fit_cutoff_utc),
         ("forecast_at_utc", forecast_at_utc),
