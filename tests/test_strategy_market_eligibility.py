@@ -1,0 +1,76 @@
+from datetime import datetime, timezone
+import sqlite3
+import pytest
+from omegaplus_engine.strategy.market_eligibility import MarketEligibilityRegistry
+
+NOW = datetime(2026, 12, 16, 8, 0, tzinfo=timezone.utc)
+EVIDENCE = "sha256:" + "a" * 64
+
+
+def test_unknown_market_is_blocked_by_default():
+    registry = MarketEligibilityRegistry()
+    state = registry.get_state("over_2_5")
+    assert state["state"] == "benchmark_blocked"
+    assert state["eligible"] is False
+    registry.close()
+
+
+def test_skipped_benchmark_cannot_be_interpreted_as_approval():
+    registry = MarketEligibilityRegistry()
+    registry.set_state("over_2_5", "benchmark_blocked",
+        reason="MODEL-12 audit skipped: pinned artifact unavailable",
+        actor="research-operator", occurred_at_utc=NOW)
+    assert registry.get_state("over_2_5")["eligible"] is False
+    with pytest.raises(PermissionError, match="verified evidence fingerprint"):
+        registry.set_state("over_2_5", "approved", reason="benchmark skipped",
+            actor="research-operator", occurred_at_utc=NOW)
+    registry.close()
+
+
+def test_approval_requires_evidence_fingerprint_and_human_actor():
+    registry = MarketEligibilityRegistry()
+    with pytest.raises(PermissionError, match="cannot approve"):
+        registry.set_state("over_2_5", "approved", reason="CI passed",
+            actor="benchmark", occurred_at_utc=NOW, evidence_fingerprint=EVIDENCE)
+    registry.set_state("over_2_5", "awaiting_human_approval",
+        reason="evidence package ready for review", actor="research-operator",
+        occurred_at_utc=NOW, evidence_fingerprint=EVIDENCE)
+    registry.set_state("over_2_5", "approved", reason="human review completed",
+        actor="named-reviewer", occurred_at_utc=NOW, evidence_fingerprint=EVIDENCE)
+    assert registry.get_state("over_2_5")["eligible"] is True
+    registry.close()
+
+
+def test_suspension_revokes_eligibility_without_erasing_history():
+    registry = MarketEligibilityRegistry()
+    registry.set_state("over_2_5", "approved", reason="reviewed evidence",
+        actor="named-reviewer", occurred_at_utc=NOW, evidence_fingerprint=EVIDENCE)
+    registry.set_state("over_2_5", "suspended", reason="evidence integrity alert",
+        actor="safety-operator", occurred_at_utc=NOW.replace(hour=9))
+    assert registry.get_state("over_2_5")["eligible"] is False
+    assert [e["state"] for e in registry.list_events("over_2_5")] == ["approved", "suspended"]
+    registry.close()
+
+
+def test_events_are_append_only_and_fingerprints_are_validated():
+    registry = MarketEligibilityRegistry()
+    event = registry.set_state("btts", "validation_pending", reason="not complete",
+        actor="research-operator", occurred_at_utc=NOW)
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        registry._db.execute("DELETE FROM market_eligibility_events")
+    with pytest.raises(ValueError, match="SHA-256"):
+        registry.set_state("btts", "approved", reason="invalid evidence",
+            actor="named-reviewer", occurred_at_utc=NOW, evidence_fingerprint="bad")
+    assert registry.get_state("btts")["event_id"] == event["event_id"]
+    registry.close()
+
+
+def test_naive_timestamps_and_unaccountable_actors_are_rejected():
+    registry = MarketEligibilityRegistry()
+    with pytest.raises(ValueError, match="timezone-aware"):
+        registry.set_state("btts", "validation_pending", reason="pending",
+            actor="research-operator", occurred_at_utc=datetime(2026, 12, 16))
+    with pytest.raises(ValueError, match="accountable actor"):
+        registry.set_state("btts", "validation_pending", reason="pending",
+            actor="anonymous", occurred_at_utc=NOW)
+    registry.close()
