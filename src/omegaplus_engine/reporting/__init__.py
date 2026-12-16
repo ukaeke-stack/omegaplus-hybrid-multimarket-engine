@@ -1,5 +1,6 @@
 """Persistent publication, settlement, and performance reporting."""
 
 from omegaplus_engine.reporting.performance_ledger import PredictionPerformanceLedger
+from omegaplus_engine.reporting.result_settlement import VerifiedResultSettlementService
 
-__all__ = ["PredictionPerformanceLedger"]
+__all__ = ["PredictionPerformanceLedger", "VerifiedResultSettlementService"]
