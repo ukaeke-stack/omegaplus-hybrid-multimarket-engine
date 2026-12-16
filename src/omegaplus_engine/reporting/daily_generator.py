@@ -195,6 +195,15 @@ def generate_and_publish_daily_report(
     forecast_at = forecast_at.astimezone(timezone.utc)
 
     history_path, fixture_path, rights_path = map(Path, (history_csv, fixtures_csv, source_manifest_json))
+    json_path, markdown_path = Path(json_output), Path(markdown_output)
+    output_paths = {json_path.resolve(), markdown_path.resolve()}
+    input_paths = {history_path.resolve(), fixture_path.resolve(), rights_path.resolve()}
+    if len(output_paths) != 2:
+        raise ValueError("JSON and Markdown outputs must use different file paths")
+    if output_paths & input_paths:
+        raise ValueError("report outputs must not overwrite any source input file")
+    if str(ledger_path) != ":memory:" and Path(ledger_path).resolve() in output_paths:
+        raise ValueError("report outputs must not overwrite the SQLite ledger")
     for path, field in ((history_path, "history_csv"), (fixture_path, "fixtures_csv"), (rights_path, "source_manifest_json")):
         if not path.is_file():
             raise ValueError(f"{field} does not exist: {path}")
@@ -312,7 +321,6 @@ def generate_and_publish_daily_report(
         "selections": selections,
     }
 
-    json_path, markdown_path = Path(json_output), Path(markdown_output)
     if ledger_path != ":memory:":
         Path(ledger_path).parent.mkdir(parents=True, exist_ok=True)
     ledger = PredictionPerformanceLedger(ledger_path)
