@@ -40,7 +40,7 @@ test("formats UTC kickoff into Nigeria WAT without assuming source timezone",()=
  assert.equal(api.formatKickoffWAT("2026-12-16T15:30:00Z"),"16:30");
 });
 test("summary preserves verified and unverified counts and does not promote records",()=>{
- const rows=[fixture(),fixture({fixture_id:"fx-2",verified:false,source:{...fixture().source,record_id:"fx-2"}})];
+ const rows=[fixture(),fixture({fixture_id:"fx-2",verified:false,home_team:{id:"team-c",name:"Gamma FC"},source:{...fixture().source,record_id:"fx-2"}})];
  const s=api.summarize(rows,{now:NOW});
  assert.deepEqual([s.total,s.valid_fresh,s.verified,s.unverified],[2,2,1,1]);
 });
