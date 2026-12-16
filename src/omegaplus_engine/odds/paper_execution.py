@@ -96,7 +96,7 @@ CREATE INDEX IF NOT EXISTS idx_paper_order_events_order
  ON paper_order_events(order_id, occurred_at_utc, event_id);
 CREATE TABLE IF NOT EXISTS paper_order_settlements (
  settlement_id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES paper_orders(order_id),
- settlement_status TEXT NOT NULL CHECK(settlement_status IN ('won','lost','push','void')),
+ settlement_status TEXT NOT NULL CHECK(settlement_status IN ('won','lost','void')),
  observed_outcome TEXT, source_reference TEXT NOT NULL, scoreline TEXT,
  settled_at_utc TEXT NOT NULL, correction_of TEXT, reason TEXT, record_json TEXT NOT NULL
 );
