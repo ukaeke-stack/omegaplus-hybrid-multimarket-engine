@@ -5,3 +5,19 @@ The source-observation audit reports exact source IDs and exact competition labe
 Unmapped source/label pairs remain visible as unmapped observations. Inventory entries with no mapped rows are reported as gaps; a mapped row count is not a claim of complete coverage.
 
 The reconciliation report preserves source coverage state and rights state as separate fields. It does not modify either registry, upgrade inventory coverage stages, infer seasons, certify completeness, or approve training. The example mapping file is intentionally empty until individual mappings have been reviewed against source evidence.
+
+## Command-line report
+
+After producing a source-observation audit JSON, run the explicit reconciliation command with the reviewed inventory, source registry, source-coverage registry, and mapping registry:
+
+```bash
+omegaplus-reconcile-observations \\
+  --observations build/source-observation-audit.json \\
+  --inventory config/competition_inventory.global.json \\
+  --coverage config/source_competition_coverage.example.json \\
+  --sources config/data_sources.json \\
+  --mappings config/source_observation_competition_mapping.example.json \\
+  --output build/observation-inventory-reconciliation.json
+```
+
+The command fails closed for unknown source or competition IDs, malformed registries, and missing explicit mappings only remain visible as unmapped observations. It does not change the registries. Replace the example paths with the reviewed production registry paths used in the deployment environment.
