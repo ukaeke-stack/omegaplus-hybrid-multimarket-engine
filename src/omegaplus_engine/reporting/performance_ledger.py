@@ -7,6 +7,7 @@ settlement events and never rewrite prior evidence.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from hashlib import sha256
 import json
@@ -111,7 +112,7 @@ class PredictionPerformanceLedger:
         if self.database == ":memory:":
             self._memory_uri = f"file:omegaplus-performance-{uuid.uuid4().hex}?mode=memory&cache=shared"
             self._memory_anchor = sqlite3.connect(self._memory_uri, uri=True)
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.executescript(_SCHEMA)
 
     def _connect(self) -> sqlite3.Connection:
@@ -122,6 +123,16 @@ class PredictionPerformanceLedger:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         return connection
+
+    @contextmanager
+    def _connection(self):
+        """Yield a transaction-capable connection and always release it."""
+        connection = self._connect()
+        try:
+            with connection:
+                yield connection
+        finally:
+            connection.close()
 
     def publish_report(
         self,
@@ -193,7 +204,7 @@ class PredictionPerformanceLedger:
             "selections": normalized,
         }
         report_fp = _fingerprint(report_payload)
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 existing = connection.execute(
@@ -248,7 +259,7 @@ class PredictionPerformanceLedger:
         for value, field in ((home_goals, "home_goals"), (away_goals, "away_goals")):
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(f"{field} must be a non-negative integer")
-        with self._connect() as connection:
+        with self._connection() as connection:
             row = connection.execute(
                 "SELECT market, selection FROM published_selections WHERE selection_id = ?",
                 (selection_id,),
@@ -304,7 +315,7 @@ class PredictionPerformanceLedger:
             "correction_of_event_id": correction_of_event_id,
         }
         fingerprint = _fingerprint(payload)
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 selection = connection.execute(
@@ -346,7 +357,7 @@ class PredictionPerformanceLedger:
     def report_history(self, report_id: str) -> dict:
         """Return a report's original selections and complete settlement event history."""
         report_id = _required_text(report_id, "report_id")
-        with self._connect() as connection:
+        with self._connection() as connection:
             report = connection.execute(
                 "SELECT * FROM published_reports WHERE report_id = ?", (report_id,)
             ).fetchone()
@@ -403,7 +414,7 @@ class PredictionPerformanceLedger:
         except (TypeError, ValueError) as exc:
             raise ValueError("report date must be an ISO calendar date") from exc
         condition = "r.report_date_wat = ?" if report_date_wat is not None else "r.report_date_wat <= ?"
-        with self._connect() as connection:
+        with self._connection() as connection:
             rows = connection.execute(
                 f"""
                 SELECT s.selection_id, latest.status
