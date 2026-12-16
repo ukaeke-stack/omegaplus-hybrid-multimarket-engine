@@ -56,6 +56,8 @@ def assess_observation_coverage(observation_report: Mapping[str, object], invent
             raise ValueError(f"source competition observation {index} has invalid competition_label")
         if not isinstance(count, int) or isinstance(count, bool) or count < 0:
             raise ValueError(f"source competition observation {index} has invalid observed_match_rows")
+        if source_id not in source_coverage:
+            raise ValueError(f"observation references source without coverage record: {source_id}")
         key = (source_id, label)
         if key in observed:
             raise ValueError(f"duplicate source competition observation: {source_id} :: {label}")
