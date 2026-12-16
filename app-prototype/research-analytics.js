@@ -128,9 +128,38 @@
   const n=fixtures.length;
   return {referee_id,fixtures:n,events:accepted.length,...counts,yellow_cards_per_match:n?counts.yellow_cards/n:null,red_cards_per_match:n?counts.red_cards/n:null,fouls_per_match:n?counts.fouls/n:null,penalties_per_match:n?counts.penalties_awarded/n:null,source_fixture_ids:fixtures,rejected_count:rejected.length};
  }
- function compareTeams(records,teamA,teamB,options={}){
+
+ function poisson(lambda,maxGoals=10){
+  if(!Number.isFinite(lambda)||lambda<0)throw new RangeError("Expected goals must be a non-negative finite number.");
+  const values=[Math.exp(-lambda)];
+  for(let k=1;k<=maxGoals;k++)values[k]=values[k-1]*lambda/k;
+  return values;
+ }
+ function simulateMatch(records,homeTeam,awayTeam,{cutoff,minSample=3,maxGoals=10}={}){
+  if(!nonEmpty(homeTeam)||!nonEmpty(awayTeam)||homeTeam.toLowerCase()===awayTeam.toLowerCase())throw new TypeError("Choose two different team names.");
+  if(!Number.isInteger(minSample)||minSample<1||!Number.isInteger(maxGoals)||maxGoals<5||maxGoals>15)throw new RangeError("Invalid simulator settings.");
+  const home=eligibleMatches(records,{team:homeTeam,cutoff}).eligible.filter(m=>m.home_team.toLowerCase()===homeTeam.toLowerCase());
+  const away=eligibleMatches(records,{team:awayTeam,cutoff}).eligible.filter(m=>m.away_team.toLowerCase()===awayTeam.toLowerCase());
+  const rejected=eligibleMatches(records,{team:homeTeam,cutoff}).rejected.length+eligibleMatches(records,{team:awayTeam,cutoff}).rejected.length;
+  if(home.length<minSample||away.length<minSample)return {available:false,reason:"insufficient_home_away_sample",required_per_team:minSample,home_sample:home.length,away_sample:away.length,rejected_count:rejected,interpretation:"No simulation produced. More verified home and away results are required."};
+  const mean=(rows,fn)=>rows.reduce((sum,row)=>sum+fn(row),0)/rows.length;
+  const homeFor=mean(home,m=>m.home_goals),homeAgainst=mean(home,m=>m.away_goals);
+  const awayFor=mean(away,m=>m.away_goals),awayAgainst=mean(away,m=>m.home_goals);
+  const lambdaHome=(homeFor+awayAgainst)/2,lambdaAway=(awayFor+homeAgainst)/2;
+  const hp=poisson(lambdaHome,maxGoals),ap=poisson(lambdaAway,maxGoals);
+  let homeWin=0,draw=0,awayWin=0,over25=0,btts=0,total=0,best={score:null,probability:0};
+  for(let h=0;h<=maxGoals;h++)for(let a=0;a<=maxGoals;a++){
+   const p=hp[h]*ap[a];total+=p;
+   if(h>a)homeWin+=p;else if(h===a)draw+=p;else awayWin+=p;
+   if(h+a>=3)over25+=p;if(h>0&&a>0)btts+=p;
+   if(p>best.probability)best={score:h+"-"+a,probability:p};
+  }
+  const normalize=v=>v/total;
+  return {available:true,classification:"exploratory_poisson_baseline_not_production_forecast",home_team:homeTeam,away_team:awayTeam,expected_goals:{home:Number(lambdaHome.toFixed(4)),away:Number(lambdaAway.toFixed(4))},probabilities:{home_win:normalize(homeWin),draw:normalize(draw),away_win:normalize(awayWin),over_2_5:normalize(over25),both_teams_to_score:normalize(btts)},most_likely_score_grid_cell:best,home_sample:home.length,away_sample:away.length,source_fixture_ids:{home:home.map(m=>m.fixture_id),away:away.map(m=>m.fixture_id)},rejected_count:rejected,cutoff:cutoff||null,model_notes:"Independent Poisson goal counts; expected goals are simple averages of verified home attack/away defence and away attack/home defence. No lineup, injury, strength adjustment, calibration or market data is included. Grid is truncated at "+maxGoals+" goals and normalized within that grid."};
+ }
+\n function compareTeams(records,teamA,teamB,options={}){
   if(teamA.toLowerCase()===teamB.toLowerCase())throw new TypeError("Choose two different teams.");
   return {team_a:summarizeTeam(records,teamA,options),team_b:summarizeTeam(records,teamB,options),cutoff:options.cutoff||null};
  }
- return Object.freeze({validateMatch,summarizeTeam,summarizePlayerHitRate,summarizeRefereeEvents,wilsonInterval,compareTeams});
+ return Object.freeze({validateMatch,summarizeTeam,summarizePlayerHitRate,summarizeRefereeEvents,wilsonInterval,compareTeams,simulateMatch});
 });
