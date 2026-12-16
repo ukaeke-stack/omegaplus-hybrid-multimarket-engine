@@ -149,7 +149,6 @@ def process_archive(
 
     output.parent.mkdir(parents=True, exist_ok=True)
     payload_lines = [json.dumps(row, ensure_ascii=False, sort_keys=True) for row in parsed_rows]
-    observation_audit = audit_source_observations(output)
     report: dict[str, object] = {
         "batch_parser": "openfootball_archive_batch_v1",
         "repository": provenance.get("repository"),
@@ -167,12 +166,12 @@ def process_archive(
         "timezone_conversion": "not_performed",
         "team_alias_resolution": "not_performed",
         "training_eligibility": "not_approved",
-        "source_observation_audit": observation_audit,
     }
     with output.open("x", encoding="utf-8", newline="\n") as handle:
         handle.write("\n".join(payload_lines))
         if payload_lines:
             handle.write("\n")
+    report["source_observation_audit"] = audit_source_observations(output)
     try:
         with report_path.open("x", encoding="utf-8") as handle:
             json.dump(report, handle, indent=2, ensure_ascii=False, sort_keys=True)
