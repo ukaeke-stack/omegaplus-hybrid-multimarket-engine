@@ -86,3 +86,34 @@ def test_verify_detects_owner_level_tampering(tmp_path, monkeypatch):
         db.execute("UPDATE preregistration_records SET plan_id='tampered'")
     with pytest.raises(LedgerIntegrityError):
         ledger.verify()
+
+
+
+def test_rejects_incomplete_plan_even_with_recomputed_fingerprint(tmp_path, monkeypatch):
+    import hashlib
+    import json
+
+    freeze_clock(monkeypatch)
+    ledger = PreregistrationLedger(tmp_path / "audit.sqlite")
+    plan = make_plan().to_dict()
+    plan.pop("hypothesis_ids")
+    plan.pop("plan_fingerprint")
+    payload = json.dumps(plan, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    plan["plan_fingerprint"] = hashlib.sha256(payload.encode()).hexdigest()
+    with pytest.raises(LedgerIntegrityError, match="complete MODEL-18 schema"):
+        ledger.register(plan)
+
+
+def test_rejects_noncanonical_plan_fields_even_with_valid_fingerprint(tmp_path, monkeypatch):
+    import hashlib
+    import json
+
+    freeze_clock(monkeypatch)
+    ledger = PreregistrationLedger(tmp_path / "audit.sqlite")
+    plan = make_plan().to_dict()
+    plan["unregistered_extension"] = "unexpected"
+    payload = {key: value for key, value in plan.items() if key != "plan_fingerprint"}
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    plan["plan_fingerprint"] = hashlib.sha256(encoded.encode()).hexdigest()
+    with pytest.raises(LedgerIntegrityError, match="complete MODEL-18 schema"):
+        ledger.register(plan)
