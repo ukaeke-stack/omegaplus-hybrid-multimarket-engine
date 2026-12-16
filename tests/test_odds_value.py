@@ -1,4 +1,6 @@
 from datetime import datetime, timedelta, timezone
+from dataclasses import replace
+import sqlite3
 
 import pytest
 
@@ -130,3 +132,21 @@ def test_stale_quote_snapshot_is_rejected():
     ledger, prediction, approval = setup_case()
     with pytest.raises(ValueError, match="stale"):
         analyze(ledger, prediction, approval, max_quote_age=timedelta(seconds=1))
+
+
+def test_model_approval_append_is_idempotent_and_collision_safe():
+    ledger, _, approval = setup_case()
+    assert ledger.append_model_value_approval(approval) == approval.approval_id
+    altered = replace(approval, evidence_reference="audit:changed-evidence")
+    with pytest.raises(ValueError, match="collision"):
+        ledger.append_model_value_approval(altered)
+
+
+def test_model_approval_records_are_append_only(tmp_path):
+    ledger, _, approval = setup_case()
+    database = tmp_path / "approvals.sqlite"
+    persistent = OddsQuoteLedger(database)
+    persistent.append_model_value_approval(approval)
+    with sqlite3.connect(database) as connection:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            connection.execute("DELETE FROM model_value_approvals")
