@@ -49,6 +49,16 @@ class ProtectedHoldoutDataset:
             ):
                 if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
                     raise ValueError(f"protected record {row.match_id} has invalid {field}")
+            if row.retrieved_at_utc.astimezone(timezone.utc) < row.kickoff_utc.astimezone(timezone.utc):
+                raise ValueError(f"protected record {row.match_id} was retrieved before kickoff")
+            for field in ("competition", "home_team", "away_team", "source"):
+                value = getattr(row, field)
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError(f"protected record {row.match_id} has invalid {field}")
+            for field in ("home_goals", "away_goals"):
+                value = getattr(row, field)
+                if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                    raise ValueError(f"protected record {row.match_id} has invalid {field}")
             rows.append({
                 "match_id": row.match_id,
                 "kickoff_utc": row.kickoff_utc.astimezone(timezone.utc).isoformat(),
