@@ -24,7 +24,8 @@
 - Added `OddsQuoteLedger`, a persistent SQLite ledger with immutable rows, update/delete-blocking triggers, idempotent identical retries, quote-ID collision rejection, point-in-time filtering and licence-gated retrieval.
 - Added freshness and coverage diagnostics with fresh/stale counts and bookmaker/market breakdowns; quotes without valid source review are excluded by default.
 - Added append-only model value approvals bound to model/version/market/dataset/features and evidence references. Approval records are auditable, but reviewer identity and evidence authenticity still require trusted external governance.
-- Added binary-market value diagnostics: complete same-book/source snapshots, de-vigged implied probabilities, model edge, expected return per unit and caller-supplied probability-interval bounds. Stale quotes/predictions, missing outcomes and mismatched approvals fail closed.
+- Added binary-market value diagnostics: complete same-book/source snapshots, proportional de-vigged implied probabilities, model edge, expected return per unit and caller-supplied probability-interval bounds. Stale quotes/predictions, missing outcomes and mismatched approvals fail closed.
+- Added paper-only portfolio exposure checks for per-position, per-match, caller-assigned correlation group, total exposure and drawdown limits. These checks do not size stakes or authorize execution.
 - Added conservative diagnostics that distinguish positive expected return across the full supplied interval from positive point-estimate-only results; binary uncertainty intervals must be complementary across outcomes.
 - Added paper-only exposure controls for single-position, fixture, correlation-group and total exposure, plus bankroll drawdown limits. Rejections are explicit and fingerprinted; no stake sizing or live execution is performed.
 
@@ -33,4 +34,5 @@
 - Validate the provenance and statistical basis of caller-supplied probability intervals; no uncertainty interval is inferred from point predictions.
 - Independently authenticate model approvers/evidence outside this data contract. Persisted approval records are audit records, not cryptographic attestations.
 - Add provider-specific parsers only after source terms review and approval; no live transport is enabled by this phase.
+- Correlation groups are caller-assigned and not statistically inferred; a validated correlation model remains a separate requirement.
 - Keep paper execution separate from live execution; live execution requires distinct explicit authorization.
