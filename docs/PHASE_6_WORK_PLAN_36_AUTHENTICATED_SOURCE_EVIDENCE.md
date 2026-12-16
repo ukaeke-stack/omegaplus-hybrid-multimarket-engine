@@ -1,75 +1,100 @@
 # Phase 6 — Work Plan 36: Authenticated Source Evidence
 
-**Status:** PROPOSED DESIGN — not implemented, not validated, and not complete.  
+**Status:** PROPOSED DESIGN — implementation not started; not validated or complete.  
+**Branch:** `phase6/wp36-authenticated-source-evidence-design`  
 **Operating mode:** Paper-only. Live bookmaker execution remains unavailable and disabled.
 
-## Why this work is needed
+## Repository findings
 
-The current odds and settlement ledgers store source identifiers, source record references, evidence references, and a SHA-256 digest supplied by the caller. Those values provide traceability, but they do not establish who supplied the data or whether the referenced payload was authentic. A caller can currently construct an `OddsQuote` with an arbitrary source ID and a syntactically valid digest. Likewise, settlement accepts a non-empty `source_reference` without verifying the referenced result.
+The Phase 6 foundation already contains `src/omegaplus_engine/odds/settlement_evidence.py`. It defines:
+- immutable `SettlementClaims` and `SettlementEvidence` records;
+- canonical JSON settlement claims and a SHA-256 digest;
+- a structural `SettlementEvidenceVerifier` protocol;
+- `verify_settlement_evidence`, which checks expected source identity, order/settlement identity, payload digest, future signing time, and whether an injected verifier returns exactly `True`.
 
-A hash proves integrity only when the bytes being hashed are independently obtained from a trusted source. It does not authenticate the publisher, prove transport origin, or establish that the content is official.
+This is a useful fail-closed interface, but it is **not yet an authenticated trust system**:
+- The verifier is supplied by the caller. The protocol cannot establish that the injected implementation is trusted.
+- No trusted provider key registry, provider identity registry, cryptographic verifier implementation, key lifecycle, or authenticated ingestion channel is present.
+- The evidence contract contains `source_record_id`, `key_id`, `signature`, and `source_reference`, but the module itself does not verify their cryptographic binding; that responsibility is delegated to the unimplemented verifier.
+- The current test's `AcceptingVerifier` accepts a hard-coded signature string. It proves dependency injection and control flow, not cryptographic authenticity.
+- `PaperExecutionLedger.record_settlement` does not accept `SettlementEvidence` or a verifier. Its docstring explicitly says source references are recorded, not authenticated. It can therefore persist a settlement without invoking the evidence-verification contract.
+- Odds quote ingestion stores a caller-supplied SHA-256 fingerprint, but there is no authenticated provider-payload verification gate before value analysis or paper-order preflight.
+- `pyproject.toml` has no runtime dependencies. No approved cryptographic dependency or provider-specific signature format was identified in the inspected project files.
+
+## Confirmed gap
+
+There are two separate layers that must not be conflated:
+
+1. **Verifier contract:** a typed interface that can ask an implementation to verify evidence. This already exists for settlement claims.
+2. **Trusted verification and enforcement:** an authenticated provider/key trust root, cryptographic implementation, persisted verification decision, and mandatory integration into settlement and odds eligibility. This does not yet exist.
+
+The present implementation must not be described as provider authentication or as secure signature verification.
 
 ## Proposed objective
 
-Introduce a fail-closed verification boundary for provider-supplied odds and settlement evidence. The boundary must distinguish:
-- **Observed:** payload and source reference were received and recorded.
-- **Integrity checked:** the digest matches the exact canonical/raw payload bytes retained for verification.
-- **Authenticated:** a valid signature or equivalent provider-authentication proof verifies against a locally trusted, explicitly provisioned provider key and an allowed key status at the relevant observation time.
-- **Accepted for a specific use:** the authenticated evidence also satisfies source, market, fixture, timestamp, licence, and freshness policy for that use.
-
-No caller-supplied boolean, source label, URL, reviewer ID, or digest alone may upgrade evidence to authenticated.
+Complete the missing trusted-verification and enforcement layer without inventing provider capabilities or trusting caller assertions. Authenticated evidence must be bound to the exact payload and provider identity, verified against an explicitly provisioned trust root, and required at the point where the engine consumes evidence.
 
 ## Proposed implementation boundary
 
-1. Define immutable provider identity and key records with stable provider IDs, key IDs, public-key material, algorithm identifiers, activation/revocation timestamps, and append-only key lifecycle events.
-2. Define a signed evidence envelope binding provider ID, key ID, payload digest, source record ID, event/fixture identity, market or result type, provider timestamp, retrieval timestamp, and schema/version identifier.
-3. Verify signatures using a vetted cryptographic library already approved by the repository's dependency policy. Do not invent a signature algorithm or implement cryptographic primitives.
-4. Verify that the digest is computed from the exact payload bytes being authenticated. Do not trust a digest detached from the payload.
-5. Enforce key validity and revocation at the relevant evidence timestamp; reject unknown keys, unsupported algorithms, malformed envelopes, invalid signatures, stale evidence, and identity mismatches.
-6. Persist verification outcomes append-only, including verifier version, key ID, envelope fingerprint, decision, reason, and verification time. Preserve original evidence and all failed attempts.
-7. Require authenticated evidence for settlement acceptance. For odds, keep unverified observations recordable for research but exclude them from value analysis and paper-order preflight.
-8. Keep licence approval separate from cryptographic authenticity. A valid signature does not grant permission to use a feed; a licence approval does not authenticate its data.
-9. Add adversarial tests for payload tampering, digest substitution, wrong provider/key, unknown and revoked keys, signature mismatch, timestamp/key-validity boundary conditions, replay, duplicate IDs with changed envelopes, and unsupported algorithms.
-10. Add migration/backward-compatibility behavior: legacy evidence remains explicitly **unverified** and must never be silently promoted.
+1. Inventory actual candidate providers and their documented evidence formats. Confirm whether each supports signed payloads, authenticated APIs, signed result feeds, or another independently verifiable channel. Do not assume signatures exist.
+2. Establish a threat model and provider/key onboarding procedure. Trust roots must be provisioned out-of-band through an auditable process; never trust a key URL or key supplied by the same untrusted payload.
+3. Select a maintained cryptographic library only after checking its compatibility, license, deployment support, and dependency policy. Do not implement cryptographic primitives.
+4. Replace caller-controlled verifier trust with a controlled application-owned verifier registry/configuration. A caller must not be able to pass an arbitrary verifier and thereby label evidence authenticated.
+5. Define provider-specific signed-envelope contracts binding provider identity, key ID, exact raw payload digest, source record ID, fixture/event identity, market/result type, provider timestamp, retrieval timestamp, and schema/version.
+6. Verify the exact bytes received. If a provider signs a canonical representation instead, document and test its canonicalization rules. A detached caller-provided digest is insufficient.
+7. Validate provider identity, key status, activation/revocation intervals, signature algorithm, signature, timestamps, replay/update identity, and fixture/market scope. Fail closed on unknown or unsupported formats.
+8. Persist verification decisions append-only, including evidence fingerprint, provider/key identity, verifier version, decision, reason, and verification time. Retries must be idempotent; changed evidence under an existing identity must be rejected.
+9. Integrate enforcement:
+   - settlement insertion and corrections must require evidence accepted by the trusted verifier;
+   - unverified odds may remain stored for research, but must be excluded from value analysis and paper-order preflight;
+   - licence approval remains a separate requirement from authenticity.
+10. Keep legacy records explicitly unverified. Never silently upgrade old source references or hashes to authenticated status.
+11. Add cryptographic test vectors and adversarial tests: tampering, wrong keys/providers, unknown/revoked keys, expired keys, unsupported algorithms, signature mismatch, payload substitution, replay, identity mismatch, clock boundaries, key rotation, persistence/idempotency, and legacy migration.
+12. Run the full test suite and CI against the exact final commit. Document any provider that cannot be authenticated and keep it ineligible for authenticated-only workflows.
 
 ## Security and operational constraints
 
-- Provider public keys must be provisioned through a documented, auditable trust process. Do not fetch or trust keys automatically from an unverified URL supplied by the same evidence envelope.
+- A SHA-256 digest proves byte equality only when the bytes are independently available; it does not authenticate a publisher.
+- A structural Python protocol or a caller-supplied object returning `True` is not a trust root.
+- HTTPS transport, source labels, URLs, reviewer IDs, and licence approvals are not substitutes for provider authentication.
 - Private signing keys must never be stored in this repository or application database.
 - Key rotation and emergency revocation must be append-only and testable.
-- Verification failure must fail closed; no fallback to source labels, plain HTTPS URLs, or caller assertions.
-- The verifier must not create bookmaker accounts, place orders, transmit wagers, calculate payouts, or authorize production betting.
-- The project owner's waiver of an unavailable external reviewer for WP35 does not constitute a cryptographic security review of this proposed work.
+- Verification failure must fail closed.
+- No bookmaker accounts, live order placement, wager transmission, payout calculation, or production betting authorization.
+- The WP35 owner waiver is not an independent cryptographic security review and does not waive the need for a sound trust model.
 
 ## Acceptance gates
 
-- [ ] Approved provider/key trust model and threat model documented.
-- [ ] Dependency and algorithm choice reviewed against current project policy.
-- [ ] Exact payload bytes are bound to the signed envelope and verified digest.
-- [ ] Provider identity and key validity/revocation are checked at the correct time.
+- [ ] Actual provider evidence formats and authentication capabilities documented from authoritative provider specifications.
+- [ ] Threat model and trusted key onboarding/rotation/revocation process approved.
+- [ ] Cryptographic dependency selected under an explicit dependency and deployment review.
+- [ ] Caller cannot supply an arbitrary verifier to promote untrusted evidence.
+- [ ] Exact provider payload bytes and all security-relevant envelope fields are cryptographically bound.
+- [ ] Provider identity and key validity/revocation are enforced at the relevant evidence time.
 - [ ] Unknown, invalid, expired, revoked, mismatched, replayed, or tampered evidence fails closed.
-- [ ] Verification decisions are append-only and idempotent with collision detection.
+- [ ] Verification decisions are persisted append-only with idempotency and collision protection.
+- [ ] Settlement insertion and correction require trusted verification.
+- [ ] Unverified odds cannot enter value analysis or paper-order preflight.
 - [ ] Legacy records remain unverified and are excluded from authenticated-only workflows.
-- [ ] Odds analysis and paper preflight consume only evidence meeting the required trust policy.
-- [ ] Settlement rejects unauthenticated source evidence.
-- [ ] Regression, adversarial, migration, and full CI checks pass on the exact final commit.
+- [ ] Cryptographic test vectors, adversarial tests, migration tests, and full CI pass on the exact final commit.
 - [ ] Live execution remains unavailable and disabled.
 
 ## Explicit non-goals
 
-- No automatic provider onboarding or automatic trust-on-first-use.
+- No automatic provider onboarding or trust-on-first-use.
 - No private-key custody or signing service.
 - No bookmaker transport or live order execution.
 - No claim that HTTPS alone proves publisher authenticity.
 - No payout, profit, or bankroll P&L calculation.
 - No retrospective authentication of legacy records without independently verifiable original evidence.
 
-## Open design decisions before implementation
+## Open decisions before implementation
 
-1. Which provider formats expose verifiable signatures today, and which require a separately authenticated ingestion channel?
-2. Which cryptographic library is already permitted by the repository's dependency and deployment policy?
-3. What exact canonicalization rules apply per provider format? Prefer authenticating exact raw bytes to avoid ambiguous canonicalization.
-4. What constitutes acceptable replay protection for provider event updates and corrections?
-5. Which evidence classes are mandatory for each market and settlement source, and what is the explicit fallback when a provider cannot sign?
+1. Which specific provider feeds are candidates, and what do their official specifications say about signatures or authenticated access?
+2. If a provider does not sign payloads, is there a separate verifiable channel suitable for the intended evidence class, or must that provider remain untrusted?
+3. Which maintained cryptographic library is approved for the repository's supported runtime and deployment targets?
+4. How are trusted keys provisioned, rotated, revoked, and audited?
+5. What replay policy applies to provider corrections and revised match results?
+6. Which exact evidence classes are mandatory for each market and settlement source?
 
-**Disposition:** This document proposes WP36 scope only. Implementation must not begin by assuming providers support signatures or by inventing trusted keys. Resolve the open decisions and threat model first; then implement the narrowest verifiable contract.
+**Disposition:** WP36 remains a design proposal. The existing settlement verifier protocol is only an interface; the missing work is trusted verifier ownership, provider-specific authentication, durable verification records, and mandatory enforcement. Do not implement a fake verifier or mark the work complete until those prerequisites are resolved.
