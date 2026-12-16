@@ -93,9 +93,12 @@ class FixtureDatabase(AbstractContextManager["FixtureDatabase"]):
 
     @staticmethod
     def _validate_database_file(path: Path) -> None:
-        with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5) as connection:
+        connection = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5)
+        try:
             integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]
             version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+        finally:
+            connection.close()
         if integrity != "ok":
             raise RuntimeError("database integrity check failed")
         if version != _SCHEMA_VERSION:
