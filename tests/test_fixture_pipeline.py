@@ -63,9 +63,16 @@ def test_import_registered_fixture_source(tmp_path):
 
 def test_import_rejects_unregistered_and_disabled_sources(tmp_path):
     store = FixtureStore()
+    unknown_registry = tmp_path / "unknown-source.json"
+    unknown_registry.write_text(json.dumps([{
+        "source_id": "different-source",
+        "provider_name": "Different Provider",
+        "source_type": "official_api",
+        "enabled": True,
+    }]), encoding="utf-8")
     with pytest.raises(ValueError, match="not registered"):
         import_registered_fixtures(
-            FakeFixtureAdapter([source_fixture()]), str(tmp_path / "missing.json"), store
+            FakeFixtureAdapter([source_fixture()]), str(unknown_registry), store
         )
     with pytest.raises(ValueError, match="disabled"):
         import_registered_fixtures(
