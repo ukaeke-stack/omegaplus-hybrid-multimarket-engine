@@ -79,6 +79,22 @@ def test_evaluator_excludes_late_available_training_results():
     assert result["folds"][0]["training_sample_size"] == 7
 
 
+def test_evaluator_runs_governed_expected_goals_candidate_on_identical_fixture_windows():
+    governed = StrategyCandidate(
+        market_id="over_2_5",
+        strategy_family="governed_expected_goals",
+        parameters={"prior_strength": 8},
+        code_version="test:governed-eg",
+        hypothesis="Evaluate governed venue-split expected-goals model.",
+    )
+    result = evaluate_rolling_origin(governed, dataset(), folds())
+    assert result["sample_size"] == 13
+    assert result["metrics"]["candidate"]["sample_size"] == 13
+    assert result["promotion_eligible"] is False
+    assert result["status"] == "research_evaluation_not_promotion_evidence"
+    assert all(0 <= row["candidate"] <= 1 for row in result["forecast_rows"])
+
+
 def test_evaluator_rejects_fold_order_and_overlap():
     first = EvaluationFold("a", BASE, BASE + timedelta(days=2), BASE + timedelta(days=8))
     second = EvaluationFold("b", BASE + timedelta(days=4), BASE + timedelta(days=6), BASE + timedelta(days=10))
