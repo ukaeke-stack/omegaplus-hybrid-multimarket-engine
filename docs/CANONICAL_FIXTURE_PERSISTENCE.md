@@ -4,7 +4,7 @@
 
 `FixtureStore` is the server-side persistence boundary for source observations used by Match Centre. It is separate from the historical completed-match v1 dataset contract: live and upcoming fixtures have no final score, and postponed/cancelled states must remain representable.
 
-This implementation does not connect to a football provider or create an HTTP endpoint. It provides an append-only SQLite store for a future approved adapter/service to write to and for a read API to query.
+A provider-neutral `FixtureSourceAdapter` protocol and `import_registered_fixtures` orchestration function enforce the existing source registry: the source must be registered and enabled, and every record must carry the matching source ID and provider name. Normalized observations are written to an append-only SQLite store. This implementation does not connect to a football provider or create an HTTP endpoint; it is the controlled ingestion and persistence layer for a future approved provider and read API.
 
 ## Record contract
 
