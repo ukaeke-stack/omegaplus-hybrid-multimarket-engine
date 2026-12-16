@@ -206,3 +206,54 @@ def test_app_rejects_service_backed_by_a_different_fixture_store(tmp_path):
     finally:
         unrelated_store.close()
         database.close()
+
+
+def test_managed_app_opens_database_on_startup_and_closes_on_shutdown(tmp_path):
+    from omegaplus_engine.api.match_centre import create_managed_match_centre_app
+
+    database_path = tmp_path / "managed" / "fixtures.sqlite3"
+    app = create_managed_match_centre_app(
+        settings=FixtureDatabaseSettings(database_path),
+        authorizer=AllowSignedIn(),
+        principal_dependency=lambda: "signed-in-user",
+    )
+    assert not database_path.exists()
+    assert app.state.fixture_database.store is None
+
+    with TestClient(app) as client:
+        assert database_path.exists()
+        assert app.state.fixture_database.store is not None
+        assert client.get("/health/live").status_code == 200
+        assert client.get("/health/ready").json() == {"status": "ready"}
+        response = client.get("/api/v1/match-centre/fixtures")
+        assert response.status_code == 200
+        assert response.json()["source"]["state"] == "disconnected"
+
+    assert app.state.fixture_database.store is None
+    assert app.state.match_centre_service is None
+
+
+def test_managed_app_fails_startup_for_invalid_database_path(tmp_path):
+    from omegaplus_engine.api.match_centre import create_managed_match_centre_app
+
+    existing_directory = tmp_path / "not-a-database-file"
+    existing_directory.mkdir()
+    app = create_managed_match_centre_app(
+        settings=FixtureDatabaseSettings(existing_directory),
+        authorizer=AllowSignedIn(),
+        principal_dependency=lambda: "signed-in-user",
+    )
+    with pytest.raises(ValueError, match="must not be a directory"):
+        with TestClient(app):
+            pass
+
+
+def test_managed_app_requires_host_authentication_dependency(tmp_path):
+    from omegaplus_engine.api.match_centre import create_managed_match_centre_app
+
+    with pytest.raises(TypeError, match="principal_dependency"):
+        create_managed_match_centre_app(
+            settings=FixtureDatabaseSettings(tmp_path / "fixtures.sqlite3"),
+            authorizer=AllowSignedIn(),
+            principal_dependency=None,
+        )
