@@ -72,6 +72,8 @@ class VerifiedPerformanceReportService:
             if len(authorized) != 1:
                 raise ValueError("verified settlement is missing its unique authorization audit event")
             authorized_payload = _decode_event(authorized[0])
+            if payload.get("market_id") != market_id or payload.get("candidate_id") != candidate_id:
+                raise ValueError("verified audit cohort does not match requested performance report")
             if (
                 authorized_payload.get("consensus_fingerprint") != payload.get("consensus_fingerprint")
                 or authorized_payload.get("fixture") != payload.get("fixture")
