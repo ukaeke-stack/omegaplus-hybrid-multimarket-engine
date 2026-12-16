@@ -367,10 +367,41 @@ class PaperExecutionLedger:
                 if order_row is None:
                     raise KeyError(f"unknown paper order: {order_id}")
                 order = json.loads(order_row["result_json"])
+                latest = self._connection.execute(
+                    """SELECT settlement_id, settled_at_utc, record_json
+                    FROM paper_order_settlements
+                    WHERE order_id = ? ORDER BY settled_at_utc DESC, settlement_id DESC LIMIT 1""",
+                    (order_id,),
+                ).fetchone()
+                if latest is None:
+                    if correction_of is not None:
+                        raise ValueError("initial settlement cannot reference a correction")
+                    current = self._connection.execute(
+                        """SELECT status, occurred_at_utc, event_json FROM paper_order_events
+                        WHERE order_id = ? ORDER BY occurred_at_utc DESC, event_id DESC LIMIT 1""",
+                        (order_id,),
+                    ).fetchone()
+                    if current is None or current["status"] not in {"accepted", "partially_accepted"}:
+                        raise ValueError("only open accepted paper orders can receive initial settlement")
+                    if settled < current["occurred_at_utc"]:
+                        raise ValueError("settlement cannot precede the latest order event")
+                    current_event = json.loads(current["event_json"])
+                    accepted_stake = (
+                        current_event["accepted_stake"]
+                        if current["status"] == "partially_accepted"
+                        else order["accepted_stake"]
+                    )
+                else:
+                    if correction_of != latest["settlement_id"]:
+                        raise ValueError("correction must reference the latest settlement ID")
+                    if settled < latest["settled_at_utc"]:
+                        raise ValueError("correction cannot precede the settlement it corrects")
+                    accepted_stake = json.loads(latest["record_json"])["accepted_stake"]
                 record = {
                     "settlement_id": settlement_id, "order_id": order_id,
                     "settlement_status": settlement_status, "observed_outcome": observed_outcome,
                     "source_reference": source_reference, "scoreline": scoreline,
+                    "accepted_stake": accepted_stake,
                     "settled_at_utc": settled, "correction_of": correction_of, "reason": reason,
                 }
                 encoded = json.dumps(record, sort_keys=True, separators=(",", ":"))
@@ -383,8 +414,6 @@ class PaperExecutionLedger:
                         raise ValueError("settlement_id collision with different settlement evidence")
                     self._connection.execute("COMMIT")
                     return record
-                if order["status"] != "accepted":
-                    raise ValueError("only accepted paper orders can be settled")
                 kickoff = datetime.fromisoformat(order["kickoff_utc"].replace("Z", "+00:00"))
                 settled_dt = datetime.fromisoformat(settled.replace("Z", "+00:00"))
                 if settled_dt < kickoff:
