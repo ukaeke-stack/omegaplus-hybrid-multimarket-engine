@@ -1,4 +1,4 @@
-""""Authenticate provider-supplied result payloads before canonical parsing."""
+"""Authenticate provider-supplied result payloads before canonical parsing."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -29,11 +29,13 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 @dataclass(frozen=True, slots=True)
 class VerifiedProviderPayload:
-    """Authenticated exact provider bytes and immutable provenance metadata."""
+    """Authenticated exact bytes and the exact signature inputs for later re-verification."""
 
     source_id: str
     key_id: str
     provider_timestamp: datetime
+    timestamp_header: str
+    signature_hex: str
     verified_at_utc: datetime
     payload_sha256: str
     payload: Mapping[str, Any]
@@ -105,7 +107,8 @@ class HMACResultEvidenceVerifier:
             raise ValueError("authenticated provider payload must be a JSON object")
         return VerifiedProviderPayload(
             source_id=identity[0], key_id=identity[1],
-            provider_timestamp=provider_time, verified_at_utc=verified_at,
+            provider_timestamp=provider_time, timestamp_header=timestamp,
+            signature_hex=signature_hex.lower(), verified_at_utc=verified_at,
             payload_sha256="sha256:" + hashlib.sha256(raw_body).hexdigest(),
             payload=payload, raw_body=raw_body,
         )
