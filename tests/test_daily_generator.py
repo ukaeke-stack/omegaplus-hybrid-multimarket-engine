@@ -73,7 +73,7 @@ def run_generation(tmp_path, inputs, **overrides):
         fixtures_csv=fixtures,
         source_manifest_json=rights,
         report_id="real-research-report-2026-12-16",
-        minimum_training_rows=10,
+        minimum_training_rows=overrides.pop("minimum_training_rows", 10),
         json_output=tmp_path / "generated" / "report.json",
         markdown_output=tmp_path / "published" / "report.md",
         ledger_path=tmp_path / "data" / "performance.sqlite",
