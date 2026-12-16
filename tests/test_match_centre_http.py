@@ -206,3 +206,68 @@ def test_app_rejects_service_backed_by_a_different_fixture_store(tmp_path):
     finally:
         unrelated_store.close()
         database.close()
+
+
+
+def test_managed_app_opens_database_serves_requests_and_closes_on_shutdown(tmp_path):
+    database = FixtureDatabase(FixtureDatabaseSettings(tmp_path / "managed.sqlite3"))
+    app = create_match_centre_app(
+        None,
+        principal_dependency=lambda: "signed-in-user",
+        database=database,
+        authorizer=AllowSignedIn(),
+    )
+    assert database.store is None
+
+    with TestClient(app) as client:
+        assert database.store is not None
+        ready = client.get("/health/ready")
+        assert ready.status_code == 200
+        assert ready.json() == {"status": "ready"}
+
+        response = client.get("/api/v1/match-centre/fixtures")
+        assert response.status_code == 200
+        assert response.json()["source"]["state"] == "disconnected"
+
+    assert database.store is None
+
+
+def test_managed_app_requires_database_and_authorizer():
+    with pytest.raises(ValueError, match="requires a database and authorizer"):
+        create_match_centre_app(
+            None,
+            principal_dependency=lambda: "signed-in-user",
+        )
+
+
+def test_managed_app_rejects_database_already_open(tmp_path):
+    database = FixtureDatabase(FixtureDatabaseSettings(tmp_path / "already-open.sqlite3"))
+    database.open()
+    try:
+        with pytest.raises(ValueError, match="requires a closed fixture database"):
+            create_match_centre_app(
+                None,
+                principal_dependency=lambda: "signed-in-user",
+                database=database,
+                authorizer=AllowSignedIn(),
+            )
+    finally:
+        database.close()
+
+
+
+def test_managed_app_leaves_database_closed_when_startup_fails(tmp_path):
+    database_path = tmp_path / "not-a-database-file"
+    database_path.mkdir()
+    database = FixtureDatabase(FixtureDatabaseSettings(database_path))
+    app = create_match_centre_app(
+        None,
+        principal_dependency=lambda: "signed-in-user",
+        database=database,
+        authorizer=AllowSignedIn(),
+    )
+
+    with pytest.raises(ValueError, match="must not be a directory"):
+        with TestClient(app):
+            pass
+    assert database.store is None
