@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import json
 from email.message import Message
 import sqlite3
 
@@ -170,3 +171,30 @@ def test_adapter_rejects_nonstandard_https_ports():
     )
     with pytest.raises(ValueError, match="HTTPS host allowlist"):
         provider.fetch(request)
+
+
+def test_capture_cli_runs_authorized_one_shot_capture(tmp_path, monkeypatch, capsys):
+    from datetime import datetime, timedelta, timezone
+    from omegaplus_engine.data.capture_cli import main
+
+    opener = FakeOpener(FakeResponse(body=b'{"matches":[{"id":"match-1"}]}'))
+    monkeypatch.setattr("omegaplus_engine.data.http_capture.build_opener", lambda *handlers: opener)
+    now = datetime.now(timezone.utc)
+    result = main([
+        "--provider", "licensed-fixture-feed",
+        "--endpoint", "https://feed.example/v1/fixtures",
+        "--source-record-id", "fixture-batch-2026-12-16",
+        "--purpose", "fixtures",
+        "--allowed-host", "feed.example",
+        "--approval-reference", "approval-ref-cli",
+        "--rights-review-reference", "rights-review-cli",
+        "--valid-from-utc", (now - timedelta(minutes=1)).isoformat(),
+        "--valid-until-utc", (now + timedelta(minutes=5)).isoformat(),
+        "--ledger", str(tmp_path / "capture" / "observations.sqlite"),
+    ])
+
+    assert result == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output["response_status"] == 200
+    assert output["provider"] == "licensed-fixture-feed"
+    assert (tmp_path / "capture" / "observations.sqlite").is_file()
