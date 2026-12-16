@@ -197,7 +197,14 @@ class PreregistrationLedger:
 
     def verify_plan(self, plan):
         """Verify the full ledger and exact plan in one SQLite read snapshot."""
-        data, fingerprint, holdout_start = _validate_plan(plan)
+        # Public callers pass the immutable plan dataclass; ledger storage and
+        # canonical validation operate on its JSON-compatible mapping.
+        to_dict = getattr(plan, "to_dict", None)
+        if callable(to_dict):
+            plan_data = to_dict()
+        else:
+            plan_data = plan
+        data, fingerprint, holdout_start = _validate_plan(plan_data)
         with self._connection() as db:
             db.execute("BEGIN")
             try:
@@ -215,7 +222,7 @@ class PreregistrationLedger:
                     raise LedgerIntegrityError(
                         "registered plan fingerprint does not match the requested plan"
                     )
-                if _canonical(json.loads(record["plan_json"])) != _canonical(plan.to_dict()):
+                if _canonical(json.loads(record["plan_json"])) != _canonical(plan_data):
                     raise LedgerIntegrityError(
                         "registered plan does not exactly match the requested evaluation plan"
                     )
