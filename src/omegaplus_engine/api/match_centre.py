@@ -54,6 +54,7 @@ def create_match_centre_app(
         ),
         lifespan=lifespan,
     )
+    app.state.fixture_database = database
     if service is not None:
         app.state.match_centre_service = service
 
