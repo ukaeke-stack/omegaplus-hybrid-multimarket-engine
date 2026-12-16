@@ -83,3 +83,6 @@ See [daily forecast generation](docs/DAILY_FORECAST_GENERATION.md) for the requi
 ## Authorized live source capture
 
 `omegaplus-capture` performs one real HTTPS capture using an explicitly reviewed provider grant, a hostname/redirect allowlist and an optional bearer token loaded from an environment variable. Raw response bytes and rights-grant references are stored in the append-only observation ledger. See [provider capture instructions](docs/MODEL_12_PROVIDER_NEUTRAL_CAPTURE_ORCHESTRATION.md). Provider-specific parsing and scheduled polling are still separate implementation tasks.
+
+
+Captured provider payloads can be normalized with `omegaplus-normalize-capture` using an explicit JSON field map. This links raw append-only observations to the canonical historical/fixture CSV inputs used by the daily generator. It rejects observations without stored rights provenance and never guesses provider field names.
