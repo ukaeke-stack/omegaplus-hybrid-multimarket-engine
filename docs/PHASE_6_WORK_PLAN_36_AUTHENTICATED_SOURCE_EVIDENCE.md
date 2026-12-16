@@ -98,3 +98,29 @@ Complete the missing trusted-verification and enforcement layer without inventin
 6. Which exact evidence classes are mandatory for each market and settlement source?
 
 **Disposition:** WP36 remains a design proposal. The existing settlement verifier protocol is only an interface; the missing work is trusted verifier ownership, provider-specific authentication, durable verification records, and mandatory enforcement. Do not implement a fake verifier or mark the work complete until those prerequisites are resolved.
+
+## Repository-backed provider inventory (2026-12-17)
+
+A targeted repository search and inspection of the source registry, historical-source assessment, odds quote contract, and odds ledger did **not** identify a configured or approved odds provider or settlement-results provider.
+
+| Source named in repository | Existing stated purpose/status | Authentication conclusion for WP36 |
+|---|---|---|
+| World Football Database (WFD), v1.0.0 | Candidate historical completed-results baseline; not yet imported/verified; row-level upstream source and licence fields are expected. | The repository assessment does not document signed payloads, provider keys, or an authenticated live API. Not a verified settlement feed. |
+| OpenFootball / football.db | Secondary public-domain fixtures/results source; volunteer updates are not guaranteed on a fixed schedule. | No provider signature or authenticated result-feed specification is recorded. Do not treat it as authenticated settlement evidence. |
+| football-data.co.uk | Historical results and odds; explicitly not approved for this engine's commercial/AI-training use without permission. | Rights restriction is already a blocker; no authentication specification is recorded. Do not onboard by default. |
+| open-matchday | Current CSV feed; stated non-commercial terms and upstream rights remain with source providers. | Rights restriction is already a blocker; no authentication specification is recorded. Do not onboard by default. |
+
+The generic odds contract currently accepts caller-provided `source_id`, `source_record_id`, `raw_payload_sha256`, and terms reference. The ledger persists those values and separately evaluates licence-review history. Neither the quote contract nor the ledger records a provider-authentication decision. A SHA-256 value supplied with the quote cannot establish who published the payload.
+
+### WP36 implementation decision
+
+There is currently no evidence-backed provider against which to implement a real provider-specific signature verifier. Implementing a generic cryptographic wrapper now would create a false sense of security: it would not define the provider's signed bytes, key-discovery/onboarding authority, algorithm, identity scope, correction semantics, or revocation process.
+
+Therefore:
+- Keep the provider-specific cryptographic implementation blocked until a real provider and its official authentication specification are selected.
+- Do not infer that the historical dataset candidates are valid live odds or settlement sources.
+- Keep quote records usable only in explicitly untrusted/research contexts; authenticated-only value analysis and paper-order preflight must remain unavailable until enforcement exists.
+- Keep settlements with source references labelled unauthenticated; do not present them as verified provider outcomes.
+- No new runtime cryptographic dependency is justified until a provider's documented algorithm and deployment constraints are known.
+
+This is a repository inventory, not an external provider capability audit. The next implementation prerequisite is selection of an actual odds provider and an actual results/settlement provider with official documentation and permitted use for this product.
