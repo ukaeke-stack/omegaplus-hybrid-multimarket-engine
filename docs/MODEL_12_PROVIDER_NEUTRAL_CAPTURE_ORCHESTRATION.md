@@ -48,3 +48,39 @@ A `ProviderCaptureGrant` requires provider name, approval and rights-review refe
 - No background scheduler or automatic polling worker is configured yet.
 - Captured payloads must be parsed by a reviewed provider-specific adapter before use by the forecast generator.
 - This capture system does not establish historical point-in-time availability, WFD eligibility, model validation, predictive accuracy, forecasting authorization or production readiness.
+
+
+## Normalize a captured JSON feed
+
+After capture, use `omegaplus-normalize-capture` to convert the raw observation into the exact canonical CSV schema consumed by the forecast generator. The provider's JSON field paths must be supplied explicitly; the normalizer does not guess field names.
+
+Example fixture mapping:
+
+```json
+{
+  "records_path": "data.matches",
+  "fields": {
+    "fixture_id": "id",
+    "kickoff_utc": "utcDate",
+    "competition": "competition.name",
+    "home_team": "homeTeam.name",
+    "away_team": "awayTeam.name",
+    "status": "status"
+  }
+}
+```
+
+Example:
+
+```bash
+omegaplus-normalize-capture \
+  --ledger data/omegaplus-observations.sqlite \
+  --observation-id 17 \
+  --kind fixtures \
+  --mapping config/provider-fixture-map.json \
+  --output data/authorized-upcoming-fixtures.csv
+```
+
+For historical results, use `--kind history` and provide explicit `home_goals` and `away_goals` JSON paths in the mapping. The output uses the canonical historical-results CSV schema documented in [daily forecast generation](DAILY_FORECAST_GENERATION.md).
+
+The normalizer verifies the stored payload SHA-256, successful HTTP status and authorization provenance before parsing. Retrieval time and provider identity come from the observation ledger rather than provider-supplied fields. Duplicate fixture IDs across selected observations are rejected. Output replacement is atomic and cannot overwrite the source ledger or mapping file.
