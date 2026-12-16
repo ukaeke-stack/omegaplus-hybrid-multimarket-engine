@@ -101,11 +101,6 @@ def analyze_binary_market_value(
             and math.isclose(first_interval[1] + second_interval[0], 1.0, abs_tol=1e-8)):
         raise ValueError("binary probability intervals must be complementary across outcomes")
 
-    lower_total = sum(bounds[0] for bounds in intervals.values())
-    upper_total = sum(bounds[1] for bounds in intervals.values())
-    if lower_total > 1.0 + 1e-9 or upper_total < 1.0 - 1e-9:
-        raise ValueError("probability intervals are jointly infeasible for a normalized outcome distribution")
-
     ids = tuple(quote_ids)
     if any(not isinstance(item, str) or not item.strip() for item in ids):
         raise ValueError("quote_ids must contain non-empty strings")
@@ -164,6 +159,7 @@ def analyze_binary_market_value(
             "model_probability": point,
             "model_probability_interval": [lower, upper],
             "probability_edge": point - fair[outcome],
+            "probability_edge_interval": [lower - fair[outcome], upper - fair[outcome]],
             "expected_return_per_unit": expected_return,
             "expected_return_interval": [expected_lower, expected_upper],
             "diagnostic_classification": diagnostic,
