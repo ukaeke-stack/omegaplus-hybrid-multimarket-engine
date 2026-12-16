@@ -154,7 +154,9 @@ def test_unverified_page_scope_count_tracks_only_returned_page():
         fixture("verified-first", kickoff="2026-12-16T12:00:00Z", verified=True),
         fixture("unverified-second", kickoff="2026-12-16T13:00:00Z", verified=False),
     ]
-    store, service = service_with_records(records)
+    store = FixtureStore(trusted_source_ids=["approved-feed"])
+    store.record_observations(records)
+    service = MatchCentreReadService(store, AllowAll())
     first_page = service.list_fixtures(
         principal="signed-in-user",
         as_of_utc="2026-12-16T12:00:00Z",
