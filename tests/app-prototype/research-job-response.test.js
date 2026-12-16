@@ -77,3 +77,14 @@ test("terminal research outcomes are immutable after completion", () => {
   const changedAbstention = at("abstained", { abstention: { reason_code: "provider_unavailable" } });
   assert.deepEqual(api.validateTransition(abstained, changedAbstention).errors, ["terminal_payload_changed"]);
 });
+
+test("retry is allowed only from retryable failure into a new accepted job", () => {
+  const failed = at("failed", { error: { code: "provider_timeout", retryable: true } }, "2026-12-14T10:05:00.000Z");
+  const retry = { ...base, job_id: "job-2", status: "accepted", created_at: "2026-12-14T10:05:00.000Z", updated_at: "2026-12-14T10:05:00.000Z" };
+  assert.deepEqual(api.validateRetry(failed, retry), { valid: true, errors: [] });
+  assert.deepEqual(api.validateRetry(at("failed", { error: { code: "invalid_request", retryable: false } }), retry).errors, ["retry_not_permitted"]);
+  assert.deepEqual(api.validateRetry(failed, { ...retry, job_id: failed.job_id }).errors, ["retry_requires_new_job_id"]);
+  assert.deepEqual(api.validateRetry(failed, { ...retry, request_id: "req-other" }).errors, ["request_identity_changed"]);
+  assert.deepEqual(api.validateRetry(failed, { ...retry, status: "processing" }).errors, ["retry_must_start_accepted"]);
+  assert.deepEqual(api.validateRetry(failed, { ...retry, created_at: "2026-12-14T10:04:59.000Z", updated_at: "2026-12-14T10:05:00.000Z" }).errors, ["retry_created_before_failure"]);
+});
