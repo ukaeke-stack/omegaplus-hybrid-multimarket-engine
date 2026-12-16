@@ -1,8 +1,10 @@
 const test=require("node:test");
 const assert=require("node:assert/strict");
 const {createResearchApiClient}=require("../../app-prototype/research-api-client.js");
+const {validateResponse}=require("../../app-prototype/research-job-response.js");
+const validResponse={schema_version:"1.0",request_id:"req-test",job_id:"job-test",status:"accepted",created_at:"2026-12-14T10:00:00.000Z",updated_at:"2026-12-14T10:00:00.000Z"};
 const validRequest={schema_version:"omegaplus.research-set.v1",submission_enabled:true,fixtures:[]};
-function setup(overrides={}){const calls=[];const client=createResearchApiClient({baseUrl:"https://api.example.test",tokenProvider:async()=>"short-lived-token",transport:async request=>{calls.push(request);return {status:202,data:{request_id:"req-test",status:"accepted"}};},...overrides});return {client,calls};}
+function setup(overrides={}){const calls=[];const client=createResearchApiClient({baseUrl:"https://api.example.test",tokenProvider:async()=>"short-lived-token",transport:async request=>{calls.push(request);return {status:202,data:validResponse};},validateResponse,...overrides});return {client,calls};}
 
 test("requires an HTTPS base URL without embedded credentials or query data",()=>{
  assert.throws(()=>createResearchApiClient({baseUrl:"http://api.example.test",transport:async()=>({status:200,data:{}}),tokenProvider:async()=>"x"}),/HTTPS/);
@@ -32,6 +34,7 @@ test("sends approved requests only through injected transport with bearer token 
  assert.equal(calls[0].headers.Authorization,"Bearer short-lived-token");
  assert.equal(calls[0].headers["Content-Type"],"application/json; charset=utf-8");
  assert.deepEqual(JSON.parse(calls[0].body),validRequest);
+ assert.deepEqual(result.data,validResponse);
 });
 
 test("does not call transport when token is missing or token provider fails",async()=>{
@@ -58,6 +61,14 @@ test("sanitizes transport exceptions without leaking exception messages or beare
  const result=await client.createResearchRequest(validRequest);
  assert.equal(result.error.code,"network_error");
  assert.equal(JSON.stringify(result).includes("short-lived-token"),false);
+});
+
+test("rejects response envelopes that fail the research-job contract",async()=>{
+ for(const data of [{request_id:"req-test",status:"accepted"}, {...validResponse,job_id:""}, {...validResponse,status:"completed"}]){
+  const {client}=setup({transport:async()=>({status:202,data})});
+  const result=await client.createResearchRequest(validRequest);
+  assert.equal(result.status,"invalid_api_response");
+ }
 });
 
 test("normalizes unsafe API error codes and rejects malformed response envelopes",async()=>{
