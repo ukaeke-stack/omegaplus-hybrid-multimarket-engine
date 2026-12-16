@@ -141,6 +141,9 @@ def generate_and_publish_research_over25_report(
         raise ValueError("no upcoming fixtures were supplied")
     if any(not isinstance(row, MatchRecord) for row in rows):
         raise ValueError("history must contain MatchRecord values")
+    for index, row in enumerate(rows):
+        if not isinstance(row.result_state, str) or row.result_state.strip().lower() not in {"final", "finished", "full_time"}:
+            raise ValueError(f"history[{index}] must explicitly declare a final result state")
     if any(not isinstance(row, ResearchFixture) for row in fixture_rows):
         raise ValueError("fixtures must contain ResearchFixture values")
 
@@ -152,8 +155,9 @@ def generate_and_publish_research_over25_report(
 
     historical_sources = {row.source for row in rows if row.kickoff_utc < cutoff and row.retrieved_at_utc < cutoff}
     declared_sources = source_manifest.get("sources")
-    if not isinstance(declared_sources, (list, tuple)) or not declared_sources:
-        raise ValueError("source manifest must list the reviewed historical sources")
+    if (not isinstance(declared_sources, (list, tuple)) or not declared_sources
+            or any(not isinstance(item, str) or not item.strip() for item in declared_sources)):
+        raise ValueError("source manifest must list non-empty reviewed historical source identifiers")
     if not historical_sources.issubset(set(declared_sources)):
         raise ValueError("source manifest does not cover every eligible historical source")
 
