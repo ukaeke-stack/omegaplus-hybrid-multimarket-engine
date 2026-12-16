@@ -122,6 +122,8 @@ def fit_over25_logistic_candidate(
         raise ValueError("training rows must have valid, unique match IDs before source approval")
     if set(row_sources) != set(row_ids):
         raise PermissionError("row_sources must identify exactly one approved source for every training row")
+    if any(not isinstance(source_id, str) or not source_id.strip() for source_id in row_sources.values()):
+        raise PermissionError("every training row must map to a non-empty source ID")
     for source_id in sorted(set(row_sources.values())):
         source = source_registry.get(source_id)
         if not isinstance(source, DataSource) or source.source_id != source_id:
