@@ -467,8 +467,6 @@ class PaperExecutionLedger:
         result["current_status"] = latest_event["status"]
         if latest_event["status"] == "partially_accepted":
             result["accepted_stake"] = latest_event["accepted_stake"]
-        elif latest_event["status"] in {"cancelled", "settled", "void"}:
-            result["accepted_stake"] = "0"
         return result
 
     def events(self, order_id: str) -> list[dict[str, Any]]:
