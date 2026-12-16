@@ -17,13 +17,14 @@
 
 - `omegaplus_engine.odds.OddsQuote` is an immutable, provenance-bound pre-match price observation.
 - Quote validation requires stable fixture/source/bookmaker/market/selection identity, decimal odds greater than 1, timezone-aware quote/retrieval/kickoff timestamps, retrieval strictly before kickoff, a SHA-256 raw-payload fingerprint and a source terms reference.
-- A quote is eligible for value analysis only when its source licence status is approved. Pending/rejected observations remain non-eligible.
-- This contract records evidence only. It does not fetch from a bookmaker, infer missing odds, approve a source, place a bet or authorize execution.\n- Added `OddsQuoteLedger`, a persistent SQLite ledger with immutable rows, update/delete-blocking triggers, idempotent identical retries, quote-ID collision rejection, point-in-time filtering and licence-gated retrieval.\n- Added freshness and coverage diagnostics with fresh/stale counts and bookmaker/market breakdowns; unapproved quotes are excluded by default.
+- A quote is eligible for value analysis only when its quote status is approved and a separate persisted source-licence review approves the exact source and terms version at retrieval time. A quote's self-asserted status is insufficient.
+- This contract records evidence only. It does not fetch from a bookmaker, infer missing odds, approve a source, place a bet or authorize execution.
+- Added append-only `SourceLicenceReview` decisions with source/terms binding, reviewer and evidence references, reviewed/effective timestamps and optional expiry. Later approvals are not retroactive.
+- Added a transport-neutral `OddsSourceAdapter` protocol and batch validator that rejects source identity mismatches and duplicate quote IDs; no provider fetcher is enabled.\n- Added `OddsQuoteLedger`, a persistent SQLite ledger with immutable rows, update/delete-blocking triggers, idempotent identical retries, quote-ID collision rejection, point-in-time filtering and licence-gated retrieval.\n- Added freshness and coverage diagnostics with fresh/stale counts and bookmaker/market breakdowns; unapproved quotes are excluded by default.
 
 ## Required next gates
 
-- Add a persistent append-only quote ledger with conflict/idempotency tests.
-- Add explicit source licence review records and source-specific adapter contracts before enabling any provider.
-- Add odds freshness and coverage diagnostics.
+- Add provider-specific parsers only after source terms review and approval; no live transport is enabled by this phase.
+
 - Implement margin removal and value calculations only against eligible quotes and independently approved market probabilities.
 - Keep paper execution separate from live execution; live execution requires a distinct explicit authorization.
