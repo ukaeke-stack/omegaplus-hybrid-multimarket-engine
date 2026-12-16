@@ -1,19 +1,24 @@
-"""Optional FastAPI transport adapter for the Match Centre read service.
+"""Optional FastAPI transport and managed lifecycle for Match Centre.
 
-The host application must inject its own authentication dependency. This module
-never accepts a client-supplied identity or creates sessions/tokens.
+The host application supplies authentication and authorization policy. This
+module never accepts client-supplied identity or creates sessions/tokens.
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 
-from omegaplus_engine.data.fixture_database import FixtureDatabase
+from omegaplus_engine.data.fixture_database import (
+    FixtureDatabase,
+    FixtureDatabaseSettings,
+)
 from omegaplus_engine.services.match_centre import (
     MatchCentreAccessDenied,
+    MatchCentreAuthorizer,
     MatchCentreReadService,
 )
 
@@ -21,21 +26,24 @@ PrincipalDependency = Callable[..., Any]
 
 
 def create_match_centre_app(
-    service: MatchCentreReadService,
+    service: MatchCentreReadService | None,
     *,
     principal_dependency: PrincipalDependency,
     database: FixtureDatabase | None = None,
+    lifespan: Callable[..., Any] | None = None,
 ) -> FastAPI:
-    """Build an API app around an existing service and host-owned auth dependency.
+    """Build an API around a supplied service and host-owned auth dependency.
 
-    `principal_dependency` must authenticate the request and return a principal.
-    It should raise HTTP 401 for missing/invalid credentials. The service's
-    authorizer independently enforces the match_centre:read permission.
+    When `service` is None, a lifespan must populate
+    `app.state.match_centre_service` before requests are served.
     """
     if not callable(principal_dependency):
         raise TypeError("principal_dependency must be a callable host authentication dependency")
-    if database is not None and database.store is not None and service.store is not database.store:
-        raise ValueError("Match Centre service must use the injected fixture database store")
+    if service is None and (database is None or lifespan is None):
+        raise ValueError("a service or a managed database lifespan is required")
+    if database is not None and database.store is not None and service is not None:
+        if service.store is not database.store:
+            raise ValueError("Match Centre service must use the injected fixture database store")
 
     app = FastAPI(
         title="OMEGAPLUS Match Centre API",
@@ -44,7 +52,11 @@ def create_match_centre_app(
             "Read-only Match Centre transport. Authentication and identity "
             "are supplied by the hosting application."
         ),
+        lifespan=lifespan,
     )
+    app.state.fixture_database = database
+    if service is not None:
+        app.state.match_centre_service = service
 
     @app.get("/health/live")
     def liveness() -> dict[str, str]:
@@ -53,16 +65,21 @@ def create_match_centre_app(
 
     @app.get("/health/ready")
     def readiness() -> dict[str, str]:
-        """Report readiness only when the host supplied an open database is healthy."""
+        """Report readiness only when the host-owned database is healthy."""
         if database is None:
             raise HTTPException(status_code=503, detail={"status": "not_ready"})
         health = database.health()
         if health.get("status") != "ready":
-            # Do not expose database paths, environment values, or internal exceptions.
             raise HTTPException(
                 status_code=503,
-                detail={"status": "not_ready", "reason": health.get("reason", "database_unavailable")},
+                detail={
+                    "status": "not_ready",
+                    "reason": health.get("reason", "database_unavailable"),
+                },
             )
+        active_service = getattr(app.state, "match_centre_service", None)
+        if active_service is None or active_service.store is not database.store:
+            raise HTTPException(status_code=503, detail={"status": "not_ready"})
         return {"status": "ready"}
 
     @app.get("/api/v1/match-centre/fixtures")
@@ -79,8 +96,11 @@ def create_match_centre_app(
     ) -> dict[str, Any]:
         if principal is None:
             raise HTTPException(status_code=401, detail="Authentication required")
+        active_service = getattr(app.state, "match_centre_service", None)
+        if active_service is None:
+            raise HTTPException(status_code=503, detail={"status": "not_ready"})
         try:
-            return service.list_fixtures(
+            return active_service.list_fixtures(
                 principal=principal,
                 as_of_utc=datetime.now(timezone.utc).isoformat(),
                 date_wat=date_wat,
@@ -98,3 +118,35 @@ def create_match_centre_app(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     return app
+
+
+def create_managed_match_centre_app(
+    *,
+    settings: FixtureDatabaseSettings,
+    authorizer: MatchCentreAuthorizer,
+    principal_dependency: PrincipalDependency,
+) -> FastAPI:
+    """Create an app that owns database open/service construction/close lifecycle.
+
+    Storage opens during ASGI startup, not at import or factory construction.
+    Startup failures propagate and prevent the app from serving traffic.
+    Shutdown closes the database even if request handling raises.
+    """
+    database = FixtureDatabase(settings)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        store = database.open()
+        try:
+            app.state.match_centre_service = MatchCentreReadService(store, authorizer)
+            yield
+        finally:
+            app.state.match_centre_service = None
+            database.close()
+
+    return create_match_centre_app(
+        None,
+        principal_dependency=principal_dependency,
+        database=database,
+        lifespan=lifespan,
+    )

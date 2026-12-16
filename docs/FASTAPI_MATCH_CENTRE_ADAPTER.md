@@ -90,3 +90,53 @@ exercise the ASGI route with Starlette's test client.
 
 No live provider, credentials, user database, public endpoint or deployment is
 created by this change.
+
+
+## Managed application lifecycle (APP-37)
+
+For a host that wants OMEGAPLUS to own the SQLite connection lifecycle, use
+`create_managed_match_centre_app` rather than manually opening the database
+and constructing the read service:
+
+```python
+from fastapi import HTTPException, Request
+
+from omegaplus_engine.api.match_centre import create_managed_match_centre_app
+from omegaplus_engine.data.fixture_database import FixtureDatabaseSettings
+
+def require_authenticated_principal(request: Request):
+    principal = request.state.authenticated_principal
+    if principal is None:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    return principal
+
+app = create_managed_match_centre_app(
+    settings=FixtureDatabaseSettings.from_env(),
+    authorizer=host_match_centre_authorizer,
+    principal_dependency=require_authenticated_principal,
+)
+```
+
+The host must provide a real authentication dependency and an authorization
+policy. The example does not implement either one.
+
+The managed factory has the following guarantees:
+
+1. Creating the app does not open SQLite or create its parent directory.
+2. ASGI startup opens the configured database before requests are served.
+3. The Match Centre service is built with the exact store returned by that
+   database open operation.
+4. Readiness remains unavailable unless the database and active service refer
+   to the same healthy store.
+5. Database initialization errors propagate from startup; the app does not
+   silently start in a degraded state.
+6. ASGI shutdown clears the active service and closes the database connection.
+
+The existing `create_match_centre_app(service, ...)` remains available for
+hosts that manage their own database lifecycle. Do not combine host-managed
+and OMEGAPLUS-managed ownership of the same SQLite connection.
+
+This is a local SQLite lifecycle integration, not a production hosting setup.
+Backups, restore drills, concurrent deployment migration strategy, external
+database support, secrets management, observability and deployment remain
+separate work.
