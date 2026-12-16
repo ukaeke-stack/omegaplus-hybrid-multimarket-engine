@@ -123,7 +123,7 @@ def test_latest_observation_must_be_finished_and_match_consensus(tmp_path):
             source_registry=registry(), trust_policy=policy(), identity_crosswalk=identities,
             conflict_queue=conflicts, observation_store=observations, published_at_utc=NOW,
         )
-        with pytest.raises(PermissionError, match="does not match its source observation"):
+        with pytest.raises(ValueError, match="does not match its source observation"):
             gate.publish(consensus(home_goals=2), **args)
     finally:
         gate.close(); conflicts.close(); observations.close(); identities.close()
@@ -137,7 +137,7 @@ def test_unresolved_conflict_blocks_publication_even_with_consensus(tmp_path):
             CANONICAL, "result", "home_goals",
             (ConflictValue("provider-a", "a-100", 1, 2), ConflictValue("provider-b", "b-200", 2, 1)),
         ), detected_at_utc=NOW)
-        with pytest.raises(PermissionError, match="unresolved observation conflict"):
+        with pytest.raises(ValueError, match="unresolved observation conflicts block publication"):
             gate.publish(
                 consensus(), source_identities={"provider-a": "a-100", "provider-b": "b-200"},
                 source_registry=registry(), trust_policy=policy(), identity_crosswalk=identities,
