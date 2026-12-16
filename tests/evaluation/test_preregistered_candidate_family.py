@@ -256,3 +256,22 @@ def test_candidate_family_uses_chronological_order_not_loader_tuple_order(tmp_pa
     )
     assert reversed_report["common_holdout_match_ids"] == chronological["common_holdout_match_ids"]
     assert reversed_report["paired_comparisons_vs_baseline"] == chronological["paired_comparisons_vs_baseline"]
+
+def test_rejects_candidate_model_mutation_during_scoring(tmp_path, monkeypatch):
+    ledger, plan, candidates, dataset = setup_plan(tmp_path, monkeypatch)
+    from omegaplus_engine.models.governed_expected_goals import (
+        GovernedExpectedGoalsCandidate,
+    )
+
+    original_predict = GovernedExpectedGoalsCandidate.predict
+
+    def mutating_predict(self, **kwargs):
+        if self is candidates["challenger"]:
+            self.model.team_home.clear()
+        return original_predict(self, **kwargs)
+
+    monkeypatch.setattr(GovernedExpectedGoalsCandidate, "predict", mutating_predict)
+    with pytest.raises(ValueError, match="artifact changed during evaluation"):
+        run_preregistered_expected_goals_candidate_family(
+            ledger, plan, candidates=candidates, load_holdout=lambda: dataset,
+        )
