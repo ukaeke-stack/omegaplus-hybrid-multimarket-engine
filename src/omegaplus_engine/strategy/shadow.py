@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import base64
 import hashlib
 import json
 import math
@@ -714,3 +715,86 @@ class ShadowForecastLedger:
             )}
             for row in rows
         ]
+
+
+    def list_forecasts_page(
+        self,
+        market_id: str,
+        candidate_id: str,
+        *,
+        limit: int = 50,
+        cursor: str | None = None,
+    ) -> dict:
+        """Return a stable keyset-paginated, read-only forecast history page.
+
+        Cursors are bound to the requested market and candidate cohort. The
+        ordering is deterministic (kickoff_utc, match_id), so inserts before
+        the cursor do not shift later pages.
+        """
+        for name, value in (("market_id", market_id), ("candidate_id", candidate_id)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be non-empty")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer between 1 and 100")
+
+        boundary = None
+        if cursor is not None:
+            if not isinstance(cursor, str) or not cursor or len(cursor) > 2048:
+                raise ValueError("cursor must be a non-empty bounded string")
+            try:
+                padding = "=" * (-len(cursor) % 4)
+                decoded = base64.urlsafe_b64decode(cursor + padding)
+                payload = json.loads(decoded.decode("utf-8"))
+            except (ValueError, UnicodeError, json.JSONDecodeError) as exc:
+                raise ValueError("cursor is malformed") from exc
+            if (
+                not isinstance(payload, dict)
+                or set(payload) != {"market_id", "candidate_id", "kickoff_utc", "match_id"}
+                or payload.get("market_id") != market_id.strip()
+                or payload.get("candidate_id") != candidate_id.strip()
+                or not isinstance(payload.get("kickoff_utc"), str)
+                or not isinstance(payload.get("match_id"), str)
+                or not payload["match_id"]
+            ):
+                raise ValueError("cursor does not match the requested forecast cohort")
+            try:
+                datetime.fromisoformat(payload["kickoff_utc"].replace("Z", "+00:00"))
+            except ValueError as exc:
+                raise ValueError("cursor kickoff is invalid") from exc
+            boundary = (payload["kickoff_utc"], payload["match_id"])
+
+        columns = (
+            "market_id", "candidate_id", "match_id", "benchmark_id",
+            "competition", "home_team", "away_team", "kickoff_utc", "forecast_at_utc",
+            "candidate_frozen_at_utc", "research_dataset_fingerprint",
+            "candidate_artifact_fingerprint", "benchmark_artifact_fingerprint",
+            "candidate_probability", "benchmark_probability", "forecast_fingerprint",
+        )
+        query = "SELECT " + ", ".join(columns) + (
+            " FROM shadow_forecasts WHERE market_id = ? AND candidate_id = ?"
+        )
+        params: list[object] = [market_id.strip(), candidate_id.strip()]
+        if boundary is not None:
+            query += " AND (kickoff_utc > ? OR (kickoff_utc = ? AND match_id > ?))"
+            params.extend((boundary[0], boundary[0], boundary[1]))
+        query += " ORDER BY kickoff_utc, match_id LIMIT ?"
+        params.append(limit + 1)
+        with self._lock:
+            rows = self._connection.execute(query, tuple(params)).fetchall()
+
+        has_more = len(rows) > limit
+        items = [
+            {key: row[key] for key in columns}
+            for row in rows[:limit]
+        ]
+        next_cursor = None
+        if has_more and items:
+            last = items[-1]
+            encoded = json.dumps({
+                "market_id": market_id.strip(),
+                "candidate_id": candidate_id.strip(),
+                "kickoff_utc": last["kickoff_utc"],
+                "match_id": last["match_id"],
+            }, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            next_cursor = base64.urlsafe_b64encode(encoded).decode("ascii").rstrip("=")
+        return {"items": items, "next_cursor": next_cursor, "has_more": has_more}
