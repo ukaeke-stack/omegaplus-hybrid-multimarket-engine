@@ -1,9 +1,41 @@
-const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
-const root=path.join(__dirname,"../.."),read=p=>fs.readFileSync(path.join(root,p),"utf8");
-test("history page loads evaluation core, repository and dashboard before app.js",()=>{const html=read("app-prototype/index.html"),names=["forecast-evaluation.js","forecast-evaluation-repository.js","forecast-evaluation-view.js","app.js"],positions=names.map(n=>html.indexOf(n));assert.ok(positions.every(i=>i>=0));assert.deepEqual(positions,[...positions].sort((a,b)=>a-b));assert.match(html,/id="forecast-evaluation-dashboard"/);});
-test("application mounts dashboard only in history and uses session-scoped evaluation storage",()=>{const app=read("app-prototype/app.js");assert.match(app,/omegaplus\.forecast-evaluations\.v1/);assert.match(app,/OmegaForecastEvaluationRepository/);assert.match(app,/OmegaForecastEvaluationView/);assert.match(app,/renderForecastEvaluationDashboard\(\)/);assert.match(app,/if\(view==="history"\)[\s\S]{0,180}renderForecastEvaluationDashboard/);});
-test("dashboard integration is read-only and does not fetch outcomes or submit forecasts",()=>{const app=read("app-prototype/app.js"),start=app.indexOf("function getForecastEvaluationRepository"),end=app.indexOf("function renderRequestHistory",start),bridge=app.slice(start,end);assert.doesNotMatch(bridge,/fetch\s*\(|XMLHttpRequest|\.append\s*\(|evaluateForecast\s*\(/);});
-test("dashboard stylesheet provides responsive metrics, filters and records",()=>{const css=read("app-prototype/styles.css");for(const token of [".evaluation-toolbar",".evaluation-metrics",".evaluation-records",".evaluation-state-warning","@media(max-width:520px)"])assert.ok(css.includes(token),token);});
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 
-test("APP-25 comparison module loads before the dashboard renderer and app",()=>{const html=read("app-prototype/index.html"),positions=["forecast-model-comparison.js","forecast-evaluation-view.js","app.js"].map(n=>html.indexOf(n));assert.ok(positions.every(i=>i>=0));assert.deepEqual(positions,[...positions].sort((a,b)=>a-b));});
-test("dashboard uses the shared-cohort comparison module and discloses the minimum sample",()=>{const view=read("app-prototype/forecast-evaluation-view.js");assert.match(view,/OmegaForecastModelComparison/);assert.match(view,/minimum_sample_size:5/);assert.match(view,/Same fixture \+ market pairs for every model/);assert.match(view,/No ranking, statistical-significance or calibration claim/);});
+const root = path.join(__dirname, "../..");
+const read = (name) => fs.readFileSync(path.join(root, name), "utf8");
+
+test("prototype loads only its implemented application entry point", () => {
+  const html = read("app-prototype/index.html");
+  assert.match(html, /<script src="\.\/app\.js" defer><\/script>/);
+  for (const missingModule of [
+    "fixture-contract.js", "research-request-contract.js",
+    "forecast-evaluation.js", "forecast-evaluation-view.js",
+  ]) assert.doesNotMatch(html, new RegExp(missingModule.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+});
+
+test("mobile shell implements navigation, command routing and explicit offline guards", () => {
+  const app = read("app-prototype/app.js");
+  for (const token of [
+    "function showView", "function runCommand", "menu-toggle",
+    "check-forecast-readiness", "Request blocked", "No verified fixtures",
+    "forecast-market",
+  ]) assert.ok(app.includes(token), token);
+});
+
+test("prototype does not contain invented fixtures or enabled forecast submission", () => {
+  const html = read("app-prototype/index.html");
+  const app = read("app-prototype/app.js");
+  assert.match(html, /No verified fixture feed is configured/);
+  assert.match(app, /forecast submission is disabled/i);
+  assert.match(app, /No fixtures loaded/);
+  assert.doesNotMatch(app, /fetch\s*\(|XMLHttpRequest|https?:\/\//);
+});
+
+test("history and performance areas remain honest empty states", () => {
+  const app = read("app-prototype/app.js");
+  assert.match(app, /No prepared research requests are stored/);
+  assert.match(app, /No verified forecast result records are available/);
+  assert.match(app, /accuracy remains unreported/i);
+});
