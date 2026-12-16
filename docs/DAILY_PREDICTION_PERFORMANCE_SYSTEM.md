@@ -62,3 +62,21 @@ The service enforces:
 The service records a fingerprint of the eligible historical rows and candidate artifact identity in the report manifest. The percentage written to the ledger is the model's raw Over 2.5 probability, not a calibrated confidence estimate. The report is marked research-only and not validated; successful publication does not mean a model passed validation or is production-authorized.
 
 This orchestration is a callable service, not a live data connector or scheduled worker. It requires the operator to supply real, rights-reviewed historical data and verified upcoming fixtures. No sample or synthetic fixture is bundled as a live prediction.
+
+
+### Command-line invocation
+
+After installing the package, the operator can run the research-only pipeline with:
+
+```bash
+omegaplus-research-over25 \
+  --history /path/to/reviewed-history.csv \
+  --fixtures /path/to/verified-upcoming-fixtures.json \
+  --source-manifest /path/to/reviewed-source-rights.json \
+  --database /var/data/omegaplus-performance.sqlite \
+  --fit-cutoff-utc 2026-12-16T06:00:00Z \
+  --generated-at-utc 2026-12-16T07:00:00Z \
+  --code-version <immutable-commit-or-build-id>
+```
+
+The fixture JSON is an array of objects with `match_id`, `competition`, `home_team`, `away_team`, timezone-aware `kickoff_utc`, and non-empty `source_refs`. The rights manifest must explicitly approve research forecasting and list every eligible historical source identifier. Historical CSV rows must explicitly declare a final result state. The CLI does not download or invent either input file. Keep the database on persistent storage; do not point it at an ephemeral preview filesystem.
