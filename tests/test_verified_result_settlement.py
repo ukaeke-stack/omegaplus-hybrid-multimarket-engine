@@ -36,12 +36,25 @@ class FakeLedger:
         return {"status": "settlement_recorded", "settlement_fingerprint": "sha256:" + "a" * 64}
 
 
-def add_evidence(store, source, *, score=(2, 1), status="finished"):
+class FakeBatchLedger(FakeLedger):
+    def __init__(self, forecasts):
+        super().__init__()
+        self.forecasts = forecasts
+
+    def list_forecasts(self, market_id, candidate_id):
+        return self.forecasts
+
+    def list_settlements(self, market_id, candidate_id):
+        return []
+
+
+def add_evidence(store, source, *, score=(2, 1), status="finished", pretty=False):
     payload = {
         "fixture_id": "provider-fixture-1", "status": status,
         "home_score": score[0], "away_score": score[1],
     }
-    body = json.dumps(payload, separators=(",", ":")).encode()
+    body = json.dumps(payload, indent=2 if pretty else None,
+                      separators=None if pretty else (",", ":")).encode()
     timestamp = str(int(NOW.timestamp()))
     signature = hmac.new(
         SECRETS[source], timestamp.encode("ascii") + b"." + body, hashlib.sha256
@@ -250,6 +263,25 @@ def test_rejects_disagreeing_authenticated_scores_before_settlement(tmp_path):
                 "provider-b": conflicting.evidence_id,
             })
         assert ledger.calls == []
+    finally:
+        close(stores, audit)
+
+
+def test_batch_settlement_skips_multiple_rows_from_one_source(tmp_path):
+    service, stores, ids, original_ledger, audit = setup(tmp_path)
+    add_evidence(stores["provider-a"], "provider-a", pretty=True)
+    batch_ledger = FakeBatchLedger([{"match_id": "canonical-1"}])
+    service.settlement_ledger = batch_ledger
+    try:
+        result = service.settle_available("over_2_5", "candidate-1")
+        assert result["pending_count"] == 1
+        assert result["settled"] == []
+        assert result["skipped"] == [{
+            "match_id": "canonical-1",
+            "reason": "ambiguous_multiple_evidence_rows_for_source",
+            "source_ids": ["provider-a"],
+        }]
+        assert batch_ledger.calls == []
     finally:
         close(stores, audit)
 
