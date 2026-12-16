@@ -56,7 +56,10 @@ class PaperOrderRequest:
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{field} must be a non-empty string")
         object.__setattr__(self, "requested_stake", _decimal(self.requested_stake, "requested_stake"))
-        object.__setattr__(self, "expected_decimal_odds", _decimal(self.expected_decimal_odds, "expected_decimal_odds"))
+        expected_odds = _decimal(self.expected_decimal_odds, "expected_decimal_odds")
+        if expected_odds <= 1:
+            raise ValueError("expected_decimal_odds must be greater than 1")
+        object.__setattr__(self, "expected_decimal_odds", expected_odds)
         object.__setattr__(self, "requested_at_utc", _utc(self.requested_at_utc, "requested_at_utc"))
         if not isinstance(self.max_quote_age, timedelta) or self.max_quote_age.total_seconds() <= 0:
             raise ValueError("max_quote_age must be a positive timedelta")
