@@ -223,13 +223,14 @@ class TransactionalOutbox:
             self._db.execute("BEGIN IMMEDIATE")
             try:
                 row = self._db.execute(
-                    "SELECT state,lease_owner,lease_token,attempts FROM outbox_items WHERE item_id=?",
+                    "SELECT state,lease_owner,lease_token,lease_until,attempts FROM outbox_items WHERE item_id=?",
                     (item_id,),
                 ).fetchone()
                 if row is None:
                     raise KeyError(item_id)
-                if row["state"] != "leased" or row["lease_owner"] != owner or row["lease_token"] != lease_token:
-                    raise OutboxConflict("lease token is stale or owned by another worker")
+                if (row["state"] != "leased" or row["lease_owner"] != owner
+                        or row["lease_token"] != lease_token or row["lease_until"] <= at):
+                    raise OutboxConflict("lease token is stale, expired, or owned by another worker")
                 terminal = row["attempts"] >= max_attempts
                 state = "dead_letter" if terminal else "pending"
                 event = "dead_letter" if terminal else "retry_scheduled"
