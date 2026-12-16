@@ -151,14 +151,14 @@ def run_preregistered_expected_goals_candidate_family(
     def evaluate(dataset: ProtectedHoldoutDataset, registered_plan: PreregisteredEvaluationPlan) -> dict:
         if not isinstance(dataset, ProtectedHoldoutDataset):
             raise TypeError("protected loader must return ProtectedHoldoutDataset")
-        if dataset.dataset_fingerprint != registered_plan.dataset_fingerprint:
-            raise ValueError("protected dataset fingerprint does not match preregistration")
         if len(dataset.records) < registered_plan.minimum_holdout_rows:
             raise ValueError("protected holdout has fewer rows than preregistered minimum")
         for row in dataset.records:
             kickoff = _utc(row.kickoff_utc, f"{row.match_id}.kickoff_utc")
             if kickoff < start or kickoff >= end:
                 raise ValueError(f"fixture {row.match_id} falls outside preregistered holdout window")
+        if dataset.dataset_fingerprint != registered_plan.dataset_fingerprint:
+            raise ValueError("protected dataset fingerprint does not match preregistration")
 
         for candidate_id, candidate in candidates.items():
             if candidate.artifact_fingerprint != expected_artifacts[candidate_id]:
