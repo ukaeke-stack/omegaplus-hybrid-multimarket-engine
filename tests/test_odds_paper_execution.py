@@ -245,7 +245,9 @@ def test_settlement_is_append_only_idempotent_and_correctable():
     assert [item["settlement_id"] for item in ledger.settlements(order["order_id"])] == [
         "settle-1", "settle-2"
     ]
-    assert ledger.get_order(order["order_id"])["current_status"] == "settled"
+    settled_order = ledger.get_order(order["order_id"])
+    assert settled_order["current_status"] == "settled"
+    assert settled_order["accepted_stake"] == "20"
 
 
 def test_settlement_correction_must_reference_latest_record():
