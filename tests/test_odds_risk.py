@@ -38,10 +38,17 @@ def test_rejects_single_stake_limit():
     assert "single_stake_limit_exceeded" in result["violations"]
 
 
-def test_rejects_match_and_correlation_aggregation():
+def test_rejects_match_exposure_aggregation():
     existing = [position("p-1", stake="20")]
     result = evaluate(existing, position("p-2", stake="15"))
     assert "match_exposure_limit_exceeded" in result["violations"]
+
+
+def test_rejects_correlated_exposure_across_markets_or_fixtures():
+    existing = [position("p-1", match="match-a", group="shared-risk", stake="26")]
+    result = evaluate(
+        existing, position("p-2", match="match-b", group="shared-risk", stake="26")
+    )
     assert "correlation_exposure_limit_exceeded" in result["violations"]
 
 
