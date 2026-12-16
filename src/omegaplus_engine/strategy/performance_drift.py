@@ -156,14 +156,18 @@ class ShadowPerformanceDriftAnalyzer:
         rng = random.Random(int(cohort_fingerprint[7:23], 16))
         brier_deltas, log_loss_deltas = [], []
         for _ in range(bootstrap_replicates):
-            bp = [baseline_probabilities[rng.randrange(len(baseline_probabilities))]
-                  for _ in baseline_probabilities]
-            by = [baseline_outcomes[rng.randrange(len(baseline_outcomes))]
-                  for _ in baseline_outcomes]
-            rp = [recent_probabilities[rng.randrange(len(recent_probabilities))]
-                  for _ in recent_probabilities]
-            ry = [recent_outcomes[rng.randrange(len(recent_outcomes))]
-                  for _ in recent_outcomes]
+            baseline_indices = [
+                rng.randrange(len(baseline_probabilities))
+                for _ in baseline_probabilities
+            ]
+            recent_indices = [
+                rng.randrange(len(recent_probabilities))
+                for _ in recent_probabilities
+            ]
+            bp = [baseline_probabilities[index] for index in baseline_indices]
+            by = [baseline_outcomes[index] for index in baseline_indices]
+            rp = [recent_probabilities[index] for index in recent_indices]
+            ry = [recent_outcomes[index] for index in recent_indices]
             brier_deltas.append(_scores(rp, ry)["brier_score"] - _scores(bp, by)["brier_score"])
             log_loss_deltas.append(_scores(rp, ry)["log_loss"] - _scores(bp, by)["log_loss"])
 
