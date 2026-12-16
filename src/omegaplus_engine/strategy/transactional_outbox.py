@@ -248,6 +248,19 @@ class TransactionalOutbox:
                 raise
         return self.get(item_id)
 
+    def get_by_idempotency_key(self, idempotency_key: str) -> dict:
+        """Look up an item by its stable caller-supplied correlation key."""
+        if not isinstance(idempotency_key, str) or not idempotency_key.strip():
+            raise ValueError("idempotency_key must be non-empty")
+        with self._lock:
+            row = self._db.execute(
+                "SELECT item_id FROM outbox_items WHERE idempotency_key=?",
+                (idempotency_key.strip(),),
+            ).fetchone()
+        if row is None:
+            raise KeyError(idempotency_key)
+        return self.get(row["item_id"])
+
     def get(self, item_id: str) -> dict:
         with self._lock:
             row = self._db.execute("SELECT * FROM outbox_items WHERE item_id=?", (item_id,)).fetchone()
