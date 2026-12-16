@@ -284,15 +284,23 @@ function renderForecastEvaluationDashboard(){
  if(model)model.addEventListener("change",()=>{forecastEvaluationModel=model.value;renderForecastEvaluationDashboard();});
 }
 function renderRequestHistory(){
- const list=requestLifecycle.list().sort((a,b)=>b.created_at.localeCompare(a.created_at)),host=$("request-history-list"),count=$("request-history-count");
+ const all=requestLifecycle.list().sort((a,b)=>b.created_at.localeCompare(a.created_at)),host=$("request-history-list"),count=$("request-history-count"),countLabel=$("request-history-count-label");
  if(!host)return;
+ const query=($("request-history-search")?.value||"").trim().toLowerCase(),status=$("request-history-status")?.value||"";
+ const list=all.filter(record=>{
+  if(status&&record.status!==status)return false;
+  if(!query)return true;
+  const summary=record.request?.fixtures?.map(f=>f.home_team+" vs "+f.away_team).join(" · ")||"No fixture details";
+  return [record.request_id,record.correlation_id,record.status,summary].some(value=>String(value||"").toLowerCase().includes(query));
+ });
  if(count)count.textContent=String(list.length);
+ if(countLabel)countLabel.textContent=list.length===all.length?" request record(s)":" of "+all.length+" request record(s)";
  host.innerHTML=list.length?list.map(record=>{
   const summary=record.request?.fixtures?.map(f=>f.home_team+" vs "+f.away_team).join(" · ")||"No fixture details";
   const actions=record.status==="prepared"?'<button class="text-button" data-request-download="'+record.request_id+'">Download again</button>':"";
   const cancel=["draft","validated","prepared","rejected"].includes(record.status)?'<button class="text-button" data-request-cancel="'+record.request_id+'">Cancel</button>':"";
   return '<article class="history-card"><div class="history-top"><div><b>'+escapeHistoryText(record.request_id)+'</b><small>'+escapeHistoryText(record.created_at)+' · '+escapeHistoryText(record.correlation_id)+'</small></div><span class="history-status status-'+record.status+'">'+record.status.replaceAll("_"," ")+'</span></div><p>'+escapeHistoryText(summary)+'</p><div class="history-actions"><button class="text-button" data-request-inspect="'+record.request_id+'">Inspect</button>'+actions+cancel+'</div></article>';
- }).join(""):'<div class="empty-state">No research requests have been prepared in this browser session.</div>';
+ }).join(""):(all.length?'<div class="empty-state">No request records match the current search and status filters.</div>':'<div class="empty-state">No research requests have been prepared in this browser session.</div>');
 }
 function escapeHistoryText(value){return escapeHTML(value);}
 function inspectResearchRequest(id){
@@ -339,3 +347,5 @@ $("export-research-set").addEventListener("click",exportResearchSet);
 $("clear-selections").addEventListener("click",()=>{selected.clear();manualOrder=[];marketAssignments={};persistBuilderState();renderSelected();renderFixtures();renderOverview();$("builder-validation").textContent="Research set cleared.";});
 restoreBuilderState();renderSelected();
 $("refresh-request-history")?.addEventListener("click",()=>{renderRequestHistory();renderForecastResultHistory();renderForecastEvaluationDashboard();});
+$("request-history-search")?.addEventListener("input",renderRequestHistory);
+$("request-history-status")?.addEventListener("change",renderRequestHistory);
