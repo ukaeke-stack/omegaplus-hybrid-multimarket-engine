@@ -6,7 +6,8 @@ from omegaplus_engine.markets.contracts import Prediction
 from omegaplus_engine.odds.ledger import OddsQuoteLedger
 from omegaplus_engine.odds.quotes import OddsQuote
 from omegaplus_engine.odds.source_reviews import SourceLicenceReview
-from omegaplus_engine.odds.value import ModelValueApproval, analyze_binary_market_value
+from omegaplus_engine.odds.model_approvals import ModelValueApproval
+from omegaplus_engine.odds.value import analyze_binary_market_value
 
 UTC = timezone.utc
 KICKOFF = datetime(2026, 12, 20, 14, 0, tzinfo=UTC)
@@ -47,6 +48,7 @@ def setup_case(*, approved_source=True):
         approver_id="independent-reviewer", approved_at_utc=GENERATED - timedelta(days=1),
         effective_from_utc=GENERATED - timedelta(days=1),
     )
+    ledger.append_model_value_approval(approval)
     return ledger, prediction, approval
 
 
@@ -58,7 +60,7 @@ def analyze(ledger, prediction, approval, **kwargs):
     )
     options.update(kwargs)
     return analyze_binary_market_value(
-        ledger, ["quote-over", "quote-under"], prediction, approval, **options
+        ledger, ["quote-over", "quote-under"], prediction, approval.approval_id, **options
     )
 
 
@@ -117,7 +119,7 @@ def test_incomplete_market_snapshot_is_rejected():
     ledger, prediction, approval = setup_case()
     with pytest.raises(ValueError, match="exactly one unique quote"):
         analyze_binary_market_value(
-            ledger, ["quote-over"], prediction, approval,
+            ledger, ["quote-over"], prediction, approval.approval_id,
             {"over": (0.52, 0.60), "under": (0.40, 0.48)},
             as_of_utc=AS_OF, max_quote_age=timedelta(minutes=5),
         )
