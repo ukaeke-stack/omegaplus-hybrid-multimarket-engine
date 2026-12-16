@@ -95,6 +95,11 @@ def analyze_binary_market_value(
         if not 0 <= lower <= point <= upper <= 1:
             raise ValueError(f"interval for {outcome} must contain its model probability within [0, 1]")
         intervals[outcome] = (float(lower), float(upper))
+    first_outcome, second_outcome = market.outcomes
+    first_interval, second_interval = intervals[first_outcome], intervals[second_outcome]
+    if not (math.isclose(first_interval[0] + second_interval[1], 1.0, abs_tol=1e-8)
+            and math.isclose(first_interval[1] + second_interval[0], 1.0, abs_tol=1e-8)):
+        raise ValueError("binary probability intervals must be complementary across outcomes")
 
     ids = tuple(quote_ids)
     if len(ids) != len(market.outcomes) or len(set(ids)) != len(ids):
@@ -135,15 +140,26 @@ def analyze_binary_market_value(
         point = float(prediction.probabilities[outcome])
         lower, upper = intervals[outcome]
         price = odds[outcome]
+        expected_return = point * price - 1.0
+        expected_lower = lower * price - 1.0
+        expected_upper = upper * price - 1.0
+        if expected_lower > 0:
+            diagnostic = "positive_across_supplied_interval"
+        elif expected_return > 0:
+            diagnostic = "positive_at_point_estimate_only"
+        else:
+            diagnostic = "non_positive_at_point_estimate"
         results[outcome] = {
             "decimal_odds": price,
+            "break_even_probability": 1.0 / price,
             "raw_implied_probability": implied[outcome],
             "de_vigged_market_probability": fair[outcome],
             "model_probability": point,
             "model_probability_interval": [lower, upper],
             "probability_edge": point - fair[outcome],
-            "expected_return_per_unit": point * price - 1.0,
-            "expected_return_interval": [lower * price - 1.0, upper * price - 1.0],
+            "expected_return_per_unit": expected_return,
+            "expected_return_interval": [expected_lower, expected_upper],
+            "diagnostic_classification": diagnostic,
         }
     payload = {
         "match_id": first["match_id"], "market_id": first["market_id"],
