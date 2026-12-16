@@ -74,6 +74,10 @@ def analyze_binary_market_value(
         raise ValueError("prediction is future-dated or stale")
     if prediction.fit_cutoff_utc >= generated:
         raise ValueError("prediction fit cutoff must precede generation")
+    if not isinstance(probability_intervals, Mapping):
+        raise ValueError("probability_intervals must be a mapping")
+    if not isinstance(quote_ids, (tuple, list)):
+        raise ValueError("quote_ids must be a tuple or list")
     if set(probability_intervals) != set(market.outcomes):
         raise ValueError("probability_intervals must cover every market outcome exactly")
 
