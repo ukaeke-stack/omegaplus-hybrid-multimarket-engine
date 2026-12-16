@@ -91,6 +91,33 @@ def _hash_record(row):
     }).encode()).hexdigest()
 
 
+def _verify_rows(rows):
+    previous = GENESIS
+    previous_time = None
+    for index, row in enumerate(rows, 1):
+        if row["sequence"] != index or row["previous_record_hash"] != previous:
+            raise LedgerIntegrityError(f"broken sequence or hash link at record {index}")
+        try:
+            plan = json.loads(row["plan_json"])
+        except (json.JSONDecodeError, TypeError) as exc:
+            raise LedgerIntegrityError("stored plan JSON is invalid") from exc
+        data, fingerprint, start = _validate_plan(plan)
+        if data["plan_id"] != row["plan_id"] or fingerprint != row["plan_fingerprint"]:
+            raise LedgerIntegrityError("stored plan identity or fingerprint mismatch")
+        try:
+            timestamp = datetime.fromisoformat(row["registered_at_utc"].replace("Z", "+00:00"))
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise LedgerIntegrityError("stored ledger registration timestamp is invalid") from exc
+        if timestamp.tzinfo is None or timestamp.utcoffset() is None or timestamp >= start:
+            raise LedgerIntegrityError("invalid registration chronology")
+        if previous_time is not None and timestamp < previous_time:
+            raise LedgerIntegrityError("ledger timestamps are not monotonic")
+        if _hash_record(row) != row["record_hash"]:
+            raise LedgerIntegrityError(f"record hash mismatch at {index}")
+        previous, previous_time = row["record_hash"], timestamp
+    return {"valid": True, "record_count": len(rows), "head_hash": previous}
+
+
 class PreregistrationLedger:
     """Append-only SQLite audit ledger with serialized writers and hash chaining.
 
@@ -166,30 +193,48 @@ class PreregistrationLedger:
     def verify(self):
         with self._connection() as db:
             rows = db.execute("SELECT * FROM preregistration_records ORDER BY sequence").fetchall()
-        previous = GENESIS
-        previous_time = None
-        for index, row in enumerate(rows, 1):
-            if row["sequence"] != index or row["previous_record_hash"] != previous:
-                raise LedgerIntegrityError(f"broken sequence or hash link at record {index}")
+        return _verify_rows(rows)
+
+    def verify_plan(self, plan):
+        """Verify the full ledger and exact plan in one SQLite read snapshot."""
+        data, fingerprint, holdout_start = _validate_plan(plan)
+        with self._connection() as db:
+            db.execute("BEGIN")
             try:
-                plan = json.loads(row["plan_json"])
-            except (json.JSONDecodeError, TypeError) as exc:
-                raise LedgerIntegrityError("stored plan JSON is invalid") from exc
-            data, fingerprint, start = _validate_plan(plan)
-            if data["plan_id"] != row["plan_id"] or fingerprint != row["plan_fingerprint"]:
-                raise LedgerIntegrityError("stored plan identity or fingerprint mismatch")
-            try:
-                timestamp = datetime.fromisoformat(row["registered_at_utc"].replace("Z", "+00:00"))
-            except (AttributeError, TypeError, ValueError) as exc:
-                raise LedgerIntegrityError("stored ledger registration timestamp is invalid") from exc
-            if timestamp.tzinfo is None or timestamp.utcoffset() is None or timestamp >= start:
-                raise LedgerIntegrityError("invalid registration chronology")
-            if previous_time is not None and timestamp < previous_time:
-                raise LedgerIntegrityError("ledger timestamps are not monotonic")
-            if _hash_record(row) != row["record_hash"]:
-                raise LedgerIntegrityError(f"record hash mismatch at {index}")
-            previous, previous_time = row["record_hash"], timestamp
-        return {"valid": True, "record_count": len(rows), "head_hash": previous}
+                rows = db.execute(
+                    "SELECT * FROM preregistration_records ORDER BY sequence"
+                ).fetchall()
+                _verify_rows(rows)
+                matches = [row for row in rows if row["plan_id"] == data["plan_id"]]
+                if len(matches) != 1:
+                    raise LedgerIntegrityError(
+                        "exactly one matching preregistration record is required"
+                    )
+                record = dict(matches[0])
+                if record["plan_fingerprint"] != fingerprint:
+                    raise LedgerIntegrityError(
+                        "registered plan fingerprint does not match the requested plan"
+                    )
+                if _canonical(json.loads(record["plan_json"])) != _canonical(plan.to_dict()):
+                    raise LedgerIntegrityError(
+                        "registered plan does not exactly match the requested evaluation plan"
+                    )
+                registered_at = datetime.fromisoformat(
+                    record["registered_at_utc"].replace("Z", "+00:00")
+                )
+                if registered_at.tzinfo is None or registered_at.utcoffset() is None:
+                    raise LedgerIntegrityError(
+                        "ledger registration timestamp must be timezone-aware"
+                    )
+                if registered_at.astimezone(timezone.utc) >= holdout_start:
+                    raise LedgerIntegrityError(
+                        "ledger registration must precede protected holdout start"
+                    )
+                db.execute("COMMIT")
+                return record
+            except Exception:
+                db.execute("ROLLBACK")
+                raise
 
     def records(self):
         with self._connection() as db:
