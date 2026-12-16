@@ -348,3 +348,54 @@ def test_database_constraint_rejects_unsupported_push_settlement(tmp_path):
                         '2026-12-21T00:00:00Z', NULL, NULL, '{}')"""
             )
     ledger.close()
+
+
+def test_partial_acceptance_settles_only_the_accepted_stake_and_corrections_preserve_it():
+    quotes = setup_quotes()
+    ledger = PaperExecutionLedger()
+    order = ledger.submit(quotes, request(stake="60"), available_balance="100")
+    ledger.record_event(
+        order["order_id"], "partial-settle-1", "partially_accepted",
+        NOW + timedelta(seconds=1), accepted_stake="25",
+    )
+    first = ledger.record_settlement(
+        order["order_id"], "partial-settlement-1", "won", "over",
+        "results:official-partial", KICKOFF + timedelta(hours=1), scoreline="3-1",
+    )
+    assert first["accepted_stake"] == "25"
+    corrected = ledger.record_settlement(
+        order["order_id"], "partial-settlement-2", "lost", "under",
+        "results:official-correction", KICKOFF + timedelta(days=1),
+        correction_of="partial-settlement-1",
+    )
+    assert corrected["accepted_stake"] == "25"
+    assert [item["accepted_stake"] for item in ledger.settlements(order["order_id"])] == ["25", "25"]
+
+
+def test_cancelled_order_cannot_receive_initial_settlement():
+    quotes = setup_quotes()
+    ledger = PaperExecutionLedger()
+    order = ledger.submit(quotes, request(), available_balance="100")
+    ledger.record_event(
+        order["order_id"], "cancel-before-settle", "cancelled",
+        NOW + timedelta(seconds=1),
+    )
+    with pytest.raises(ValueError, match="only open accepted paper orders"):
+        ledger.record_settlement(
+            order["order_id"], "cancelled-settlement", "won", "over",
+            "results:official", KICKOFF + timedelta(hours=1),
+        )
+    assert ledger.settlements(order["order_id"]) == []
+
+
+def test_rejected_order_cannot_receive_initial_settlement():
+    quotes = OddsQuoteLedger()
+    ledger = PaperExecutionLedger()
+    order = ledger.submit(quotes, request(), available_balance="100")
+    assert order["status"] == "rejected"
+    with pytest.raises(ValueError, match="only open accepted paper orders"):
+        ledger.record_settlement(
+            order["order_id"], "rejected-settlement", "won", "over",
+            "results:official", KICKOFF + timedelta(hours=1),
+        )
+    assert ledger.settlements(order["order_id"]) == []
