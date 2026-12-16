@@ -58,8 +58,13 @@
     if (!response || typeof response !== "object") return renderEmpty();
     switch (response.status) {
       case "completed": return renderForecastResult(response.result, options && options.validateResult);
-      case "failed":
-        return '<div class="forecast-state forecast-state-error" role="status"><b>Forecast failed</b><p>No prediction is available because the forecast job failed.</p><span>Error code: ' + escapeHTML(response.error && response.error.code || "unspecified_error") + '</span><span>Retryable: ' + (response.error && response.error.retryable === true ? "Yes" : "No or not specified") + '</span></div>';
+      case "failed": {
+        const retryable = response.error && response.error.retryable === true;
+        const retryMessage = retryable
+          ? "A retry may be created as a new job when a provider is configured. This failed job remains unchanged."
+          : "This failure is not eligible for retry under the response contract.";
+        return '<div class="forecast-state forecast-state-error" role="status" data-retryable="' + (retryable ? "true" : "false") + '"><b>Forecast failed</b><p>No prediction is available because the forecast job failed.</p><span>Error code: ' + escapeHTML(response.error && response.error.code || "unspecified_error") + '</span><span>Retry eligible: ' + (retryable ? "Yes" : "No") + '</span><p>' + retryMessage + '</p></div>';
+      }
       case "abstained":
         return '<div class="forecast-state forecast-state-abstained" role="status"><b>Forecast abstained</b><p>No selection or probability is issued. The system did not find sufficient grounds to produce a defensible forecast.</p><span>Reason: ' + escapeHTML(title(response.abstention && response.abstention.reason_code || "unspecified")) + '</span>' + (response.abstention && response.abstention.explanation ? '<p>' + escapeHTML(response.abstention.explanation) + '</p>' : "") + '</div>';
       case "accepted":
