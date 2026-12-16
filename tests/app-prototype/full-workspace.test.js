@@ -12,7 +12,7 @@ test("workspace exposes the complete football research navigation catalogue",()=
 test("workspace screens expose empty states instead of inventing fixtures, profiles, tips or projections",()=>{
  const js=read("app-prototype/full-workspace.js");
  for(const phrase of ["No verified fixtures to display","No published picks available","No verified team profiles","No verified player profiles","No OMEGAPLUS projections available","No newsroom articles available"]) assert.ok(js.includes(phrase),phrase);
- assert.match(js,/External provider predictions/);
+ assert.match(js,/Third-party predictions and model outputs are explicitly excluded/);
 });
 test("workspace does not make network calls or claim unavailable account services are connected",()=>{
  const js=read("app-prototype/full-workspace.js");
