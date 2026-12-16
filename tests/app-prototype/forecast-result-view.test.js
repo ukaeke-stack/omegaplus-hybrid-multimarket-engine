@@ -33,6 +33,7 @@ test("rejects malformed results rather than rendering their values",()=>{
 test("failed job displays failure state and stable error code, not a fake pick",()=>{
  const html=renderJobState(job("failed",{error:{code:"provider_timeout",retryable:true}}),options);
  assert.match(html,/Forecast failed/);assert.match(html,/provider_timeout/);assert.match(html,/Retry eligible: Yes/);assert.match(html,/data-retryable="true"/);assert.match(html,/new job/);assert.doesNotMatch(html,/Probability/);
+ assert.match(html,/Retry requirements/);assert.match(html,/Keep the original request ID: req-20/);assert.match(html,/new job ID/);assert.match(html,/failed job job-20/);assert.match(html,/begin in accepted state/);assert.match(html,/creation timestamp must not precede this failure update/);assert.match(html,/no forecast provider is configured/);
 });
 test("abstained job explains no selection and reason",()=>{
  const html=renderJobState(job("abstained",{abstention:{reason_code:"insufficient_data",explanation:"Recent inputs are incomplete."}}),options);
