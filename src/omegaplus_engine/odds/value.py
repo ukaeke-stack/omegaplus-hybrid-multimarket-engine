@@ -14,7 +14,6 @@ from typing import Mapping
 from omegaplus_engine.markets.contracts import Prediction
 from omegaplus_engine.markets.catalog import get_market
 from omegaplus_engine.odds.ledger import OddsQuoteLedger
-from omegaplus_engine.odds.model_approvals import ModelValueApproval
 
 
 def _utc(value: datetime, field: str) -> datetime:
