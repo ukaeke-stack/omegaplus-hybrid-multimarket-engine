@@ -163,6 +163,8 @@ def run_preregistered_expected_goals_candidate_family(
         for candidate_id, candidate in candidates.items():
             if candidate.artifact_fingerprint != expected_artifacts[candidate_id]:
                 raise ValueError(f"candidate {candidate_id} artifact changed after holdout loading")
+            if candidate.training_authorized is not True:
+                raise PermissionError(f"candidate {candidate_id} training authorization changed after holdout loading")
             if candidate.evaluation_authorized or candidate.forecasting_authorized or candidate.production_authorized:
                 raise PermissionError(f"candidate {candidate_id} authorization changed before evaluation")
 
