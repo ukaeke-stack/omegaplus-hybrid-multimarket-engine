@@ -1,6 +1,7 @@
 """Tamper-evident SQLite ledger for pre-registered evaluation plans."""
 from __future__ import annotations
 from collections.abc import Mapping
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -68,7 +69,7 @@ class PreregistrationLedger:
         self.database = str(database)
         if self.database != ":memory:":
             Path(self.database).parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as db:
+        with self._connection() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS preregistration_records (
                     sequence INTEGER PRIMARY KEY,
@@ -92,10 +93,18 @@ class PreregistrationLedger:
         db.row_factory = sqlite3.Row
         return db
 
+    @contextmanager
+    def _connection(self):
+        db = self._connect()
+        try:
+            yield db
+        finally:
+            db.close()
+
     def register(self, plan):
         data, fingerprint, holdout_start = _validate_plan(plan)
         plan_json = _canonical(dict(plan))
-        with self._connect() as db:
+        with self._connection() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
                 last = db.execute("SELECT sequence, record_hash FROM preregistration_records ORDER BY sequence DESC LIMIT 1").fetchone()
@@ -122,7 +131,7 @@ class PreregistrationLedger:
         return {**row, "record_hash": record_hash}
 
     def verify(self):
-        with self._connect() as db:
+        with self._connection() as db:
             rows = db.execute("SELECT * FROM preregistration_records ORDER BY sequence").fetchall()
         previous = GENESIS
         previous_time = None
@@ -147,7 +156,7 @@ class PreregistrationLedger:
         return {"valid": True, "record_count": len(rows), "head_hash": previous}
 
     def records(self):
-        with self._connect() as db:
+        with self._connection() as db:
             return tuple(dict(row) for row in db.execute(
                 "SELECT * FROM preregistration_records ORDER BY sequence"
             ).fetchall())
