@@ -4,6 +4,8 @@ import hashlib
 
 import pytest
 
+from omegaplus_engine.data.source_registry import DataSource
+
 from omegaplus_engine.evaluation.over25_logistic_holdout import (
     Over25LogisticHoldoutRow,
     evaluate_over25_logistic_holdout,
@@ -37,10 +39,19 @@ def training_rows(count=240):
     return tuple(rows)
 
 
+TEST_SOURCE = DataSource(
+    source_id="approved-holdout-test-source", provider_name="Synthetic test source",
+    source_type="public_dataset", enabled=True, training_approved=True,
+)
+
+
 def candidate():
+    rows = training_rows()
     return fit_over25_logistic_candidate(
-        training_rows(), dataset_fingerprint="a" * 64,
+        rows, dataset_fingerprint="a" * 64,
         fit_cutoff_utc=FIT, training_authorized=True,
+        row_sources={row.match_id: TEST_SOURCE.source_id for row in rows},
+        source_registry={TEST_SOURCE.source_id: TEST_SOURCE},
     )
 
 
