@@ -65,3 +65,15 @@ test("module is a pure contract helper with no direct network or timer APIs", ()
   const source = fs.readFileSync(require.resolve("../../app-prototype/research-job-response.js"), "utf8");
   assert.doesNotMatch(source, /\b(fetch|XMLHttpRequest|setTimeout|setInterval)\s*\(/);
 });
+
+test("terminal research outcomes are immutable after completion", () => {
+  const completed = at("completed", { result: { predictions: [{ fixture_id: "fx-1", market: "over_2_5" }] } });
+  const changed = at("completed", { result: { predictions: [{ fixture_id: "fx-1", market: "home_win" }] } });
+  assert.deepEqual(api.validateTransition(completed, changed).errors, ["terminal_payload_changed"]);
+  const failed = at("failed", { error: { code: "provider_unavailable", retryable: true } });
+  const changedFailure = at("failed", { error: { code: "provider_unavailable", retryable: false } });
+  assert.deepEqual(api.validateTransition(failed, changedFailure).errors, ["terminal_payload_changed"]);
+  const abstained = at("abstained", { abstention: { reason_code: "insufficient_evidence" } });
+  const changedAbstention = at("abstained", { abstention: { reason_code: "provider_unavailable" } });
+  assert.deepEqual(api.validateTransition(abstained, changedAbstention).errors, ["terminal_payload_changed"]);
+});
