@@ -110,7 +110,6 @@ class MatchCentreReadService:
         summary = self._store.summary()
         candidates: list[dict[str, Any]] = []
         stale_count = 0
-        unverified_count = 0
         newest_retrieval: datetime | None = None
 
         for row in diagnostic_rows:
@@ -142,8 +141,6 @@ class MatchCentreReadService:
                 stale_count += 1
                 if not include_stale:
                     continue
-            if not row["verified"]:
-                unverified_count += 1
             candidates.append({
                 **row,
                 "freshness": "fresh" if is_fresh else "stale",
@@ -185,7 +182,7 @@ class MatchCentreReadService:
                 "stale_records_excluded": stale_count if not include_stale else 0,
                 "identity_conflict_records": identity_conflicts,
                 "source_conflict_records": source_conflicts,
-                "unverified_records_in_page_scope": unverified_count,
+                "unverified_records_in_page_scope": sum(not row["verified"] for row in page),
             },
             "query": {
                 "date_wat": date_wat,
