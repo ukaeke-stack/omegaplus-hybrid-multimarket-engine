@@ -100,3 +100,64 @@ def test_rejects_non_finite_probability():
     data[0]["probabilities"]["candidate-a"] = float("nan")
     with pytest.raises(ValueError, match="finite"):
         compare(data)
+
+
+def test_paired_bootstrap_reports_deterministic_uncertainty_without_authority():
+    first = compare_over25_candidates_on_common_holdout(
+        rows(), candidate_ids=["candidate-a", "candidate-b"],
+        fit_cutoffs_utc={
+            "candidate-a": datetime(2024, 12, 1, tzinfo=UTC),
+            "candidate-b": datetime(2024, 12, 15, tzinfo=UTC),
+        },
+        evaluation_cutoff_utc=datetime(2026, 1, 1, tzinfo=UTC),
+        bootstrap_resamples=300,
+        bootstrap_seed=44,
+    )
+    second = compare_over25_candidates_on_common_holdout(
+        rows(), candidate_ids=["candidate-a", "candidate-b"],
+        fit_cutoffs_utc={
+            "candidate-a": datetime(2024, 12, 1, tzinfo=UTC),
+            "candidate-b": datetime(2024, 12, 15, tzinfo=UTC),
+        },
+        evaluation_cutoff_utc=datetime(2026, 1, 1, tzinfo=UTC),
+        bootstrap_resamples=300,
+        bootstrap_seed=44,
+    )
+    interval = first["paired_bootstrap_uncertainty_vs_first_candidate"][0]
+    assert interval["mean_log_loss_delta"] > 0
+    assert interval["log_loss_delta_interval"] == second["paired_bootstrap_uncertainty_vs_first_candidate"][0]["log_loss_delta_interval"]
+    assert first["champion_selected"] is False
+    assert first["production_authorized"] is False
+
+
+def test_paired_bootstrap_rejects_too_few_resamples():
+    with pytest.raises(ValueError, match="200 to 10000"):
+        compare_over25_candidates_on_common_holdout(
+            rows(), candidate_ids=["candidate-a", "candidate-b"],
+            fit_cutoffs_utc={
+                "candidate-a": datetime(2024, 12, 1, tzinfo=UTC),
+                "candidate-b": datetime(2024, 12, 15, tzinfo=UTC),
+            },
+            evaluation_cutoff_utc=datetime(2026, 1, 1, tzinfo=UTC),
+            bootstrap_resamples=50,
+        )
+
+
+def test_paired_bootstrap_uses_chronological_moving_blocks_and_validates_length():
+    kwargs = {
+        "candidate_ids": ["candidate-a", "candidate-b"],
+        "fit_cutoffs_utc": {
+            "candidate-a": datetime(2024, 12, 1, tzinfo=UTC),
+            "candidate-b": datetime(2024, 12, 15, tzinfo=UTC),
+        },
+        "evaluation_cutoff_utc": datetime(2026, 1, 1, tzinfo=UTC),
+        "bootstrap_resamples": 300,
+        "bootstrap_seed": 8,
+    }
+    result = compare_over25_candidates_on_common_holdout(rows(), **kwargs)
+    assert result["bootstrap"]["method"] == "paired_moving_block"
+    assert result["bootstrap"]["block_length"] >= 2
+    with pytest.raises(ValueError, match="bootstrap_block_length"):
+        compare_over25_candidates_on_common_holdout(
+            rows(), **kwargs, bootstrap_block_length=1
+        )
