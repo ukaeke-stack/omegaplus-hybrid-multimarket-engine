@@ -106,3 +106,86 @@ def test_same_timestamp_conflicting_payloads_use_last_append_as_tiebreaker(tmp_p
     latest = ledger.latest_by_record_as_of(dt("2026-12-16T10:00:00Z"))
     assert len(latest) == 1
     assert latest[0]["result_state"] == "finished"
+
+
+def test_preserves_http_status_and_only_safe_response_headers(tmp_path):
+    import json
+
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    ledger.append_observation(
+        source_name="provider-x",
+        source_record_id="fixture-42",
+        observed_at_utc=dt("2026-12-16T10:00:00Z"),
+        collector_version="collector/1.2",
+        source_endpoint="https://api.example.test/fixtures/42",
+        raw_payload=b'{"status":"scheduled"}',
+        response_status=200,
+        response_headers={
+            "Content-Type": "application/json",
+            "ETag": '"revision-7"',
+            "Last-Modified": "Tue, 16 Dec 2026 10:00:00 GMT",
+            "Authorization": "Bearer must-not-be-stored",
+        },
+    )
+    row = ledger.observations_as_of(dt("2026-12-16T10:00:00Z"))[0]
+    headers = json.loads(row["response_headers_json"])
+    assert row["response_status"] == 200
+    assert headers == {
+        "content-type": "application/json",
+        "etag": '"revision-7"',
+        "last-modified": "Tue, 16 Dec 2026 10:00:00 GMT",
+    }
+    assert "Authorization" not in row["response_headers_json"]
+
+
+def test_rejects_invalid_http_status_and_multiline_header(tmp_path):
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    common = dict(
+        source_name="provider-x",
+        source_record_id="fixture-42",
+        observed_at_utc=dt("2026-12-16T10:00:00Z"),
+        collector_version="collector/1.2",
+        source_endpoint="https://api.example.test/fixtures/42",
+        raw_payload=b'{"status":"scheduled"}',
+    )
+    with pytest.raises(ValueError, match="HTTP status"):
+        ledger.append_observation(**common, response_status=99)
+    with pytest.raises(ValueError, match="single-line"):
+        ledger.append_observation(**common, response_headers={"ETag": "one\\ntwo"})
+
+
+def test_migrates_existing_ledger_schema_without_losing_rows(tmp_path):
+    path = tmp_path / "legacy.sqlite"
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            """
+            CREATE TABLE provider_observations (
+                observation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source_name TEXT NOT NULL,
+                source_record_id TEXT NOT NULL,
+                observed_at_utc TEXT NOT NULL,
+                collector_version TEXT NOT NULL,
+                source_endpoint TEXT NOT NULL,
+                provider_revision TEXT,
+                result_state TEXT,
+                kickoff_at_utc TEXT,
+                payload_sha256 TEXT NOT NULL,
+                raw_payload BLOB NOT NULL,
+                UNIQUE (source_name, source_record_id, observed_at_utc, payload_sha256)
+            )
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO provider_observations (
+                source_name, source_record_id, observed_at_utc, collector_version,
+                source_endpoint, payload_sha256, raw_payload
+            ) VALUES ('provider-x', 'fixture-1', '2026-12-16T10:00:00+00:00',
+                      'collector/1.0', 'https://api.example.test/1', 'abc', X'7B7D')
+            """
+        )
+    ledger = ObservationLedger(path)
+    row = ledger.observations_as_of(dt("2026-12-16T10:00:00Z"))[0]
+    assert row["raw_payload"] == b"{}"
+    assert row["response_status"] is None
+    assert row["response_headers_json"] == "{}"
