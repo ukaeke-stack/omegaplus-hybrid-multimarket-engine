@@ -26,6 +26,10 @@ def consensus(home_goals=2):
     return reconcile_result_sources(rows, ResultSourceTrustPolicy(frozenset({"provider-a", "provider-b"})))
 
 
+def policy():
+    return ResultSourceTrustPolicy(frozenset({"provider-a", "provider-b"}))
+
+
 def registry():
     return {
         source_id: DataSource(source_id, source_id, "official_api", enabled=True)
@@ -77,7 +81,7 @@ def test_publication_requires_consensus_sources_registry_identity_and_latest_obs
         seed_observations(observations)
         receipt = gate.publish(
             consensus(), source_identities={"provider-a": "a-100", "provider-b": "b-200"},
-            source_registry=registry(), identity_crosswalk=identities,
+            source_registry=registry(), trust_policy=policy(), identity_crosswalk=identities,
             conflict_queue=conflicts, observation_store=observations, published_at_utc=NOW,
         )
         assert receipt["canonical_match_id"] == CANONICAL
@@ -95,7 +99,7 @@ def test_publication_fails_closed_for_unregistered_disabled_or_unmapped_source(t
         args = dict(
             consensus=consensus(),
             source_identities={"provider-a": "a-100", "provider-b": "b-200"},
-            source_registry=registry(), identity_crosswalk=identities,
+            source_registry=registry(), trust_policy=policy(), identity_crosswalk=identities,
             conflict_queue=conflicts, observation_store=observations, published_at_utc=NOW,
         )
         with pytest.raises(PermissionError, match="not registered"):
@@ -116,10 +120,10 @@ def test_latest_observation_must_be_finished_and_match_consensus(tmp_path):
         seed_observations(observations, home_goals=1)
         args = dict(
             source_identities={"provider-a": "a-100", "provider-b": "b-200"},
-            source_registry=registry(), identity_crosswalk=identities,
+            source_registry=registry(), trust_policy=policy(), identity_crosswalk=identities,
             conflict_queue=conflicts, observation_store=observations, published_at_utc=NOW,
         )
-        with pytest.raises(PermissionError, match="score differs from consensus"):
+        with pytest.raises(PermissionError, match="does not match its source observation"):
             gate.publish(consensus(home_goals=2), **args)
     finally:
         gate.close(); conflicts.close(); observations.close(); identities.close()
@@ -136,7 +140,7 @@ def test_unresolved_conflict_blocks_publication_even_with_consensus(tmp_path):
         with pytest.raises(PermissionError, match="unresolved observation conflict"):
             gate.publish(
                 consensus(), source_identities={"provider-a": "a-100", "provider-b": "b-200"},
-                source_registry=registry(), identity_crosswalk=identities,
+                source_registry=registry(), trust_policy=policy(), identity_crosswalk=identities,
                 conflict_queue=conflicts, observation_store=observations, published_at_utc=NOW,
             )
     finally:
@@ -149,7 +153,7 @@ def test_publication_is_idempotent_and_rejects_different_result_for_same_match(t
         seed_observations(observations)
         args = dict(
             source_identities={"provider-a": "a-100", "provider-b": "b-200"},
-            source_registry=registry(), identity_crosswalk=identities,
+            source_registry=registry(), trust_policy=policy(), identity_crosswalk=identities,
             conflict_queue=conflicts, observation_store=observations, published_at_utc=NOW,
         )
         first = gate.publish(consensus(), **args)
@@ -167,7 +171,7 @@ def test_publication_receipts_are_immutable_and_timestamp_must_be_aware(tmp_path
         seed_observations(observations)
         args = dict(
             source_identities={"provider-a": "a-100", "provider-b": "b-200"},
-            source_registry=registry(), identity_crosswalk=identities,
+            source_registry=registry(), trust_policy=policy(), identity_crosswalk=identities,
             conflict_queue=conflicts, observation_store=observations, published_at_utc=NOW,
         )
         with pytest.raises(ValueError, match="timezone-aware"):
