@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import re
 import sqlite3
+import uuid
 
 from omegaplus_engine.evaluation.preregistered_plan import create_preregistered_evaluation_plan
 
@@ -96,7 +97,18 @@ class PreregistrationLedger:
 
     def __init__(self, database):
         self.database = str(database)
-        if self.database != ":memory:":
+        self._closed = False
+        self._uri = self.database == ":memory:"
+        if self._uri:
+            # A named shared-cache URI keeps one in-memory database visible to
+            # the short-lived connections used by each ledger operation.
+            self._database_target = (
+                f"file:omegaplus_preregistration_{uuid.uuid4().hex}?mode=memory&cache=shared"
+            )
+            self._keeper = sqlite3.connect(self._database_target, uri=True, timeout=30)
+        else:
+            self._database_target = self.database
+            self._keeper = None
             Path(self.database).parent.mkdir(parents=True, exist_ok=True)
         with self._connection() as db:
             db.executescript("""
@@ -118,9 +130,30 @@ class PreregistrationLedger:
             """)
 
     def _connect(self):
-        db = sqlite3.connect(self.database, timeout=30, isolation_level=None)
+        if self._closed:
+            raise RuntimeError("ledger is closed")
+        db = sqlite3.connect(
+            self._database_target, timeout=30, isolation_level=None, uri=self._uri
+        )
         db.row_factory = sqlite3.Row
         return db
+
+    def close(self):
+        """Close the ledger and release its shared in-memory database anchor."""
+        if self._closed:
+            return
+        self._closed = True
+        if self._keeper is not None:
+            self._keeper.close()
+            self._keeper = None
+
+    def __enter__(self):
+        if self._closed:
+            raise RuntimeError("ledger is closed")
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.close()
 
     @contextmanager
     def _connection(self):
