@@ -81,6 +81,9 @@ def test_newer_schema_version_is_rejected_without_downgrade(tmp_path):
         database.open()
     with sqlite3.connect(path) as connection:
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 99
+        assert connection.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name='fixture_observations'"
+        ).fetchone()[0] == 0
 
 
 def test_trusted_source_configuration_is_passed_to_store(tmp_path):
@@ -109,3 +112,72 @@ def _fixture(verified=False):
         },
         "verified": verified,
     }
+
+
+def test_backup_is_consistent_and_does_not_overwrite_existing_file(tmp_path):
+    path = tmp_path / "fixtures.sqlite3"
+    backup = tmp_path / "backups" / "fixtures.sqlite3"
+    database = FixtureDatabase(FixtureDatabaseSettings(path))
+    with database:
+        database.store.record_observations([_fixture()])
+        assert database.backup_to(backup) == backup
+        with pytest.raises(FileExistsError):
+            database.backup_to(backup)
+        database.store.record_observations([_fixture_with_second_source()])
+    with sqlite3.connect(backup) as connection:
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert connection.execute(
+            "SELECT COUNT(*) FROM fixture_observations"
+        ).fetchone()[0] == 1
+
+
+def test_restore_requires_closed_database_and_restores_validated_snapshot(tmp_path):
+    path = tmp_path / "fixtures.sqlite3"
+    backup = tmp_path / "backup.sqlite3"
+    database = FixtureDatabase(FixtureDatabaseSettings(path))
+    with database:
+        database.store.record_observations([_fixture()])
+        database.backup_to(backup)
+        with pytest.raises(RuntimeError, match="close the database"):
+            database.restore_from(backup)
+        database.store.record_observations([_fixture_with_second_source()])
+    database.restore_from(backup)
+    with database:
+        assert database.store.summary()["observations"] == 1
+
+
+def test_restore_rejects_corrupt_backup_without_changing_database(tmp_path):
+    path = tmp_path / "fixtures.sqlite3"
+    backup = tmp_path / "corrupt.sqlite3"
+    with FixtureDatabase(FixtureDatabaseSettings(path)) as database:
+        database.store.record_observations([_fixture()])
+    backup.write_bytes(b"not a sqlite database")
+    with pytest.raises(sqlite3.DatabaseError):
+        database.restore_from(backup)
+    with database:
+        assert database.store.summary()["observations"] == 1
+
+
+def test_restore_rejects_backup_with_unsupported_schema_version(tmp_path):
+    path = tmp_path / "fixtures.sqlite3"
+    backup = tmp_path / "future.sqlite3"
+    with FixtureDatabase(FixtureDatabaseSettings(path)) as database:
+        database.store.record_observations([_fixture()])
+    with sqlite3.connect(backup) as connection:
+        connection.execute("PRAGMA user_version = 99")
+    with pytest.raises(RuntimeError, match="unsupported schema version"):
+        database.restore_from(backup)
+    with FixtureDatabase(FixtureDatabaseSettings(path)) as database:
+        assert database.store.summary()["observations"] == 1
+
+
+def _fixture_with_second_source():
+    record = _fixture()
+    record["source"] = {
+        "source_id": "official-feed",
+        "provider": "Official Feed",
+        "record_id": "record-2",
+        "fingerprint": "fingerprint-2",
+        "retrieved_at_utc": "2026-12-16T10:05:00Z",
+    }
+    return record
