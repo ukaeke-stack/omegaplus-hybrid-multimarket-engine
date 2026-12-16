@@ -134,6 +134,28 @@ def test_stale_quote_snapshot_is_rejected():
         analyze(ledger, prediction, approval, max_quote_age=timedelta(seconds=1))
 
 
+def test_source_licence_expiry_at_analysis_time_fails_closed():
+    ledger, prediction, approval = setup_case()
+    expiring = SourceLicenceReview(
+        review_id="source-review-expiring", source_id="feed-1", decision="approved",
+        terms_reference=TERMS, evidence_reference="audit:temporary-approval",
+        reviewer_id="reviewer-1", reviewed_at_utc=AS_OF - timedelta(minutes=1),
+        effective_from_utc=AS_OF - timedelta(minutes=1),
+        expires_at_utc=AS_OF + timedelta(minutes=1),
+    )
+    ledger.append_source_review(expiring)
+    with pytest.raises(ValueError, match="lack authoritative source approval"):
+        analyze(ledger, prediction, approval, as_of_utc=AS_OF + timedelta(minutes=2))
+
+
+def test_model_approval_expiry_at_analysis_time_fails_closed():
+    ledger, prediction, approval = setup_case()
+    expiring = replace(approval, approval_id="model-expiring", expires_at_utc=AS_OF + timedelta(minutes=1))
+    ledger.append_model_value_approval(expiring)
+    with pytest.raises(ValueError, match="expired"):
+        analyze(ledger, prediction, expiring, as_of_utc=AS_OF + timedelta(minutes=2))
+
+
 def test_model_approval_append_is_idempotent_and_collision_safe():
     ledger, _, approval = setup_case()
     assert ledger.append_model_value_approval(approval) == approval.approval_id
