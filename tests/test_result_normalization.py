@@ -132,9 +132,12 @@ def test_rejects_duplicate_json_keys_and_evidence_before_kickoff(tmp_path):
     finally:
         store.close()
 
-    early = replace(row, verified_at_utc=KICKOFF.replace(hour=10))
+    original = fixture_map()["provider-fixture-91"]
+    late_identity = replace(original, kickoff_utc=NOW.replace(hour=16))
+    late_map = {"provider-fixture-91": late_identity}
+    verifier = HMACResultEvidenceVerifier({("provider-a", "key-1"): SECRET})
     with pytest.raises(ValueError, match="predates"):
-        configured_normalizer().normalize(early)
+        AuthenticatedResultNormalizer(late_map, verifier=verifier).normalize(row)
 
 
 def test_field_map_rejects_duplicate_keys():
