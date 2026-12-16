@@ -25,6 +25,11 @@ def test_reports_observed_competition_month_and_precision(tmp_path):
     report = audit_source_observations(source)
     assert report["rows_read"] == 2
     assert report["competition_match_counts"] == {"Premier Division": 2}
+    assert report["competition_observed_coverage"]["Premier Division"]["observed_match_rows"] == 2
+    assert report["competition_observed_coverage"]["Premier Division"]["observed_month_count"] == 2
+    assert report["competition_observed_coverage"]["Premier Division"]["season_completeness"] == "not_assessed"
+    assert report["rows_without_explicit_season"] == 2
+    assert report["explicit_season_match_counts"] == {}
     assert report["year_month_match_counts"] == {"2024-08": 1, "2025-01": 1}
     assert report["kickoff_time_precision_counts"] == {"date": 1, "minute": 1}
     assert report["training_eligibility"] == "not_approved"
@@ -44,6 +49,10 @@ def test_flags_missing_fields_and_invalid_scores(tmp_path):
     report = audit_source_observations(source)
     assert report["invalid_score_rows"] == 1
     assert report["missing_or_invalid_field_counts"]["away_team"] == 1
+    source.write_text(json.dumps(match(season="2024/25")) + "\\n", encoding="utf-8")
+    explicit = audit_source_observations(source)
+    assert explicit["explicit_season_match_counts"] == {"Premier Division :: 2024/25": 1}
+    assert explicit["rows_without_explicit_season"] == 0
 
 
 def test_records_malformed_lines_and_writes_immutable_new_report(tmp_path):
