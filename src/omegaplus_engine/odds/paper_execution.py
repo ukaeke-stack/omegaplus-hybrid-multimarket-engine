@@ -29,6 +29,18 @@ def _decimal(value: Decimal | str | int | float, field: str) -> Decimal:
     return result
 
 
+def _balance(value: Decimal | str | int | float, field: str) -> Decimal:
+    if isinstance(value, bool):
+        raise ValueError(f"{field} must be finite and non-negative")
+    try:
+        result = value if isinstance(value, Decimal) else Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        raise ValueError(f"{field} must be finite and non-negative") from None
+    if not result.is_finite() or result < 0:
+        raise ValueError(f"{field} must be finite and non-negative")
+    return result
+
+
 def _utc(value: datetime, field: str) -> datetime:
     if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
         raise ValueError(f"{field} must be timezone-aware")
@@ -63,7 +75,7 @@ class PaperOrderRequest:
         object.__setattr__(self, "requested_at_utc", _utc(self.requested_at_utc, "requested_at_utc"))
         if not isinstance(self.max_quote_age, timedelta) or self.max_quote_age.total_seconds() <= 0:
             raise ValueError("max_quote_age must be a positive timedelta")
-        drift = _decimal(self.max_price_drift_fraction, "max_price_drift_fraction")
+        drift = _balance(self.max_price_drift_fraction, "max_price_drift_fraction")
         if drift > 1:
             raise ValueError("max_price_drift_fraction cannot exceed 1")
         object.__setattr__(self, "max_price_drift_fraction", drift)
@@ -135,7 +147,7 @@ class PaperExecutionLedger:
         """Record a paper-only preflight result; never contacts a bookmaker."""
         if not isinstance(quote_ledger, OddsQuoteLedger) or not isinstance(request, PaperOrderRequest):
             raise ValueError("quote_ledger and request must use their typed contracts")
-        balance = _decimal(available_balance, "available_balance")
+        balance = _balance(available_balance, "available_balance")
         request_record = self._request_record(request)
         request_json = json.dumps(request_record, sort_keys=True, separators=(",", ":"))
         with self._lock:
@@ -314,7 +326,12 @@ class PaperExecutionLedger:
                 ORDER BY occurred_at_utc DESC, event_id DESC LIMIT 1""",
                 (order_id,),
             ).fetchone()
-        result["current_status"] = json.loads(latest["event_json"])["status"]
+        latest_event = json.loads(latest["event_json"])
+        result["current_status"] = latest_event["status"]
+        if latest_event["status"] == "partially_accepted":
+            result["accepted_stake"] = latest_event["accepted_stake"]
+        elif latest_event["status"] in {"cancelled", "settled", "void"}:
+            result["accepted_stake"] = "0"
         return result
 
     def events(self, order_id: str) -> list[dict[str, Any]]:
