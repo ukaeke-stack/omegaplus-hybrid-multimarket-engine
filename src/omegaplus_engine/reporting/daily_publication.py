@@ -27,6 +27,20 @@ def _required(value: object, field: str) -> str:
         raise ValueError(f"{field} must be a non-empty string")
     return value.strip()
 
+def _validate_source_manifest(value: object, path: str = "source_manifest") -> None:
+    """Reject credential-like keys before provenance is persisted or exposed."""
+    forbidden = {"api_key", "apikey", "access_token", "refresh_token", "token",
+                 "password", "client_secret", "secret", "authorization", "cookie"}
+    if isinstance(value, dict):
+        for key, child in value.items():
+            if str(key).casefold().replace("-", "_") in forbidden:
+                raise ValueError(f"{path} contains a credential-like field: {key}")
+            _validate_source_manifest(child, f"{path}.{key}")
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            _validate_source_manifest(child, f"{path}[{index}]")
+
+
 def _normalize(report: dict) -> tuple[dict, list[dict]]:
     if not isinstance(report, dict):
         raise ValueError("report must be a JSON object")
@@ -45,6 +59,7 @@ def _normalize(report: dict) -> tuple[dict, list[dict]]:
     manifest = report.get("source_manifest")
     if not isinstance(manifest, dict) or not manifest:
         raise ValueError("source_manifest must contain verified source provenance")
+    _validate_source_manifest(manifest)
     items = report.get("selections")
     if not isinstance(items, list) or not items:
         raise ValueError("selections must contain at least one actual prediction")
