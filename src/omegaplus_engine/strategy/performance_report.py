@@ -147,9 +147,17 @@ class ShadowPerformanceReportService:
                 {key: candidate_metrics[key] - benchmark_metrics[key] for key in candidate_metrics}
                 if enough else None
             ),
-            "settlement_fingerprints": sorted(
-                settlement_by_id[row["match_id"]]["settlement_fingerprint"] for row in settled
-            ),
+            "settlement_evidence": [
+                {
+                    "match_id": row["match_id"],
+                    "outcome": settlement_by_id[row["match_id"]]["outcome"],
+                    "source_provenance": settlement_by_id[row["match_id"]]["source_provenance"],
+                    "settled_at_utc": settlement_by_id[row["match_id"]]["settled_at_utc"],
+                    "retrieved_at_utc": settlement_by_id[row["match_id"]]["retrieved_at_utc"],
+                    "settlement_fingerprint": settlement_by_id[row["match_id"]]["settlement_fingerprint"],
+                }
+                for row in settled
+            ],
         }
         payload["report_fingerprint"] = _fingerprint(payload)
         payload["report_id"] = payload["report_fingerprint"]
