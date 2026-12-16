@@ -207,7 +207,9 @@
       const names = {statfinder:"Stat Finder",simulator:"Match Simulator","hit-rates":"Player Hit Rates",referees:"Referee Analysis","form-edges":"Form Edges",comparison:"Team & Player Comparison"};
       const host = $("ow-research-tool-panel");
       const kind = tool.dataset.researchTool;
-      if (["statfinder","hit-rates","comparison","referees","simulator"].includes(kind)) {
+      if (kind === "form-edges") {
+        host.innerHTML = panel(names[kind], "Compare an OMEGAPLUS-owned forecast with a complete, verified bookmaker price set", '<form id="ow-form-edges-form" class="ow-form"><label>OMEGAPLUS forecast (JSON object)<textarea name="forecast" rows="7" required placeholder=\'{"producer":"OMEGAPLUS","forecast_id":"...","fixture_id":"...","market_key":"match_winner","selection":"home","probability":0.55,"model_id":"...","model_version":"...","input_snapshot_id":"...","generated_at":"2026-11-01T10:00:00Z"}\'></textarea></label><label>Verified bookmaker prices (JSON array)<textarea name="prices" rows="8" required placeholder=\'[{"fixture_id":"...","market_key":"match_winner","selection":"home","bookmaker":"...","decimal_odds":1.8,"source_id":"...","captured_at":"2026-11-01T09:55:00Z","verified":true},{"fixture_id":"...","market_key":"match_winner","selection":"draw","bookmaker":"...","decimal_odds":3.5,"source_id":"...","captured_at":"2026-11-01T09:55:00Z","verified":true},{"fixture_id":"...","market_key":"match_winner","selection":"away","bookmaker":"...","decimal_odds":4.5,"source_id":"...","captured_at":"2026-11-01T09:55:00Z","verified":true}]\'></textarea></label><label>Complete outcome list (comma-separated)<input name="selections" required placeholder="home, draw, away"></label><label>Analysis cutoff (optional, ISO date-time)<input name="cutoff" placeholder="2026-11-01T10:00:00Z"></label><label>Maximum price age in minutes<input name="max_age" type="number" min="1" value="60" required></label><button class="ow-button primary" type="submit">Compare forecast and market</button></form><div id="ow-form-edges-output" aria-live="polite"></div>');
+      } else if (["statfinder","hit-rates","comparison","referees","simulator"].includes(kind)) {
         const fields = kind === "statfinder"
           ? '<label>Team name<input name="team" required placeholder="Exact team name in records"></label>'
           : kind === "comparison"
@@ -265,6 +267,23 @@
     if (input) { input.value = button.dataset.prompt; input.focus(); }
   }
   function handleSubmit(event) {
+    if (event.target.id === "ow-form-edges-form") {
+      event.preventDefault();
+      const data = new FormData(event.target), output = $("ow-form-edges-output");
+      try {
+        const forecast = JSON.parse(data.get("forecast"));
+        const prices = JSON.parse(data.get("prices"));
+        if (!Array.isArray(prices)) throw new Error("Bookmaker prices must be a JSON array.");
+        const expectedSelections = String(data.get("selections")).split(",").map(x => x.trim()).filter(Boolean);
+        const cutoff = String(data.get("cutoff") || "").trim() || undefined;
+        const result = window.OmegaResearchAnalytics.compareFormEdge(forecast, prices, {expectedSelections,cutoff,maxPriceAgeMinutes:Number(data.get("max_age"))});
+        output.innerHTML = '<section class="ow-panel"><h2>Form Edge result</h2><p class="ow-inline-status">This is a research comparison, not betting advice. An unavailable result means the forecast or price evidence did not meet the required contract.</p><pre class="ow-analytics-result"></pre></section>';
+        output.querySelector("pre").textContent = JSON.stringify(result, null, 2);
+      } catch (error) {
+        output.innerHTML = '<div class="ow-note" role="alert"><b>Comparison not completed</b><span>' + safe(error.message || "Invalid input.") + '</span></div>';
+      }
+      return;
+    }
     if (event.target.id === "ow-analytics-form") {
       event.preventDefault();
       const form = event.target, data = new FormData(form), kind = form.dataset.analyticsKind;
