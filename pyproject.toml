@@ -17,6 +17,7 @@ dev = ["pytest>=8.0"]
 [project.scripts]
 omegaplus-import = "omegaplus_engine.data.cli:main"
 omegaplus-capture = "omegaplus_engine.data.capture_cli:main"
+omegaplus-normalize-capture = "omegaplus_engine.data.normalization:main"
 omegaplus-serve = "omegaplus_engine.app_server:main"
 omegaplus-run-daily-report = "omegaplus_engine.reporting.daily_generator:main"
 
