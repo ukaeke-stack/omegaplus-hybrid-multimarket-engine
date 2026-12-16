@@ -64,9 +64,12 @@ def test_unapproved_or_mismatched_identity_blocks(tmp_path):
 
 def test_untrusted_source_blocks(tmp_path):
     with MatchObservationStore(tmp_path / "obs.sqlite") as store, ConflictReviewQueue(tmp_path / "review.sqlite") as queue:
+        original = records()
+        untrusted = replace(original[1], match_id="provider-c-match", source="provider-c")
         obs = observations(store)
+        ids = mappings() | {("provider-c", "provider-c-match"): "canonical-1"}
         with pytest.raises(ResultPublicationBlocked, match="untrusted result sources"):
-            run_gate(records(), obs, queue, policy=ResultSourceTrustPolicy(frozenset({"provider-a"}), minimum_independent_sources=2))
+            run_gate((original[0], untrusted), obs, queue, ids=ids)
 
 
 def test_current_observation_conflict_is_persisted_and_blocks(tmp_path):
@@ -87,8 +90,15 @@ def test_reviewed_conflict_does_not_override_independent_consensus(tmp_path):
         item = queue.list_conflicts()[0]
         queue.review(item["conflict_id"], "investigating", reviewer="analyst", evidence_ref="case:1", rationale="checking official result", occurred_at_utc=T0 + timedelta(minutes=6))
         queue.review(item["conflict_id"], "resolved", reviewer="reviewer", evidence_ref="official-result:1", rationale="adjudicated source discrepancy", occurred_at_utc=T0 + timedelta(minutes=7))
-        with pytest.raises(ResultPublicationBlocked, match="independent result evidence failed consensus"):
+        with pytest.raises(ResultPublicationBlocked, match="current source observations still disagree"):
             run_gate(records(), obs, queue)
+
+
+def test_missing_result_observation_blocks_publication(tmp_path):
+    with MatchObservationStore(tmp_path / "obs.sqlite") as store, ConflictReviewQueue(tmp_path / "review.sqlite") as queue:
+        obs = observations(store)
+        with pytest.raises(ResultPublicationBlocked, match="missing source-attributed result observation"):
+            run_gate(records(), obs[:1], queue)
 
 
 def test_conflict_from_another_canonical_match_does_not_block(tmp_path):
