@@ -293,3 +293,37 @@ def test_audit_store_rejects_conflicting_event_replay(tmp_path):
             audit.append("event-1", "settlement_authorized", {"a": 2})
     finally:
         audit.close()
+
+
+def test_tenant_bound_settlement_worker_writes_only_its_account_database(tmp_path):
+    from omegaplus_engine.data.tenant_storage import TenantStorageRouter
+
+    template, stores, ids, template_ledger, template_audit = setup(tmp_path / "evidence")
+    router = TenantStorageRouter(tmp_path / "tenant-results")
+    candidate, benchmark = strategy_candidate(), strategy_candidate(180)
+    try:
+        tenant = router.open_account("account-a")
+        tenant.ledger.record_paired_forecast(
+            candidate, benchmark, match_id="canonical-1",
+            competition="Reviewed League", home_team="Home FC", away_team="Away FC",
+            kickoff_utc=KICKOFF, forecast_at_utc=KICKOFF - timedelta(hours=1),
+            candidate_frozen_at_utc=KICKOFF - timedelta(hours=2),
+            research_dataset_fingerprint="sha256:" + "c" * 64,
+            candidate_probability=0.72, benchmark_probability=0.61,
+        )
+        worker = router.create_verified_settlement_service(
+            "account-a", evidence_stores=stores, normalizers=template.normalizers,
+            trust_policy=template.trust_policy,
+        )
+        assert worker.settlement_ledger is tenant.ledger
+        assert worker.audit_store is tenant.audit_store
+        result = worker.settle_available(candidate.market_id, candidate.candidate_id)
+        assert result["pending_count"] == 1
+        assert len(result["settled"]) == 1
+        other = router.open_account("account-b")
+        assert other.ledger.list_forecasts(candidate.market_id, candidate.candidate_id) == []
+        assert other.audit_store.list_settlement_records() == ()
+        assert len(tenant.audit_store.list_settlement_records()) == 1
+    finally:
+        router.close()
+        close(stores, template_audit)
