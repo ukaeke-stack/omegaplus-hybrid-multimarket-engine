@@ -69,3 +69,22 @@ def test_publication_bridge_rejects_invalid_source_manifest():
     report["source_manifest"] = []
     with pytest.raises(ValueError, match="source_manifest"):
         publish_prediction_report(RecordingLedger(), report)
+
+
+def test_omegaplus_bridge_rejects_non_over25_market():
+    report = sample_report()
+    report["selections"][0]["market"] = "home_win"
+    with pytest.raises(ValueError, match="only the over_2_5 market"):
+        publish_prediction_report(RecordingLedger(), report)
+
+
+def test_publication_bridge_requires_source_evidence():
+    report = sample_report()
+    report["source_manifest"] = {}
+    with pytest.raises(ValueError, match="source_manifest"):
+        publish_prediction_report(RecordingLedger(), report)
+
+    report = sample_report()
+    report["selections"][0]["source_refs"] = []
+    with pytest.raises(ValueError, match="source_refs"):
+        publish_prediction_report(RecordingLedger(), report)
