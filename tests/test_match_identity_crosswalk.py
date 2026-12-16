@@ -150,3 +150,23 @@ def test_rejected_then_reapproved_history_is_retained(tmp_path):
             "rejected", "approved"
         ]
         assert store.canonical_id("provider-a", "fixture-17") == "canonical-42"
+
+
+def test_later_rejection_revokes_active_mapping_without_erasing_approval_history(tmp_path):
+    with MatchIdentityCrosswalk(tmp_path / "crosswalk.sqlite") as store:
+        candidate = propose(store)
+        store.decide(
+            candidate.candidate_id, status="approved", canonical_match_id="canonical-42",
+            reviewer="operator-1", evidence_reference="review://approval/42",
+            decided_at_utc=NOW,
+        )
+        assert store.canonical_id("provider-a", "fixture-17") == "canonical-42"
+        store.decide(
+            candidate.candidate_id, status="rejected", reviewer="operator-2",
+            evidence_reference="review://revocation/42",
+            decided_at_utc=NOW + timedelta(minutes=5),
+        )
+        assert store.canonical_id("provider-a", "fixture-17") is None
+        assert [item.status for item in store.decisions(candidate.candidate_id)] == [
+            "approved", "rejected"
+        ]
