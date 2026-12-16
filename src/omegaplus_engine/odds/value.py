@@ -68,8 +68,10 @@ def analyze_binary_market_value(
     generated = prediction.generated_at_utc
     if datetime.fromisoformat(approval["approved_at_utc"].replace("Z", "+00:00")) > generated or datetime.fromisoformat(approval["effective_from_utc"].replace("Z", "+00:00")) > generated:
         raise ValueError("model approval was not effective when prediction was generated")
-    if approval["expires_at_utc"] is not None and generated >= datetime.fromisoformat(approval["expires_at_utc"].replace("Z", "+00:00")):
-        raise ValueError("model approval had expired when prediction was generated")
+    if approval["expires_at_utc"] is not None:
+        expires = datetime.fromisoformat(approval["expires_at_utc"].replace("Z", "+00:00"))
+        if generated >= expires or as_of >= expires:
+            raise ValueError("model approval is expired for prediction or analysis time")
     if generated > as_of or as_of - generated > max_prediction_age:
         raise ValueError("prediction is future-dated or stale")
     if prediction.fit_cutoff_utc >= generated:
