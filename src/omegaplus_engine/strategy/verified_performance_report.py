@@ -67,6 +67,18 @@ class VerifiedPerformanceReportService:
                 raise ValueError("duplicate settlement fingerprint in performance report")
             seen_fingerprints.add(fingerprint)
 
+            paired_events = self.audit_store.list_events(audit_row["event_key"])
+            authorized = [row for row in paired_events if row.get("event_type") == "settlement_authorized"]
+            if len(authorized) != 1:
+                raise ValueError("verified settlement is missing its unique authorization audit event")
+            authorized_payload = _decode_event(authorized[0])
+            if (
+                authorized_payload.get("consensus_fingerprint") != payload.get("consensus_fingerprint")
+                or authorized_payload.get("fixture") != payload.get("fixture")
+                or authorized_payload.get("evidence") != payload.get("evidence")
+            ):
+                raise ValueError("settlement authorization and recording audit events do not match")
+
             fixture = payload.get("fixture")
             if not isinstance(fixture, dict):
                 raise ValueError("verified audit record has no fixture identity")
@@ -77,16 +89,8 @@ class VerifiedPerformanceReportService:
             ):
                 raise ValueError("verified audit fixture does not match report settlement")
             expected_outcome = int(fixture["home_goals"]) + int(fixture["away_goals"]) > 2
-            if bool(item.get("outcome")) != expected_outcome:
+            if item.get("outcome") not in (0, 1) or int(item["outcome"]) != int(expected_outcome):
                 raise ValueError("verified audit outcome does not match report settlement")
-            if item.get("source_provenance") not in (
-                ",".join(payload.get("source_ids", [])),
-                payload.get("source_ids"),
-                payload.get("consensus_fingerprint"),
-            ):
-                # The ledger provenance is intentionally not treated as proof;
-                # the matching immutable audit event is the authority.
-                pass
             enriched.append({
                 **item,
                 "verification": "verified_audit_match",
