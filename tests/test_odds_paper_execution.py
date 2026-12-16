@@ -399,3 +399,37 @@ def test_rejected_order_cannot_receive_initial_settlement():
             "results:official", KICKOFF + timedelta(hours=1),
         )
     assert ledger.settlements(order["order_id"]) == []
+
+
+def test_settlement_id_collision_rejects_changed_evidence():
+    quotes = setup_quotes()
+    ledger = PaperExecutionLedger()
+    order = ledger.submit(quotes, request(), available_balance="100")
+    ledger.record_settlement(
+        order["order_id"], "settlement-collision", "won", "over",
+        "results:official", KICKOFF + timedelta(hours=1),
+    )
+    with pytest.raises(ValueError, match="collision"):
+        ledger.record_settlement(
+            order["order_id"], "settlement-collision", "lost", "under",
+            "results:changed", KICKOFF + timedelta(hours=1),
+        )
+
+
+def test_original_settlement_retry_remains_idempotent_after_correction():
+    quotes = setup_quotes()
+    ledger = PaperExecutionLedger()
+    order = ledger.submit(quotes, request(), available_balance="100")
+    first = ledger.record_settlement(
+        order["order_id"], "settle-original", "won", "over",
+        "results:original", KICKOFF + timedelta(hours=1),
+    )
+    ledger.record_settlement(
+        order["order_id"], "settle-correction", "lost", "under",
+        "results:corrected", KICKOFF + timedelta(days=1),
+        correction_of="settle-original",
+    )
+    assert ledger.record_settlement(
+        order["order_id"], "settle-original", "won", "over",
+        "results:original", KICKOFF + timedelta(hours=1),
+    ) == first
