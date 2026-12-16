@@ -3,12 +3,15 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.source_registry import DataSource
 from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.evaluation import (
     EvaluationFold, evaluate_candidate_cohort, evaluate_rolling_origin,
 )
 
 UTC = timezone.utc
+TEST_SOURCE = DataSource(source_id="test-source", provider_name="Synthetic test source",
+                        source_type="public_dataset", enabled=True, training_approved=True)
 BASE = datetime(2025, 1, 1, tzinfo=UTC)
 
 
@@ -88,7 +91,8 @@ def test_evaluator_runs_governed_expected_goals_candidate_on_identical_fixture_w
         hypothesis="Evaluate governed venue-split expected-goals model.",
     )
     result = evaluate_rolling_origin(
-        governed, dataset(), folds(), readiness_audit_fingerprint="b" * 64
+        governed, dataset(), folds(), readiness_audit_fingerprint="b" * 64,
+        source_registry={TEST_SOURCE.source_id: TEST_SOURCE},
     )
     assert result["sample_size"] == 13
     assert result["metrics"]["candidate"]["sample_size"] == 13
