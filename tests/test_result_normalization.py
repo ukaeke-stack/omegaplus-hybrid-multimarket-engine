@@ -101,16 +101,16 @@ def test_rejects_unmapped_fixture_and_invalid_score_types(tmp_path):
 def test_supports_explicit_provider_field_mapping(tmp_path):
     store, row = stored_evidence(tmp_path, {
         "id": "provider-fixture-91", "state": "complete",
-        "score": {"h": 3, "a": 2},
+        "home": 3, "away": 2,
     })
     fields = ProviderResultFieldMap(
         fixture_id="id", status="state", home_score="home", away_score="away"
     )
-    # The configured schema expects scalar score fields; no implicit nested parsing.
     try:
-        with pytest.raises(ValueError, match="missing"):
-            AuthenticatedResultNormalizer(fixture_map(), fields=fields,
-                                          finished_status="complete").normalize(row)
+        record = AuthenticatedResultNormalizer(
+            fixture_map(), fields=fields, finished_status="complete"
+        ).normalize(row)
+        assert (record.home_goals, record.away_goals) == (3, 2)
     finally:
         store.close()
 
