@@ -276,11 +276,11 @@ def test_void_settlement_releases_open_paper_exposure():
         KICKOFF + timedelta(hours=1), reason="fixture voided",
     )
     second = ledger.submit(
-        quotes, request("key-2", stake="100", at=KICKOFF + timedelta(hours=2)),
+        quotes, request("key-2", stake="100", at=KICKOFF + timedelta(hours=2), age=86400),
         available_balance="100",
     )
     assert second["status"] == "rejected"
-    assert second["reason"] == "quote_not_authoritatively_approved" or second["reason"] == "fixture_already_started"
+    assert second["reason"] == "fixture_already_started"
 
 
 def test_settlement_outcome_must_agree_with_won_or_lost_status():
