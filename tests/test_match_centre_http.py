@@ -5,6 +5,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from omegaplus_engine.data.fixture_store import FixtureStore
+from omegaplus_engine.data.fixture_database import FixtureDatabase, FixtureDatabaseSettings
 from omegaplus_engine.api.match_centre import create_match_centre_app
 from omegaplus_engine.services.match_centre import MatchCentreReadService
 
@@ -131,5 +132,65 @@ def test_authentication_dependency_must_return_a_principal():
         app = create_match_centre_app(service, principal_dependency=lambda: None)
         response = TestClient(app).get("/api/v1/match-centre/fixtures")
         assert response.status_code == 401
+    finally:
+        store.close()
+
+
+
+def test_liveness_is_available_without_database_dependency():
+    store, app = _setup()
+    try:
+        response = TestClient(app).get("/health/live")
+        assert response.status_code == 200
+        assert response.json() == {"status": "alive"}
+    finally:
+        store.close()
+
+
+def test_readiness_fails_closed_when_database_is_not_injected():
+    store, app = _setup()
+    try:
+        response = TestClient(app).get("/health/ready")
+        assert response.status_code == 503
+        assert response.json()["detail"]["status"] == "not_ready"
+    finally:
+        store.close()
+
+
+def test_readiness_reports_ready_for_open_healthy_database(tmp_path):
+    store, service_app = _setup()
+    database = FixtureDatabase(FixtureDatabaseSettings(tmp_path / "health.sqlite3"))
+    try:
+        database.open()
+        service = MatchCentreReadService(store, AllowSignedIn())
+        app = create_match_centre_app(
+            service,
+            principal_dependency=lambda: "signed-in-user",
+            database=database,
+        )
+        response = TestClient(app).get("/health/ready")
+        assert response.status_code == 200
+        assert response.json() == {"status": "ready"}
+    finally:
+        database.close()
+        store.close()
+
+
+def test_readiness_fails_closed_when_database_connection_is_closed(tmp_path):
+    store, _ = _setup()
+    database = FixtureDatabase(FixtureDatabaseSettings(tmp_path / "health.sqlite3"))
+    database.open()
+    database.close()
+    try:
+        service = MatchCentreReadService(store, AllowSignedIn())
+        app = create_match_centre_app(
+            service,
+            principal_dependency=lambda: "signed-in-user",
+            database=database,
+        )
+        response = TestClient(app).get("/health/ready")
+        assert response.status_code == 503
+        assert response.json()["detail"]["status"] == "not_ready"
+        assert str(tmp_path) not in response.text
     finally:
         store.close()
