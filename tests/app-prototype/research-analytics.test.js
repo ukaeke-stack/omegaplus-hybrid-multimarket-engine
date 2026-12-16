@@ -57,3 +57,32 @@ test("zero-sample hit rate is null, not zero percent",()=>{
  assert.equal(r.hit_rate,null);
  assert.equal(r.confidence_interval,null);
 });
+
+test("referee analytics counts verified card, foul and penalty events per unique fixture",()=>{
+ const events=[
+  {fixture_id:"r1",referee_id:"ref-1",event_type:"yellow_card",minute:12,observed_at:"2026-11-01T12:00:00Z",source_id:"official",verified:true},
+  {fixture_id:"r1",referee_id:"ref-1",event_type:"foul",minute:22,observed_at:"2026-11-01T12:00:00Z",source_id:"official",verified:true},
+  {fixture_id:"r2",referee_id:"ref-1",event_type:"red_card",minute:75,observed_at:"2026-11-08T12:00:00Z",source_id:"official",verified:true},
+  {fixture_id:"r2",referee_id:"ref-1",event_type:"penalty_awarded",minute:80,observed_at:"2026-11-08T12:00:00Z",source_id:"official",verified:true},
+  {fixture_id:"r3",referee_id:"ref-1",event_type:"yellow_card",minute:20,observed_at:"2026-11-15T12:00:00Z",source_id:"unverified",verified:false}
+ ];
+ const r=analytics.summarizeRefereeEvents(events,{referee_id:"ref-1"});
+ assert.equal(r.fixtures,2);
+ assert.equal(r.yellow_cards,1);
+ assert.equal(r.red_cards,1);
+ assert.equal(r.fouls,1);
+ assert.equal(r.penalties_awarded,1);
+ assert.equal(r.yellow_cards_per_match,0.5);
+ assert.equal(r.rejected_count,1);
+});
+test("referee analytics enforces event vocabulary and observation cutoff",()=>{
+ const events=[
+  {fixture_id:"r1",referee_id:"ref-1",event_type:"yellow_card",observed_at:"2026-11-01T12:00:00Z",source_id:"s",verified:true},
+  {fixture_id:"r2",referee_id:"ref-1",event_type:"goal",observed_at:"2026-11-01T12:00:00Z",source_id:"s",verified:true},
+  {fixture_id:"r3",referee_id:"ref-1",event_type:"foul",observed_at:"2026-11-03T12:00:00Z",source_id:"s",verified:true}
+ ];
+ const r=analytics.summarizeRefereeEvents(events,{referee_id:"ref-1",cutoff:"2026-11-02T00:00:00Z"});
+ assert.equal(r.fixtures,1);
+ assert.equal(r.yellow_cards,1);
+ assert.equal(r.rejected_count,2);
+});
