@@ -52,3 +52,10 @@ Timestamps must be ISO-8601 and include a timezone. Scores must be non-negative 
 - Store credentials in deployment secrets, never in Git.
 
 See [the architecture and validation plan](docs/ENGINE_ARCHITECTURE.md), the [multimarket catalogue and release gates](docs/MULTIMARKET_CATALOG_AND_GATES.md), and the [market definitions in code](src/omegaplus_engine/markets/catalog.py).
+
+## Phone-accessible research console
+
+The mobile prototype is served by the authenticated read-only WSGI service.
+It reads published report summaries, report details, and ledger-derived daily
+and cumulative performance; it cannot publish reports or settle results.
+See [the research read API deployment and route guide](docs/RESEARCH_READ_API.md).
