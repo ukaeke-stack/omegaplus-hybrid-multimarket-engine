@@ -103,6 +103,24 @@ def close(stores, audit):
     audit.close()
 
 
+def test_service_rejects_ledger_with_only_legacy_public_settlement_api(tmp_path):
+    service, stores, ids, ledger, audit = setup(tmp_path)
+    class PublicOnlyLedger:
+        def settle_from_match_record(self, *args, **kwargs):
+            raise AssertionError("legacy public method must never be used")
+    try:
+        with pytest.raises(ValueError, match="verified internal settlement sink"):
+            VerifiedResultSettlementService(
+                evidence_stores=stores,
+                normalizers=service.normalizers,
+                trust_policy=service.trust_policy,
+                settlement_ledger=PublicOnlyLedger(),
+                audit_store=audit,
+            )
+    finally:
+        close(stores, audit)
+
+
 def test_settlement_requires_reverified_independent_evidence_and_records_provenance(tmp_path):
     service, stores, ids, ledger, audit = setup(tmp_path)
     try:
