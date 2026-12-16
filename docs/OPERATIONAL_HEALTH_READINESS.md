@@ -8,7 +8,7 @@ The Match Centre HTTP adapter exposes two dependency-light operational endpoints
 
 ## Host integration
 
-The host remains responsible for constructing and opening `FixtureDatabase`, injecting it into `create_match_centre_app(..., database=database)`, and closing it during application shutdown. The factory does not open storage during import or silently create a database connection.
+The host remains responsible for constructing and opening `FixtureDatabase`, building `MatchCentreReadService` with the exact `FixtureStore` returned by `database.open()`, injecting the database into `create_match_centre_app(..., database=database)`, and closing it during application shutdown. When the database is open, the app factory rejects a service backed by a different store so readiness cannot report success for storage the Match Centre does not actually use. The factory does not open storage during import or silently create a database connection.
 
 The readiness response deliberately excludes filesystem paths, environment variables, credentials, observation counts, and internal exception text. The liveness endpoint does not depend on database health so orchestration can distinguish a running process from a process that is not ready to receive traffic.
 
