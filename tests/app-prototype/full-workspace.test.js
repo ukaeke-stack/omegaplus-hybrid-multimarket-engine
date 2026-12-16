@@ -55,3 +55,15 @@ test("referee research screen uses verified event analytics",()=>{
  assert.match(core,/penalty_awarded/);
  assert.match(core,/event_not_verified/);
 });
+
+test("Match Centre uses canonical fixture adapter and functional Nigeria-time filters",()=>{
+ const js=read("app-prototype/full-workspace.js"),html=read("app-prototype/index.html"),contract=read("app-prototype/match-centre-data.js");
+ assert.match(html,/match-centre-data\\.js/);
+ assert.match(js,/OmegaMatchCentreFixtureSource/);
+ assert.match(js,/renderMatchdayResults/);
+ assert.match(js,/data-match-centre-open/);
+ assert.match(js,/ow-matchday-search/);
+ assert.match(js,/ow-matchday-competition/);
+ assert.match(contract,/Africa\\/Lagos/);
+ assert.match(contract,/conflicting_fixture_identity/);
+});
