@@ -45,3 +45,33 @@ Canonical identity is defined by competition ID, UTC kickoff, home-team ID and a
 7. Deploy a managed database with backups and migration/restore procedures before production use.
 
 No provider, credentials, fixtures or statistics are bundled in this change.
+
+
+## Database lifecycle, schema guard and recovery (APP-38)
+
+The persistent database wrapper performs a read-only `PRAGMA user_version`
+preflight before constructing `FixtureStore`. A database declaring a version
+newer than the application supports is rejected before the store can create
+tables or indexes. Version 0 is treated as the existing APP-31 baseline and is
+stamped version 1 after successful store initialization. This is a baseline
+guard, not yet a general multi-version migration runner; future schema changes
+must add ordered, individually tested migrations rather than increasing the
+version constant without migration code.
+
+`FixtureDatabase.backup_to(path)` requires an open database and uses SQLite's
+online backup API, so committed WAL content is included in the snapshot. It
+validates SQLite integrity and the supported schema version before publishing
+the backup. Publication uses a same-filesystem hard link and refuses to
+overwrite an existing destination.
+
+`FixtureDatabase.restore_from(path)` requires the target database to be
+closed. It validates the source, copies it to a temporary file in the target
+directory, validates the copy, and atomically replaces the target only after
+those checks pass. Existing target WAL/SHM sidecars block restore rather than
+risking replay against replaced data. Corrupt or unsupported backups are
+rejected without replacing the target.
+
+These operations are local-filesystem safeguards. They are not a substitute
+for scheduled off-host backups, retention policy, encryption at rest, backup
+monitoring, disaster-recovery runbooks, or tested recovery on the eventual
+production hosting platform.
