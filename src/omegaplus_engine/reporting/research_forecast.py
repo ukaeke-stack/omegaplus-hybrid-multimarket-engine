@@ -46,6 +46,7 @@ class ResearchFixture:
             raise ValueError("fixture source references must be non-empty strings")
         if len(set(self.source_refs)) != len(self.source_refs):
             raise ValueError("fixture source references must be unique")
+        object.__setattr__(self, "source_refs", tuple(self.source_refs))
 
 
 def _aware_utc(value: datetime, field: str) -> datetime:
@@ -113,7 +114,12 @@ def generate_and_publish_research_over25_report(
     if source_manifest.get("rights_review_status") != "approved":
         raise ValueError("source manifest must have rights_review_status='approved'")
     permitted = source_manifest.get("permitted_use")
-    permitted_values = {permitted} if isinstance(permitted, str) else set(permitted or ())
+    if isinstance(permitted, str):
+        permitted_values = {permitted}
+    elif isinstance(permitted, (list, tuple, set)) and all(isinstance(item, str) for item in permitted):
+        permitted_values = set(permitted)
+    else:
+        raise ValueError("source manifest permitted_use must be a string or list of strings")
     if "research_forecasting" not in permitted_values:
         raise ValueError("source manifest must permit research_forecasting")
     reviewed_at = source_manifest.get("reviewed_at_utc")
@@ -143,6 +149,13 @@ def generate_and_publish_research_over25_report(
         raise ValueError("fixture list contains duplicate match_id values")
     if any(_aware_utc(row.kickoff_utc, "fixture kickoff_utc") <= generated for row in fixture_rows):
         raise ValueError("every forecast must be generated before its fixture kickoff")
+
+    historical_sources = {row.source for row in rows if row.kickoff_utc < cutoff and row.retrieved_at_utc < cutoff}
+    declared_sources = source_manifest.get("sources")
+    if not isinstance(declared_sources, (list, tuple)) or not declared_sources:
+        raise ValueError("source manifest must list the reviewed historical sources")
+    if not historical_sources.issubset(set(declared_sources)):
+        raise ValueError("source manifest does not cover every eligible historical source")
 
     dataset_fingerprint = _dataset_fingerprint(rows, cutoff)
     selections = []
