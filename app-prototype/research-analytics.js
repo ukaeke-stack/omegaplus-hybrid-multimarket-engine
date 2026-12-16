@@ -1,5 +1,6 @@
 /* OMEGAPLUS research analytics core.
- * Pure calculations over verified, provenance-bearing observations only.
+ * Pure exploratory calculations over caller-asserted records. The verified flag
+ * is not authentication and must never be used as a security or publication gate.
  * No network access, third-party predictions, or synthetic fallback data.
  */
 (function(root,factory){
