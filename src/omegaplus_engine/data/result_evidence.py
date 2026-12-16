@@ -108,7 +108,7 @@ class HMACResultEvidenceVerifier:
         return VerifiedProviderPayload(
             source_id=identity[0], key_id=identity[1],
             provider_timestamp=provider_time, timestamp_header=timestamp,
-            signature_hex=signature_hex.lower(), verified_at_utc=verified_at,
+            signature_hex=signature_hex, verified_at_utc=verified_at,
             payload_sha256="sha256:" + hashlib.sha256(raw_body).hexdigest(),
             payload=payload, raw_body=raw_body,
         )
