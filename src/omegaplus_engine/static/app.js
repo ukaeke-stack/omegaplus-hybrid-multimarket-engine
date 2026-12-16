@@ -71,12 +71,51 @@ function renderReport(report) {
   source.append(pre);
   body.append(source);
 }
+function renderReportPerformance(snapshot) {
+  const host = $("report-performance");
+  host.replaceChildren();
+  const heading = el("h3", "performance-heading", "Report performance");
+  host.append(heading);
+  const groups = [
+    ["This report day", snapshot.daily],
+    ["Cumulative through report day", snapshot.cumulative]
+  ];
+  for (const [label, stats] of groups) {
+    const section = el("section", "report-performance-group");
+    section.append(el("h4", "", label));
+    const grid = el("div", "report-performance-grid");
+    const accuracy = stats.accuracy_pct == null ? "—" : `${stats.accuracy_pct.toFixed(1)}%`;
+    const values = [
+      ["Accuracy", accuracy],
+      ["Wins / losses", `${number(stats.win)} / ${number(stats.loss)}`],
+      ["Pending", number(stats.pending)],
+      ["Void", number(stats.void)]
+    ];
+    for (const [name, value] of values) {
+      const metric = el("div", "report-performance-metric");
+      metric.append(el("span", "", name), el("strong", "", value));
+      grid.append(metric);
+    }
+    section.append(grid);
+    host.append(section);
+  }
+  host.append(el("small", "accuracy-definition", snapshot.accuracy_definition));
+}
 async function loadReport(id) {
   $("detail-title").textContent = "Loading report…";
-  try { renderReport(await api(`/api/v1/reports/${encodeURIComponent(id)}`)); }
-  catch (error) {
+  $("report-performance").replaceChildren();
+  try {
+    const encoded = encodeURIComponent(id);
+    const [report, performance] = await Promise.all([
+      api(`/api/v1/reports/${encoded}`),
+      api(`/api/v1/reports/${encoded}/performance`)
+    ]);
+    renderReport(report);
+    renderReportPerformance(performance);
+  } catch (error) {
     $("detail-title").textContent = "Unable to load report";
     $("detail-meta").textContent = error.message;
+    $("report-performance").replaceChildren(el("p", "empty error", "Report performance could not be loaded."));
   }
 }
 async function refresh() {
