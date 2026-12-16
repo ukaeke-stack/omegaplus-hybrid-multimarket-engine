@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from datetime import datetime
 import json
-import mimetypes
 import os
 import sqlite3
 from pathlib import Path
@@ -18,7 +17,7 @@ from zoneinfo import ZoneInfo
 from omegaplus_engine.reporting.performance_ledger import PredictionPerformanceLedger
 
 _WAT = ZoneInfo("Africa/Lagos")
-_APP_DIR = Path(__file__).resolve().parents[2] / "app"
+_APP_DIR = Path(__file__).resolve().parent / "static"
 _STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/assets/app.js": ("app.js", "text/javascript; charset=utf-8"),
