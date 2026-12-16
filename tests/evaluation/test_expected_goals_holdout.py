@@ -366,3 +366,16 @@ def test_preregistered_expected_goals_rechecks_artifact_after_loader_mutation(
             ledger, plan, candidate_id="eg-candidate", candidate=candidate,
             load_holdout=load_and_mutate,
         )
+
+
+def test_candidate_artifact_fingerprint_rejects_inconsistent_fit_metadata():
+    candidate = make_candidate()
+    inconsistent_cutoff = replace(
+        candidate, fit_cutoff_utc=candidate.fit_cutoff_utc + timedelta(days=1)
+    )
+    with pytest.raises(ValueError, match="cutoffs do not match"):
+        _ = inconsistent_cutoff.artifact_fingerprint
+
+    inconsistent_rows = replace(candidate, training_rows=candidate.training_rows + 1)
+    with pytest.raises(ValueError, match="row counts do not match"):
+        _ = inconsistent_rows.artifact_fingerprint
