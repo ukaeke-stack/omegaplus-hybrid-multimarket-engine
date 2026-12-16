@@ -7,5 +7,6 @@ from omegaplus_engine.odds.risk import PaperRiskPolicy, RiskPosition, evaluate_p
 from omegaplus_engine.odds.paper_execution import PaperExecutionLedger, PaperOrderRequest
 from omegaplus_engine.odds.quotes import OddsQuote
 from omegaplus_engine.odds.source_reviews import SourceLicenceReview
+from omegaplus_engine.odds.live_execution_gate import LiveExecutionAuthorization, evaluate_live_execution_gate
 
-__all__ = ["OddsQuote", "OddsQuoteLedger", "SourceLicenceReview", "ModelValueApproval", "analyze_binary_market_value", "PaperRiskPolicy", "RiskPosition", "evaluate_paper_exposure", "PaperExecutionLedger", "PaperOrderRequest"]
+__all__ = ["OddsQuote", "OddsQuoteLedger", "SourceLicenceReview", "ModelValueApproval", "analyze_binary_market_value", "PaperRiskPolicy", "RiskPosition", "evaluate_paper_exposure", "PaperExecutionLedger", "PaperOrderRequest", "LiveExecutionAuthorization", "evaluate_live_execution_gate"]
