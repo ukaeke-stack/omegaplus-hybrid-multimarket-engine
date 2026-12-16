@@ -138,6 +138,11 @@ def fit_governed_expected_goals(
         kickoff = kickoff.astimezone(timezone.utc)
         if kickoff >= cutoff:
             raise ValueError(f"training record {row.match_id} is not strictly before fit cutoff")
+        retrieved_at = row.retrieved_at_utc
+        if retrieved_at.tzinfo is None or retrieved_at.utcoffset() is None:
+            raise ValueError(f"training record {row.match_id} has a naive retrieval timestamp")
+        if retrieved_at.astimezone(timezone.utc) >= cutoff:
+            raise ValueError(f"training record {row.match_id} was not available before fit cutoff")
         if previous is not None and kickoff < previous:
             raise ValueError("training records must be chronologically ordered")
         previous = kickoff
