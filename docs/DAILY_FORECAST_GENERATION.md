@@ -61,7 +61,7 @@ omegaplus-run-daily-report \
   --ledger data/omegaplus-performance.sqlite
 ```
 
-The minimum row count is an explicit operator setting, not a statistical validity guarantee. Model family, half-life, prior strength, Dixon-Coles rho, point-in-time cutoff, row count, source hashes and model-run fingerprint are retained in the source manifest.
+The forecast timestamp is mandatory and must be retained unchanged when retrying the same report ID. This keeps the model cutoff and report fingerprint reproducible. Credential-like fields are rejected from the source-rights manifest so API keys and tokens cannot be copied into report provenance. The minimum row count is an explicit operator setting, not a statistical validity guarantee. Model family, half-life, prior strength, Dixon-Coles rho, point-in-time cutoff, row count, source hashes and model-run fingerprint are retained in the source manifest.
 
 ## Publication and recovery
 
