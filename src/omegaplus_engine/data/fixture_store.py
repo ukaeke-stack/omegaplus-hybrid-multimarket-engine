@@ -127,6 +127,21 @@ def _identity_key(record: Mapping[str, Any]) -> str:
     return hashlib.sha256(_canonical_json(identity).encode("utf-8")).hexdigest()
 
 
+def _source_signature(record: Mapping[str, Any]) -> str:
+    """Fingerprint the canonical match facts used to detect cross-source disagreement."""
+    signature = {
+        "competition_id": record["competition"]["id"],
+        "kickoff_utc": record["kickoff_utc"],
+        "season": record["season"],
+        "home_team_id": record["home_team"]["id"],
+        "away_team_id": record["away_team"]["id"],
+        "status": record["status"],
+        "home_goals": record.get("home_goals"),
+        "away_goals": record.get("away_goals"),
+    }
+    return _canonical_json(signature)
+
+
 def _observation_id(record: Mapping[str, Any]) -> str:
     return "fixture_obs_" + hashlib.sha256(_canonical_json(record).encode("utf-8")).hexdigest()
 
@@ -260,6 +275,7 @@ class FixtureStore:
         date_wat: str | None = None,
         status: str | None = None,
         include_identity_conflicts: bool = False,
+        include_source_conflicts: bool = False,
     ) -> list[dict[str, Any]]:
         """Return latest observation per fixture/source, excluding identity conflicts by default."""
         if date_wat is not None:
@@ -297,11 +313,20 @@ class FixtureStore:
                 GROUP BY identity_key HAVING COUNT(DISTINCT fixture_id) > 1
             """).fetchall()
         conflicts = {row["identity_key"] for row in conflict_rows}
+        decoded = [(row, json.loads(row["payload_json"])) for row in rows]
+        signatures: dict[str, set[str]] = {}
+        for row, payload in decoded:
+            signatures.setdefault(payload["fixture_id"], set()).add(_source_signature(payload))
+        source_conflicts = {
+            fixture_id for fixture_id, values in signatures.items() if len(values) > 1
+        }
         result = []
-        for row in rows:
-            payload = json.loads(row["payload_json"])
-            conflict = row["identity_key"] in conflicts
-            if conflict and not include_identity_conflicts:
+        for row, payload in decoded:
+            identity_conflict = row["identity_key"] in conflicts
+            source_conflict = payload["fixture_id"] in source_conflicts
+            if identity_conflict and not include_identity_conflicts:
+                continue
+            if source_conflict and not include_source_conflicts:
                 continue
             if date_wat is not None:
                 local_date = datetime.fromisoformat(
@@ -313,7 +338,8 @@ class FixtureStore:
                 continue
             result.append({
                 "observation_id": row["observation_id"],
-                "identity_conflict": conflict,
+                "identity_conflict": identity_conflict,
+                "source_conflict": source_conflict,
                 **payload,
             })
         return result
@@ -341,25 +367,30 @@ class FixtureStore:
                        SUM(verified) AS verified_observations
                 FROM fixture_observations
             """).fetchone()
-            conflicts = self._connection.execute("""
-                WITH latest AS (
-                    SELECT o.* FROM fixture_observations o
-                    WHERE o.rowid = (
-                        SELECT o2.rowid FROM fixture_observations o2
-                        WHERE o2.source_id = o.source_id
-                        AND o2.source_record_id = o.source_record_id
-                        ORDER BY o2.retrieved_at_utc DESC, o2.rowid DESC LIMIT 1
-                    )
+            current_rows = self._connection.execute("""
+                SELECT o.* FROM fixture_observations o
+                WHERE o.rowid = (
+                    SELECT o2.rowid FROM fixture_observations o2
+                    WHERE o2.source_id = o.source_id
+                    AND o2.source_record_id = o.source_record_id
+                    ORDER BY o2.retrieved_at_utc DESC, o2.rowid DESC LIMIT 1
                 )
-                SELECT COUNT(*) FROM (
-                    SELECT identity_key FROM latest
-                    GROUP BY identity_key HAVING COUNT(DISTINCT fixture_id) > 1
-                )
-            """).fetchone()[0]
+            """).fetchall()
+        identity_groups: dict[str, set[str]] = {}
+        source_signatures: dict[str, set[str]] = {}
+        for row in current_rows:
+            payload = json.loads(row["payload_json"])
+            identity_groups.setdefault(row["identity_key"], set()).add(payload["fixture_id"])
+            source_signatures.setdefault(payload["fixture_id"], set()).add(
+                _source_signature(payload)
+            )
+        conflicts = sum(len(fixture_ids) > 1 for fixture_ids in identity_groups.values())
+        source_conflicts = sum(len(values) > 1 for values in source_signatures.values())
         return {
             "observations": rows["observations"],
             "fixtures": rows["fixtures"],
             "verified_observations": rows["verified_observations"] or 0,
             "unverified_observations": rows["observations"] - (rows["verified_observations"] or 0),
             "identity_conflict_groups": conflicts,
+            "source_conflict_fixtures": source_conflicts,
         }
