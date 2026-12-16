@@ -58,7 +58,7 @@ The capture orchestration layer enforces explicit provider grants, but it does n
 - The daily forecast generator fits the existing research model on supplied point-in-time history, produces real fixture probabilities and publishes the report into the same immutable ledger used by the application.
 - Verified result-settlement orchestration accepts independently sourced, reconciled result records.
 - The generator is connected to report publication and the live application; it currently consumes operator-supplied CSV exports rather than a configured live provider feed.
-- Automated provider-specific live capture and scheduled result polling are not yet configured as an operational service.
+- A durable, provider-neutral scheduled capture worker is implemented; it requires operator-supplied provider grants, endpoint mappings and environment credentials. Scheduled result polling and settlement orchestration remain to be implemented.
 - Historical training coverage and strict WFD-eligible records remain insufficient; chronological validation and predictive accuracy are not established.
 - Forecasting authorization is not granted. Production forecasting, model promotion and betting automation remain disabled.
 
@@ -80,7 +80,7 @@ The end-to-end `omegaplus-run-daily-report` command uses operator-supplied histo
 See [daily forecast generation](docs/DAILY_FORECAST_GENERATION.md) for the required CSV schemas, rights manifest, command and recovery behaviour. The generator fails closed when data provenance, point-in-time eligibility, competition history or team venue history is missing. Its output remains research-only and the probabilities are not calibrated confidence.
 
 
-## Authorized live source capture
+## Scheduled provider capture\n\nThe `omegaplus-capture-scheduler` command runs due provider jobs from an operator-reviewed JSON configuration, persists cadence and bounded retry state in SQLite, and appends raw observations to the existing observation ledger. See [scheduled provider capture](docs/SCHEDULED_PROVIDER_CAPTURE.md). It does not bundle or configure a real provider.\n\n## Authorized live source capture
 
 `omegaplus-capture` performs one real HTTPS capture using an explicitly reviewed provider grant, a hostname/redirect allowlist and an optional bearer token loaded from an environment variable. Raw response bytes and rights-grant references are stored in the append-only observation ledger. See [provider capture instructions](docs/MODEL_12_PROVIDER_NEUTRAL_CAPTURE_ORCHESTRATION.md). Provider-specific parsing and scheduled polling are still separate implementation tasks.
 
