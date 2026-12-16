@@ -189,3 +189,17 @@ def test_migrates_existing_ledger_schema_without_losing_rows(tmp_path):
     assert row["raw_payload"] == b"{}"
     assert row["response_status"] is None
     assert row["response_headers_json"] == "{}"
+
+
+def test_snapshot_uses_latest_observation_time_not_latest_insert_order(tmp_path):
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    append(ledger, observed="2026-12-16T10:05:00Z", payload='{"status":"finished"}',
+           state="finished")
+    # A delayed/replayed older event is inserted later but must not replace the
+    # newer state at a cutoff that includes both observations.
+    append(ledger, observed="2026-12-16T10:00:00Z", payload='{"status":"scheduled"}')
+
+    latest = ledger.latest_by_record_as_of(dt("2026-12-16T10:06:00Z"))
+    assert len(latest) == 1
+    assert latest[0]["result_state"] == "finished"
+    assert latest[0]["observed_at_utc"] == "2026-12-16T10:05:00+00:00"
