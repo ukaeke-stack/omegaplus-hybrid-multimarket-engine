@@ -80,9 +80,13 @@ def reconcile_result_sources(
 ) -> VerifiedResultConsensus:
     """Require independent configured sources to agree on exact fixture and score.
 
-    The returned MatchRecord can be passed to ShadowForecastLedger's
-    settle_from_match_record method. A caller-provided source allowlist is only
-    as trustworthy as its configuration and ingestion adapters.
+    The returned consensus is a reconciliation result, not a settlement
+    authorization token. Do not pass its MatchRecord directly to the shadow
+    ledger: production settlement must use VerifiedResultSettlementService,
+    which re-verifies immutable signed evidence and applies the configured
+    source-independence policy before writing the ledger. A caller-provided
+    source allowlist is only as trustworthy as its configuration and ingestion
+    adapters.
     """
     if not isinstance(policy, ResultSourceTrustPolicy):
         raise ValueError("policy must be a ResultSourceTrustPolicy")
