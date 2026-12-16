@@ -135,3 +135,18 @@ def test_registry_rejects_modified_proposal():
             registry.record(proposal)
     finally:
         registry.close()
+
+
+def test_non_training_partition_scope_is_rejected():
+    previous, current = pair()
+    current["partition_scope"] = "validation"
+    with pytest.raises(ValueError, match="does not match"):
+        assess_continuous_learning_trigger(previous, current, evaluated_at_utc=NOW)
+
+
+def test_non_finite_retraining_interval_is_rejected():
+    previous, current = pair()
+    with pytest.raises(ValueError, match="minimum_interval_hours"):
+        assess_continuous_learning_trigger(
+            previous, current, evaluated_at_utc=NOW, minimum_interval_hours=float("nan")
+        )
