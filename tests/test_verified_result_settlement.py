@@ -140,13 +140,12 @@ def test_rejects_missing_source_or_duplicate_evidence_id(tmp_path):
 
 def test_rejects_tampered_or_non_finished_evidence_before_settlement(tmp_path):
     service, stores, ids, ledger, audit = setup(tmp_path)
-    try:
-        row = ids["provider-b"]
-        stores["provider-b"]._db.execute("DROP TRIGGER result_evidence_no_update")
-        stores["provider-b"]._db.execute(
-            "UPDATE result_evidence SET raw_body=? WHERE evidence_id=?",
-            (b'{"status":"finished"}', row.evidence_id),
-        )
+    row = ids["provider-b"]
+    stores["provider-b"]._db.execute("DROP TRIGGER result_evidence_no_update")
+    stores["provider-b"]._db.execute(
+        "UPDATE result_evidence SET raw_body=? WHERE evidence_id=?",
+        (b'{"status":"finished"}', row.evidence_id),
+    )
     try:
         with pytest.raises((PermissionError, ValueError)):
             service.settle("over_2_5", "candidate-1",
