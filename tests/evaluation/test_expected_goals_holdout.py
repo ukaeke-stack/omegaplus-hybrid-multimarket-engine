@@ -4,6 +4,7 @@ from datetime import datetime, timezone, timedelta
 import pytest
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.source_registry import DataSource
 from omegaplus_engine.evaluation.expected_goals_holdout import (
     _over_2_5_probability,
     evaluate_expected_goals_holdout,
@@ -16,6 +17,9 @@ from omegaplus_engine.models.governed_expected_goals import (
 FIT = datetime(2025, 8, 1, tzinfo=timezone.utc)
 EVAL_END = datetime(2025, 9, 1, tzinfo=timezone.utc)
 
+
+TEST_SOURCE = DataSource(source_id="test", provider_name="Synthetic test source",
+                        source_type="public_dataset", enabled=True, training_approved=True)
 
 def record(mid, day, home="A", away="B", hg=2, ag=1):
     kickoff = FIT + timedelta(days=day)
