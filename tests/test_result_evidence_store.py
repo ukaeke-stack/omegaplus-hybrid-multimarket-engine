@@ -34,6 +34,8 @@ def test_persists_exact_signed_bytes_and_provenance(tmp_path):
         assert loaded.payload_sha256 == "sha256:" + hashlib.sha256(evidence.raw_body).hexdigest()
         assert loaded.source_id == SOURCE
         assert loaded.key_id == KEY_ID
+        assert loaded.timestamp_header == evidence.timestamp_header
+        assert loaded.signature_hex == evidence.signature_hex
         assert loaded.provider_timestamp == NOW
         assert loaded.verified_at_utc == NOW
 
@@ -83,6 +85,34 @@ def test_database_survives_reopen_and_limits_are_validated(tmp_path):
     with ImmutableResultEvidenceStore(path) as store:
         saved = store.persist(verified(), inserted_at_utc=NOW)
     with ImmutableResultEvidenceStore(path) as reopened:
-        assert reopened.get(saved.evidence_id).raw_body == verified().raw_body
+        reloaded = reopened.get(saved.evidence_id)
+        assert reloaded.raw_body == verified().raw_body
+        assert reloaded.timestamp_header == saved.timestamp_header
+        assert reloaded.signature_hex == saved.signature_hex
         with pytest.raises(ValueError, match="between 1 and 1000"):
             reopened.list_for_source(SOURCE, limit=0)
+
+
+
+def test_legacy_database_rows_migrate_but_lack_reverification_material(tmp_path):
+    path = tmp_path / "legacy.sqlite"
+    db = sqlite3.connect(path)
+    db.executescript("""
+        CREATE TABLE result_evidence (
+            evidence_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source_id TEXT NOT NULL, key_id TEXT NOT NULL,
+            provider_timestamp TEXT NOT NULL, verified_at_utc TEXT NOT NULL,
+            payload_sha256 TEXT NOT NULL, raw_body BLOB NOT NULL,
+            inserted_at_utc TEXT NOT NULL, UNIQUE(source_id, payload_sha256)
+        );
+    """)
+    db.execute(
+        "INSERT INTO result_evidence (source_id,key_id,provider_timestamp,verified_at_utc,payload_sha256,raw_body,inserted_at_utc) VALUES (?,?,?,?,?,?,?)",
+        (SOURCE, KEY_ID, NOW.isoformat(), NOW.isoformat(), "sha256:legacy", b'{"status":"finished"}', NOW.isoformat()),
+    )
+    db.commit()
+    db.close()
+    with ImmutableResultEvidenceStore(path) as migrated:
+        row = migrated.get(1)
+        assert row.timestamp_header is None
+        assert row.signature_hex is None
