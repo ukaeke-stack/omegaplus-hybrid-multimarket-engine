@@ -51,6 +51,18 @@ def apply_migrations(
     The caller owns the connection. The runner owns one IMMEDIATE transaction,
     including schema changes and user_version updates.
     """
+    for migration in migrations:
+        if (
+            isinstance(migration.version, bool)
+            or not isinstance(migration.version, int)
+            or migration.version < 1
+        ):
+            raise RuntimeError("schema migration versions must be positive integers")
+        if not isinstance(migration.name, str) or not migration.name.strip():
+            raise RuntimeError("schema migration names must be non-empty strings")
+        if not callable(migration.apply):
+            raise RuntimeError("schema migration apply operation must be callable")
+
     versions = [migration.version for migration in migrations]
     if versions != list(range(1, len(versions) + 1)):
         raise RuntimeError("schema migrations must be contiguous and start at version 1")
