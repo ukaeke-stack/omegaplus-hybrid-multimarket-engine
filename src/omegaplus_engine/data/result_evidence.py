@@ -1,10 +1,4 @@
-"""Authenticate provider-supplied result payloads before canonical parsing.
-
-The verifier supports providers that document an HMAC-SHA256 response-signing
-contract. It is not a generic HTTP client: provider-specific adapters must
-perform TLS-protected acquisition, validate HTTP status/content type, map the
-provider fixture schema, and apply provider terms.
-"""
+""""Authenticate provider-supplied result payloads before canonical parsing."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -35,7 +29,7 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 @dataclass(frozen=True, slots=True)
 class VerifiedProviderPayload:
-    """Authenticated raw provider payload and immutable provenance metadata."""
+    """Authenticated exact provider bytes and immutable provenance metadata."""
 
     source_id: str
     key_id: str
@@ -43,31 +37,24 @@ class VerifiedProviderPayload:
     verified_at_utc: datetime
     payload_sha256: str
     payload: Mapping[str, Any]
+    raw_body: bytes
 
 
 class HMACResultEvidenceVerifier:
-    """Verify signed provider payloads using explicitly provisioned HMAC keys.
+    """Verify provider payloads using explicitly provisioned HMAC keys.
 
-    Signature input is ASCII Unix timestamp, a literal dot, then exact raw
-    response bytes: timestamp + b"." + raw_body. The provider must document
-    and implement this exact contract. Secrets are supplied by the caller.
+    Signature input is ASCII Unix timestamp, a dot, then exact raw response
+    bytes: timestamp + b"." + raw_body. Only use when provider documents it.
     """
 
-    def __init__(
-        self,
-        keys: Mapping[tuple[str, str], bytes],
-        *,
-        tolerance_seconds: int = 300,
-        max_body_bytes: int = 2_000_000,
-    ) -> None:
+    def __init__(self, keys: Mapping[tuple[str, str], bytes], *,
+                 tolerance_seconds: int = 300, max_body_bytes: int = 2_000_000) -> None:
         if not isinstance(keys, Mapping) or not keys:
             raise ValueError("at least one provider signing key must be configured")
-        normalized: dict[tuple[str, str], bytes] = {}
+        normalized = {}
         for identity, secret in keys.items():
-            if (
-                not isinstance(identity, tuple) or len(identity) != 2
-                or any(not isinstance(part, str) or not part.strip() for part in identity)
-            ):
+            if (not isinstance(identity, tuple) or len(identity) != 2
+                    or any(not isinstance(part, str) or not part.strip() for part in identity)):
                 raise ValueError("key identities must be (source_id, key_id) string pairs")
             if not isinstance(secret, bytes) or len(secret) < 32:
                 raise ValueError("provider signing keys must contain at least 32 bytes")
@@ -80,17 +67,9 @@ class HMACResultEvidenceVerifier:
         self.tolerance_seconds = tolerance_seconds
         self.max_body_bytes = max_body_bytes
 
-    def verify(
-        self,
-        *,
-        source_id: str,
-        key_id: str,
-        timestamp: str,
-        signature_hex: str,
-        raw_body: bytes,
-        now: datetime | None = None,
-    ) -> VerifiedProviderPayload:
-        """Authenticate exact response bytes and reject stale or malformed evidence."""
+    def verify(self, *, source_id: str, key_id: str, timestamp: str,
+               signature_hex: str, raw_body: bytes,
+               now: datetime | None = None) -> VerifiedProviderPayload:
         if not isinstance(source_id, str) or not source_id.strip():
             raise ValueError("source_id must be non-empty")
         if not isinstance(key_id, str) or not key_id.strip():
@@ -104,10 +83,9 @@ class HMACResultEvidenceVerifier:
         if not isinstance(signature_hex, str) or not _SIGNATURE_RE.fullmatch(signature_hex):
             raise ValueError("provider signature must be a 32-byte hexadecimal HMAC")
         if not isinstance(raw_body, bytes) or not raw_body:
-            raise ValueError("raw provider response body must be non-empty bytes")
+            raise ValueError("provider raw response body must be non-empty bytes")
         if len(raw_body) > self.max_body_bytes:
             raise ValueError("provider response body exceeds configured size limit")
-
         try:
             provider_time = datetime.fromtimestamp(int(timestamp), tz=timezone.utc)
         except (OverflowError, OSError, ValueError) as exc:
@@ -115,24 +93,19 @@ class HMACResultEvidenceVerifier:
         verified_at = _utc(now or datetime.now(timezone.utc), "now")
         if abs((verified_at - provider_time).total_seconds()) > self.tolerance_seconds:
             raise PermissionError("provider result signature timestamp is outside the accepted window")
-
         signed = timestamp.encode("ascii") + b"." + raw_body
         expected = hmac.new(secret, signed, hashlib.sha256).hexdigest()
         if not hmac.compare_digest(expected, signature_hex.lower()):
             raise PermissionError("provider result signature verification failed")
-
         try:
             payload = json.loads(raw_body.decode("utf-8"), object_pairs_hook=_unique_object)
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise ValueError("authenticated provider payload must be valid UTF-8 JSON") from exc
         if not isinstance(payload, dict):
             raise ValueError("authenticated provider payload must be a JSON object")
-
         return VerifiedProviderPayload(
-            source_id=identity[0],
-            key_id=identity[1],
-            provider_timestamp=provider_time,
-            verified_at_utc=verified_at,
+            source_id=identity[0], key_id=identity[1],
+            provider_timestamp=provider_time, verified_at_utc=verified_at,
             payload_sha256="sha256:" + hashlib.sha256(raw_body).hexdigest(),
-            payload=payload,
+            payload=payload, raw_body=raw_body,
         )
