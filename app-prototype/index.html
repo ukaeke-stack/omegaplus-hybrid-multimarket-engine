@@ -104,9 +104,11 @@
           <div id="request-history-list" class="history-list" aria-live="polite"><div class="empty-state">Loading request history…</div></div>
           <div id="request-history-feedback" class="request-status" role="status" aria-live="polite">Select Inspect to review a request. Prepared exports can be downloaded again without creating duplicates.</div>
           <section id="request-history-detail" class="history-detail" hidden aria-live="polite"></section>
-          <div class="section-heading forecast-history-heading"><div><h2>Forecast Result History</h2><p>Browse completed, validated results stored in this browser session.</p></div></div>
-          <div class="notice"><span class="notice-icon">i</span><div><b>Historical results only</b><p>Read-only archive, separate from prepared requests. No forecasts are generated or submitted here.</p></div></div>
-          <div id="forecast-result-history" aria-live="polite"><div class="empty-state">Loading saved forecast results…</div></div>
+          <div class="section-heading forecast-history-heading"><div><h2>Published Research Reports</h2><p>Read-only reports and settlements retrieved from the authenticated persistent ledger.</p></div><button class="text-button" id="refresh-ledger-reports" type="button">Refresh reports</button></div>
+          <div class="notice"><span class="notice-icon">i</span><div><b>Ledger connection</b><p>Reports and performance are read from the server. This screen cannot create forecasts, edit selections or settle results.</p></div></div>
+          <div id="ledger-connection-status" class="provider-status" role="status" aria-live="polite"><b>Ledger connection: checking</b><span>Waiting for the authenticated research API.</span></div>
+          <div id="forecast-result-history" aria-live="polite"><div class="empty-state">Loading published research reports…</div></div>
+          <section id="ledger-report-detail" class="history-detail" hidden aria-live="polite"></section>
           <div class="section-heading evaluation-heading"><div><h2>Forecast Evaluation Dashboard</h2><p>Aggregate performance from explicitly verified final outcomes.</p></div></div>
           <div class="notice"><span class="notice-icon">i</span><div><b>Evidence-backed evaluation only</b><p>Read-only metrics from APP-23 evaluation records. No live result retrieval, automatic evaluation or forecast generation.</p></div></div>
           <div id="forecast-evaluation-dashboard" aria-live="polite"><div class="empty-state">Loading evaluation records…</div></div>
