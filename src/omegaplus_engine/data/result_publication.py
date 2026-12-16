@@ -144,22 +144,6 @@ class VerifiedResultPublicationGate:
                 raise PermissionError(
                     f"source {source_id} result observation is outside the publication time window"
                 )
-            payload = observation.payload
-            status = payload.get("status")
-            if not isinstance(status, str) or status.strip().lower() not in {"finished", "completed", "ft"}:
-                raise PermissionError(f"source {source_id} latest result observation is not finished")
-            if payload.get("home_goals") != match.home_goals or payload.get("away_goals") != match.away_goals:
-                raise PermissionError(f"source {source_id} latest result observation score differs from consensus")
-            for field in ("competition", "home_team", "away_team"):
-                if field in payload and payload[field] != getattr(match, field):
-                    raise PermissionError(f"source {source_id} latest result observation {field} differs from consensus")
-            if "kickoff_utc" in payload:
-                try:
-                    observed_kickoff = _utc(datetime.fromisoformat(str(payload["kickoff_utc"]).replace("Z", "+00:00")))
-                except (TypeError, ValueError) as exc:
-                    raise PermissionError(f"source {source_id} latest result observation has invalid kickoff_utc") from exc
-                if observed_kickoff != _utc(match.kickoff_utc):
-                    raise PermissionError(f"source {source_id} latest result observation kickoff differs from consensus")
             checked_observations.append({
                 "source_id": source_id,
                 "observation_id": observation.observation_id,
@@ -203,6 +187,19 @@ class VerifiedResultPublicationGate:
             or checked_consensus.policy_version != consensus.policy_version
         ):
             raise PermissionError("latest evidence does not reproduce the supplied consensus")
+
+        for source_id, observation in zip(source_ids, observation_rows, strict=True):
+            payload = observation.payload
+            for field in ("competition", "home_team", "away_team"):
+                if field in payload and payload[field] != getattr(match, field):
+                    raise PermissionError(f"source {source_id} latest result observation {field} differs from consensus")
+            if "kickoff_utc" in payload:
+                try:
+                    observed_kickoff = _utc(datetime.fromisoformat(str(payload["kickoff_utc"]).replace("Z", "+00:00")))
+                except (TypeError, ValueError) as exc:
+                    raise PermissionError(f"source {source_id} latest result observation has invalid kickoff_utc") from exc
+                if observed_kickoff != _utc(match.kickoff_utc):
+                    raise PermissionError(f"source {source_id} latest result observation kickoff differs from consensus")
 
         blocking = [
             item for item in conflict_queue.list_conflicts(blocking_only=True)
