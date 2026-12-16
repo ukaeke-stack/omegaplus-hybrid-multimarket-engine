@@ -13,6 +13,7 @@ import json
 import math
 from pathlib import Path
 import sqlite3
+import uuid
 from zoneinfo import ZoneInfo
 
 
@@ -105,11 +106,19 @@ class PredictionPerformanceLedger:
 
     def __init__(self, database: str | Path = ":memory:") -> None:
         self.database = str(database)
+        self._memory_uri = None
+        self._memory_anchor = None
+        if self.database == ":memory:":
+            self._memory_uri = f"file:omegaplus-performance-{uuid.uuid4().hex}?mode=memory&cache=shared"
+            self._memory_anchor = sqlite3.connect(self._memory_uri, uri=True)
         with self._connect() as connection:
             connection.executescript(_SCHEMA)
 
     def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.database)
+        if self._memory_uri is not None:
+            connection = sqlite3.connect(self._memory_uri, uri=True)
+        else:
+            connection = sqlite3.connect(self.database)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         return connection
@@ -333,6 +342,56 @@ class PredictionPerformanceLedger:
             except Exception:
                 connection.execute("ROLLBACK")
                 raise
+
+    def report_history(self, report_id: str) -> dict:
+        """Return a report's original selections and complete settlement event history."""
+        report_id = _required_text(report_id, "report_id")
+        with self._connect() as connection:
+            report = connection.execute(
+                "SELECT * FROM published_reports WHERE report_id = ?", (report_id,)
+            ).fetchone()
+            if report is None:
+                raise KeyError("report_id does not exist in the published ledger")
+            selections = connection.execute(
+                """SELECT * FROM published_selections
+                   WHERE report_id = ? ORDER BY kickoff_utc, selection_id""",
+                (report_id,),
+            ).fetchall()
+            result = []
+            for selection in selections:
+                events = connection.execute(
+                    """SELECT event_id, status, home_goals, away_goals, source_provenance,
+                              settled_at_utc, retrieved_at_utc, correction_of_event_id,
+                              event_fingerprint
+                       FROM settlement_events
+                       WHERE selection_id = ? ORDER BY event_id""",
+                    (selection["selection_id"],),
+                ).fetchall()
+                result.append({
+                    "selection_id": selection["selection_id"],
+                    "match_id": selection["match_id"],
+                    "competition": selection["competition"],
+                    "home_team": selection["home_team"],
+                    "away_team": selection["away_team"],
+                    "kickoff_utc": selection["kickoff_utc"],
+                    "kickoff_wat": selection["kickoff_wat"],
+                    "market": selection["market"],
+                    "selection": selection["selection"],
+                    "confidence_pct": selection["confidence_pct"],
+                    "source_refs": json.loads(selection["source_refs_json"]),
+                    "selection_fingerprint": selection["selection_fingerprint"],
+                    "settlement_events": [dict(event) for event in events],
+                })
+        return {
+            "report_id": report["report_id"],
+            "report_date_wat": report["report_date_wat"],
+            "report_type": report["report_type"],
+            "timezone_name": report["timezone_name"],
+            "published_at_utc": report["published_at_utc"],
+            "source_manifest": json.loads(report["source_manifest_json"]),
+            "report_fingerprint": report["report_fingerprint"],
+            "selections": result,
+        }
 
     def performance(self, *, report_date_wat: str | None = None, through_date_wat: str | None = None) -> dict:
         """Return daily or cumulative stats using only each selection's latest event."""
