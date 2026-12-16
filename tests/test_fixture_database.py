@@ -3,6 +3,7 @@ import sqlite3
 
 import pytest
 
+from omegaplus_engine.data.fixture_migrations import Migration, apply_migrations
 from omegaplus_engine.data.fixture_database import (
     FixtureDatabase,
     FixtureDatabaseSettings,
@@ -181,3 +182,82 @@ def _fixture_with_second_source():
         "retrieved_at_utc": "2026-12-16T10:05:00Z",
     }
     return record
+
+
+
+def test_migration_runner_rejects_gaps_before_changing_database(tmp_path):
+    path = tmp_path / "migration-gap.sqlite3"
+    with sqlite3.connect(path) as connection:
+        with pytest.raises(RuntimeError, match="contiguous"):
+            apply_migrations(connection, (
+                Migration(1, "first", lambda db: None),
+                Migration(3, "third", lambda db: None),
+            ))
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 0
+
+
+def test_migration_runner_rolls_back_schema_and_version_on_failure(tmp_path):
+    path = tmp_path / "migration-rollback.sqlite3"
+
+    def create_table(connection):
+        connection.execute("CREATE TABLE migration_probe (id INTEGER PRIMARY KEY)")
+
+    def fail(connection):
+        connection.execute("CREATE TABLE migration_partial (id INTEGER PRIMARY KEY)")
+        raise RuntimeError("migration failed")
+
+    with sqlite3.connect(path) as connection:
+        with pytest.raises(RuntimeError, match="migration failed"):
+            apply_migrations(connection, (
+                Migration(1, "create_probe", create_table),
+                Migration(2, "deliberate_failure", fail),
+            ))
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 0
+        names = {
+            row[0] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+        assert "migration_probe" not in names
+        assert "migration_partial" not in names
+
+
+def test_migration_runner_applies_each_pending_version_once(tmp_path):
+    path = tmp_path / "migration-order.sqlite3"
+    applied = []
+
+    def first(connection):
+        applied.append(1)
+        connection.execute("CREATE TABLE migration_order (version INTEGER)")
+
+    def second(connection):
+        applied.append(2)
+        connection.execute("INSERT INTO migration_order VALUES (2)")
+
+    migrations = (
+        Migration(1, "create_order", first),
+        Migration(2, "insert_order", second),
+    )
+    with sqlite3.connect(path) as connection:
+        assert apply_migrations(connection, migrations) == 2
+        assert apply_migrations(connection, migrations) == 2
+        assert applied == [1, 2]
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert connection.execute("SELECT version FROM migration_order").fetchall() == [(2,)]
+
+
+
+@pytest.mark.parametrize(
+    "migration",
+    [
+        Migration(True, "bool-version", lambda db: None),
+        Migration(0, "zero-version", lambda db: None),
+        Migration(1, " ", lambda db: None),
+        Migration(1, "not-callable", None),
+    ],
+)
+def test_migration_runner_rejects_invalid_migration_metadata(tmp_path, migration):
+    with sqlite3.connect(tmp_path / "invalid-metadata.sqlite3") as connection:
+        with pytest.raises(RuntimeError):
+            apply_migrations(connection, (migration,))
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 0

@@ -13,6 +13,7 @@ import sqlite3
 import tempfile
 from typing import Mapping
 
+from omegaplus_engine.data.fixture_migrations import apply_migrations
 from omegaplus_engine.data.fixture_store import FixtureStore
 
 _ENV_PATH = "OMEGAPLUS_DATABASE_PATH"
@@ -134,19 +135,10 @@ class FixtureDatabase(AbstractContextManager["FixtureDatabase"]):
 
     @staticmethod
     def _initialize_schema_version(path: Path) -> None:
-        """Stamp the existing APP-31 schema after the read-only version preflight."""
+        """Apply ordered migrations after the store creates its v1 baseline."""
         connection = sqlite3.connect(str(path), timeout=5)
         try:
-            connection.execute("BEGIN IMMEDIATE")
-            version = int(connection.execute("PRAGMA user_version").fetchone()[0])
-            if version > _SCHEMA_VERSION:
-                raise RuntimeError("database schema version changed during startup")
-            if version == 0:
-                connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
-            connection.commit()
-        except Exception:
-            connection.rollback()
-            raise
+            apply_migrations(connection)
         finally:
             connection.close()
 
