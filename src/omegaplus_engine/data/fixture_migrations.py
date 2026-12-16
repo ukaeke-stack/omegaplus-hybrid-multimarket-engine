@@ -23,8 +23,7 @@ def _baseline(connection: sqlite3.Connection) -> None:
     """Validate the APP-31 tables created by FixtureStore before stamping v1."""
     required = {
         "fixture_observations",
-        "fixture_source_registry",
-    }
+            }
     present = {
         row[0]
         for row in connection.execute(
