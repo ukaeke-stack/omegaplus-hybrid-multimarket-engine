@@ -128,7 +128,7 @@ class ImmutableResultEvidenceStore:
             _stamp(evidence.verified_at_utc, "verified_at_utc"),
             evidence.payload_sha256, sqlite3.Binary(evidence.raw_body),
             _stamp(inserted_at_utc or datetime.now(timezone.utc), "inserted_at_utc"),
-            evidence.timestamp_header, evidence.signature_hex.lower(),
+            evidence.timestamp_header, evidence.signature_hex,
         )
         with self._lock:
             self._db.execute("BEGIN IMMEDIATE")
@@ -145,7 +145,7 @@ class ImmutableResultEvidenceStore:
                     raise RuntimeError("evidence insert failed or stored body integrity check failed")
                 if (row["key_id"] != evidence.key_id
                         or row["timestamp_header"] != evidence.timestamp_header
-                        or row["signature_hex"] != evidence.signature_hex.lower()):
+                        or row["signature_hex"] != evidence.signature_hex):
                     raise RuntimeError("idempotent evidence conflicts with stored signature provenance")
                 self._db.commit()
                 return self._row(row)
