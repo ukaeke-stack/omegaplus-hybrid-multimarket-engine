@@ -14,7 +14,7 @@ from urllib.parse import unquote
 from omegaplus_engine.auth.principal import (
     AccessTokenAuthenticator, AccountReadAuthorizer, AuthenticatedPrincipal,
 )
-from omegaplus_engine.strategy.prediction_centre_read import PredictionCentreReadService
+from omegaplus_engine.strategy.prediction_centre_read import PredictionCentreReadService, TenantStorageProvider
 
 
 class TrustedPrincipalDirectory(Protocol):
@@ -58,12 +58,10 @@ class PredictionCentreAPI:
 
     def __init__(self, *, authenticator: AccessTokenAuthenticator,
                  principal_directory: TrustedPrincipalDirectory,
-                 ledger: object, verified_report_service: object,
-                 clock) -> None:
+                 storage_router: TenantStorageProvider, clock) -> None:
         self._authenticator = authenticator
         self._directory = principal_directory
-        self._ledger = ledger
-        self._reports = verified_report_service
+        self._storage_router = storage_router
         self._clock = clock
 
     @staticmethod
@@ -134,8 +132,7 @@ class PredictionCentreAPI:
             if not market_id.strip() or not candidate_id.strip():
                 raise ValueError("market_id and candidate_id are required")
             service = PredictionCentreReadService(
-                ledger=self._ledger,
-                verified_report_service=self._reports,
+                storage_router=self._storage_router,
                 authorizer=AccountReadAuthorizer(directory=bound_directory, clock=self._clock),
             )
 

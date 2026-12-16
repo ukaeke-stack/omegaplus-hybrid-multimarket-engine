@@ -337,3 +337,38 @@ def test_previous_champion_lookup_uses_latest_transition_after_rollback(monkeypa
     previous = registry.get_previous_champion("over_2_5")
     assert previous["candidate_id"] == second.candidate_id
     registry.close()
+
+
+def test_tenant_router_persists_identical_fixture_independently_per_account(tmp_path, monkeypatch):
+    from omegaplus_engine.data.tenant_storage import TenantStorageRouter
+
+    registry, active_champion = register_champion(monkeypatch)
+    research_candidate = candidate(180)
+    router = TenantStorageRouter(tmp_path / "tenant-forecast-db")
+    common = dict(
+        match_id="same-fixture-id",
+        competition="League",
+        kickoff_utc=NOW + timedelta(days=2),
+        fit_cutoff_utc=NOW - timedelta(days=1),
+        forecast_at_utc=NOW + timedelta(days=1),
+        candidate_frozen_at_utc=NOW,
+        research_dataset_fingerprint="sha256:" + "a" * 64,
+        expected_candidate_code_version="git:runtime-test",
+        expected_benchmark_code_version="git:runtime-test",
+        home_team="A", away_team="B",
+    )
+    try:
+        for account in ("tenant-a", "tenant-b"):
+            result = router.run_candidate_shadow_forecast(
+                account, registry, research_candidate, active_champion, records(), **common
+            )
+            assert result["ledger_record"]["status"] == "forecast_recorded"
+        first = router.open_account("tenant-a")
+        second = router.open_account("tenant-b")
+        assert len(first.ledger.list_forecasts("over_2_5", research_candidate.candidate_id)) == 1
+        assert len(second.ledger.list_forecasts("over_2_5", research_candidate.candidate_id)) == 1
+        assert first.database_path != second.database_path
+        assert first.ledger.list_forecasts("over_2_5", research_candidate.candidate_id)[0]["forecast_fingerprint"] == second.ledger.list_forecasts("over_2_5", research_candidate.candidate_id)[0]["forecast_fingerprint"]
+    finally:
+        router.close()
+        registry.close()
