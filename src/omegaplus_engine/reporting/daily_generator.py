@@ -296,11 +296,12 @@ def generate_and_publish_daily_report(
     }
 
     json_path, markdown_path = Path(json_output), Path(markdown_output)
-    _atomic_json(json_path, report)
     if ledger_path != ":memory:":
         Path(ledger_path).parent.mkdir(parents=True, exist_ok=True)
     ledger = PredictionPerformanceLedger(ledger_path)
     publication = publish_daily_report(report, destination=markdown_path, ledger=ledger)
+    # The immutable ledger check must succeed before any existing report artifact changes.
+    _atomic_json(json_path, report)
     return {
         "report_id": report_id,
         "model_run_id": model_run_id,
