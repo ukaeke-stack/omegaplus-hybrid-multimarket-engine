@@ -3,6 +3,11 @@ import sqlite3
 
 import pytest
 
+from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.results_verification import (
+    ResultSourceTrustPolicy,
+    reconcile_result_sources,
+)
 from omegaplus_engine.reporting import PredictionPerformanceLedger
 
 UTC = timezone.utc
@@ -209,3 +214,47 @@ def test_report_history_returns_original_selection_and_all_corrections(tmp_path)
     assert selection["source_refs"] == ["fixture-source:1"]
     assert [event["status"] for event in selection["settlement_events"]] == ["win", "loss"]
     assert selection["settlement_events"][1]["correction_of_event_id"] == first["event_id"]
+
+
+
+def _verified_consensus(*, match_id="match-1"):
+    records = [
+        MatchRecord(
+            match_id=match_id, kickoff_utc=dt("2026-12-16T15:00:00Z"),
+            competition="League One", home_team="Home A", away_team="Away A",
+            home_goals=2, away_goals=1, source=source,
+            retrieved_at_utc=dt("2026-12-16T20:05:00Z"),
+        )
+        for source in ("official-results-a", "independent-results-b")
+    ]
+    policy = ResultSourceTrustPolicy(
+        trusted_source_ids=frozenset({"official-results-a", "independent-results-b"})
+    )
+    return reconcile_result_sources(records, policy)
+
+
+def test_verified_consensus_settles_matching_published_over25_selection(tmp_path):
+    ledger = PredictionPerformanceLedger(tmp_path / "performance.sqlite")
+    publish(ledger)
+    result = ledger.settle_over25_verified_consensus(
+        "sel-1", consensus=_verified_consensus(),
+        settled_at_utc=dt("2026-12-16T20:00:00Z"),
+    )
+    assert result["status"] == "settlement_appended"
+    stats = ledger.performance(report_date_wat="2026-12-16")
+    assert stats["win"] == 1
+    history = ledger.report_history("over25-2026-12-16")
+    provenance = history["selections"][0]["settlement_events"][0]["source_provenance"]
+    assert "reconciled_result_consensus" in provenance
+    assert "official-results-a" in provenance
+    assert "independent-results-b" in provenance
+
+
+def test_verified_consensus_rejects_different_fixture_identity(tmp_path):
+    ledger = PredictionPerformanceLedger(tmp_path / "performance.sqlite")
+    publish(ledger)
+    with pytest.raises(ValueError, match="does not match the published fixture"):
+        ledger.settle_over25_verified_consensus(
+            "sel-1", consensus=_verified_consensus(match_id="different-match"),
+            settled_at_utc=dt("2026-12-16T20:00:00Z"),
+        )
