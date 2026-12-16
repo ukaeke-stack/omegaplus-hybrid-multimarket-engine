@@ -60,6 +60,8 @@ test("application browser workflow: navigation, selection, export, history, reco
   await page.locator("#request-history-status").selectOption("");
   await page.locator("[data-request-inspect]").click();
   await page.locator("#request-history-detail").getByText("cancelled",{exact:true}).waitFor();
+  await page.locator("#request-history-detail .request-event-timeline").getByText(/created/).waitFor();
+  await page.locator("#request-history-detail .request-event-timeline li").first().locator("time").waitFor();
   await page.locator("#command-input").count().then(async n=>{assert.equal(n,1);});
   await page.locator('[data-view="command"]').click();
   await page.locator("#command-input").fill("open request history");
