@@ -7,9 +7,13 @@ module never authorizes evaluation, forecasting, or production.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
+import json
+from collections.abc import Mapping
 from datetime import datetime, timezone
 import math
 
+from omegaplus_engine.data.source_registry import DataSource, require_source_permission
 from omegaplus_engine.labels.dixon_coles_training_inputs import (
     GovernedDixonColesTrainingInputs,
 )
@@ -26,6 +30,7 @@ class ChronologicalDixonColesFit:
     readiness_audit_fingerprint: str
     first_training_kickoff_utc: datetime
     last_training_kickoff_utc: datetime
+    training_fingerprint: str
     training_authorized: bool
     evaluation_authorized: bool = False
     forecasting_authorized: bool = False
@@ -60,6 +65,21 @@ def fit_governed_dixon_coles(
     cutoff = cutoff.astimezone(timezone.utc)
 
     rows = tuple(inputs.observations)
+    if not isinstance(inputs.training_match_ids, tuple) or len(inputs.training_match_ids) != len(rows):
+        raise ValueError("training_match_ids must map every observation exactly once")
+    if len(set(inputs.training_match_ids)) != len(inputs.training_match_ids) or any(not isinstance(x, str) or not x.strip() for x in inputs.training_match_ids):
+        raise ValueError("training_match_ids must be unique non-empty IDs")
+    if not isinstance(inputs.row_sources, Mapping) or set(inputs.row_sources) != set(inputs.training_match_ids):
+        raise PermissionError("row_sources must identify exactly one approved source for every training observation")
+    if any(not isinstance(x, str) or not x.strip() for x in inputs.row_sources.values()):
+        raise PermissionError("every Dixon-Coles training observation must map to a non-empty source ID")
+    if not isinstance(inputs.source_registry, Mapping):
+        raise PermissionError("source_registry is required for Dixon-Coles fitting")
+    for source_id in sorted(set(inputs.row_sources.values())):
+        source = inputs.source_registry.get(source_id)
+        if not isinstance(source, DataSource) or source.source_id != source_id:
+            raise PermissionError(f"Dixon-Coles training source {source_id!r} is missing or mismatched in the source registry")
+        require_source_permission(source, "model_training")
     if len(rows) != inputs.source_example_count:
         raise ValueError("governed observation count does not match source example count")
     if len(rows) < minimum_rows:
@@ -89,11 +109,24 @@ def fit_governed_dixon_coles(
     if not math.isfinite(fit.rho) or not math.isfinite(fit.log_likelihood):
         raise ArithmeticError("Dixon-Coles fit returned non-finite diagnostics")
 
+    training_payload = {
+        "dataset_fingerprint": inputs.dataset_fingerprint,
+        "readiness_audit_fingerprint": inputs.readiness_audit_fingerprint,
+        "training_match_ids": list(inputs.training_match_ids),
+        "row_sources": {key: inputs.row_sources[key] for key in sorted(inputs.row_sources)},
+        "observations": [[row.kickoff_utc.astimezone(timezone.utc).isoformat(), row.home_goals,
+                          row.away_goals, row.home_expected_goals, row.away_expected_goals]
+                         for row in rows],
+    }
+    training_fingerprint = hashlib.sha256(json.dumps(
+        training_payload, sort_keys=True, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")).hexdigest()
     return ChronologicalDixonColesFit(
         fit=fit,
         dataset_fingerprint=inputs.dataset_fingerprint,
         readiness_audit_fingerprint=inputs.readiness_audit_fingerprint,
         first_training_kickoff_utc=rows[0].kickoff_utc.astimezone(timezone.utc),
         last_training_kickoff_utc=rows[-1].kickoff_utc.astimezone(timezone.utc),
+        training_fingerprint=training_fingerprint,
         training_authorized=True,
     )
