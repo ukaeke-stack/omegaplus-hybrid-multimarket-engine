@@ -6,14 +6,16 @@ never accepts a client-supplied identity or creates sessions/tokens.
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 
 from omegaplus_engine.data.fixture_database import FixtureDatabase
 from omegaplus_engine.services.match_centre import (
     MatchCentreAccessDenied,
+    MatchCentreAuthorizer,
     MatchCentreReadService,
 )
 
@@ -21,21 +23,40 @@ PrincipalDependency = Callable[..., Any]
 
 
 def create_match_centre_app(
-    service: MatchCentreReadService,
+    service: MatchCentreReadService | None,
     *,
     principal_dependency: PrincipalDependency,
     database: FixtureDatabase | None = None,
+    authorizer: MatchCentreAuthorizer | None = None,
 ) -> FastAPI:
-    """Build an API app around an existing service and host-owned auth dependency.
+    """Build the Match Centre API with either host-owned or managed storage.
 
-    `principal_dependency` must authenticate the request and return a principal.
-    It should raise HTTP 401 for missing/invalid credentials. The service's
-    authorizer independently enforces the match_centre:read permission.
+    Pass an existing service for host-owned lifecycle management. To let this
+    app own startup/shutdown, pass service=None, a closed FixtureDatabase, and
+    the host's MatchCentreAuthorizer. Authentication remains host-supplied.
     """
     if not callable(principal_dependency):
         raise TypeError("principal_dependency must be a callable host authentication dependency")
-    if database is not None and database.store is not None and service.store is not database.store:
+    managed_lifecycle = service is None
+    if managed_lifecycle and (database is None or authorizer is None):
+        raise ValueError("managed lifecycle requires a database and authorizer")
+    if managed_lifecycle and database is not None and database.store is not None:
+        raise ValueError("managed lifecycle requires a closed fixture database")
+    if service is not None and database is not None and database.store is not None and service.store is not database.store:
         raise ValueError("Match Centre service must use the injected fixture database store")
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        if managed_lifecycle:
+            assert database is not None and authorizer is not None
+            store = database.open()
+            try:
+                app.state.match_centre_service = MatchCentreReadService(store, authorizer)
+                yield
+            finally:
+                database.close()
+        else:
+            yield
 
     app = FastAPI(
         title="OMEGAPLUS Match Centre API",
@@ -44,7 +65,10 @@ def create_match_centre_app(
             "Read-only Match Centre transport. Authentication and identity "
             "are supplied by the hosting application."
         ),
+        lifespan=lifespan,
     )
+    if service is not None:
+        app.state.match_centre_service = service
 
     @app.get("/health/live")
     def liveness() -> dict[str, str]:
@@ -67,6 +91,7 @@ def create_match_centre_app(
 
     @app.get("/api/v1/match-centre/fixtures")
     def list_fixtures(
+        request: Request,
         date_wat: str | None = Query(default=None, description="Nigeria calendar date (YYYY-MM-DD)"),
         statuses: list[str] | None = Query(default=None),
         competition_id: str | None = Query(default=None),
@@ -79,8 +104,9 @@ def create_match_centre_app(
     ) -> dict[str, Any]:
         if principal is None:
             raise HTTPException(status_code=401, detail="Authentication required")
+        active_service: MatchCentreReadService = request.app.state.match_centre_service
         try:
-            return service.list_fixtures(
+            return active_service.list_fixtures(
                 principal=principal,
                 as_of_utc=datetime.now(timezone.utc).isoformat(),
                 date_wat=date_wat,
