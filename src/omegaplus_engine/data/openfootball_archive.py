@@ -16,6 +16,7 @@ from pathlib import PurePosixPath
 from pathlib import Path
 
 from omegaplus_engine.data.football_txt import match_to_dict, parse_football_txt
+from omegaplus_engine.data.free_sources import ALLOWED_REPOSITORIES, build_archive_url
 
 MAX_ARCHIVE_BYTES = 250 * 1024 * 1024
 MAX_MEMBER_BYTES = 5 * 1024 * 1024
@@ -58,6 +59,21 @@ def _load_manifest(archive: Path, manifest_path: Path) -> dict[str, object]:
     commit = manifest.get("commit")
     if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("manifest must contain a full immutable commit SHA")
+    repository = manifest.get("repository")
+    if not isinstance(repository, str) or repository not in ALLOWED_REPOSITORIES:
+        raise ValueError("manifest repository is not in the approved OpenFootball acquisition allowlist")
+    expected_license = ALLOWED_REPOSITORIES[repository]
+    if manifest.get("declared_repository_license") != expected_license:
+        raise ValueError("manifest declared repository licence does not match the acquisition allowlist")
+    expected_url = build_archive_url(repository, commit)
+    if manifest.get("archive_url") != expected_url:
+        raise ValueError("manifest archive_url does not match the pinned repository and commit")
+    if manifest.get("archive_file") != archive.name:
+        raise ValueError("manifest archive_file does not match the supplied archive")
+    if manifest.get("processing_status") != "raw_archive_only_not_parsed_or_training_approved":
+        raise ValueError("manifest processing status is missing or not raw-only")
+    if source_id != repository:
+        raise ValueError("manifest source identifier must match its allowlisted repository")
     return {**manifest, "source_id": source_id, "verified_archive_sha256": actual}
 
 
