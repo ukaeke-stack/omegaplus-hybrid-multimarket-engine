@@ -139,3 +139,13 @@ def test_verify_normalizes_malformed_stored_timestamp(tmp_path, monkeypatch):
         )
     with pytest.raises(LedgerIntegrityError, match="stored ledger registration timestamp is invalid"):
         ledger.verify()
+
+
+
+def test_rejects_non_json_plan_values_as_integrity_error(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
+    ledger = PreregistrationLedger(tmp_path / "audit.sqlite")
+    plan = make_plan().to_dict()
+    plan["unexpected"] = float("nan")
+    with pytest.raises(LedgerIntegrityError, match="finite JSON-compatible"):
+        ledger.register(plan)
