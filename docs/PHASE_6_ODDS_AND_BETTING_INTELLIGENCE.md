@@ -20,9 +20,14 @@
 - A quote is eligible for value analysis only when its quote status is approved and a separate persisted source-licence review approves the exact source and terms version at retrieval time. A quote's self-asserted status is insufficient.
 - This contract records evidence only. It does not fetch from a bookmaker, infer missing odds, approve a source, place a bet or authorize execution.
 - Added append-only `SourceLicenceReview` decisions with source/terms binding, reviewer and evidence references, reviewed/effective timestamps and optional expiry. Later approvals are not retroactive.
-- Added a transport-neutral `OddsSourceAdapter` protocol and batch validator that rejects source identity mismatches and duplicate quote IDs; no provider fetcher is enabled.\n- Added `OddsQuoteLedger`, a persistent SQLite ledger with immutable rows, update/delete-blocking triggers, idempotent identical retries, quote-ID collision rejection, point-in-time filtering and licence-gated retrieval.\n- Added freshness and coverage diagnostics with fresh/stale counts and bookmaker/market breakdowns; unapproved quotes are excluded by default.
+- Added a transport-neutral `OddsSourceAdapter` protocol and batch validator that rejects source identity mismatches and duplicate quote IDs; no provider fetcher is enabled.\n- Added `OddsQuoteLedger`, a persistent SQLite ledger with immutable rows, update/delete-blocking triggers, idempotent identical retries, quote-ID collision rejection, point-in-time filtering and licence-gated retrieval.\n- Added freshness and coverage diagnostics with fresh/stale counts and bookmaker/market breakdowns; quotes without valid source review are excluded by default.
+- Added append-only model value approvals bound to model/version/market/dataset/features and evidence references. Approval records are auditable, but reviewer identity and evidence authenticity still require trusted external governance.
+- Added binary-market value diagnostics: complete same-book/source snapshots, de-vigged implied probabilities, model edge, expected return per unit and caller-supplied probability-interval bounds. Stale quotes/predictions, missing outcomes and mismatched approvals fail closed.
 
 ## Required next gates
+
+- Validate the provenance and statistical basis of caller-supplied probability intervals; no uncertainty interval is inferred from point predictions.
+- Independently authenticate model approvers/evidence outside this data contract. No model is promoted or certified profitable by this calculation.
 
 - Add provider-specific parsers only after source terms review and approval; no live transport is enabled by this phase.
 
