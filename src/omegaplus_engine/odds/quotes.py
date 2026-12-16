@@ -22,8 +22,9 @@ def _utc(value: datetime, field: str) -> datetime:
 class OddsQuote:
     """One immutable bookmaker price observation for one fixture selection.
 
-    A quote is eligible for research/value analysis only when its source licence
-    is approved. Recording a quote never authorizes bet placement.
+    Quote-level licence_status is only a declared source state. Authoritative
+    eligibility is checked against persisted source-review history in the ledger.
+    Recording a quote never authorizes bet placement.
     """
 
     quote_id: str
