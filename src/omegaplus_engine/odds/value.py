@@ -101,7 +101,14 @@ def analyze_binary_market_value(
             and math.isclose(first_interval[1] + second_interval[0], 1.0, abs_tol=1e-8)):
         raise ValueError("binary probability intervals must be complementary across outcomes")
 
+    lower_total = sum(bounds[0] for bounds in intervals.values())
+    upper_total = sum(bounds[1] for bounds in intervals.values())
+    if lower_total > 1.0 + 1e-9 or upper_total < 1.0 - 1e-9:
+        raise ValueError("probability intervals are jointly infeasible for a normalized outcome distribution")
+
     ids = tuple(quote_ids)
+    if any(not isinstance(item, str) or not item.strip() for item in ids):
+        raise ValueError("quote_ids must contain non-empty strings")
     if len(ids) != len(market.outcomes) or len(set(ids)) != len(ids):
         raise ValueError("provide exactly one unique quote ID for each market outcome")
     eligible = {
@@ -168,7 +175,9 @@ def analyze_binary_market_value(
         "prediction_model_version": prediction.model_version,
         "approval_id": approval["approval_id"], "approval_evidence_reference": approval["evidence_reference"],
         "as_of_utc": as_of.isoformat(), "overround": overround,
-        "margin_estimate": overround - 1.0, "outcomes": results,
+        "margin_estimate": overround - 1.0,
+        "de_vig_method": "proportional_normalization",
+        "outcomes": results,
         "uncertainty_method": "caller-supplied probability intervals; not inferred by this function",
         "execution_authorized": False, "bet_recommendation": False,
     }
