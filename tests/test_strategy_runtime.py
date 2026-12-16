@@ -44,9 +44,9 @@ def records():
 
 
 
-def approved_eligibility_registry(market_id="over_2_5"):
+def approved_eligibility_registry(market_id="over_2_5", evidence_fingerprint=None):
     registry = MarketEligibilityRegistry()
-    evidence = "sha256:" + "f" * 64
+    evidence = evidence_fingerprint or ("sha256:" + "f" * 64)
     registry.set_state(
         market_id, "awaiting_human_approval",
         reason="independent evidence ready for review",
@@ -106,7 +106,7 @@ def register_champion(monkeypatch):
         shadow_ledger=object(),
         policy=object(),
         partitions=object(),
-        eligibility_registry=approved_eligibility_registry(),
+        eligibility_registry=approved_eligibility_registry(evidence_fingerprint=verified["assessment_fingerprint"]),
         authorization_id=authorization.authorization_id,
         occurred_at_utc=NOW,
     )
