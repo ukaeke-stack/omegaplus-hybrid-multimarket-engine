@@ -14,7 +14,6 @@ from typing import Iterable, Mapping
 from zoneinfo import ZoneInfo
 
 from omegaplus_engine.data.ingest import MatchRecord
-from omegaplus_engine.reporting.daily_publisher import DailyReportPublisher
 from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.runner import run_strategy_candidate
 
@@ -89,7 +88,7 @@ def generate_and_publish_research_over25_report(
     fit_cutoff_utc: datetime,
     generated_at_utc: datetime,
     source_manifest: Mapping,
-    publisher: DailyReportPublisher,
+    publisher: object,
 ) -> dict:
     """Generate raw Over 2.5 probabilities and append one immutable WAT-dated report.
 
@@ -101,8 +100,8 @@ def generate_and_publish_research_over25_report(
         raise ValueError("candidate must be a StrategyCandidate for over_2_5")
     if candidate.strategy_family not in {"poisson_decay", "dixon_coles_decay"}:
         raise ValueError("candidate strategy family is not executable by the research runner")
-    if not isinstance(publisher, DailyReportPublisher):
-        raise ValueError("publisher must be a DailyReportPublisher")
+    if not callable(getattr(publisher, "publish", None)):
+        raise ValueError("publisher must provide a callable publish method")
 
     cutoff = _aware_utc(fit_cutoff_utc, "fit_cutoff_utc")
     generated = _aware_utc(generated_at_utc, "generated_at_utc")
