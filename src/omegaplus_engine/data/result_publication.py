@@ -105,7 +105,10 @@ class VerifiedResultPublicationGate:
         canonical_id = match.match_id
         if not isinstance(canonical_id, str) or not canonical_id.strip():
             raise ValueError("consensus canonical match ID is missing")
-        source_ids = tuple(sorted(consensus.source_ids))
+        raw_source_ids = tuple(consensus.source_ids)
+        if any(not isinstance(item, str) or not item.strip() for item in raw_source_ids):
+            raise ValueError("consensus source IDs must be non-empty strings")
+        source_ids = tuple(sorted(raw_source_ids))
         if len(source_ids) < 2 or len(set(source_ids)) != len(source_ids):
             raise ValueError("consensus must contain at least two unique sources")
         if set(source_identities) != set(source_ids):
@@ -124,6 +127,8 @@ class VerifiedResultPublicationGate:
             source = source_registry.get(source_id)
             if not isinstance(source, DataSource):
                 raise PermissionError(f"source {source_id!r} is not registered")
+            if source.source_id != source_id:
+                raise PermissionError(f"registry key does not match source identity for {source_id}")
             require_source_permission(source, source_purpose)
             mapped = identity_crosswalk.canonical_id(source_id, external_id.strip())
             if mapped != canonical_id:
@@ -227,7 +232,6 @@ class VerifiedResultPublicationGate:
             },
         }
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-        digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
         with self._lock:
             self._db.execute("BEGIN IMMEDIATE")
             try:
