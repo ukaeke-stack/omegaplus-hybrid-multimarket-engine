@@ -41,6 +41,6 @@ def test_source_audit_exposes_exact_source_competition_pairs(tmp_path):
     from omegaplus_engine.data.source_observation_audit import audit_source_observations
     row = {"match_id":"m1","competition":"Premier Division","source_id":"openfootball_world","source_path":"a.txt","kickoff_local":"2024-08-01","home_team":"A","away_team":"B","home_goals":1,"away_goals":0}
     source = tmp_path / "rows.jsonl"
-    source.write_text(json.dumps(row) + "\\n", encoding="utf-8")
+    source.write_text(json.dumps(row) + "\n", encoding="utf-8")
     report = audit_source_observations(source)
     assert report["source_competition_match_counts"] == [{"source_id":"openfootball_world","competition_label":"Premier Division","observed_match_rows":1}]
