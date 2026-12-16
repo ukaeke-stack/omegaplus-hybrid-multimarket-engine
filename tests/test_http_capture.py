@@ -91,18 +91,18 @@ def test_real_http_adapter_captures_raw_response_into_append_only_observation_le
 
     assert receipt.response_status == 200
     assert receipt.payload_sha256
-    assert receipt.provider_revision == '"rev-7"'
     assert opener.request.get_header("Authorization") == "Bearer private-token-value"
     assert response.closed is True
     with sqlite3.connect(database) as connection:
         row = connection.execute(
-            "SELECT raw_payload, response_headers_json, approval_reference, rights_review_reference "
+            "SELECT raw_payload, provider_revision, response_headers_json, approval_reference, rights_review_reference "
             "FROM provider_observations WHERE observation_id = ?",
             (receipt.observation_id,),
         ).fetchone()
     assert row[0] == b'{"fixtures":[]}'
-    assert "private-token-value" not in row[1]
-    assert row[2:] == ("approval-ref-001", "rights-review-001")
+    assert row[1] == '"rev-7"'
+    assert "private-token-value" not in row[2]
+    assert row[3:] == ("approval-ref-001", "rights-review-001")
 
 
 def test_adapter_rejects_credentials_in_url_query(tmp_path):
