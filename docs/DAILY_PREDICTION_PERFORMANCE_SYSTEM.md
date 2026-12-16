@@ -4,7 +4,7 @@
 
 This workstream provides a durable record of user-facing daily prediction reports, their original selections, verified outcomes, and reproducible performance summaries. It is separate from MODEL-11/MODEL-12 research validation and does not confer forecasting authorization or production readiness on a research model.
 
-The initial implementation is a local SQLite ledger contract. It does not yet fetch fixtures or results, verify provider identity, schedule workers, publish reports, or connect the daily report generators. Those integrations require separately reviewed adapters and source-rights approval.
+The implementation includes a local SQLite ledger, a canonical report-envelope adapter, and a CLI for appending finalized report JSON to a persistent database. The CLI is an operational publication path for report producers, but existing OMEGAPLUS and Daily Deep Football Picks generators are not yet wired to invoke it automatically. It does not fetch fixtures or results, verify provider identity, schedule workers, or perform automatic settlement. Those integrations require separately reviewed adapters and source-rights approval.
 
 ## Permanent record
 
@@ -25,13 +25,13 @@ Publication is immutable. Repeating the exact same report is idempotent; attempt
 - The report-history reader returns the original report and selection fingerprints plus the complete ordered settlement/correction event chain for audit and reconstruction.
 - In-memory instances use a shared connection URI so data remains available across ledger method calls during tests or short-lived processes.
 
-## Delivery sequence
+## Publishing a finalized report\n\nInstall the package with its development or runtime dependencies, then invoke:\n\n```bash\nomegaplus-publish-report --input path/to/finalized-report.json --database var/omegaplus/performance.sqlite3\n```\n\nThe JSON input must use the canonical envelope described by `publish_prediction_report`: stable `report_id` and `selection_id` values, an ISO `report_date_wat`, timezone-aware ISO-8601 publication and kickoff timestamps, and a non-empty `selections` array. Include source references and a source manifest when available. The command never fabricates missing selections or source evidence. Repeating byte-equivalent report content under the same ID is idempotent; changing content under an existing ID is rejected. Back up the SQLite database as operational data.\n\n## Delivery sequence
 
 1. Establish append-only report and selection publication storage. **Implemented in this draft.**
 2. Add immutable settlement events, explicit corrections, daily/cumulative aggregation, and a score-derived Over 2.5 settlement adapter. **Implemented in this draft.**
 3. Connect verified fixture/result capture and provider-rights evidence. **Partially implemented:** the operational ledger can consume the reconciled multi-source full-time result contract and reject fixture mismatches; authenticated provider adapters, rights evidence enforcement, and automated capture are not implemented.
 4. Add scheduled result polling, retries, failure alerts, and reconciliation. **Not implemented.**
-5. Connect the OMEGAPLUS Over 2.5 report and Daily Deep Football Picks publication paths. **Not implemented.**
+5. Provide a manual/producer-invoked publication path through the canonical JSON CLI. **Implemented in this draft.** Automatically wire the OMEGAPLUS Over 2.5 and Daily Deep Football Picks generators to emit and publish canonical envelopes. **Not implemented.**
 6. Add a historical performance API/dashboard and exportable audit report. **Not implemented.**
 
 ## Scope guard
