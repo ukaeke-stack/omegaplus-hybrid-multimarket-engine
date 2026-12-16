@@ -34,7 +34,7 @@ def test_store_appends_observations_and_identical_retry_is_idempotent(tmp_path):
     assert first == retry
     assert store.summary() == {
         "observations": 1, "fixtures": 1, "verified_observations": 0,
-        "unverified_observations": 1, "identity_conflict_groups": 0,
+        "unverified_observations": 1, "identity_conflict_groups": 0, "source_conflict_fixtures": 0,
     }
     store.close()
 
@@ -201,4 +201,37 @@ def test_same_source_record_cannot_keep_old_canonical_mapping_as_current():
     assert len(latest) == 1
     assert latest[0]["fixture_id"] == "canonical-remapped"
     assert len(store.get_history("canonical-001")) == 1
+    store.close()
+
+
+def test_cross_source_disagreement_is_flagged_and_hidden_by_default():
+    store = FixtureStore()
+    first = fixture()
+    second = fixture(source={
+        **fixture()["source"],
+        "source_id": "licensed-feed",
+        "provider": "Licensed Provider",
+        "record_id": "licensed-match-1",
+    }, status="live")
+    store.record_observations([first, second])
+    assert store.list_latest() == []
+    diagnostic = store.list_latest(include_source_conflicts=True)
+    assert len(diagnostic) == 2
+    assert all(row["source_conflict"] for row in diagnostic)
+    assert store.summary()["source_conflict_fixtures"] == 1
+    store.close()
+
+
+def test_matching_cross_source_observations_are_not_a_conflict():
+    store = FixtureStore()
+    first = fixture()
+    second = fixture(source={
+        **fixture()["source"],
+        "source_id": "licensed-feed",
+        "provider": "Licensed Provider",
+        "record_id": "licensed-match-1",
+    })
+    store.record_observations([first, second])
+    assert len(store.list_latest()) == 2
+    assert all(not row["source_conflict"] for row in store.list_latest())
     store.close()
