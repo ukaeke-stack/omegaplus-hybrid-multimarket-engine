@@ -35,6 +35,7 @@ def compare_over25_candidates_on_common_holdout(
     calibration_bins: int = 10,
     bootstrap_resamples: int = 2000,
     bootstrap_seed: int = 1729,
+    bootstrap_block_length: int | None = None,
     confidence_level: float = 0.95,
 ) -> dict:
     """Compare candidate probabilities on exactly the same ordered fixtures.
@@ -64,6 +65,9 @@ def compare_over25_candidates_on_common_holdout(
         raise ValueError("bootstrap_seed must be an integer")
     if isinstance(confidence_level, bool) or not isinstance(confidence_level, (int, float)) or not math.isfinite(float(confidence_level)) or not 0.80 <= confidence_level <= 0.99:
         raise ValueError("confidence_level must be between 0.80 and 0.99")
+    block_length = max(2, round(len(rows) ** (1.0 / 3.0))) if bootstrap_block_length is None else bootstrap_block_length
+    if isinstance(block_length, bool) or not isinstance(block_length, int) or not 2 <= block_length <= len(rows):
+        raise ValueError("bootstrap_block_length must be an integer from 2 through the holdout size")
     cutoffs = {key: _utc(value, f"fit_cutoffs_utc[{key}]") for key, value in fit_cutoffs_utc.items()}
     evaluation_cutoff = _utc(evaluation_cutoff_utc, "evaluation_cutoff_utc")
     if any(evaluation_cutoff <= cutoff for cutoff in cutoffs.values()):
@@ -139,8 +143,9 @@ def compare_over25_candidates_on_common_holdout(
         item["metrics"]["brier_score"],
         item["candidate_id"],
     ))
-    # Paired bootstrap resamples fixture indices, preserving the same sampled
-    # matches for both candidates. Negative deltas favour the compared candidate.
+    # Paired moving-block bootstrap resamples contiguous chronological blocks,
+    # preserving local time dependence and pairing across candidates. Negative
+    # deltas favour the compared candidate.
     baseline_id = ids[0]
     epsilon = 1e-15
     per_fixture_losses = {}
@@ -168,7 +173,11 @@ def compare_over25_candidates_on_common_holdout(
         ]
         log_samples, brier_samples = [], []
         for _ in range(bootstrap_resamples):
-            indices = [rng.randrange(sample_size) for _ in range(sample_size)]
+            indices = []
+            while len(indices) < sample_size:
+                start = rng.randrange(sample_size - block_length + 1)
+                indices.extend(range(start, start + block_length))
+            indices = indices[:sample_size]
             log_samples.append(sum(log_deltas[i] for i in indices) / sample_size)
             brier_samples.append(sum(brier_deltas[i] for i in indices) / sample_size)
         log_samples.sort()
@@ -195,7 +204,7 @@ def compare_over25_candidates_on_common_holdout(
         "evaluation_cutoff_utc": evaluation_cutoff.isoformat().replace("+00:00", "Z"),
         "candidate_results": results,
         "paired_bootstrap_uncertainty_vs_first_candidate": pairwise_uncertainty,
-        "bootstrap": {"resamples": bootstrap_resamples, "seed": bootstrap_seed, "confidence_level": float(confidence_level)},
+        "bootstrap": {"method": "paired_moving_block", "resamples": bootstrap_resamples, "seed": bootstrap_seed, "block_length": block_length, "confidence_level": float(confidence_level)},
         "common_holdout_rows": common_rows,
     }
     encoded = json.dumps(evidence_payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -213,7 +222,7 @@ def compare_over25_candidates_on_common_holdout(
             "All candidates are scored on the same fixture IDs, labels, chronology and feature-evidence fingerprints.",
             "The caller must supply probabilities from frozen candidates and a genuinely untouched common holdout.",
             "Feature evidence fingerprints do not authenticate source provenance, completeness or licensing.",
-            "Paired bootstrap intervals quantify sampling uncertainty only; they are not proof of prospective stability, statistical superiority, or profitability.",
+            "Paired moving-block bootstrap intervals preserve local chronological dependence but remain sensitive to block-length choice and non-stationarity; they are not proof of prospective stability, statistical superiority, or profitability.",
             "No candidate is fitted, calibrated, tuned, promoted, or authorized by this comparison.",
         ],
     }
