@@ -36,6 +36,8 @@ def evaluate_active_champion_health_window(
         raise ValueError("registry must be a ChampionRegistry")
     if not isinstance(ledger, ShadowForecastLedger):
         raise ValueError("ledger must be a ShadowForecastLedger")
+    if ledger.allows_unverified_settlement:
+        raise PermissionError("champion health evidence cannot use a ledger configured for unverified settlement")
     if not isinstance(monitor, ChampionHealthMonitor):
         raise ValueError("monitor must be a ChampionHealthMonitor")
     if not isinstance(policy, ChampionHealthPolicy):

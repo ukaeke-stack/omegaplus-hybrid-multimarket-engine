@@ -171,6 +171,8 @@ def assess_registered_promotion_eligibility_with_partitions(
         raise ValueError("a verified FixturePartitionManifest is required")
     if not isinstance(shadow_ledger, ShadowForecastLedger):
         raise ValueError("a ShadowForecastLedger is required for registry-bound promotion review")
+    if shadow_ledger.allows_unverified_settlement:
+        raise PermissionError("promotion evidence cannot use a ledger configured for unverified settlement")
     stored = registry.get(experiment_id)
     if stored.get("status") != "evaluated":
         raise ValueError("promotion review requires a fully evaluated registered experiment")

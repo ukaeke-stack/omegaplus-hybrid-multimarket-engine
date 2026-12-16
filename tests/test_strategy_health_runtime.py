@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import pytest
 import hashlib
 import json
 
@@ -65,6 +66,25 @@ def promote(registry, item, monkeypatch, at):
     )
 
 
+
+def test_champion_health_rejects_ledger_configured_for_unverified_settlement():
+    registry = ChampionRegistry()
+    ledger = ShadowForecastLedger(allow_unverified_settlement=True)
+    monitor = ChampionHealthMonitor()
+    try:
+        with pytest.raises(PermissionError, match="champion health evidence cannot use a ledger configured for unverified settlement"):
+            evaluate_active_champion_health_window(
+                registry, ledger, monitor, "over_2_5",
+                window_end_utc=NOW + timedelta(days=1),
+                recorded_at_utc=NOW + timedelta(days=1, hours=1),
+                authorization_id="health-runtime-auth",
+            )
+    finally:
+        ledger.close()
+        monitor.close()
+        registry.close()
+
+
 def test_settled_ledger_drives_two_consecutive_health_windows_and_authorized_rollback(monkeypatch):
     registry = ChampionRegistry()
     auth = AutoPromotionAuthorization(
@@ -86,7 +106,7 @@ def test_settled_ledger_drives_two_consecutive_health_windows_and_authorized_rol
     activation = NOW + timedelta(days=2)
     promote(registry, active, monkeypatch, activation)
 
-    ledger = ShadowForecastLedger(allow_unverified_settlement=True)
+    ledger = ShadowForecastLedger()
     for index in range(200):
         kickoff = NOW + timedelta(days=index + 3)
         match_id = f"health-fixture-{index}"
@@ -103,7 +123,7 @@ def test_settled_ledger_drives_two_consecutive_health_windows_and_authorized_rol
             candidate_probability=0.95,
             benchmark_probability=0.20,
         )
-        ledger.settle_fixture(
+        ledger._settle_fixture_impl(
             active.market_id, active.candidate_id, match_id,
             outcome=False,
             source_provenance="consensus:sha256:" + "f" * 64,
