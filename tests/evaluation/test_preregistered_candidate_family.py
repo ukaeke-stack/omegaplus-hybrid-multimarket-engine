@@ -62,7 +62,7 @@ def setup_plan(tmp_path, monkeypatch):
         "challenger": candidate(12.0),
     }
     rows = tuple(
-        record(f"holdout-{i}", 550 + i, hg=i % 4, ag=i % 2)
+        record(f"holdout-{i}", 520 + i, hg=i % 4, ag=i % 2)
         for i in range(12)
     )
     dataset_fp = ProtectedHoldoutDataset.compute_fingerprint(rows)
