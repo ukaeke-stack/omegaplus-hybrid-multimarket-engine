@@ -53,6 +53,20 @@ class DailyReportPublisher:
         rows = tuple(selections)
         if not rows:
             raise ValueError("cannot publish an empty daily report")
+        # Scope selection identities to the complete publication edition. A
+        # revised report for the same date may legitimately retain some
+        # fixtures while changing others; those selections must not collide
+        # with the immutable rows in the earlier edition.
+        selection_set_payload = sorted(
+            (row for row in rows if isinstance(row, dict)),
+            key=lambda row: (str(row.get("match_id", "")), str(row.get("market", ""))),
+        )
+        selection_set_fingerprint = sha256(
+            json.dumps(
+                selection_set_payload, sort_keys=True, separators=(",", ":"), default=str
+            ).encode()
+        ).hexdigest()
+
         normalized = []
         seen_fixtures = set()
         for index, row in enumerate(rows):
@@ -78,6 +92,7 @@ class DailyReportPublisher:
             stable_payload = {
                 "report_date_wat": report_date_wat,
                 "report_type": report_type,
+                "selection_set_fingerprint": selection_set_fingerprint,
                 "match_id": row["match_id"],
                 "market": market,
             }
