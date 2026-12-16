@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101827">
+  <meta name="description" content="OMEGAPLUS live research reporting and verified performance ledger.">
+  <title>OMEGAPLUS | Research Console</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script defer src="/assets/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="OMEGAPLUS home"><span class="brand-mark">Ω</span><span>OMEGAPLUS</span></a>
+    <div class="topbar-right"><span class="mode-label">RESEARCH SYSTEM</span><span id="connection" class="connection">Connecting</span></div>
+  </header>
+  <main class="shell">
+    <section class="intro">
+      <div>
+        <p class="eyebrow">FOOTBALL INTELLIGENCE PLATFORM</p>
+        <h1>Research console</h1>
+        <p class="subhead">Published forecasts, source-backed results and performance history from the connected OMEGAPLUS ledger.</p>
+      </div>
+      <div class="system-panel">
+        <span class="system-label">SYSTEM MODE</span>
+        <strong id="system-mode">Checking backend…</strong>
+        <span id="system-note">Connecting to the application service</span>
+      </div>
+    </section>
+
+    <section class="metrics" aria-label="Performance summary">
+      <article class="metric"><span>Published selections</span><strong id="metric-published">—</strong><small>Recorded in the ledger</small></article>
+      <article class="metric"><span>Settled decisions</span><strong id="metric-settled">—</strong><small>Wins and losses only</small></article>
+      <article class="metric"><span>Verified wins</span><strong id="metric-wins">—</strong><small>Latest settlement per selection</small></article>
+      <article class="metric"><span>Recorded accuracy</span><strong id="metric-accuracy">—</strong><small id="metric-accuracy-note">No settled decisions yet</small></article>
+    </section>
+
+    <section class="workspace">
+      <div class="panel reports-panel">
+        <div class="panel-heading">
+          <div><p class="eyebrow">IMMUTABLE HISTORY</p><h2>Published reports</h2></div>
+          <button id="refresh" class="refresh" type="button">Refresh data</button>
+        </div>
+        <div id="reports" class="report-list" aria-live="polite"><p class="loading">Loading actual report records…</p></div>
+      </div>
+      <aside class="panel detail-panel">
+        <p class="eyebrow">REPORT INSPECTOR</p>
+        <h2 id="detail-title">Select a report</h2>
+        <p id="detail-meta" class="detail-meta">Report details and settlement evidence will appear here.</p>
+        <div id="detail-body" class="detail-body"><p class="empty">No report selected.</p></div>
+      </aside>
+    </section>
+
+    <section class="integrity-note">
+      <span class="integrity-dot"></span>
+      <div><strong>Evidence and authorization boundary</strong><p>This console displays only records actually stored in the connected ledger. It does not fabricate fixtures, create forecasts, authorize live prediction, or place bets. Production forecasting remains disabled until the required data, model-validation and authorization gates are satisfied.</p></div>
+    </section>
+    <footer><span>OMEGAPLUS Hybrid Multi-Market Engine</span><span id="updated">Waiting for first data refresh</span></footer>
+  </main>
+</body>
+</html>
