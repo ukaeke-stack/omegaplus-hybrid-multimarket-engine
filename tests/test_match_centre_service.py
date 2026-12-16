@@ -42,7 +42,7 @@ def fixture(record_id, *, kickoff="2026-12-16T15:30:00Z", retrieved="2026-12-16T
 
 
 def service_with_records(records, *, authorizer=None, freshness=timedelta(hours=6)):
-    store = FixtureStore()
+    store = FixtureStore(trusted_source_ids=["approved-feed"])
     if records:
         store.record_observations(records)
     return store, MatchCentreReadService(
