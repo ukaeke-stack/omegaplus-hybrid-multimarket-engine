@@ -24,8 +24,12 @@ provider eligible by itself.
   no later than T. The latest-version query selects the last captured state
   available at that cutoff.
 - The exact response body is retained as bytes; the digest permits later
-  integrity checks. This is not a substitute for separately preserving request
-  metadata, response headers, provider terms, or independent source evidence.
+  integrity checks. HTTP status and an allowlisted set of non-secret response
+  headers (content type, date, ETag, Last-Modified, cache directives, and
+  provider/request revision identifiers) are retained. Authorization,
+  cookies, and unapproved headers are discarded.
+- Existing ledger databases receive additive schema migration for the HTTP
+  response metadata columns; existing observation rows are retained.
 
 ## Limitations and operational requirements
 
@@ -38,7 +42,9 @@ can replace the database file or alter its schema.
 
 Before operational deployment, add signed or externally anchored capture
 manifests, durable backups, access controls, provider-specific rights review,
-and an ingestion job that stores the unmodified HTTP response before parsing.
+and a provider-specific network adapter that stores the unmodified HTTP
+response before parsing. The repository still has no approved live provider
+adapter; this change only improves the storage envelope for a future adapter.
 A provider's updated_at or last_processed_at must not be treated as the
 pipeline's first-observed timestamp.
 
