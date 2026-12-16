@@ -110,6 +110,13 @@ def _verify_rows(rows):
             raise LedgerIntegrityError("stored ledger registration timestamp is invalid") from exc
         if timestamp.tzinfo is None or timestamp.utcoffset() is None or timestamp >= start:
             raise LedgerIntegrityError("invalid registration chronology")
+        declared_registration = datetime.fromisoformat(
+            data["registered_at_utc"].replace("Z", "+00:00")
+        )
+        if timestamp.astimezone(timezone.utc) < declared_registration.astimezone(timezone.utc):
+            raise LedgerIntegrityError(
+                "ledger registration predates the plan's declared registration timestamp"
+            )
         if previous_time is not None and timestamp < previous_time:
             raise LedgerIntegrityError("ledger timestamps are not monotonic")
         if _hash_record(row) != row["record_hash"]:
@@ -171,6 +178,13 @@ class PreregistrationLedger:
                 sequence = 1 if last is None else last["sequence"] + 1
                 previous = GENESIS if last is None else last["record_hash"]
                 now = _utc_now().astimezone(timezone.utc)
+                declared_registration = datetime.fromisoformat(
+                    data["registered_at_utc"].replace("Z", "+00:00")
+                ).astimezone(timezone.utc)
+                if now < declared_registration:
+                    raise LedgerIntegrityError(
+                        "ledger registration cannot precede the plan's declared registration timestamp"
+                    )
                 if now >= holdout_start:
                     raise LedgerIntegrityError("ledger registration time must precede holdout start")
                 timestamp = now.isoformat(timespec="microseconds").replace("+00:00", "Z")
