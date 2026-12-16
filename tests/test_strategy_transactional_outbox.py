@@ -108,7 +108,7 @@ def test_stale_lease_token_cannot_schedule_retry():
     store = TransactionalOutbox()
     store.enqueue("stale-token", {"fixture": "fx-6"}, now=BASE)
     claim = store.claim("worker-a", now=BASE)
-    with pytest.raises(OutboxConflict, match="stale or owned"):
+    with pytest.raises(OutboxConflict, match="stale, expired, or owned"):
         store.retry_or_dead_letter(
             claim["item_id"], "not-the-token", worker="worker-a",
             error="nope", now=BASE + timedelta(seconds=1),
