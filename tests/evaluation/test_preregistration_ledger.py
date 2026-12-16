@@ -115,3 +115,27 @@ def test_rejects_noncanonical_plan_fields_even_with_valid_fingerprint(tmp_path, 
     plan["plan_fingerprint"] = hashlib.sha256(encoded.encode()).hexdigest()
     with pytest.raises(LedgerIntegrityError, match="complete MODEL-18 schema"):
         ledger.register(plan)
+
+
+
+def test_unicode_plan_fields_round_trip_through_ledger(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
+    ledger = PreregistrationLedger(tmp_path / "audit.sqlite")
+    plan = make_plan("plan-café-東京").to_dict()
+    ledger.register(plan)
+    assert ledger.verify()["record_count"] == 1
+
+
+def test_verify_normalizes_malformed_stored_timestamp(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
+    path = tmp_path / "audit.sqlite"
+    ledger = PreregistrationLedger(path)
+    ledger.register(make_plan().to_dict())
+    with sqlite3.connect(path) as db:
+        db.execute("DROP TRIGGER preregistration_no_update")
+        db.execute(
+            "UPDATE preregistration_records SET registered_at_utc = ?",
+            ("not-a-timestamp",),
+        )
+    with pytest.raises(LedgerIntegrityError, match="stored ledger registration timestamp is invalid"):
+        ledger.verify()
