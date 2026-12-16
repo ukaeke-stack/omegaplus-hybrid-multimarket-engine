@@ -70,4 +70,4 @@ The generator constructs a report from the supplied source records and model out
 
 ## Interpretation
 
-The output is a research forecast, not an approved betting recommendation. The stored percentage is the model's raw probability and is not calibrated confidence. This generator does not establish predictive accuracy, does not perform chronological walk-forward validation, does not authorize live forecasts, and does not place bets. The application exposes the published report and later verified settlements, while retaining the research-only status.
+Research-only Over 2.5 forecast generation and immutable publication are enabled for operator-supplied, rights-reviewed, point-in-time eligible inputs. The stored percentage is the model's raw probability and is not calibrated confidence. This generator does not establish predictive accuracy and does not perform chronological walk-forward validation. Production forecasting authorization, model promotion and betting automation remain disabled. The application exposes published research reports and later verified settlements.
