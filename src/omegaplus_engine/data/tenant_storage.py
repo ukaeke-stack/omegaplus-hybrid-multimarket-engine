@@ -1,10 +1,13 @@
-"""Per-account SQLite database routing. Legacy shared data is never implicitly assigned."""
+"""Per-account SQLite routing and tenant-bound forecast/settlement workers."""
 from __future__ import annotations
 from dataclasses import dataclass
 import hashlib, os, threading
 from pathlib import Path
+from typing import Mapping
+
 from omegaplus_engine.data.verified_result_settlement import VerifiedSettlementAuditStore
 from omegaplus_engine.strategy.shadow import ShadowForecastLedger
+
 
 @dataclass
 class AccountStorage:
@@ -12,12 +15,29 @@ class AccountStorage:
     database_path: Path
     ledger: ShadowForecastLedger
     audit_store: VerifiedSettlementAuditStore
+
+    def create_verified_settlement_service(self, *, evidence_stores, normalizers, trust_policy):
+        """Bind the verified settlement worker to this account's ledger and audit."""
+        from omegaplus_engine.data.verified_result_settlement import VerifiedResultSettlementService
+        return VerifiedResultSettlementService(
+            evidence_stores=evidence_stores,
+            normalizers=normalizers,
+            trust_policy=trust_policy,
+            settlement_ledger=self.ledger,
+            audit_store=self.audit_store,
+        )
+
     def close(self):
         self.audit_store.close()
         self.ledger.close()
 
+
 class TenantStorageRouter:
-    """Give each authenticated account a separate SQLite database file."""
+    """Give each authenticated account a separate SQLite database file.
+
+    Call the tenant-bound worker methods rather than passing a shared ledger
+    into background jobs. A legacy shared database is never auto-imported.
+    """
     def __init__(self, root: str | Path):
         self.root = Path(root).expanduser().resolve()
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -56,6 +76,36 @@ class TenantStorageRouter:
             storage = AccountStorage(account, path, ledger, audit)
             self._accounts[account] = storage
             return storage
+
+    def run_candidate_shadow_forecast(self, account_id: str, champion_registry,
+                                      candidate, benchmark, history, **kwargs):
+        """Execute and persist a paired candidate forecast inside one account."""
+        from omegaplus_engine.strategy.runtime import run_candidate_shadow_forecast
+        storage = self.open_account(account_id)
+        return run_candidate_shadow_forecast(
+            champion_registry, candidate, benchmark, history,
+            ledger=storage.ledger, **kwargs
+        )
+
+    def run_active_champion_health_shadow_forecast(self, account_id: str, registry,
+                                                    market_id: str, history, **kwargs):
+        """Execute and persist champion health monitoring inside one account."""
+        from omegaplus_engine.strategy.runtime import run_active_champion_health_shadow_forecast
+        storage = self.open_account(account_id)
+        return run_active_champion_health_shadow_forecast(
+            registry, market_id, history, ledger=storage.ledger, **kwargs
+        )
+
+    def create_verified_settlement_service(self, account_id: str, *,
+                                           evidence_stores: Mapping,
+                                           normalizers: Mapping, trust_policy):
+        """Create a settlement worker whose ledger and audit store are tenant-bound."""
+        storage = self.open_account(account_id)
+        return storage.create_verified_settlement_service(
+            evidence_stores=evidence_stores,
+            normalizers=normalizers,
+            trust_policy=trust_policy,
+        )
 
     def close(self):
         with self._lock:
