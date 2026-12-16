@@ -44,6 +44,10 @@
     if (previous.request_id !== next.request_id || previous.job_id !== next.job_id) return { valid: false, errors: ["job_identity_changed"] };
     if (!canTransition(previous.status, next.status)) return { valid: false, errors: ["invalid_status_transition"] };
     if (Date.parse(next.updated_at) < Date.parse(previous.updated_at)) return { valid: false, errors: ["updated_at_regressed"] };
+    if (TERMINAL.has(previous.status) && previous.status === next.status) {
+      const payloadKey = previous.status === "completed" ? "result" : previous.status === "failed" ? "error" : "abstention";
+      if (JSON.stringify(previous[payloadKey]) !== JSON.stringify(next[payloadKey])) return { valid: false, errors: ["terminal_payload_changed"] };
+    }
     return { valid: true, errors: [] };
   }
   function nextPollDelay(options) {
