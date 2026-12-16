@@ -1,17 +1,14 @@
-"""Normalize authenticated provider result snapshots into canonical records.
-
-Fixture identity is supplied by an independently reviewed fixture registry;
-provider-supplied names, competition labels, and kickoff timestamps are never
-trusted to establish canonical fixture identity.
-"""
+"""Normalize re-verified provider result evidence into canonical records."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import hashlib
 import json
 from typing import Any, Mapping
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.result_evidence import HMACResultEvidenceVerifier
 from omegaplus_engine.data.result_evidence_store import StoredResultEvidence
 
 
@@ -75,23 +72,20 @@ def _score(value: Any, field: str) -> int:
 
 
 class AuthenticatedResultNormalizer:
-    """Convert stored authenticated payloads into canonical MatchRecord objects.
-
-    The caller must supply a reviewed fixture map. The normalizer only accepts
-    explicitly finished matches and exact provider field names. Its output
-    retains the authenticated provider source ID so reconciliation can enforce
-    an independent-source allowlist.
-    """
+    """Convert stored evidence only after re-verifying its original HMAC inputs."""
 
     def __init__(
         self,
         fixture_map: Mapping[str, CanonicalFixtureIdentity],
         *,
+        verifier: HMACResultEvidenceVerifier,
         fields: ProviderResultFieldMap = ProviderResultFieldMap(),
         finished_status: str = "finished",
     ) -> None:
         if not isinstance(fixture_map, Mapping) or not fixture_map:
             raise ValueError("a reviewed provider fixture map is required")
+        if not isinstance(verifier, HMACResultEvidenceVerifier):
+            raise ValueError("a configured result evidence verifier is required")
         normalized: dict[str, CanonicalFixtureIdentity] = {}
         for provider_id, identity in fixture_map.items():
             if not isinstance(provider_id, str) or not provider_id.strip():
@@ -106,6 +100,7 @@ class AuthenticatedResultNormalizer:
         if not isinstance(finished_status, str) or not finished_status.strip():
             raise ValueError("finished_status must be non-empty")
         self.fixture_map = dict(normalized)
+        self.verifier = verifier
         self.fields = fields
         self.finished_status = finished_status.strip().casefold()
 
@@ -114,13 +109,25 @@ class AuthenticatedResultNormalizer:
             raise ValueError("evidence must be loaded from the result evidence store")
         if not evidence.source_id.strip() or not evidence.key_id.strip():
             raise ValueError("stored evidence is missing provider provenance")
+        if not evidence.timestamp_header or not evidence.signature_hex:
+            raise PermissionError("stored evidence lacks original signature inputs; refusing legacy evidence")
         verified_at = _utc(evidence.verified_at_utc, "verified_at_utc")
-        try:
-            payload = json.loads(
-                evidence.raw_body.decode("utf-8"), object_pairs_hook=_unique_object
-            )
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ValueError("stored result evidence is not valid UTF-8 JSON") from exc
+        verified = self.verifier.verify(
+            source_id=evidence.source_id,
+            key_id=evidence.key_id,
+            timestamp=evidence.timestamp_header,
+            signature_hex=evidence.signature_hex,
+            raw_body=evidence.raw_body,
+            now=verified_at,
+        )
+        if verified.provider_timestamp != _utc(evidence.provider_timestamp, "provider_timestamp"):
+            raise PermissionError("stored provider timestamp does not match signed timestamp")
+        expected_hash = "sha256:" + hashlib.sha256(evidence.raw_body).hexdigest()
+        if evidence.payload_sha256 != expected_hash or verified.payload_sha256 != expected_hash:
+            raise PermissionError("stored evidence body fingerprint failed integrity verification")
+        payload = json.loads(
+            evidence.raw_body.decode("utf-8"), object_pairs_hook=_unique_object
+        )
         if not isinstance(payload, dict):
             raise ValueError("stored result evidence must contain a JSON object")
         fixture_value = payload.get(self.fields.fixture_id)

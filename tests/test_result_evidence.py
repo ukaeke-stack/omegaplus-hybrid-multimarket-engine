@@ -28,6 +28,8 @@ def test_valid_signed_payload_returns_provenance_and_exact_body_hash():
                                signature_hex=signature, raw_body=body, now=NOW)
     assert result.source_id == SOURCE
     assert result.key_id == KEY_ID
+    assert result.timestamp_header == stamp
+    assert result.signature_hex == signature
     assert result.payload == {"fixture_id": "fx-1", "status": "finished"}
     assert result.payload_sha256 == "sha256:" + hashlib.sha256(body).hexdigest()
     assert result.verified_at_utc == NOW
