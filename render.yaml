@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: omegaplus-hybrid-engine
+    runtime: python
+    plan: 0.5c-512mb
+    region: frankfurt
+    buildCommand: pip install .
+    startCommand: omegaplus-serve
+    healthCheckPath: /api/v1/health
+    autoDeployTrigger: off
+    disk:
+      name: omegaplus-hybrid-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: OMEGAPLUS_HOST
+        value: 0.0.0.0
+      - key: OMEGAPLUS_PERFORMANCE_DB
+        value: /var/data/omegaplus-performance.sqlite
+      - key: OMEGAPLUS_ACCESS_USER
+        sync: false
+      - key: OMEGAPLUS_ACCESS_PASSWORD
+        sync: false
