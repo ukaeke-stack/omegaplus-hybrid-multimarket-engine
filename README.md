@@ -55,9 +55,9 @@ The capture orchestration layer enforces explicit provider grants, but it does n
 ## Current operational boundary
 
 - The web application, HTTP API and persistent report/performance views are implemented.
-- The daily report publication service accepts real upstream report payloads and records them immutably.
+- The daily forecast generator fits the existing research model on supplied point-in-time history, produces real fixture probabilities and publishes the report into the same immutable ledger used by the application.
 - Verified result-settlement orchestration accepts independently sourced, reconciled result records.
-- The upstream daily prediction generator is not yet connected to the publication service.
+- The generator is connected to report publication and the live application; it currently consumes operator-supplied CSV exports rather than a configured live provider feed.
 - Automated provider-specific live capture and scheduled result polling are not yet configured as an operational service.
 - Historical training coverage and strict WFD-eligible records remain insufficient; chronological validation and predictive accuracy are not established.
 - Forecasting authorization is not granted. Production forecasting, model promotion and betting automation remain disabled.
