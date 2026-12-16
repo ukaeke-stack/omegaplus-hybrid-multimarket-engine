@@ -169,6 +169,7 @@
   if(!Array.isArray(expectedSelections)||expectedSelections.length<2||expectedSelections.some(x=>!nonEmpty(x))||new Set(expectedSelections).size!==expectedSelections.length)throw new TypeError("Provide the complete, unique mutually exclusive outcome list for this market.");
   if(!Number.isFinite(maxPriceAgeMinutes)||maxPriceAgeMinutes<=0)throw new RangeError("Maximum price age must be positive.");
   if(cutoff!==undefined&&!validDate(cutoff))throw new TypeError("Cutoff must be an ISO date-time.");
+  if(cutoff&&validDate(forecast.generated_at)&&Date.parse(forecast.generated_at)>Date.parse(cutoff))errors.push("forecast_after_cutoff");
   if(errors.length)return {available:false,reason:"invalid_forecast_contract",errors};
   const rows=[],rejected=[];
   prices.forEach((p,index)=>{
