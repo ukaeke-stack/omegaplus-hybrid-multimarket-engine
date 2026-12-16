@@ -29,6 +29,12 @@
 - Added paper-only portfolio exposure checks for single-position, per-fixture, caller-assigned correlation group, total exposure and bankroll drawdown limits. Rejections are explicit and fingerprinted; no stake sizing or live execution is performed.
 - Added a persistent paper-order ledger with idempotency keys, quote freshness/licence/price checks, simulated balance reservations and append-only lifecycle events. Settlement records require a post-kickoff outcome, market-contract validation and source reference; corrections append a new record linked to the latest settlement. Supported settlement states are `won`, `lost` and `void`; the API and SQLite constraint reject unsupported `push`. Source references are recorded but not authenticated. The ledger has no bookmaker transport or live account integration.
 
+## Work Plan 33 — explicit live-execution authorization boundary
+
+- Added `LiveExecutionAuthorization` and `evaluate_live_execution_gate` as a default-deny readiness diagnostic. Every authorization input defaults to false; operator authorization requires an auditable reference.
+- The gate remains hard-blocked by `live_execution_implementation_not_available`, even if a caller supplies every external approval flag. `LIVE_EXECUTION_IMPLEMENTED` is deliberately false in this release; the module has no bookmaker transport, account access, or order-placement path.
+- The result records blockers and a deterministic audit fingerprint. These inputs are assertions supplied by a caller, not independently authenticated approvals. This gate is not production authorization and does not change the paper-only operating mode.
+
 ## Remaining gates
 
 - Validate the provenance and statistical basis of caller-supplied probability intervals; no uncertainty interval is inferred from point predictions.
