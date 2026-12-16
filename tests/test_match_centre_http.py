@@ -122,3 +122,14 @@ def test_app_factory_requires_a_host_authentication_dependency():
             create_match_centre_app(service, principal_dependency=None)
     finally:
         store.close()
+
+
+def test_authentication_dependency_must_return_a_principal():
+    store = FixtureStore()
+    try:
+        service = MatchCentreReadService(store, AllowSignedIn())
+        app = create_match_centre_app(service, principal_dependency=lambda: None)
+        response = TestClient(app).get("/api/v1/match-centre/fixtures")
+        assert response.status_code == 401
+    finally:
+        store.close()
