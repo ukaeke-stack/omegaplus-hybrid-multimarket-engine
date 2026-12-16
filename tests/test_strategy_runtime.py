@@ -172,7 +172,7 @@ def test_shadow_runtime_rejects_cutoff_at_or_after_forecast_time(monkeypatch):
 
 def test_shadow_runtime_rejects_market_mismatch(monkeypatch):
     registry, _ = register_champion(monkeypatch)
-    with pytest.raises(LookupError, match="no registered champion"):
+    with pytest.raises(PermissionError, match="market is not approved"):
         run_champion_shadow_forecast(
             registry, "btts", records(),
             eligibility_registry=approved_eligibility_registry(),
