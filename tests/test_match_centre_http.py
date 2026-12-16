@@ -158,10 +158,9 @@ def test_readiness_fails_closed_when_database_is_not_injected():
 
 
 def test_readiness_reports_ready_for_open_healthy_database(tmp_path):
-    store, service_app = _setup()
     database = FixtureDatabase(FixtureDatabaseSettings(tmp_path / "health.sqlite3"))
     try:
-        database.open()
+        store = database.open()
         service = MatchCentreReadService(store, AllowSignedIn())
         app = create_match_centre_app(
             service,
@@ -173,24 +172,37 @@ def test_readiness_reports_ready_for_open_healthy_database(tmp_path):
         assert response.json() == {"status": "ready"}
     finally:
         database.close()
-        store.close()
 
 
 def test_readiness_fails_closed_when_database_connection_is_closed(tmp_path):
-    store, _ = _setup()
+    database = FixtureDatabase(FixtureDatabaseSettings(tmp_path / "health.sqlite3"))
+    store = database.open()
+    service = MatchCentreReadService(store, AllowSignedIn())
+    database.close()
+    app = create_match_centre_app(
+        service,
+        principal_dependency=lambda: "signed-in-user",
+        database=database,
+    )
+    response = TestClient(app).get("/health/ready")
+    assert response.status_code == 503
+    assert response.json()["detail"]["status"] == "not_ready"
+    assert str(tmp_path) not in response.text
+
+
+
+def test_app_rejects_service_backed_by_a_different_fixture_store(tmp_path):
     database = FixtureDatabase(FixtureDatabaseSettings(tmp_path / "health.sqlite3"))
     database.open()
-    database.close()
+    unrelated_store = FixtureStore()
     try:
-        service = MatchCentreReadService(store, AllowSignedIn())
-        app = create_match_centre_app(
-            service,
-            principal_dependency=lambda: "signed-in-user",
-            database=database,
-        )
-        response = TestClient(app).get("/health/ready")
-        assert response.status_code == 503
-        assert response.json()["detail"]["status"] == "not_ready"
-        assert str(tmp_path) not in response.text
+        service = MatchCentreReadService(unrelated_store, AllowSignedIn())
+        with pytest.raises(ValueError, match="must use the injected fixture database store"):
+            create_match_centre_app(
+                service,
+                principal_dependency=lambda: "signed-in-user",
+                database=database,
+            )
     finally:
-        store.close()
+        unrelated_store.close()
+        database.close()
