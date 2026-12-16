@@ -1,0 +1,111 @@
+from pathlib import Path
+import sqlite3
+
+import pytest
+
+from omegaplus_engine.data.fixture_database import (
+    FixtureDatabase,
+    FixtureDatabaseSettings,
+)
+
+
+def test_environment_configuration_uses_documented_default_and_trust_allowlist():
+    settings = FixtureDatabaseSettings.from_env({
+        "OMEGAPLUS_TRUSTED_FIXTURE_SOURCE_IDS": "official-a, licensed-b "
+    })
+    assert settings.database_path == Path("var/omegaplus/fixtures.sqlite3")
+    assert settings.trusted_source_ids == ("official-a", "licensed-b")
+
+
+@pytest.mark.parametrize("path", ["", ":memory:", "file:fixtures?mode=memory"])
+def test_settings_reject_non_persistent_or_invalid_paths(path):
+    with pytest.raises(ValueError):
+        FixtureDatabaseSettings(Path(path))
+
+
+def test_environment_rejects_empty_database_path():
+    with pytest.raises(ValueError, match="cannot be empty"):
+        FixtureDatabaseSettings.from_env({"OMEGAPLUS_DATABASE_PATH": "  "})
+
+
+def test_settings_reject_duplicate_or_blank_trusted_source_ids():
+    with pytest.raises(ValueError, match="unique"):
+        FixtureDatabaseSettings(Path("fixtures.sqlite"), ("feed-a", "feed-a"))
+    with pytest.raises(ValueError, match="non-empty"):
+        FixtureDatabaseSettings(Path("fixtures.sqlite"), ("feed-a", " "))
+
+
+def test_open_creates_parent_and_reports_ready_without_exposing_path(tmp_path):
+    path = tmp_path / "nested" / "fixtures.sqlite3"
+    database = FixtureDatabase(FixtureDatabaseSettings(path))
+    store = database.open()
+    assert path.is_file()
+    assert store.summary()["observations"] == 0
+    health = database.health()
+    assert health == {
+        "status": "ready",
+        "schema_version": 1,
+        "observations": 0,
+        "fixtures": 0,
+    }
+    assert str(path) not in str(health)
+    database.close()
+    assert database.health()["status"] == "not_ready"
+
+
+def test_context_manager_closes_store_and_persists_schema(tmp_path):
+    path = tmp_path / "fixtures.sqlite3"
+    with FixtureDatabase(FixtureDatabaseSettings(path)) as database:
+        assert database.health()["status"] == "ready"
+        database.store.record_observations([_fixture()])
+    with FixtureDatabase(FixtureDatabaseSettings(path)) as reopened:
+        assert reopened.health()["schema_version"] == 1
+        assert reopened.store.summary()["observations"] == 1
+
+
+def test_open_rejects_directory_as_database_file(tmp_path):
+    directory = tmp_path / "db"
+    directory.mkdir()
+    database = FixtureDatabase(FixtureDatabaseSettings(directory))
+    with pytest.raises(ValueError, match="must not be a directory"):
+        database.open()
+    assert database.health()["status"] == "not_ready"
+
+
+def test_newer_schema_version_is_rejected_without_downgrade(tmp_path):
+    path = tmp_path / "future.sqlite3"
+    with sqlite3.connect(path) as connection:
+        connection.execute("PRAGMA user_version = 99")
+    database = FixtureDatabase(FixtureDatabaseSettings(path))
+    with pytest.raises(RuntimeError, match="newer than supported"):
+        database.open()
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 99
+
+
+def test_trusted_source_configuration_is_passed_to_store(tmp_path):
+    database = FixtureDatabase(
+        FixtureDatabaseSettings(tmp_path / "trusted.sqlite3", ("official-feed",))
+    )
+    with database:
+        database.store.record_observations([_fixture(verified=True)])
+
+
+def _fixture(verified=False):
+    return {
+        "fixture_id": "fixture-1",
+        "kickoff_utc": "2026-12-16T15:00:00Z",
+        "status": "scheduled",
+        "season": "2026/27",
+        "competition": {"id": "league-1", "name": "League One"},
+        "home_team": {"id": "team-a", "name": "Alpha"},
+        "away_team": {"id": "team-b", "name": "Beta"},
+        "source": {
+            "source_id": "official-feed",
+            "provider": "Official Feed",
+            "record_id": "record-1",
+            "fingerprint": "fingerprint-1",
+            "retrieved_at_utc": "2026-12-16T10:00:00Z",
+        },
+        "verified": verified,
+    }
