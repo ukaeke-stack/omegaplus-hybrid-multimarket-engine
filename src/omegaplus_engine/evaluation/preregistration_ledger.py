@@ -34,7 +34,11 @@ def _validate_plan(plan):
     fingerprint = supplied.pop("plan_fingerprint", None)
     if not isinstance(fingerprint, str) or SHA256.fullmatch(fingerprint) is None:
         raise LedgerIntegrityError("invalid plan fingerprint")
-    if hashlib.sha256(_canonical(supplied).encode()).hexdigest() != fingerprint:
+    try:
+        canonical_supplied = _canonical(supplied)
+    except (TypeError, ValueError) as exc:
+        raise LedgerIntegrityError("plan must contain finite JSON-compatible values") from exc
+    if hashlib.sha256(canonical_supplied.encode()).hexdigest() != fingerprint:
         raise LedgerIntegrityError("plan fingerprint mismatch")
 
     expected_keys = {
@@ -169,7 +173,7 @@ class PreregistrationLedger:
                 raise LedgerIntegrityError(f"broken sequence or hash link at record {index}")
             try:
                 plan = json.loads(row["plan_json"])
-            except json.JSONDecodeError as exc:
+            except (json.JSONDecodeError, TypeError) as exc:
                 raise LedgerIntegrityError("stored plan JSON is invalid") from exc
             data, fingerprint, start = _validate_plan(plan)
             if data["plan_id"] != row["plan_id"] or fingerprint != row["plan_fingerprint"]:
