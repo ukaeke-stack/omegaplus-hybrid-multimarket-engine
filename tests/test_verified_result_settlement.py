@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import json
@@ -11,6 +11,8 @@ from omegaplus_engine.data.result_normalization import (
     AuthenticatedResultNormalizer, CanonicalFixtureIdentity,
 )
 from omegaplus_engine.data.results_verification import ResultSourceTrustPolicy
+from omegaplus_engine.strategy.contracts import StrategyCandidate
+from omegaplus_engine.strategy.shadow import ShadowForecastLedger
 from omegaplus_engine.data.verified_result_settlement import (
     VerifiedResultSettlementService, VerifiedSettlementAuditStore,
 )
@@ -154,6 +156,69 @@ def test_rejects_tampered_or_non_finished_evidence_before_settlement(tmp_path):
     finally:
         close(stores, audit)
 
+
+
+def strategy_candidate(half_life=90):
+    return StrategyCandidate(
+        market_id="over_2_5",
+        strategy_family="poisson_decay",
+        parameters={"half_life_days": half_life, "prior_strength": 8},
+        code_version="git:verified-settlement-test",
+        hypothesis=f"Verified settlement integration test {half_life}.",
+    )
+
+
+def test_service_settles_real_shadow_ledger_only_after_consensus(tmp_path):
+    stores, normalizers, ids = {}, {}, {}
+    identity = CanonicalFixtureIdentity(
+        provider_fixture_id="provider-fixture-1", match_id="canonical-1",
+        kickoff_utc=KICKOFF, competition="Reviewed League",
+        home_team="Home FC", away_team="Away FC",
+    )
+    for source in SOURCES:
+        store = ImmutableResultEvidenceStore(tmp_path / f"real-{source}.sqlite")
+        ids[source] = add_evidence(store, source)
+        stores[source] = store
+        verifier = HMACResultEvidenceVerifier({(source, "key-1"): SECRETS[source]})
+        normalizers[source] = AuthenticatedResultNormalizer(
+            {identity.provider_fixture_id: identity}, verifier=verifier
+        )
+    policy = ResultSourceTrustPolicy(
+        frozenset(SOURCES),
+        source_independence_groups={"provider-a": "upstream-a", "provider-b": "upstream-b"},
+    )
+    ledger = ShadowForecastLedger(tmp_path / "shadow.sqlite")
+    candidate, benchmark = strategy_candidate(), strategy_candidate(180)
+    ledger.record_paired_forecast(
+        candidate, benchmark, match_id="canonical-1",
+        competition="Reviewed League", home_team="Home FC", away_team="Away FC",
+        kickoff_utc=KICKOFF, forecast_at_utc=KICKOFF - timedelta(hours=1),
+        candidate_frozen_at_utc=KICKOFF - timedelta(hours=2),
+        research_dataset_fingerprint="sha256:" + "b" * 64,
+        candidate_probability=0.72, benchmark_probability=0.61,
+    )
+    audit = VerifiedSettlementAuditStore(tmp_path / "real-audit.sqlite")
+    service = VerifiedResultSettlementService(
+        evidence_stores=stores, normalizers=normalizers, trust_policy=policy,
+        settlement_ledger=ledger, audit_store=audit,
+    )
+    try:
+        result = service.settle(
+            candidate.market_id, candidate.candidate_id,
+            {source: row.evidence_id for source, row in ids.items()},
+        )
+        assert result["status"] == "settlement_recorded"
+        assert result["match_id"] == "canonical-1"
+        evidence = ledger.build_evidence(
+            candidate.market_id, candidate.candidate_id, benchmark_id=benchmark.candidate_id
+        )
+        assert evidence["evidence"].settled_count == 1
+        assert evidence["evidence"].forecast_count == 1
+        events = audit.list_events(result["audit_event_key"])
+        assert len(events) == 2
+    finally:
+        ledger.close()
+        close(stores, audit)
 
 def test_audit_store_rejects_conflicting_event_replay(tmp_path):
     audit = VerifiedSettlementAuditStore(tmp_path / "audit.sqlite")
