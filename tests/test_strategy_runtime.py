@@ -77,6 +77,7 @@ def register_champion(monkeypatch):
     item = candidate()
     verified = {
         "candidate_id": item.candidate_id,
+        "market_id": item.market_id,
         "candidate_artifact_fingerprint": item.artifact_fingerprint,
         "eligible_for_human_promotion_review": True,
         "promotion_eligible": False,
@@ -105,6 +106,7 @@ def register_champion(monkeypatch):
         shadow_ledger=object(),
         policy=object(),
         partitions=object(),
+        eligibility_registry=approved_eligibility_registry(),
         authorization_id=authorization.authorization_id,
         occurred_at_utc=NOW,
     )
@@ -263,6 +265,7 @@ def test_research_candidate_shadow_rejects_non_active_benchmark(monkeypatch):
 def _verified_assessment_for(item, policy_version="shadow-runtime-v1"):
     verified = {
         "candidate_id": item.candidate_id,
+        "market_id": item.market_id,
         "candidate_artifact_fingerprint": item.artifact_fingerprint,
         "eligible_for_human_promotion_review": True,
         "promotion_eligible": False,
