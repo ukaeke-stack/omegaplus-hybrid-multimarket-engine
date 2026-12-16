@@ -62,3 +62,12 @@ def test_rejects_missing_provenance_and_invalid_dates(tmp_path, mutate, message)
     mutate(report)
     with pytest.raises(ValueError, match=message):
         render_daily_report(report)
+
+
+def test_publication_rejects_credentials_in_nested_source_manifest(tmp_path):
+    ledger = PredictionPerformanceLedger(tmp_path / "ledger.sqlite")
+    report = actual_report()
+    report["source_manifest"]["provider"] = {"access_token": "never-persist"}
+    with pytest.raises(ValueError, match="credential-like field"):
+        publish_daily_report(report, destination=tmp_path / "daily.md", ledger=ledger)
+    assert ledger.list_reports() == []
