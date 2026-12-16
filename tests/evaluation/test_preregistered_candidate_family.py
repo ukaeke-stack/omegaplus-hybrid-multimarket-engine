@@ -170,7 +170,7 @@ def test_rejects_dataset_fingerprint_mismatch_after_loading(tmp_path, monkeypatc
 
 def test_rejects_holdout_row_outside_registered_window(tmp_path, monkeypatch):
     ledger, plan, candidates, dataset = setup_plan(tmp_path, monkeypatch)
-    rows = (record("early", 519),) + dataset.records[1:]
+    rows = (record("early", 517),) + dataset.records[1:]
     outside = ProtectedHoldoutDataset(
         ProtectedHoldoutDataset.compute_fingerprint(rows), rows
     )
