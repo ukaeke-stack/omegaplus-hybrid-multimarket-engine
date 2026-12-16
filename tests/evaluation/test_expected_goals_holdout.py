@@ -135,7 +135,11 @@ def test_preregistered_expected_goals_holdout_binds_plan_artifact_and_dataset(
         lambda: datetime(2026, 6, 1, tzinfo=timezone.utc),
     )
     candidate = make_candidate()
-    dataset_fp = "c" * 64
+    rows = tuple(
+        record(f"protected-{i}", 520 + i, hg=i % 4, ag=i % 2)
+        for i in range(10)
+    )
+    dataset_fp = ProtectedHoldoutDataset.compute_fingerprint(rows)
     plan = create_preregistered_evaluation_plan(
         plan_id="eg-protected-holdout-v1",
         registered_at_utc=datetime(2026, 1, 1, tzinfo=timezone.utc),
@@ -154,10 +158,6 @@ def test_preregistered_expected_goals_holdout_binds_plan_artifact_and_dataset(
     )
     ledger = PreregistrationLedger(tmp_path / "eg-protected.sqlite")
     ledger.register(plan.to_dict())
-    rows = tuple(
-        record(f"protected-{i}", 520 + i, hg=i % 4, ag=i % 2)
-        for i in range(10)
-    )
     loaded = []
 
     def load():
@@ -261,11 +261,13 @@ def test_preregistered_expected_goals_rejects_dataset_fingerprint_mismatch(
     ledger = PreregistrationLedger(tmp_path / "eg-wrong-dataset.sqlite")
     ledger.register(plan.to_dict())
     calls = []
+    wrong_rows = (record("protected", 520), record("protected-2", 521))
+    wrong_dataset_fp = ProtectedHoldoutDataset.compute_fingerprint(wrong_rows)
     with pytest.raises(ValueError, match="dataset fingerprint"):
         run_preregistered_expected_goals_holdout(
             ledger, plan, candidate_id="eg-candidate", candidate=candidate,
             load_holdout=lambda: calls.append("load") or ProtectedHoldoutDataset(
-                "d" * 64, (record("protected", 520), record("protected-2", 521))
+                wrong_dataset_fp, wrong_rows
             ),
         )
     assert calls == ["load"]
@@ -289,6 +291,8 @@ def test_preregistered_expected_goals_rejects_rows_outside_frozen_window(
         lambda: datetime(2026, 6, 1, tzinfo=timezone.utc),
     )
     candidate = make_candidate()
+    rows = (record("too-early", 517), record("in-window", 520))
+    dataset_fp = ProtectedHoldoutDataset.compute_fingerprint(rows)
     plan = create_preregistered_evaluation_plan(
         plan_id="eg-window-v1",
         registered_at_utc=datetime(2026, 1, 1, tzinfo=timezone.utc),
@@ -300,7 +304,7 @@ def test_preregistered_expected_goals_rejects_rows_outside_frozen_window(
             "baseline": "a" * 64,
             "eg-candidate": candidate.artifact_fingerprint,
         },
-        dataset_fingerprint="c" * 64,
+        dataset_fingerprint=dataset_fp,
         primary_metric="log_loss",
         paired_test_method="paired_block_permutation_v1",
         minimum_holdout_rows=2,
@@ -310,7 +314,5 @@ def test_preregistered_expected_goals_rejects_rows_outside_frozen_window(
     with pytest.raises(ValueError, match="outside the preregistered window"):
         run_preregistered_expected_goals_holdout(
             ledger, plan, candidate_id="eg-candidate", candidate=candidate,
-            load_holdout=lambda: ProtectedHoldoutDataset(
-                "c" * 64, (record("too-early", 517), record("in-window", 520))
-            ),
+            load_holdout=lambda: ProtectedHoldoutDataset(dataset_fp, rows),
         )
