@@ -10,7 +10,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import json
-from typing import Iterable
+from types import MappingProxyType
+from typing import Iterable, Mapping
 
 from omegaplus_engine.data.ingest import MatchRecord
 
@@ -28,11 +29,15 @@ class ResultSourceTrustPolicy:
     trusted_source_ids: frozenset[str]
     minimum_independent_sources: int = 2
     policy_version: str = "result-source-trust-v1"
+    source_independence_groups: Mapping[str, str] | None = None
 
     def __post_init__(self) -> None:
-        sources = frozenset(self.trusted_source_ids)
-        if not sources or any(not isinstance(item, str) or not item.strip() for item in sources):
+        raw_sources = frozenset(self.trusted_source_ids)
+        if not raw_sources or any(not isinstance(item, str) or not item.strip() for item in raw_sources):
             raise ValueError("trusted_source_ids must contain non-empty source identifiers")
+        sources = frozenset(item.strip() for item in raw_sources)
+        if len(sources) != len(raw_sources):
+            raise ValueError("trusted_source_ids contain duplicate identifiers after normalization")
         if isinstance(self.minimum_independent_sources, bool) or not isinstance(
             self.minimum_independent_sources, int
         ) or self.minimum_independent_sources < 2:
@@ -41,7 +46,21 @@ class ResultSourceTrustPolicy:
             raise ValueError("minimum_independent_sources exceeds the trusted source count")
         if not isinstance(self.policy_version, str) or not self.policy_version.strip():
             raise ValueError("policy_version must be non-empty")
+        groups = self.source_independence_groups
+        if not isinstance(groups, Mapping):
+            raise ValueError("source_independence_groups must explicitly map every trusted source")
+        normalized_groups = {}
+        for source, group in groups.items():
+            if (not isinstance(source, str) or not source.strip()
+                    or not isinstance(group, str) or not group.strip()):
+                raise ValueError("source independence mappings require non-empty source and group IDs")
+            normalized_groups[source.strip()] = group.strip()
+        if set(normalized_groups) != sources:
+            raise ValueError("source_independence_groups must map every trusted source exactly once")
+        if len(set(normalized_groups.values())) < self.minimum_independent_sources:
+            raise ValueError("minimum_independent_sources exceeds the configured independent group count")
         object.__setattr__(self, "trusted_source_ids", sources)
+        object.__setattr__(self, "source_independence_groups", MappingProxyType(normalized_groups))
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +69,7 @@ class VerifiedResultConsensus:
 
     match_record: MatchRecord
     source_ids: tuple[str, ...]
+    independence_group_ids: tuple[str, ...]
     consensus_fingerprint: str
     policy_version: str
 
@@ -74,6 +94,7 @@ def reconcile_result_sources(
 
     normalized = []
     seen_sources: set[str] = set()
+    seen_groups: set[str] = set()
     for index, record in enumerate(rows):
         if not isinstance(record, MatchRecord):
             raise ValueError(f"records[{index}] must be a MatchRecord")
@@ -86,6 +107,10 @@ def reconcile_result_sources(
         if source in seen_sources:
             raise ValueError(f"duplicate independent result source: {source}")
         seen_sources.add(source)
+        group = policy.source_independence_groups[source]
+        if group in seen_groups:
+            raise ValueError(f"result sources are not independent: multiple source IDs share group {group}")
+        seen_groups.add(group)
 
         for name in ("match_id", "competition", "home_team", "away_team"):
             value = getattr(record, name)
@@ -99,18 +124,18 @@ def reconcile_result_sources(
         retrieved = _utc(record.retrieved_at_utc, f"records[{index}].retrieved_at_utc")
         if retrieved < kickoff:
             raise ValueError(f"records[{index}] was retrieved before fixture kickoff")
-        normalized.append((record, source, kickoff, retrieved))
+        normalized.append((record, source, group, kickoff, retrieved))
 
-    if len(seen_sources) < policy.minimum_independent_sources:
-        raise ValueError("insufficient independent result sources")
+    if len(seen_groups) < policy.minimum_independent_sources:
+        raise ValueError("insufficient independent result source groups")
 
-    first, first_source, first_kickoff, _ = normalized[0]
+    first, first_source, _, first_kickoff, _ = normalized[0]
     fixture_identity = (
         first.match_id.strip(), first.competition.strip(),
         first.home_team.strip(), first.away_team.strip(), first_kickoff,
     )
     score = (first.home_goals, first.away_goals)
-    for record, source, kickoff, _ in normalized[1:]:
+    for record, source, _, kickoff, _ in normalized[1:]:
         identity = (
             record.match_id.strip(), record.competition.strip(),
             record.home_team.strip(), record.away_team.strip(), kickoff,
@@ -121,7 +146,8 @@ def reconcile_result_sources(
             raise ValueError(f"result sources disagree on full-time score: {first_source} vs {source}")
 
     source_ids = tuple(sorted(seen_sources))
-    latest_retrieval = max(item[3] for item in normalized)
+    group_ids = tuple(sorted(seen_groups))
+    latest_retrieval = max(item[4] for item in normalized)
     payload = {
         "policy_version": policy.policy_version,
         "fixture": {
@@ -136,9 +162,10 @@ def reconcile_result_sources(
         "sources": [
             {
                 "source_id": source,
+                "independence_group": group,
                 "retrieved_at_utc": retrieved.isoformat().replace("+00:00", "Z"),
             }
-            for _, source, _, retrieved in sorted(normalized, key=lambda item: item[1])
+            for _, source, group, _, retrieved in sorted(normalized, key=lambda item: item[1])
         ],
     }
     fingerprint = "sha256:" + hashlib.sha256(
@@ -158,6 +185,7 @@ def reconcile_result_sources(
     return VerifiedResultConsensus(
         match_record=canonical,
         source_ids=source_ids,
+        independence_group_ids=group_ids,
         consensus_fingerprint=fingerprint,
         policy_version=policy.policy_version,
     )

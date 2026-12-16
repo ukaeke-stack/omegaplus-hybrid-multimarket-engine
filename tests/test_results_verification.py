@@ -22,7 +22,14 @@ def result(source, *, home_goals=2, away_goals=1, match_id="fixture-1",
 
 
 def policy():
-    return ResultSourceTrustPolicy(frozenset({"provider-a", "provider-b", "provider-c"}))
+    return ResultSourceTrustPolicy(
+        frozenset({"provider-a", "provider-b", "provider-c"}),
+        source_independence_groups={
+            "provider-a": "operator-alpha",
+            "provider-b": "operator-bravo",
+            "provider-c": "operator-charlie",
+        },
+    )
 
 
 def test_reconcile_requires_two_trusted_independent_sources_and_emits_fingerprint():
@@ -31,6 +38,7 @@ def test_reconcile_requires_two_trusted_independent_sources_and_emits_fingerprin
         policy(),
     )
     assert consensus.source_ids == ("provider-a", "provider-b")
+    assert consensus.independence_group_ids == ("operator-alpha", "operator-bravo")
     assert consensus.match_record.over_2_5 is True
     assert consensus.match_record.source == f"consensus:{consensus.consensus_fingerprint}"
     assert consensus.match_record.retrieved_at_utc == KICKOFF + timedelta(hours=4)
@@ -75,3 +83,38 @@ def test_reconcile_rejects_pre_kickoff_retrieval_and_malformed_scores():
 def test_trust_policy_requires_at_least_two_sources():
     with pytest.raises(ValueError, match="at least 2"):
         ResultSourceTrustPolicy(frozenset({"provider-a"}), minimum_independent_sources=1)
+
+
+
+def test_reconcile_rejects_two_source_ids_from_same_underlying_provider_group():
+    same_feed_policy = ResultSourceTrustPolicy(
+        frozenset({"provider-a", "provider-a-mirror", "provider-c"}),
+        source_independence_groups={
+            "provider-a": "feed-owner-x",
+            "provider-a-mirror": "feed-owner-x",
+            "provider-c": "feed-owner-y",
+        },
+    )
+    with pytest.raises(ValueError, match="not independent"):
+        reconcile_result_sources(
+            [result("provider-a"), result("provider-a-mirror")],
+            same_feed_policy,
+        )
+
+
+def test_policy_requires_explicit_complete_source_independence_mapping():
+    with pytest.raises(ValueError, match="explicitly map every trusted source"):
+        ResultSourceTrustPolicy(frozenset({"provider-a", "provider-b"}))
+    with pytest.raises(ValueError, match="map every trusted source exactly once"):
+        ResultSourceTrustPolicy(
+            frozenset({"provider-a", "provider-b"}),
+            source_independence_groups={"provider-a": "group-a"},
+        )
+    with pytest.raises(ValueError, match="independent group count"):
+        ResultSourceTrustPolicy(
+            frozenset({"provider-a", "provider-b"}),
+            source_independence_groups={
+                "provider-a": "same-owner",
+                "provider-b": "same-owner",
+            },
+        )
