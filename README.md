@@ -18,7 +18,9 @@ omegaplus-serve
 The service listens on `http://127.0.0.1:8080` by default. Open that address in a browser. The database defaults to `data/omegaplus-performance.sqlite`; set `OMEGAPLUS_PERFORMANCE_DB` to use another persistent SQLite path.
 
 Configuration:
-- `OMEGAPLUS_HOST`: bind address (defaults to loopback; do not expose the unauthenticated read-only server directly to a public network).
+- `OMEGAPLUS_HOST`: bind address (defaults to loopback). A non-loopback bind fails closed unless both access credentials are configured; put the service behind HTTPS.
+- `OMEGAPLUS_ACCESS_USER` and `OMEGAPLUS_ACCESS_PASSWORD`: paired HTTP Basic credentials for private QA. Set them as hosting-platform secrets; never commit them. Authentication protects the UI and every API route.
+- `PORT`: hosting-platform port fallback when `OMEGAPLUS_PORT` is not set.
 - `OMEGAPLUS_PORT`: HTTP port (defaults to `8080`).
 - `OMEGAPLUS_PERFORMANCE_DB`: publication and settlement ledger path.
 
