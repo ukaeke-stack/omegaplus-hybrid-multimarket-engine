@@ -28,7 +28,7 @@ def _fraction(value: Decimal | str | int | float, field: str) -> Decimal:
         result = value if isinstance(value, Decimal) else Decimal(str(value))
     except (InvalidOperation, ValueError):
         raise ValueError(f"{field} must be between 0 and 1") from None
-    if not result.is_finite() or not Decimal("0") < result <= Decimal("1"):
+    if not result.is_finite() or not Decimal("0") <= result <= Decimal("1"):
         raise ValueError(f"{field} must be between 0 and 1")
     return result
 
@@ -82,15 +82,16 @@ def evaluate_paper_exposure(
     ):
         raise ValueError("existing_positions must contain only RiskPosition records")
     positions = list(existing_positions)
-    if any(p.position_id == proposed.position_id for p in positions):
+    identifiers = [p.position_id for p in positions]
+    if len(identifiers) != len(set(identifiers)):
+        raise ValueError("existing paper portfolio contains duplicate position IDs")
+    if proposed.position_id in identifiers:
         raise ValueError("position_id already exists in the paper portfolio")
     current = _amount(current_bankroll, "current_bankroll")
     peak = _amount(peak_bankroll, "peak_bankroll")
     if current > peak:
         raise ValueError("current_bankroll cannot exceed peak_bankroll")
-    if current > policy.bankroll:
-        raise ValueError("current_bankroll cannot exceed policy bankroll")
-    drawdown = (peak - current) / peak
+        drawdown = (peak - current) / peak
     all_positions = positions + [proposed]
     total = sum((p.stake for p in all_positions), Decimal("0"))
     match_total = sum((p.stake for p in all_positions if p.match_id == proposed.match_id), Decimal("0"))
