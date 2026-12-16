@@ -367,6 +367,22 @@ class PaperExecutionLedger:
                 if order_row is None:
                     raise KeyError(f"unknown paper order: {order_id}")
                 order = json.loads(order_row["result_json"])
+                record = {
+                    "settlement_id": settlement_id, "order_id": order_id,
+                    "settlement_status": settlement_status, "observed_outcome": observed_outcome,
+                    "source_reference": source_reference, "scoreline": scoreline,
+                    "settled_at_utc": settled, "correction_of": correction_of, "reason": reason,
+                }
+                encoded = json.dumps(record, sort_keys=True, separators=(",", ":"))
+                prior = self._connection.execute(
+                    "SELECT record_json FROM paper_order_settlements WHERE settlement_id = ?",
+                    (settlement_id,),
+                ).fetchone()
+                if prior is not None:
+                    if prior["record_json"] != encoded:
+                        raise ValueError("settlement_id collision with different settlement evidence")
+                    self._connection.execute("COMMIT")
+                    return record
                 if order["status"] != "accepted":
                     raise ValueError("only accepted paper orders can be settled")
                 kickoff = datetime.fromisoformat(order["kickoff_utc"].replace("Z", "+00:00"))
@@ -401,22 +417,6 @@ class PaperExecutionLedger:
                         raise ValueError("correction must reference the latest settlement ID")
                     if settled < latest["settled_at_utc"]:
                         raise ValueError("correction cannot precede the settlement it corrects")
-                record = {
-                    "settlement_id": settlement_id, "order_id": order_id,
-                    "settlement_status": settlement_status, "observed_outcome": observed_outcome,
-                    "source_reference": source_reference, "scoreline": scoreline,
-                    "settled_at_utc": settled, "correction_of": correction_of, "reason": reason,
-                }
-                encoded = json.dumps(record, sort_keys=True, separators=(",", ":"))
-                prior = self._connection.execute(
-                    "SELECT record_json FROM paper_order_settlements WHERE settlement_id = ?",
-                    (settlement_id,),
-                ).fetchone()
-                if prior is not None:
-                    if prior["record_json"] != encoded:
-                        raise ValueError("settlement_id collision with different settlement evidence")
-                    self._connection.execute("COMMIT")
-                    return record
                 self._connection.execute(
                     "INSERT INTO paper_order_settlements VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (settlement_id, order_id, settlement_status, observed_outcome,
