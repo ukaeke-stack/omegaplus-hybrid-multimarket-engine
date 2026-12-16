@@ -216,6 +216,18 @@ class PublicationReceiptStore:
                 raise
         return self.get_receipt(receipt_id)
 
+    def get_by_idempotency_key(self, idempotency_key: str) -> dict:
+        """Look up an immutable receipt using its stable correlation key."""
+        key = self._key(idempotency_key)
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT receipt_id FROM publication_intents WHERE idempotency_key = ?",
+                (key,),
+            ).fetchone()
+        if row is None:
+            raise KeyError(f"unknown publication idempotency key: {key}")
+        return self.get_receipt(row["receipt_id"])
+
     def get_receipt(self, receipt_id: str) -> dict:
         """Return an intent and its ordered immutable event history."""
         with self._lock:
