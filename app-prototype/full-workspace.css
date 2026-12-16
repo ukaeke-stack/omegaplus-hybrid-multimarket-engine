@@ -69,3 +69,10 @@
 @media(max-width:900px){.ow-stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ow-tool-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ow-assistant-layout{grid-template-columns:1fr}}
 @media(max-width:650px){.ow-hero{align-items:flex-start;flex-direction:column}.ow-hero h1{font-size:26px}.ow-two-col{grid-template-columns:1fr}.ow-stat-grid{gap:8px}.ow-stat{padding:12px}.ow-stat b{font-size:20px}.ow-datebar{gap:6px}.ow-status-tabs{width:100%;margin:4px 0 0;justify-content:space-between}.ow-status-tabs button{flex:1;padding:8px 5px}.ow-filterbar{flex-direction:column}.ow-feature-grid,.ow-filter-list{grid-template-columns:1fr}.ow-tool-grid{grid-template-columns:1fr 1fr}.ow-panel{padding:13px}}
 @media(max-width:380px){.ow-tool-grid{grid-template-columns:1fr}.ow-hero h1{font-size:23px}.ow-stat-grid{grid-template-columns:1fr 1fr}}
+
+/* Request history filtering */
+.history-filterbar{display:grid;grid-template-columns:auto minmax(180px,1fr) auto minmax(150px,220px);align-items:center;gap:10px;margin:14px 0 18px;padding:14px;border:1px solid var(--border,#e5e7eb);border-radius:12px;background:var(--surface,#fff)}
+.history-filterbar label{font-size:12px;font-weight:700;color:var(--muted,#667085)}
+.history-filterbar input,.history-filterbar select{width:100%;min-width:0;min-height:40px;padding:8px 10px;border:1px solid var(--border,#d0d5dd);border-radius:8px;background:var(--surface,#fff);color:inherit;font:inherit}
+.history-filterbar input:focus,.history-filterbar select:focus{outline:2px solid var(--focus,#6477d8);outline-offset:2px}
+@media(max-width:640px){.history-filterbar{grid-template-columns:1fr 1fr}.history-filterbar label:nth-of-type(2){grid-column:1}.history-filterbar select{grid-column:2}}
