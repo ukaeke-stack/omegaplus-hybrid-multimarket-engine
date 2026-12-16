@@ -186,6 +186,10 @@ class CaptureOrchestrator:
             kickoff_at_utc=request.kickoff_at_utc,
             response_status=response.status,
             response_headers=response.headers,
+            approval_reference=grant.approval_reference,
+            rights_review_reference=grant.rights_review_reference,
+            authorization_valid_from_utc=grant.valid_from_utc,
+            authorization_valid_until_utc=grant.valid_until_utc,
         )
         return CaptureReceipt(
             provider_name=provider.provider_name,
