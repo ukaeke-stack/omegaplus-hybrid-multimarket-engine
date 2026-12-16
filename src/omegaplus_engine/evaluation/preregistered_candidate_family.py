@@ -166,13 +166,19 @@ def run_preregistered_expected_goals_candidate_family(
             if candidate.evaluation_authorized or candidate.forecasting_authorized or candidate.production_authorized:
                 raise PermissionError(f"candidate {candidate_id} authorization changed before evaluation")
 
-        labels = [int(row.over_2_5) for row in dataset.records]
+        # The block test is chronological: never let the loader's incidental
+        # tuple order determine which fixtures share a dependence block.
+        ordered_records = tuple(sorted(
+            dataset.records,
+            key=lambda row: (_utc(row.kickoff_utc, f"{row.match_id}.kickoff_utc"), row.match_id),
+        ))
+        labels = [int(row.over_2_5) for row in ordered_records]
         probabilities: dict[str, list[float]] = {}
         candidate_results = []
         for candidate_id in registered_plan.candidate_ids:
             candidate = candidates[candidate_id]
             values = []
-            for row in dataset.records:
+            for row in ordered_records:
                 prediction = candidate.predict(
                     home_team=row.home_team,
                     away_team=row.away_team,
@@ -226,7 +232,7 @@ def run_preregistered_expected_goals_candidate_family(
             "family_alpha": registered_plan.family_alpha,
             "candidate_results": candidate_results,
             "paired_comparisons_vs_baseline": comparisons,
-            "common_holdout_match_ids": [row.match_id for row in dataset.records],
+            "common_holdout_match_ids": [row.match_id for row in ordered_records],
             "common_holdout_rows": len(dataset.records),
             "family_evaluation_complete": True,
             "status": "preregistered_candidate_family_evaluation_only",

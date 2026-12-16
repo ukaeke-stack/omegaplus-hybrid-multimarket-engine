@@ -239,3 +239,20 @@ def test_holm_adjustment_is_monotonic_in_sorted_p_value_order():
     assert by_raw[0]["holm_adjusted_p_value"] == pytest.approx(0.003)
     assert by_raw[1]["holm_adjusted_p_value"] == pytest.approx(0.04)
     assert by_raw[2]["holm_adjusted_p_value"] == pytest.approx(0.04)
+
+
+
+def test_candidate_family_uses_chronological_order_not_loader_tuple_order(tmp_path, monkeypatch):
+    ledger, plan, candidates, dataset = setup_plan(tmp_path, monkeypatch)
+    chronological = run_preregistered_expected_goals_candidate_family(
+        ledger, plan, candidates=candidates, load_holdout=lambda: dataset,
+    )
+    reversed_rows = tuple(reversed(dataset.records))
+    reversed_dataset = ProtectedHoldoutDataset(
+        ProtectedHoldoutDataset.compute_fingerprint(reversed_rows), reversed_rows
+    )
+    reversed_report = run_preregistered_expected_goals_candidate_family(
+        ledger, plan, candidates=candidates, load_holdout=lambda: reversed_dataset,
+    )
+    assert reversed_report["common_holdout_match_ids"] == chronological["common_holdout_match_ids"]
+    assert reversed_report["paired_comparisons_vs_baseline"] == chronological["paired_comparisons_vs_baseline"]
