@@ -1,38 +1,41 @@
-# Daily report publication integration
+# Daily forecast generation, publication and settlement integration
 
-## Implemented workflow
+## End-to-end research workflow
 
-`omegaplus-publish-daily-report` (module entry point: `python -m omegaplus_engine.reporting.daily_publication`) accepts a JSON report produced by the real report-generation process. It does not generate fixtures or predictions and does not contain sample fallback data.
+The upstream report generator is now implemented in `omegaplus_engine.reporting.daily_generator` and exposed as `omegaplus-run-daily-report`. It reads operator-supplied canonical historical results, upcoming fixtures and a source-rights manifest. It fits the existing time-decayed venue-split Poisson/Dixon-Coles research model using only history with kickoff and retrieval timestamps strictly before the forecast cutoff. It calculates Over 2.5 probabilities for future scheduled fixtures with competition and venue-specific team history.
 
-The input must include:
-- A unique report ID, Nigeria calendar date, report type and timezone-aware publication timestamp.
-- A non-empty source manifest identifying the actual fixture and prediction run provenance.
-- At least one selection with stable selection/fixture IDs, teams, competition, timezone-aware kickoff, market, outcome, confidence and source references.
+The generator rejects missing source-rights references, unknown fixture states, fixtures retrieved after forecast time, started/completed/postponed/cancelled fixtures, duplicate fixture identities, insufficient point-in-time history, missing competition priors and missing home/away venue history. It stores source file fingerprints, model configuration, cutoff, model-run fingerprint, sample counts and research/authorization status in the report manifest.
 
-The command validates that the publication timestamp falls on the declared Nigeria date, renders the exact supplied selections in Africa/Lagos time, and stages the Markdown file atomically. It records the immutable report in the SQLite ledger before replacing the visible publication file. Identical retries reuse the ledger record. Reusing a report ID with changed content is rejected before the existing publication file can be overwritten.
+See [DAILY_FORECAST_GENERATION.md](DAILY_FORECAST_GENERATION.md) for the exact input schemas and command.
 
-Example:
+## Publication
 
-```bash
-python -m omegaplus_engine.reporting.daily_publication \
-  --input generated/daily-report.json \
-  --output published/2026-12-16.md \
-  --ledger data/omegaplus-performance.sqlite
-```
+The generator calls `publish_daily_report` directly. The publication service validates the actual generated selections, writes the immutable SQLite report record first, and then atomically replaces the Markdown publication. The JSON report artifact is written only after the ledger and Markdown publication succeed. Identical retries are idempotent; changed content under an existing report ID is rejected before prior Markdown or JSON artifacts are overwritten.
 
-## Integration boundary
+The lower-level `omegaplus_engine.reporting.daily_publication` module remains available when another genuine report producer already emits the documented JSON contract.
 
-The repository's existing `app-prototype/index.html` explicitly labels itself as a concept with mock fixtures and no live prediction service. `data/report.py` produces dataset-quality reports, not daily user-facing predictions. Neither is misrepresented as the real daily prediction generator.
+## Live application
 
-This service establishes a real publication-and-ledger path for actual generated report payloads. The upstream daily prediction generator must call this service or emit the documented JSON contract. Until that upstream producer is identified and connected, automatic daily report integration remains incomplete. The command can be used immediately with a genuine report export; synthetic test fixtures are test-only.
+The installable `omegaplus-serve` command serves the packaged web interface and read-only JSON API. It reads report history and settlement statistics from the same SQLite ledger used by publication. Empty databases display an empty state; no example fixtures or sample predictions are seeded.
 
-## Recovery and failure ordering
+API routes:
+- `GET /api/v1/health`
+- `GET /api/v1/status`
+- `GET /api/v1/reports?limit=20`
+- `GET /api/v1/reports/{report_id}`
+- `GET /api/v1/performance?date=YYYY-MM-DD`
+- `GET /api/v1/performance?through=YYYY-MM-DD`
 
-The SQLite ledger is authoritative for report identity and immutability. If ledger insertion succeeds but the final file replacement fails, rerun the exact same input: the ledger recognizes the identical fingerprint and the retry completes the file publication. A changed payload under the same report ID is rejected before the publication target is touched. Corrections require a new report ID; issued reports are never edited in place.
+The service is read-only and binds to loopback by default.
 
+## Verified result settlement
 
-## Verified result settlement batches
+`VerifiedResultSettlementService.settle_batch` accepts immutable selection IDs paired with provider-supplied result records. Each selection is independently reconciled against configured trusted independent sources and exact published fixture identity before settlement. One rejected fixture does not block valid items. The batch is not a cross-selection transaction; successful append-only events remain if another item fails. Identical retries reuse existing settlements.
 
-`VerifiedResultSettlementService.settle_batch` accepts a batch of immutable selection IDs paired with provider-supplied result records. Each selection is independently reconciled against the configured trusted-source policy and exact published fixture identity before settlement. One rejected fixture does not block other valid settlements in the same batch. The response records attempted, settled/reused and rejected counts with a reason for each rejected item.
+## Remaining live-data integration
 
-The batch is intentionally not a cross-selection database transaction. Successfully appended settlement events remain immutable if another item fails. Re-running the same batch is safe; identical settlement evidence is reused. Duplicate selection IDs are rejected before any item is processed. This is settlement orchestration only: result collection, adapter authentication and scheduled polling remain upstream responsibilities.
+The generator and application are real executable software, but the repository does not yet contain a configured, rights-approved live fixture provider, a provider-specific scheduled collector, or an automated result polling worker. The generator currently consumes source-exported CSV files and an operator-reviewed rights manifest. The provider capture orchestration layer still requires real adapters and externally reviewed grants before any network capture is enabled.
+
+## Scientific and authorization boundary
+
+The generator emits research probabilities, not calibrated confidence. Chronological model validation, predictive accuracy and production forecasting authorization are not established. The web application accurately displays research-only status. No live forecast promotion, production betting or automatic betting is enabled.
