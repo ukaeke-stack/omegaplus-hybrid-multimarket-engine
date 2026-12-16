@@ -367,6 +367,23 @@ class PaperExecutionLedger:
                 if order_row is None:
                     raise KeyError(f"unknown paper order: {order_id}")
                 order = json.loads(order_row["result_json"])
+                prior = self._connection.execute(
+                    "SELECT record_json FROM paper_order_settlements WHERE settlement_id = ?",
+                    (settlement_id,),
+                ).fetchone()
+                if prior is not None:
+                    prior_record = json.loads(prior["record_json"])
+                    retry_record = {
+                        "settlement_id": settlement_id, "order_id": order_id,
+                        "settlement_status": settlement_status, "observed_outcome": observed_outcome,
+                        "source_reference": source_reference, "scoreline": scoreline,
+                        "accepted_stake": prior_record["accepted_stake"],
+                        "settled_at_utc": settled, "correction_of": correction_of, "reason": reason,
+                    }
+                    if prior_record != retry_record:
+                        raise ValueError("settlement_id collision with different settlement evidence")
+                    self._connection.execute("COMMIT")
+                    return retry_record
                 latest = self._connection.execute(
                     """SELECT settlement_id, settled_at_utc, record_json
                     FROM paper_order_settlements
@@ -405,15 +422,6 @@ class PaperExecutionLedger:
                     "settled_at_utc": settled, "correction_of": correction_of, "reason": reason,
                 }
                 encoded = json.dumps(record, sort_keys=True, separators=(",", ":"))
-                prior = self._connection.execute(
-                    "SELECT record_json FROM paper_order_settlements WHERE settlement_id = ?",
-                    (settlement_id,),
-                ).fetchone()
-                if prior is not None:
-                    if prior["record_json"] != encoded:
-                        raise ValueError("settlement_id collision with different settlement evidence")
-                    self._connection.execute("COMMIT")
-                    return record
                 kickoff = datetime.fromisoformat(order["kickoff_utc"].replace("Z", "+00:00"))
                 settled_dt = datetime.fromisoformat(settled.replace("Z", "+00:00"))
                 if settled_dt < kickoff:
