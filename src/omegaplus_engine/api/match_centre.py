@@ -34,6 +34,8 @@ def create_match_centre_app(
     """
     if not callable(principal_dependency):
         raise TypeError("principal_dependency must be a callable host authentication dependency")
+    if database is not None and database.store is not None and service.store is not database.store:
+        raise ValueError("Match Centre service must use the injected fixture database store")
 
     app = FastAPI(
         title="OMEGAPLUS Match Centre API",

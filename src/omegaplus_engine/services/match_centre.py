@@ -59,6 +59,11 @@ class MatchCentreReadService:
         self._freshness_window = freshness_window
         self._max_page_size = max_page_size
 
+    @property
+    def store(self) -> FixtureStore:
+        """Expose the backing store identity for host wiring validation."""
+        return self._store
+
     def list_fixtures(
         self,
         *,
