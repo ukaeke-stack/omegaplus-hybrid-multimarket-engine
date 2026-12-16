@@ -119,3 +119,16 @@ def test_receipt_and_event_rows_cannot_be_updated_or_deleted():
             (prepared["receipt_id"],),
         )
     store.close()
+
+
+def test_delivery_event_cannot_precede_intent_timestamp():
+    store = PublicationReceiptStore()
+    prepared = store.prepare("request-008", {"fixture_id": "fixture-8"}, actor="operator", occurred_at_utc=NOW)
+    with pytest.raises(ValueError, match="cannot precede publication intent"):
+        store.record_delivery_event(
+            prepared["receipt_id"], "submitted", actor="publisher",
+            details={"external_receipt": "too-early"},
+            occurred_at_utc=NOW - timedelta(seconds=1),
+        )
+    assert store.get_receipt(prepared["receipt_id"])["status"] == "prepared"
+    store.close()
