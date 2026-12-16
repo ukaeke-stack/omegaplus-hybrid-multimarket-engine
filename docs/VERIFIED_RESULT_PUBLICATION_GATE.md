@@ -17,3 +17,7 @@ Publication receipts are SQLite-backed and immutable. Repeating the same consens
 
 ## Boundaries
 This is a local gate, not an authenticated multi-user service. Reviewer identity and evidence references are not independently authenticated or dereferenced. Provider identity, external evidence authenticity, source-rights grants, training/commercial permission, betting settlement and production API publication remain separate controls. Registry acquisition permission does not imply model-training or commercial-use permission.
+
+
+## Concurrency limitation
+The registry, identity crosswalk, observation store, conflict queue and publication ledger are separate local stores. Their checks are not protected by one atomic cross-database transaction. Concurrent writers could change an observation or add a conflict after validation but before the receipt is committed. Treat this as a pre-production control; production integration must co-locate the relevant state in one transactional database or introduce a coordinated version/fencing protocol.
