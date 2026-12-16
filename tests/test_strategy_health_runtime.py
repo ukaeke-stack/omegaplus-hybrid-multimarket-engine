@@ -55,7 +55,7 @@ def promote(registry, item, monkeypatch, at):
         lambda *args: assessment,
     )
     eligibility = MarketEligibilityRegistry()
-    fingerprint = "sha256:" + "a" * 64
+    fingerprint = assessment["assessment_fingerprint"]
     eligibility.set_state(item.market_id, "awaiting_human_approval", reason="ready",
         actor="research-operator", occurred_at_utc=at, evidence_fingerprint=fingerprint)
     eligibility.set_state(item.market_id, "approved", reason="reviewed",
