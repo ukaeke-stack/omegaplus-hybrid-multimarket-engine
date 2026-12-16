@@ -174,3 +174,31 @@ def test_list_latest_rejects_noncanonical_date_format():
     with pytest.raises(ValueError, match="YYYY-MM-DD"):
         store.list_latest(date_wat="20261216")
     store.close()
+
+
+def test_same_fingerprint_retrieved_again_is_a_new_observation():
+    store = FixtureStore()
+    store.record_observations([fixture()])
+    polled_again = fixture(source={
+        **fixture()["source"], "retrieved_at_utc": "2026-12-16T12:00:00Z"
+    })
+    store.record_observations([polled_again])
+    assert len(store.get_history("canonical-001")) == 2
+    assert len(store.list_latest()) == 1
+    store.close()
+
+
+def test_same_source_record_cannot_keep_old_canonical_mapping_as_current():
+    store = FixtureStore()
+    store.record_observations([fixture()])
+    remapped = fixture(
+        fixture_id="canonical-remapped",
+        source={**fixture()["source"], "fingerprint": "sha256:remapped",
+                "retrieved_at_utc": "2026-12-16T12:00:00Z"},
+    )
+    store.record_observations([remapped])
+    latest = store.list_latest()
+    assert len(latest) == 1
+    assert latest[0]["fixture_id"] == "canonical-remapped"
+    assert len(store.get_history("canonical-001")) == 1
+    store.close()
