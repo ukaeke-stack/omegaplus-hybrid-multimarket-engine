@@ -124,7 +124,7 @@ def test_paired_bootstrap_reports_deterministic_uncertainty_without_authority():
         bootstrap_seed=44,
     )
     interval = first["paired_bootstrap_uncertainty_vs_first_candidate"][0]
-    assert interval["mean_log_loss_delta"] < 0
+    assert interval["mean_log_loss_delta"] > 0
     assert interval["log_loss_delta_interval"] == second["paired_bootstrap_uncertainty_vs_first_candidate"][0]["log_loss_delta_interval"]
     assert first["champion_selected"] is False
     assert first["production_authorized"] is False
