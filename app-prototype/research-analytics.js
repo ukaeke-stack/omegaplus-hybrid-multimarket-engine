@@ -204,7 +204,7 @@
   const edge=forecast.probability-fairMarket,ev=forecast.probability*selected.decimal_odds-1;
   return {available:true,classification:"research_comparison_not_betting_advice",forecast_id:forecast.forecast_id,fixture_id:forecast.fixture_id,market_key:forecast.market_key,selection:forecast.selection,model_id:forecast.model_id,model_version:forecast.model_version,bookmaker,price_source_id:selected.source_id,price_captured_at:captured,forecast_generated_at:forecast.generated_at,decimal_odds:selected.decimal_odds,model_probability:forecast.probability,raw_implied_probability:rawImplied,market_overround:implied-1,normalized_market_probability:fairMarket,probability_edge:edge,expected_value_per_unit_stake:ev,price_age_minutes:ageMinutes,complete_outcomes:expectedSelections,rejected_count:rejected.length,notes:"Market probability is normalized across the supplied complete mutually exclusive outcome set to remove the bookmaker overround. Expected value uses the quoted decimal price and OMEGAPLUS probability; it is not a guarantee and depends on forecast calibration. Prices must be contemporaneous and independently verified."};
  }
-\n function compareTeams(records,teamA,teamB,options={}){
+ function compareTeams(records,teamA,teamB,options={}){
   if(teamA.toLowerCase()===teamB.toLowerCase())throw new TypeError("Choose two different teams.");
   return {team_a:summarizeTeam(records,teamA,options),team_b:summarizeTeam(records,teamB,options),cutoff:options.cutoff||null};
  }
