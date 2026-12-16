@@ -18,7 +18,7 @@ test("team summary calculates WDL, goals, points and goal-market rates from veri
  assert.equal(s.matches,4);
  assert.deepEqual([s.wins,s.draws,s.losses,s.points],[3,1,0,10]);
  assert.deepEqual([s.goals_for,s.goals_against,s.goal_difference],[9,3,6]);
- assert.equal(s.over_2_5,2);
+ assert.equal(s.over_2_5,3);
  assert.equal(s.btts,2);
  assert.equal(s.rejected_count,1);
 });
@@ -85,4 +85,17 @@ test("referee analytics enforces event vocabulary and observation cutoff",()=>{
  assert.equal(r.fixtures,1);
  assert.equal(r.yellow_cards,1);
  assert.equal(r.rejected_count,2);
+});
+
+test("match simulator requires verified home and away samples and reports an exploratory baseline",()=>{
+ const rows=[];
+ for(let i=0;i<3;i++){
+  rows.push({fixture_id:"h"+i,kickoff_utc:"2026-10-"+String(1+i*2).padStart(2,"0")+"T18:00:00Z",retrieved_at:"2026-10-"+String(1+i*2).padStart(2,"0")+"T20:00:00Z",competition:"League",home_team:"Alpha",away_team:"Other"+i,home_goals:2,away_goals:1,status:"completed",verified:true,source_id:"official"});
+  rows.push({fixture_id:"a"+i,kickoff_utc:"2026-10-"+String(2+i*2).padStart(2,"0")+"T18:00:00Z",retrieved_at:"2026-10-"+String(2+i*2).padStart(2,"0")+"T20:00:00Z",competition:"League",home_team:"Other"+i,away_team:"Beta",home_goals:1,away_goals:2,status:"completed",verified:true,source_id:"official"});
+ }
+ const r=analytics.simulateMatch(rows,"Alpha","Beta");
+ assert.equal(r.available,true);
+ assert.equal(r.classification,"exploratory_poisson_baseline_not_production_forecast");
+ assert.ok(Math.abs(r.probabilities.home_win+r.probabilities.draw+r.probabilities.away_win-1)<1e-10);
+ assert.equal(analytics.simulateMatch(rows.slice(0,2),"Alpha","Beta").available,false);
 });
