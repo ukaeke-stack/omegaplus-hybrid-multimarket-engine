@@ -1,8 +1,6 @@
-"""Governed bookmaker-odds ingestion contracts.
+"""Governed bookmaker-odds ingestion contracts and storage."""
 
-Odds records are evidence inputs only. This package does not place bets.
-"""
-
+from omegaplus_engine.odds.ledger import OddsQuoteLedger
 from omegaplus_engine.odds.quotes import OddsQuote
 
-__all__ = ["OddsQuote"]
+__all__ = ["OddsQuote", "OddsQuoteLedger"]
