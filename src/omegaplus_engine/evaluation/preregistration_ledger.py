@@ -174,8 +174,11 @@ class PreregistrationLedger:
             data, fingerprint, start = _validate_plan(plan)
             if data["plan_id"] != row["plan_id"] or fingerprint != row["plan_fingerprint"]:
                 raise LedgerIntegrityError("stored plan identity or fingerprint mismatch")
-            timestamp = datetime.fromisoformat(row["registered_at_utc"].replace("Z", "+00:00"))
-            if timestamp.tzinfo is None or timestamp >= start:
+            try:
+                timestamp = datetime.fromisoformat(row["registered_at_utc"].replace("Z", "+00:00"))
+            except (AttributeError, TypeError, ValueError) as exc:
+                raise LedgerIntegrityError("stored ledger registration timestamp is invalid") from exc
+            if timestamp.tzinfo is None or timestamp.utcoffset() is None or timestamp >= start:
                 raise LedgerIntegrityError("invalid registration chronology")
             if previous_time is not None and timestamp < previous_time:
                 raise LedgerIntegrityError("ledger timestamps are not monotonic")
