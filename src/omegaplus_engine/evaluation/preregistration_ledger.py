@@ -34,13 +34,6 @@ def _validate_plan(plan):
     fingerprint = supplied.pop("plan_fingerprint", None)
     if not isinstance(fingerprint, str) or SHA256.fullmatch(fingerprint) is None:
         raise LedgerIntegrityError("invalid plan fingerprint")
-    try:
-        canonical_supplied = _canonical(supplied)
-    except (TypeError, ValueError) as exc:
-        raise LedgerIntegrityError("plan must contain finite JSON-compatible values") from exc
-    if hashlib.sha256(canonical_supplied.encode()).hexdigest() != fingerprint:
-        raise LedgerIntegrityError("plan fingerprint mismatch")
-
     expected_keys = {
         "schema", "plan_id", "registered_at_utc", "holdout_start_utc",
         "holdout_end_utc", "candidate_ids", "baseline_candidate_id",
@@ -52,6 +45,12 @@ def _validate_plan(plan):
         raise LedgerIntegrityError("plan does not match the complete MODEL-18 schema")
     if supplied["schema"] != "omegaplus-preregistered-evaluation-plan-v1":
         raise LedgerIntegrityError("unsupported pre-registration plan schema")
+    try:
+        canonical_supplied = _canonical(supplied)
+    except (TypeError, ValueError) as exc:
+        raise LedgerIntegrityError("plan must contain finite JSON-compatible values") from exc
+    if hashlib.sha256(canonical_supplied.encode()).hexdigest() != fingerprint:
+        raise LedgerIntegrityError("plan fingerprint mismatch")
 
     try:
         registered = datetime.fromisoformat(supplied["registered_at_utc"].replace("Z", "+00:00"))
@@ -234,7 +233,7 @@ class PreregistrationLedger:
                 record = dict(matches[0])
                 if record["plan_fingerprint"] != fingerprint:
                     raise LedgerIntegrityError(
-                        "registered plan fingerprint does not match the requested plan"
+                        "registered plan does not exactly match the requested plan (fingerprint mismatch)"
                     )
                 if _canonical(json.loads(record["plan_json"])) != _canonical({**data, "plan_fingerprint": fingerprint}):
                     raise LedgerIntegrityError(
