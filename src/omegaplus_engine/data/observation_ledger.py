@@ -217,6 +217,19 @@ class ObservationLedger:
                 )
         return int(row["observation_id"])
 
+    def get_observation(self, observation_id: int) -> dict:
+        """Return one immutable captured event, including its exact raw bytes."""
+        if isinstance(observation_id, bool) or not isinstance(observation_id, int) or observation_id < 1:
+            raise ValueError("observation_id must be a positive integer")
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM provider_observations WHERE observation_id = ?",
+                (observation_id,),
+            ).fetchone()
+        if row is None:
+            raise KeyError(f"observation {observation_id} was not found")
+        return dict(row)
+
     def observations_as_of(
         self, cutoff_utc: datetime, *, source_name: str | None = None
     ) -> list[dict]:
