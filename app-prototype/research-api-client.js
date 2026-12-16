@@ -12,6 +12,7 @@
   const baseUrl=config.baseUrl;
   const transport=config.transport;
   const tokenProvider=config.tokenProvider;
+  const validateResponse=config.validateResponse;
   if(typeof baseUrl!=="string"||!baseUrl.trim())throw new Error("An approved API base URL is required.");
   let parsed;
   try{parsed=new URL(baseUrl);}catch(_){throw new Error("The API base URL is invalid.");}
@@ -19,6 +20,7 @@
   if(parsed.username||parsed.password||parsed.search||parsed.hash)throw new Error("The API base URL must not contain credentials, query parameters or fragments.");
   if(typeof transport!=="function")throw new Error("An explicit transport adapter is required; no default network transport is provided.");
   if(typeof tokenProvider!=="function")throw new Error("An in-memory access-token provider is required.");
+  if(typeof validateResponse!=="function")throw new Error("An explicit research-job response validator is required.");
   const origin=parsed.origin,basePath=parsed.pathname.replace(/\/$/,"");
   async function send(path,body){
    let token;
@@ -40,7 +42,9 @@
     const messages={unauthorized:"Authentication is required.",forbidden:"The request is not permitted.",invalid_request:"The API rejected the request format.",unsupported_market:"The requested market is not supported.",rate_limited:"The API rate limit was reached.",conflict:"The request conflicts with current server state.",service_unavailable:"The API service is temporarily unavailable.",request_failed:"The API rejected the request."};
     return {ok:false,status:"http_error",httpStatus:response.status,error:{code,message:messages[code]}};
    }
-   if(!response.data||typeof response.data!=="object"||Array.isArray(response.data))return {ok:false,status:"invalid_api_response",error:{code:"invalid_api_response",message:"The API response did not match the expected object envelope."}};
+   let validation;
+   try{validation=validateResponse(response.data);}catch(_){return {ok:false,status:"invalid_api_response",error:{code:"invalid_api_response",message:"The API response could not be validated."}};}
+   if(!validation||validation.valid!==true)return {ok:false,status:"invalid_api_response",error:{code:"invalid_api_response",message:"The API response did not match the approved research-job contract."}};
    return {ok:true,status:"accepted",data:response.data};
   }
   return Object.freeze({
