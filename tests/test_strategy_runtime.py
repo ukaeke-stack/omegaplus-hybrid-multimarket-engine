@@ -8,6 +8,7 @@ import omegaplus_engine.strategy.champion as champion_module
 
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.champion import AutoPromotionAuthorization, ChampionRegistry
+from omegaplus_engine.strategy.market_eligibility import MarketEligibilityRegistry
 from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.runtime import run_candidate_shadow_forecast, run_champion_shadow_forecast
 from omegaplus_engine.strategy.shadow import ShadowForecastLedger
@@ -41,6 +42,23 @@ def records():
         ))
     return result
 
+
+
+def approved_eligibility_registry(market_id="over_2_5"):
+    registry = MarketEligibilityRegistry()
+    evidence = "sha256:" + "f" * 64
+    registry.set_state(
+        market_id, "awaiting_human_approval",
+        reason="independent evidence ready for review",
+        actor="research-operator", occurred_at_utc=NOW,
+        evidence_fingerprint=evidence,
+    )
+    registry.set_state(
+        market_id, "approved", reason="review completed",
+        actor="named-reviewer", occurred_at_utc=NOW,
+        evidence_fingerprint=evidence,
+    )
+    return registry
 
 def register_champion(monkeypatch):
     registry = ChampionRegistry()
@@ -96,6 +114,7 @@ def test_registered_champion_runs_as_version_checked_shadow_forecast(monkeypatch
     registry, item = register_champion(monkeypatch)
     result = run_champion_shadow_forecast(
         registry, "over_2_5", records(),
+        eligibility_registry=approved_eligibility_registry(),
         fit_cutoff_utc=NOW - timedelta(days=1),
         forecast_at_utc=NOW + timedelta(days=1),
         expected_code_version="git:runtime-test",
@@ -116,6 +135,7 @@ def test_shadow_runtime_rejects_missing_champion_and_wrong_code_version(monkeypa
     with pytest.raises(LookupError, match="no registered champion"):
         run_champion_shadow_forecast(
             registry, "over_2_5", records(),
+            eligibility_registry=approved_eligibility_registry(),
             fit_cutoff_utc=NOW - timedelta(days=1),
             forecast_at_utc=NOW + timedelta(days=1),
             expected_code_version="git:runtime-test",
@@ -127,6 +147,7 @@ def test_shadow_runtime_rejects_missing_champion_and_wrong_code_version(monkeypa
     with pytest.raises(RuntimeError, match="code version"):
         run_champion_shadow_forecast(
             registry, "over_2_5", records(),
+            eligibility_registry=approved_eligibility_registry(),
             fit_cutoff_utc=NOW - timedelta(days=1),
             forecast_at_utc=NOW + timedelta(days=1),
             expected_code_version="git:wrong-version",
@@ -140,6 +161,7 @@ def test_shadow_runtime_rejects_cutoff_at_or_after_forecast_time(monkeypatch):
     with pytest.raises(ValueError, match="earlier than forecast_at_utc"):
         run_champion_shadow_forecast(
             registry, "over_2_5", records(),
+            eligibility_registry=approved_eligibility_registry(),
             fit_cutoff_utc=NOW + timedelta(days=1),
             forecast_at_utc=NOW + timedelta(days=1),
             expected_code_version="git:runtime-test",
@@ -153,6 +175,7 @@ def test_shadow_runtime_rejects_market_mismatch(monkeypatch):
     with pytest.raises(LookupError, match="no registered champion"):
         run_champion_shadow_forecast(
             registry, "btts", records(),
+            eligibility_registry=approved_eligibility_registry(),
             fit_cutoff_utc=NOW - timedelta(days=1),
             forecast_at_utc=NOW + timedelta(days=1),
             expected_code_version="git:runtime-test",
@@ -167,6 +190,7 @@ def test_shadow_runtime_rejects_forecasts_before_champion_activation(monkeypatch
     with pytest.raises(ValueError, match="cannot precede champion activation"):
         run_champion_shadow_forecast(
             registry, "over_2_5", records(),
+            eligibility_registry=approved_eligibility_registry(),
             fit_cutoff_utc=NOW - timedelta(days=2),
             forecast_at_utc=NOW - timedelta(hours=1),
             expected_code_version="git:runtime-test",
@@ -182,6 +206,7 @@ def test_research_candidate_is_shadowed_against_active_champion_and_persisted(mo
     ledger = ShadowForecastLedger()
     result = run_candidate_shadow_forecast(
         registry, research_candidate, active_champion, records(),
+        eligibility_registry=approved_eligibility_registry(),
         ledger=ledger,
         match_id="prospective-fixture-001",
         competition="League",
@@ -294,6 +319,7 @@ def test_active_champion_health_shadow_runs_against_previous_champion(monkeypatc
     ledger = ShadowForecastLedger()
     forecast = run_active_champion_health_shadow_forecast(
         registry, "over_2_5", records(),
+        eligibility_registry=approved_eligibility_registry(),
         ledger=ledger, match_id="post-promotion-fixture",
         competition="League", kickoff_utc=NOW + timedelta(days=4),
         fit_cutoff_utc=NOW + timedelta(days=1),
