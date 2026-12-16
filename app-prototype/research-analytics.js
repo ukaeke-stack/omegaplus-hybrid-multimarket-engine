@@ -157,9 +157,55 @@
   const normalize=v=>v/total;
   return {available:true,classification:"exploratory_poisson_baseline_not_production_forecast",home_team:homeTeam,away_team:awayTeam,expected_goals:{home:Number(lambdaHome.toFixed(4)),away:Number(lambdaAway.toFixed(4))},probabilities:{home_win:normalize(homeWin),draw:normalize(draw),away_win:normalize(awayWin),over_2_5:normalize(over25),both_teams_to_score:normalize(btts)},most_likely_score_grid_cell:best,home_sample:home.length,away_sample:away.length,source_fixture_ids:{home:home.map(m=>m.fixture_id),away:away.map(m=>m.fixture_id)},rejected_count:rejected,cutoff:cutoff||null,model_notes:"Independent Poisson goal counts; expected goals are simple averages of verified home attack/away defence and away attack/home defence. No lineup, injury, strength adjustment, calibration or market data is included. Grid is truncated at "+maxGoals+" goals and normalized within that grid."};
  }
- function compareTeams(records,teamA,teamB,options={}){
+
+ function compareFormEdge(forecast,prices,{expectedSelections,cutoff,maxPriceAgeMinutes=60}={}){
+  const errors=[];
+  if(!isObject(forecast))throw new TypeError("An OMEGAPLUS forecast object is required.");
+  for(const key of ["forecast_id","fixture_id","market_key","selection","model_id","model_version","input_snapshot_id","generated_at"])if(!nonEmpty(forecast[key]))errors.push("missing_forecast_"+key);
+  if(forecast.producer!=="OMEGAPLUS")errors.push("forecast_not_from_omegaplus");
+  if(!Number.isFinite(forecast.probability)||forecast.probability<=0||forecast.probability>=1)errors.push("invalid_forecast_probability");
+  if(!validDate(forecast.generated_at))errors.push("invalid_forecast_timestamp");
+  if(!Array.isArray(prices)||!prices.length)throw new TypeError("Verified bookmaker price records are required.");
+  if(!Array.isArray(expectedSelections)||expectedSelections.length<2||expectedSelections.some(x=>!nonEmpty(x))||new Set(expectedSelections).size!==expectedSelections.length)throw new TypeError("Provide the complete, unique mutually exclusive outcome list for this market.");
+  if(!Number.isFinite(maxPriceAgeMinutes)||maxPriceAgeMinutes<=0)throw new RangeError("Maximum price age must be positive.");
+  if(cutoff!==undefined&&!validDate(cutoff))throw new TypeError("Cutoff must be an ISO date-time.");
+  if(errors.length)return {available:false,reason:"invalid_forecast_contract",errors};
+  const rows=[],rejected=[];
+  prices.forEach((p,index)=>{
+   const e=[];
+   if(!isObject(p))e.push("record_must_be_object");
+   else{
+    for(const key of ["fixture_id","market_key","selection","bookmaker","source_id","captured_at"])if(!nonEmpty(p[key]))e.push("missing_"+key);
+    if(!Number.isFinite(p.decimal_odds)||p.decimal_odds<=1)e.push("invalid_decimal_odds");
+    if(!validDate(p.captured_at))e.push("invalid_price_timestamp");
+    if(p.verified!==true)e.push("price_not_verified");
+   }
+   if(e.length){rejected.push({index,errors:e});return;}
+   if(p.fixture_id!==forecast.fixture_id||p.market_key!==forecast.market_key)return;
+   if(cutoff&&Date.parse(p.captured_at)>Date.parse(cutoff)){rejected.push({index,errors:["price_after_cutoff"]});return;}
+   rows.push(p);
+  });
+  const matches=rows.filter(p=>p.selection===forecast.selection);
+  if(!matches.length)return {available:false,reason:"no_matching_verified_price",rejected_count:rejected.length};
+  const bookmaker=matches[0].bookmaker,captured=matches[0].captured_at;
+  const book=rows.filter(p=>p.bookmaker===bookmaker&&p.captured_at===captured);
+  const bySelection=new Map();
+  book.forEach(p=>{if(bySelection.has(p.selection))bySelection.set(p.selection,null);else bySelection.set(p.selection,p);});
+  const missing=expectedSelections.filter(s=>!bySelection.get(s));
+  if(missing.length)return {available:false,reason:"incomplete_or_ambiguous_price_book",bookmaker,missing_selections:missing,rejected_count:rejected.length};
+  const selected=bySelection.get(forecast.selection);
+  if(!selected)return {available:false,reason:"forecast_selection_not_in_price_book",bookmaker,rejected_count:rejected.length};
+  const implied=expectedSelections.reduce((sum,s)=>sum+1/bySelection.get(s).decimal_odds,0);
+  const rawImplied=1/selected.decimal_odds,fairMarket=rawImplied/implied;
+  const ageMinutes=(Date.parse(forecast.generated_at)-Date.parse(captured))/60000;
+  if(ageMinutes<0)return {available:false,reason:"price_captured_after_forecast",bookmaker,rejected_count:rejected.length};
+  if(ageMinutes>maxPriceAgeMinutes)return {available:false,reason:"stale_market_price",age_minutes:ageMinutes,max_age_minutes:maxPriceAgeMinutes,bookmaker,rejected_count:rejected.length};
+  const edge=forecast.probability-fairMarket,ev=forecast.probability*selected.decimal_odds-1;
+  return {available:true,classification:"research_comparison_not_betting_advice",forecast_id:forecast.forecast_id,fixture_id:forecast.fixture_id,market_key:forecast.market_key,selection:forecast.selection,model_id:forecast.model_id,model_version:forecast.model_version,bookmaker,price_source_id:selected.source_id,price_captured_at:captured,forecast_generated_at:forecast.generated_at,decimal_odds:selected.decimal_odds,model_probability:forecast.probability,raw_implied_probability:rawImplied,market_overround:implied-1,normalized_market_probability:fairMarket,probability_edge:edge,expected_value_per_unit_stake:ev,price_age_minutes:ageMinutes,complete_outcomes:expectedSelections,rejected_count:rejected.length,notes:"Market probability is normalized across the supplied complete mutually exclusive outcome set to remove the bookmaker overround. Expected value uses the quoted decimal price and OMEGAPLUS probability; it is not a guarantee and depends on forecast calibration. Prices must be contemporaneous and independently verified."};
+ }
+\n function compareTeams(records,teamA,teamB,options={}){
   if(teamA.toLowerCase()===teamB.toLowerCase())throw new TypeError("Choose two different teams.");
   return {team_a:summarizeTeam(records,teamA,options),team_b:summarizeTeam(records,teamB,options),cutoff:options.cutoff||null};
  }
- return Object.freeze({validateMatch,summarizeTeam,summarizePlayerHitRate,summarizeRefereeEvents,wilsonInterval,compareTeams,simulateMatch});
+ return Object.freeze({validateMatch,summarizeTeam,summarizePlayerHitRate,summarizeRefereeEvents,wilsonInterval,compareTeams,simulateMatch,compareFormEdge});
 });
