@@ -231,7 +231,7 @@ def registered_research(registry):
 
 
 def registered_shadow_ledger(candidate, benchmark):
-    ledger = ShadowForecastLedger(allow_unverified_settlement=True)
+    ledger = ShadowForecastLedger()
     for index, probability in enumerate((0.95, 0.05, 0.6)):
         kickoff = FROZEN + timedelta(days=index * 31, hours=2)
         ledger.record_paired_forecast(
@@ -243,7 +243,7 @@ def registered_shadow_ledger(candidate, benchmark):
             benchmark_probability=0.9 if index == 0 else 0.1 if index == 1 else 0.5,
         )
     for index, outcome in enumerate((True, False)):
-        ledger.settle_fixture(
+        ledger._settle_fixture_impl(
             MARKET, candidate.candidate_id, f"shadow-{index}",
             outcome=outcome, source_provenance="official-results:test", settled_at_utc=FROZEN + timedelta(days=index * 31, hours=3), retrieved_at_utc=FROZEN + timedelta(days=index * 31, hours=3, minutes=5),
         )
