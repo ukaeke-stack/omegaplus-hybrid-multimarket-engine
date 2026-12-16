@@ -185,3 +185,18 @@ def test_model_approval_records_are_append_only(tmp_path):
     with sqlite3.connect(database) as connection:
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
             connection.execute("DELETE FROM model_value_approvals")
+
+
+
+def test_probability_intervals_must_be_complementary():
+    ledger, prediction, approval = setup_case()
+    with pytest.raises(ValueError, match="complementary"):
+        analyze(ledger, prediction, approval,
+                probability_intervals={"over": (0.52, 0.60), "under": (0.39, 0.48)})
+
+
+def test_value_diagnostic_requires_positive_lower_bound_for_robust_label():
+    ledger, prediction, approval = setup_case()
+    result = analyze(ledger, prediction, approval)
+    assert result["outcomes"]["over"]["diagnostic_classification"] == "positive_at_point_estimate_only"
+    assert result["outcomes"]["over"]["break_even_probability"] == pytest.approx(1 / 1.8)
