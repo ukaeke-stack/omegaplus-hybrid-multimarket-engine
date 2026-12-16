@@ -20,7 +20,7 @@ Install the package, prepare a finalized JSON envelope matching the publish_pred
 omegaplus-publish-report --input path/to/finalized-report.json --database /var/data/omegaplus-performance.sqlite
 ```
 
-The envelope requires stable report_id and selection_id values, an ISO report_date_wat, a timezone-aware ISO-8601 published_at_utc, and a non-empty selections array. Each selection requires fixture identity, competition, team names, timezone-aware kickoff, market, selection, and confidence percentage. Optional source references and a source manifest are retained in the publication record. The command does not invent missing evidence or selections.
+The envelope requires stable report_id and selection_id values, an ISO report_date_wat, a timezone-aware ISO-8601 published_at_utc, and a non-empty selections array. Each selection requires fixture identity, competition, team names, timezone-aware kickoff, market, selection, and confidence percentage. Every selection must include at least one source reference, and the report must include a non-empty source manifest. The OMEGAPLUS report type accepts only the over_2_5 market. The command does not invent missing evidence or selections.
 
 The database path must be on durable storage for operational use. A local or ephemeral filesystem is not a permanent ledger. Back up the database as operational data.
 
