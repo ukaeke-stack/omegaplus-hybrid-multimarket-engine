@@ -6,6 +6,8 @@ audience and token type against trusted runtime configuration.
 """
 from __future__ import annotations
 from dataclasses import dataclass
+import math
+import time
 from typing import Callable, Mapping, Protocol, Sequence
 
 class AccessTokenVerifier(Protocol):
@@ -58,9 +60,9 @@ class AccessTokenAuthenticator:
             raise PermissionError("invalid access token identity")
         if not isinstance(audiences, Sequence) or isinstance(audiences, (bytes, bytearray)) or self._audience not in audiences:
             raise PermissionError("invalid access token audience")
-        if isinstance(expires, bool) or not isinstance(expires, (int, float)) or expires <= now:
+        if isinstance(expires, bool) or not isinstance(expires, (int, float)) or not math.isfinite(expires) or expires <= now:
             raise PermissionError("access token expired or missing expiry")
-        if isinstance(not_before, bool) or not isinstance(not_before, (int, float)) or not_before > now:
+        if isinstance(not_before, bool) or not isinstance(not_before, (int, float)) or not math.isfinite(not_before) or not_before > now:
             raise PermissionError("access token is not yet valid")
         raw_memberships = claims.get("account_memberships", [])
         if not isinstance(raw_memberships, list):
@@ -91,8 +93,9 @@ class AccountReadAuthorizer:
         "forecast_history": frozenset({"owner", "admin", "analyst", "viewer"}),
         "verified_performance": frozenset({"owner", "admin", "analyst", "viewer"}),
     }
-    def __init__(self, *, directory: PrincipalDirectory) -> None:
+    def __init__(self, *, directory: PrincipalDirectory, clock: Callable[[], float] = time.time) -> None:
         self._directory = directory
+        self._clock = clock
 
     def can_read(self, *, principal_id: str, account_id: str, resource: str,
                  market_id: str, candidate_id: str) -> bool:
@@ -100,4 +103,4 @@ class AccountReadAuthorizer:
         if roles is None or not market_id.strip() or not candidate_id.strip():
             return False
         principal = self._directory.get(principal_id)
-        return bool(principal and principal.roles_for(account_id) & roles)
+        return bool(principal and principal.expires_at > self._clock() and principal.roles_for(account_id) & roles)
