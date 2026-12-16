@@ -11,6 +11,7 @@ from typing import Any
 
 from omegaplus_engine.odds.quotes import OddsQuote
 from omegaplus_engine.odds.source_reviews import SourceLicenceReview
+from omegaplus_engine.odds.model_approvals import ModelValueApproval
 
 
 _SCHEMA = """
@@ -55,6 +56,18 @@ CREATE TRIGGER IF NOT EXISTS source_reviews_no_update BEFORE UPDATE ON source_li
  BEGIN SELECT RAISE(ABORT, 'source reviews are append-only'); END;
 CREATE TRIGGER IF NOT EXISTS source_reviews_no_delete BEFORE DELETE ON source_licence_reviews
  BEGIN SELECT RAISE(ABORT, 'source reviews are append-only'); END;
+CREATE TABLE IF NOT EXISTS model_value_approvals (
+ approval_id TEXT PRIMARY KEY, model_id TEXT NOT NULL, model_version TEXT NOT NULL,
+ market_id TEXT NOT NULL, dataset_fingerprint TEXT NOT NULL, feature_version TEXT NOT NULL,
+ evidence_reference TEXT NOT NULL, approver_id TEXT NOT NULL, approved_at_utc TEXT NOT NULL,
+ effective_from_utc TEXT NOT NULL, expires_at_utc TEXT, record_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_model_approvals_identity
+ ON model_value_approvals(model_id, model_version, market_id, effective_from_utc);
+CREATE TRIGGER IF NOT EXISTS model_approvals_no_update BEFORE UPDATE ON model_value_approvals
+ BEGIN SELECT RAISE(ABORT, 'model approvals are append-only'); END;
+CREATE TRIGGER IF NOT EXISTS model_approvals_no_delete BEFORE DELETE ON model_value_approvals
+ BEGIN SELECT RAISE(ABORT, 'model approvals are append-only'); END;
 """
 
 
@@ -178,6 +191,60 @@ class OddsQuoteLedger:
             except Exception:
                 self._connection.execute("ROLLBACK")
                 raise
+
+    def append_model_value_approval(self, approval: ModelValueApproval) -> str:
+        """Persist an explicit human-governance model approval immutably."""
+        if not isinstance(approval, ModelValueApproval):
+            raise ValueError("approval must be a ModelValueApproval")
+        record = {
+            "approval_id": approval.approval_id, "model_id": approval.model_id,
+            "model_version": approval.model_version, "market_id": approval.market_id,
+            "dataset_fingerprint": approval.dataset_fingerprint,
+            "feature_version": approval.feature_version,
+            "evidence_reference": approval.evidence_reference, "approver_id": approval.approver_id,
+            "approved_at_utc": _iso(approval.approved_at_utc),
+            "effective_from_utc": _iso(approval.effective_from_utc),
+            "expires_at_utc": _iso(approval.expires_at_utc) if approval.expires_at_utc else None,
+        }
+        encoded = json.dumps(record, sort_keys=True, separators=(",", ":"))
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                old = self._connection.execute(
+                    "SELECT record_json FROM model_value_approvals WHERE approval_id = ?",
+                    (approval.approval_id,),
+                ).fetchone()
+                if old is not None:
+                    if old["record_json"] != encoded:
+                        raise ValueError("approval_id collision with different approval evidence")
+                    self._connection.execute("COMMIT")
+                    return approval.approval_id
+                self._connection.execute(
+                    """INSERT INTO model_value_approvals
+                    (approval_id, model_id, model_version, market_id, dataset_fingerprint,
+                     feature_version, evidence_reference, approver_id, approved_at_utc,
+                     effective_from_utc, expires_at_utc, record_json)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (approval.approval_id, approval.model_id, approval.model_version,
+                     approval.market_id, approval.dataset_fingerprint, approval.feature_version,
+                     approval.evidence_reference, approval.approver_id, record["approved_at_utc"],
+                     record["effective_from_utc"], record["expires_at_utc"], encoded),
+                )
+                self._connection.execute("COMMIT")
+                return approval.approval_id
+            except Exception:
+                self._connection.execute("ROLLBACK")
+                raise
+
+    def get_model_value_approval(self, approval_id: str) -> dict[str, Any]:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT record_json FROM model_value_approvals WHERE approval_id = ?",
+                (approval_id,),
+            ).fetchone()
+        if row is None:
+            raise KeyError(f"unknown model approval_id: {approval_id}")
+        return json.loads(row["record_json"])
 
     def _source_approved_at(self, source_id: str, terms_reference: str, at_utc: str) -> bool:
         with self._lock:
