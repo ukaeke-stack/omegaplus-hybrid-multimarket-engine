@@ -91,7 +91,7 @@ def evaluate_paper_exposure(
     peak = _amount(peak_bankroll, "peak_bankroll")
     if current > peak:
         raise ValueError("current_bankroll cannot exceed peak_bankroll")
-        drawdown = (peak - current) / peak
+    drawdown = (peak - current) / peak
     all_positions = positions + [proposed]
     total = sum((p.stake for p in all_positions), Decimal("0"))
     match_total = sum((p.stake for p in all_positions if p.match_id == proposed.match_id), Decimal("0"))
@@ -122,6 +122,7 @@ def evaluate_paper_exposure(
         "proposed_stake": str(proposed.stake), "total_exposure": str(total),
         "match_exposure": str(match_total), "correlation_exposure": str(correlated_total),
         "limits": {key: str(value) for key, value in limits.items()},
+        "correlation_basis": "caller_assigned_group; not statistically inferred",
         "violations": violations, "execution_authorized": False,
         "stake_recommendation": False,
     }
