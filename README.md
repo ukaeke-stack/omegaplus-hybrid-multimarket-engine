@@ -62,7 +62,8 @@ The capture orchestration layer enforces explicit provider grants, but it does n
 - The generator is connected to report publication and the live application; it currently consumes operator-supplied CSV exports rather than a configured live provider feed.
 - A durable, provider-neutral scheduled capture worker is implemented; it requires operator-supplied provider grants, endpoint mappings and environment credentials. Scheduled result polling and settlement orchestration remain to be implemented.
 - Historical training coverage and strict WFD-eligible records remain insufficient; chronological validation and predictive accuracy are not established.
-- Forecasting authorization is not granted. Production forecasting, model promotion and betting automation remain disabled.
+- Research-only Over 2.5 forecast generation and immutable publication are enabled when the operator supplies eligible, rights-reviewed history, upcoming fixtures and a fixed forecast timestamp. The output is explicitly unvalidated research, not calibrated confidence.
+- Production forecasting authorization is not granted. Production forecasting, model promotion and betting automation remain disabled.
 
 Do not interpret the presence of statistical model code or a running application as evidence that a model is trained, calibrated, accurate or approved for live use.
 

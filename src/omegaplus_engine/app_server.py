@@ -154,8 +154,12 @@ def create_application(ledger: PredictionPerformanceLedger | None = None):
                 return _json_response(start_response, "200 OK", {
                     "service": "OMEGAPLUS Hybrid Multi-Market Engine",
                     "mode": "research",
-                    "forecast_authorization": "not_granted",
+                    "research_forecast_generation": "enabled",
+                    "research_forecast_publication": "enabled",
+                    "forecast_authorization": "research_only_enabled",
                     "production_forecasting": False,
+                    "production_authorization": "not_granted",
+                    "model_promotion": False,
                     "betting_automation": False,
                     "published_reports_visible": len(reports),
                     "performance_through_today_wat": performance,

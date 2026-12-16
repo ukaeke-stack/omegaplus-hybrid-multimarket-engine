@@ -309,8 +309,12 @@ def generate_and_publish_daily_report(
         "forecast_at_utc": forecast_at.isoformat().replace("+00:00", "Z"),
         "model_validation_status": "not_established",
         "probability_calibration_status": "not_established",
-        "forecast_authorization": "not_granted",
+        "research_forecast_generation": "enabled",
+        "research_forecast_publication": "enabled",
+        "forecast_authorization": "research_only_enabled",
         "production_forecasting": False,
+        "production_authorization": "not_granted",
+        "model_promotion": False,
     }
     report = {
         "report_id": report_id,
@@ -336,7 +340,7 @@ def generate_and_publish_daily_report(
         "json_report": str(json_path),
         "markdown_report": str(markdown_path),
         "publication": publication,
-        "forecast_status": "research_only_not_validated_or_authorized",
+        "forecast_status": "research_only_enabled_not_validated",
     }
 
 
