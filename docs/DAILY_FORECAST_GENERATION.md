@@ -55,6 +55,7 @@ omegaplus-run-daily-report \
   --fixtures data/authorized-upcoming-fixtures.csv \
   --source-manifest config/source-rights.json \
   --report-id omegaplus-2026-12-16-over25-v1 \
+  --forecast-at-utc 2026-12-16T07:00:00Z \\
   --minimum-training-rows 100 \
   --json-output generated/2026-12-16.json \
   --markdown-output published/2026-12-16.md \
