@@ -6,6 +6,7 @@ trusted system boundaries.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import Enum
@@ -45,6 +46,21 @@ def _aware_utc(value: datetime, field_name: str) -> datetime:
     if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
         raise ValueError(f"{field_name} must be timezone-aware")
     return value.astimezone(timezone.utc)
+
+
+def _forecast_is_explicitly_non_production(forecast: object) -> bool:
+    """Recognize existing shadow/research envelope markers before publication."""
+    if not isinstance(forecast, Mapping):
+        return False
+    for flag in ("production_eligible", "deployment_authorized", "promotion_eligible"):
+        if flag in forecast and forecast[flag] is False:
+            return True
+    status = forecast.get("status")
+    if isinstance(status, str):
+        normalized = status.strip().casefold()
+        if "shadow" in normalized or "not_production" in normalized or "not_validated" in normalized:
+            return True
+    return False
 
 
 def evaluate_publication(context: PublicationContext) -> PublicationDecision:
@@ -95,7 +111,7 @@ def publish_forecast_if_eligible(
     forecast: object,
     publisher,
 ) -> dict:
-    """Invoke the supplied publication callback only after the safety gate passes.
+    """Invoke the supplied publication callback only after all gates pass.
 
     The caller must supply an already-authenticated, trusted publication
     callback. This function does not provide authentication or durable storage.
@@ -103,11 +119,14 @@ def publish_forecast_if_eligible(
     if not callable(publisher):
         raise TypeError("publisher must be callable")
     decision = evaluate_publication(context)
-    if not decision.allowed:
+    reasons = list(decision.reason_codes)
+    if _forecast_is_explicitly_non_production(forecast):
+        reasons.append("FORECAST_MARKED_NON_PRODUCTION")
+    if reasons:
         return {
             "status": "publication_blocked",
             "published": False,
-            "reason_codes": decision.reason_codes,
+            "reason_codes": tuple(reasons),
         }
     publication_result = publisher(forecast)
     return {
