@@ -3,6 +3,7 @@ import sqlite3
 
 import pytest
 
+from omegaplus_engine.data.fixture_migrations import Migration, apply_migrations
 from omegaplus_engine.data.fixture_database import (
     FixtureDatabase,
     FixtureDatabaseSettings,
