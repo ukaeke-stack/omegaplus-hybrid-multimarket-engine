@@ -13,7 +13,7 @@ KICKOFF = datetime(2026, 12, 1, 15, 0, tzinfo=UTC)
 
 
 def record(source, *, home_goals=2, away_goals=1, match_id="fixture-1",
-           home="Home FC", away="Away FC"):
+           home="Home FC", away="Away FC", result_state="full_time"):
     return MatchRecord(
         match_id=match_id,
         kickoff_utc=KICKOFF,
@@ -23,7 +23,8 @@ def record(source, *, home_goals=2, away_goals=1, match_id="fixture-1",
         home_goals=home_goals,
         away_goals=away_goals,
         source=source,
-        retrieved_at_utc=KICKOFF + timedelta(hours=3),
+        retrieved_at_utc=KICKOFF + timedelta(hours=6),
+        result_state=result_state,
     )
 
 
@@ -107,4 +108,53 @@ def test_service_rejects_fixture_identity_mismatch():
             ],
             settled_at_utc=datetime(2026, 12, 1, 17, 0, tzinfo=UTC),
         )
+    assert ledger.performance(report_date_wat="2026-12-01")["pending"] == 1
+
+def test_service_rejects_non_final_result_state_before_settlement():
+    ledger = published_ledger()
+    worker = service(ledger)
+    with pytest.raises(ValueError, match="explicitly declare a final result state"):
+        worker.settle_selection(
+            "selection-1",
+            [
+                record("provider-a", result_state="in_play"),
+                record("provider-b", result_state="in_play"),
+            ],
+            settled_at_utc=datetime(2026, 12, 1, 17, 0, tzinfo=UTC),
+        )
+    assert ledger.performance(report_date_wat="2026-12-01")["pending"] == 1
+
+
+
+def test_batch_settlement_continues_after_bad_fixture_and_is_idempotent():
+    ledger = published_ledger()
+    worker = service(ledger)
+    settled_at = datetime(2026, 12, 1, 17, 0, tzinfo=UTC)
+    batches = [
+        ("selection-1", [record("provider-a"), record("provider-b")]),
+        ("missing-selection", [record("provider-a"), record("provider-b")]),
+    ]
+
+    first = worker.settle_batch(batches, settled_at_utc=settled_at)
+    retry = worker.settle_batch(batches, settled_at_utc=settled_at)
+
+    assert first["attempted"] == 2
+    assert first["settled_or_reused"] == 1
+    assert first["rejected"] == 1
+    assert first["outcomes"][0]["status"] == "settlement_appended"
+    assert first["outcomes"][1]["status"] == "rejected"
+    assert retry["outcomes"][0]["status"] == "existing_settlement_reused"
+    assert ledger.performance(report_date_wat="2026-12-01")["win"] == 1
+
+
+def test_batch_rejects_duplicate_ids_before_any_settlement():
+    ledger = published_ledger()
+    worker = service(ledger)
+    settled_at = datetime(2026, 12, 1, 17, 0, tzinfo=UTC)
+    batches = [
+        ("selection-1", [record("provider-a"), record("provider-b")]),
+        ("selection-1", [record("provider-a"), record("provider-b")]),
+    ]
+    with pytest.raises(ValueError, match="duplicate selection_id"):
+        worker.settle_batch(batches, settled_at_utc=settled_at)
     assert ledger.performance(report_date_wat="2026-12-01")["pending"] == 1

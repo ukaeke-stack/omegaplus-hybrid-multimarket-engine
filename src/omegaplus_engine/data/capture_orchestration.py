@@ -148,6 +148,9 @@ class CaptureOrchestrator:
             raise ValueError("provider name must match the authorization grant")
         if name in self._providers:
             raise ValueError(f"provider {name!r} is already registered")
+        provider_hosts = getattr(provider, "allowed_hosts", None)
+        if provider_hosts is not None and frozenset(provider_hosts) != grant.allowed_hosts:
+            raise ValueError("provider HTTP host allowlist must exactly match the registered capture grant")
         self._providers[name] = (provider, grant)
 
     def capture(self, provider_name: str, request: CaptureRequest) -> CaptureReceipt:

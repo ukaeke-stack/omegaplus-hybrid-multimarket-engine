@@ -391,7 +391,7 @@ class PredictionPerformanceLedger:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 selection = connection.execute(
-                    "SELECT kickoff_utc FROM published_selections WHERE selection_id = ?",
+                    "SELECT kickoff_utc, market, selection FROM published_selections WHERE selection_id = ?",
                     (selection_id,),
                 ).fetchone()
                 if selection is None:
@@ -399,6 +399,16 @@ class PredictionPerformanceLedger:
                 kickoff = datetime.fromisoformat(selection["kickoff_utc"])
                 if datetime.fromisoformat(settled) < kickoff:
                     raise ValueError("settlement cannot precede fixture kickoff")
+                if (
+                    status != "void"
+                    and selection["market"] == "over_2_5"
+                    and selection["selection"].strip().lower() in {"over 2.5", "over 2.5 goals"}
+                ):
+                    expected_status = "win" if home_goals + away_goals >= 3 else "loss"
+                    if status != expected_status:
+                        raise ValueError(
+                            "Over 2.5 settlement status must agree with the recorded full-time score"
+                        )
                 latest = connection.execute(
                     "SELECT event_id, event_fingerprint FROM settlement_events "
                     "WHERE selection_id = ? ORDER BY event_id DESC LIMIT 1",
@@ -425,6 +435,26 @@ class PredictionPerformanceLedger:
             except Exception:
                 connection.execute("ROLLBACK")
                 raise
+
+    def list_reports(self, *, limit: int = 20) -> list[dict]:
+        """List actual immutable publications, newest first; never synthesize rows."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer from 1 to 100")
+        with self._connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT r.report_id, r.report_date_wat, r.report_type,
+                       r.timezone_name, r.published_at_utc, r.report_fingerprint,
+                       COUNT(s.selection_id) AS selection_count
+                FROM published_reports r
+                LEFT JOIN published_selections s ON s.report_id = r.report_id
+                GROUP BY r.report_id
+                ORDER BY r.report_date_wat DESC, r.published_at_utc DESC, r.report_id DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def report_history(self, report_id: str) -> dict:
         """Return a report's original selections and complete settlement event history."""
