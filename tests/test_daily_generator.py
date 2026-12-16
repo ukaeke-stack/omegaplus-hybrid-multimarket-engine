@@ -88,7 +88,7 @@ def test_generates_and_publishes_from_supplied_timestamped_source_files(tmp_path
 
     assert result["training_rows"] == 12
     assert result["eligible_fixtures"] == 1
-    assert result["forecast_status"] == "research_only_not_validated_or_authorized"
+    assert result["forecast_status"] == "research_only_enabled_not_validated"
     report = json.loads((tmp_path / "generated" / "report.json").read_text(encoding="utf-8"))
     assert report["selections"][0]["match_id"] == "fixture-upcoming-1"
     assert report["selections"][0]["market"] == "over_2_5"
