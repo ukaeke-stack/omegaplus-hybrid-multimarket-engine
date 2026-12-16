@@ -107,6 +107,8 @@ def analyze_binary_market_value(
         raise ValueError("one or more quotes lack authoritative source approval or are not eligible")
     quotes = [eligible[quote_id] for quote_id in ids]
     first = quotes[0]
+    if prediction.match_id != first["match_id"] or prediction.market_id != first["market_id"]:
+        raise ValueError("prediction fixture/market identity does not match selected quotes")
     identity_fields = ("match_id", "market_id", "bookmaker_id", "source_id",
                        "source_terms_reference", "kickoff_utc", "line")
     if any(any(q[field] != first[field] for field in identity_fields) for q in quotes[1:]):
