@@ -122,5 +122,5 @@ def audit_source_observations(input_path: str | Path, output_path: str | Path | 
         destination.parent.mkdir(parents=True, exist_ok=True)
         with destination.open("x", encoding="utf-8") as handle:
             json.dump(report, handle, indent=2, ensure_ascii=False, sort_keys=True)
-            handle.write("\\n")
+            handle.write("\n")
     return report
