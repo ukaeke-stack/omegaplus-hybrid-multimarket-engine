@@ -73,7 +73,7 @@ def _process_claim(
         if adapter.source_id != run.source_id:
             raise ValueError("adapter source_id does not match queued source")
 
-        destination = Path(output_root) / run.source_id / run.run_id
+        destination = (Path(output_root) / run.source_id / run.run_id\n                      / f"attempt-{run.attempt_count:03d}")
         artifacts = import_registered_source(adapter, registry_path, destination)
         manifest = artifacts.manifest_path
         result = {
