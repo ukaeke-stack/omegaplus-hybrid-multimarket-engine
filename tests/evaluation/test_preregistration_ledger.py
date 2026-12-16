@@ -172,3 +172,19 @@ def test_rejects_ledger_registration_before_declared_plan_timestamp(tmp_path, mo
     )
     with pytest.raises(LedgerIntegrityError, match="cannot precede"):
         ledger.register(plan.to_dict())
+
+
+
+def test_verify_rejects_stored_ledger_time_before_declared_plan_time(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
+    path = tmp_path / "audit.sqlite"
+    ledger = PreregistrationLedger(path)
+    ledger.register(make_plan().to_dict())
+    with sqlite3.connect(path) as db:
+        db.execute("DROP TRIGGER preregistration_no_update")
+        db.execute(
+            "UPDATE preregistration_records SET registered_at_utc = ?",
+            ("2025-12-31T23:59:59Z",),
+        )
+    with pytest.raises(LedgerIntegrityError, match="predates the plan's declared"):
+        ledger.verify()
