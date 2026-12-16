@@ -39,7 +39,7 @@ def record(ledger, item, benchmark, index, probability=0.7):
 
 
 def test_paired_forecast_and_settlement_are_idempotent_but_conflicts_fail():
-    ledger = ShadowForecastLedger()
+    ledger = ShadowForecastLedger(allow_unverified_settlement=True)
     item, benchmark = candidate(), candidate(180)
     first = record(ledger, item, benchmark, 0, 0.8)
     repeated = record(ledger, item, benchmark, 0, 0.8)
@@ -68,7 +68,7 @@ def test_paired_forecast_and_settlement_are_idempotent_but_conflicts_fail():
 
 
 def test_forecast_must_be_frozen_and_recorded_before_kickoff():
-    ledger = ShadowForecastLedger()
+    ledger = ShadowForecastLedger(allow_unverified_settlement=True)
     item, benchmark = candidate(), candidate(180)
     kickoff = NOW + timedelta(days=1)
     with pytest.raises(ValueError, match="before fixture kickoff"):
@@ -92,7 +92,7 @@ def test_forecast_must_be_frozen_and_recorded_before_kickoff():
 
 
 def test_settlement_requires_registered_forecast_and_cannot_precede_kickoff():
-    ledger = ShadowForecastLedger()
+    ledger = ShadowForecastLedger(allow_unverified_settlement=True)
     item, benchmark = candidate(), candidate(180)
     with pytest.raises(KeyError, match="no prospective shadow forecast"):
         ledger.settle_fixture(
@@ -109,7 +109,7 @@ def test_settlement_requires_registered_forecast_and_cannot_precede_kickoff():
 
 
 def test_shadow_evidence_uses_only_settled_rows_and_returns_partition_fixture_ids():
-    ledger = ShadowForecastLedger()
+    ledger = ShadowForecastLedger(allow_unverified_settlement=True)
     item, benchmark = candidate(), candidate(180)
     for index, probability in enumerate((0.8, 0.3, 0.65, 0.9)):
         record(ledger, item, benchmark, index, probability)
@@ -144,7 +144,7 @@ def test_shadow_evidence_uses_only_settled_rows_and_returns_partition_fixture_id
 
 
 def test_candidate_shadow_cohort_cannot_mix_active_benchmark_identity():
-    ledger = ShadowForecastLedger()
+    ledger = ShadowForecastLedger(allow_unverified_settlement=True)
     item = candidate()
     benchmark_a = candidate(180)
     benchmark_b = candidate(240)
@@ -155,7 +155,7 @@ def test_candidate_shadow_cohort_cannot_mix_active_benchmark_identity():
 
 
 def test_evidence_requires_at_least_one_settled_forecast():
-    ledger = ShadowForecastLedger()
+    ledger = ShadowForecastLedger(allow_unverified_settlement=True)
     item, benchmark = candidate(), candidate(180)
     record(ledger, item, benchmark, 0)
     with pytest.raises(ValueError, match="at least one settled"):
@@ -165,7 +165,7 @@ def test_evidence_requires_at_least_one_settled_forecast():
 
 
 def test_settlement_requires_nonempty_provenance_and_later_retrieval_time():
-    ledger = ShadowForecastLedger()
+    ledger = ShadowForecastLedger(allow_unverified_settlement=True)
     item, benchmark = candidate(), candidate(180)
     record(ledger, item, benchmark, 0)
     settled = NOW + timedelta(days=1, hours=3)
@@ -188,7 +188,7 @@ def test_settlement_requires_nonempty_provenance_and_later_retrieval_time():
 def test_settle_from_canonical_match_record_derives_over_2_5_and_checks_fixture_identity():
     from omegaplus_engine.data.ingest import MatchRecord
 
-    ledger = ShadowForecastLedger()
+    ledger = ShadowForecastLedger(allow_unverified_settlement=True)
     item, benchmark = candidate(), candidate(180)
     record(ledger, item, benchmark, 0)
     kickoff = NOW + timedelta(days=1)
@@ -215,7 +215,7 @@ def test_settle_from_canonical_match_record_derives_over_2_5_and_checks_fixture_
 def test_settle_from_match_record_rejects_pre_kickoff_or_invalid_scores():
     from omegaplus_engine.data.ingest import MatchRecord
 
-    ledger = ShadowForecastLedger()
+    ledger = ShadowForecastLedger(allow_unverified_settlement=True)
     item, benchmark = candidate(), candidate(180)
     record(ledger, item, benchmark, 0)
     kickoff = NOW + timedelta(days=1)
@@ -238,7 +238,7 @@ def test_settle_from_match_record_rejects_pre_kickoff_or_invalid_scores():
 
 
 def test_health_window_uses_paired_chronological_block_bootstrap_and_is_deterministic():
-    ledger = ShadowForecastLedger()
+    ledger = ShadowForecastLedger(allow_unverified_settlement=True)
     item, benchmark = candidate(), candidate(180)
     for index in range(30):
         kickoff = NOW + timedelta(days=index + 1)
@@ -273,7 +273,7 @@ def test_health_window_uses_paired_chronological_block_bootstrap_and_is_determin
 
 
 def test_health_window_rejects_underpowered_sample_and_invalid_bootstrap_configuration():
-    ledger = ShadowForecastLedger()
+    ledger = ShadowForecastLedger(allow_unverified_settlement=True)
     item, benchmark = candidate(), candidate(180)
     for index in range(3):
         kickoff = NOW + timedelta(days=index + 1)
@@ -300,7 +300,7 @@ def test_health_window_rejects_underpowered_sample_and_invalid_bootstrap_configu
 
 
 def test_health_window_fingerprint_is_scoped_to_selected_fixture_window():
-    ledger = ShadowForecastLedger()
+    ledger = ShadowForecastLedger(allow_unverified_settlement=True)
     item, benchmark = candidate(), candidate(180)
     for index in range(4):
         kickoff = NOW + timedelta(days=index + 1)
