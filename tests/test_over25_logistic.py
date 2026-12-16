@@ -6,6 +6,7 @@ import pytest
 from omegaplus_engine.models.over25_logistic import (
     FEATURES, Over25TrainingRow, fit_over25_logistic_candidate,
 )
+from omegaplus_engine.data.source_registry import DataSource
 
 UTC = timezone.utc
 CUTOFF = datetime(2025, 1, 1, tzinfo=UTC)
@@ -32,10 +33,24 @@ def rows(count=240):
     return tuple(result)
 
 
+SOURCE = DataSource(
+    source_id="approved-test-source", provider_name="Test fixture source",
+    source_type="public_dataset", enabled=True, training_approved=True,
+)
+
+
+def source_arguments(data):
+    return {
+        "row_sources": {row.match_id: SOURCE.source_id for row in data},
+        "source_registry": {SOURCE.source_id: SOURCE},
+    }
+
+
 def fit(data=None):
+    data = data or rows()
     return fit_over25_logistic_candidate(
-        data or rows(), dataset_fingerprint=FP, fit_cutoff_utc=CUTOFF,
-        training_authorized=True,
+        data, dataset_fingerprint=FP, fit_cutoff_utc=CUTOFF,
+        training_authorized=True, **source_arguments(data),
     )
 
 
@@ -69,12 +84,13 @@ def test_rejects_bad_fingerprint_and_small_dataset():
     with pytest.raises(ValueError, match="SHA-256"):
         fit_over25_logistic_candidate(
             rows(), dataset_fingerprint="bad", fit_cutoff_utc=CUTOFF,
-            training_authorized=True,
+            training_authorized=True, **source_arguments(rows()),
         )
     with pytest.raises(ValueError, match="at least"):
+        data = rows(30)
         fit_over25_logistic_candidate(
-            rows(30), dataset_fingerprint=FP, fit_cutoff_utc=CUTOFF,
-            training_authorized=True,
+            data, dataset_fingerprint=FP, fit_cutoff_utc=CUTOFF,
+            training_authorized=True, **source_arguments(data),
         )
 
 
@@ -103,3 +119,54 @@ def test_rejects_missing_extra_nonfinite_and_negative_features():
     invalid[FEATURES[0]] = math.nan
     with pytest.raises(ValueError, match="finite"):
         fit(tuple([Over25TrainingRow(f"x{i}", CUTOFF-timedelta(days=240-i), invalid, i%2) for i in range(240)]))
+
+
+def test_fit_rejects_missing_source_approval_inputs():
+    with pytest.raises(PermissionError, match="row_sources and source_registry are required"):
+        fit_over25_logistic_candidate(
+            rows(), dataset_fingerprint=FP, fit_cutoff_utc=CUTOFF,
+            training_authorized=True,
+        )
+
+
+def test_fit_rejects_unregistered_or_unapproved_training_sources():
+    data = rows()
+    mapping = {row.match_id: "unregistered" for row in data}
+    with pytest.raises(PermissionError, match="missing or mismatched"):
+        fit_over25_logistic_candidate(
+            data, dataset_fingerprint=FP, fit_cutoff_utc=CUTOFF,
+            training_authorized=True, row_sources=mapping, source_registry={},
+        )
+    disabled = DataSource(
+        source_id="disabled", provider_name="Test", source_type="public_dataset",
+        enabled=False, training_approved=True,
+    )
+    mapping = {row.match_id: "disabled" for row in data}
+    with pytest.raises(PermissionError, match="is disabled"):
+        fit_over25_logistic_candidate(
+            data, dataset_fingerprint=FP, fit_cutoff_utc=CUTOFF,
+            training_authorized=True, row_sources=mapping,
+            source_registry={"disabled": disabled},
+        )
+    not_approved = DataSource(
+        source_id="not-approved", provider_name="Test", source_type="public_dataset",
+        enabled=True, training_approved=False,
+    )
+    mapping = {row.match_id: "not-approved" for row in data}
+    with pytest.raises(PermissionError, match="not approved for model training"):
+        fit_over25_logistic_candidate(
+            data, dataset_fingerprint=FP, fit_cutoff_utc=CUTOFF,
+            training_authorized=True, row_sources=mapping,
+            source_registry={"not-approved": not_approved},
+        )
+
+
+def test_fit_requires_exact_row_to_source_mapping():
+    data = rows()
+    mapping = {row.match_id: SOURCE.source_id for row in data[:-1]}
+    with pytest.raises(PermissionError, match="exactly one approved source"):
+        fit_over25_logistic_candidate(
+            data, dataset_fingerprint=FP, fit_cutoff_utc=CUTOFF,
+            training_authorized=True, row_sources=mapping,
+            source_registry={SOURCE.source_id: SOURCE},
+        )
