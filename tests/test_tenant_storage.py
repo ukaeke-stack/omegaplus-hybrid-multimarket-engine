@@ -1,4 +1,5 @@
 import pytest
+import sqlite3
 from omegaplus_engine.data.tenant_storage import TenantStorageRouter
 
 
@@ -29,7 +30,7 @@ def test_unowned_existing_database_is_not_adopted(tmp_path):
     root.mkdir()
     router = TenantStorageRouter(root)
     path = router.database_path_for("account-a")
-    path.write_bytes(b"pre-existing unowned database file")
+    sqlite3.connect(path).close()
     with pytest.raises(PermissionError, match="no ownership metadata"):
         router.open_account("account-a")
     assert router._accounts == {}
