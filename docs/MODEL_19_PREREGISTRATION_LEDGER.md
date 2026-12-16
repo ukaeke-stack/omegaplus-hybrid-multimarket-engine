@@ -33,7 +33,6 @@ payload and fingerprint before registration and during verification. A
 self-consistent hash over an incomplete or extended arbitrary mapping is not
 accepted as a valid pre-registration plan.
 
-
 ## In-memory operation
 
 The ledger supports `PreregistrationLedger(":memory:")` using a unique named

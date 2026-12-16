@@ -56,6 +56,58 @@ class GovernedExpectedGoalsCandidate:
     forecasting_authorized: bool = False
     production_authorized: bool = False
 
+    @property
+    def artifact_fingerprint(self) -> str:
+        """Fingerprint the complete fitted estimator and its frozen training contract."""
+        model = self.model
+        if not isinstance(model, ExpectedGoalsModel):
+            raise ValueError("candidate model must be an ExpectedGoalsModel")
+        candidate_cutoff = self.fit_cutoff_utc
+        model_cutoff = model.fit_cutoff_utc
+        for name, value in (("candidate fit cutoff", candidate_cutoff), ("model fit cutoff", model_cutoff)):
+            if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+                raise ValueError(f"{name} must be timezone-aware")
+        if candidate_cutoff.astimezone(timezone.utc) != model_cutoff.astimezone(timezone.utc):
+            raise ValueError("candidate and fitted model cutoffs do not match")
+        if model.training_rows != self.training_rows:
+            raise ValueError("candidate and fitted model training row counts do not match")
+        _validate_fingerprint(self.dataset_fingerprint, "dataset_fingerprint")
+        _validate_fingerprint(self.readiness_audit_fingerprint, "readiness_audit_fingerprint")
+        _validate_fingerprint(self.training_fingerprint, "training_fingerprint")
+        payload = {
+            "schema": "omegaplus-governed-expected-goals-candidate-v1",
+            "dataset_fingerprint": self.dataset_fingerprint,
+            "readiness_audit_fingerprint": self.readiness_audit_fingerprint,
+            "training_fingerprint": self.training_fingerprint,
+            "fit_cutoff_utc": self.fit_cutoff_utc.astimezone(timezone.utc).isoformat(),
+            "training_rows": self.training_rows,
+            "fitted_parameter_families": list(self.fitted_parameter_families),
+            "model": {
+                "fit_cutoff_utc": model.fit_cutoff_utc.astimezone(timezone.utc).isoformat(),
+                "prior_strength": model.prior_strength,
+                "global_home_goals": model.global_home_goals,
+                "global_away_goals": model.global_away_goals,
+                "competition_rates": [
+                    [key, values[0], values[1]]
+                    for key, values in sorted(model.competition_rates.items())
+                ],
+                "team_home": [
+                    [key[0], key[1], value.matches, value.goals_for, value.goals_against]
+                    for key, value in sorted(model.team_home.items())
+                ],
+                "team_away": [
+                    [key[0], key[1], value.matches, value.goals_for, value.goals_against]
+                    for key, value in sorted(model.team_away.items())
+                ],
+                "training_rows": model.training_rows,
+            },
+        }
+        encoded = json.dumps(
+            payload, sort_keys=True, separators=(",", ":"),
+            ensure_ascii=False, allow_nan=False,
+        )
+        return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
     def predict(self, *, home_team: str, away_team: str, competition: str) -> dict:
         """Return candidate rates; caller must enforce separate forecast gates."""
         return self.model.predict(

@@ -83,6 +83,11 @@ def test_rejects_unsupported_primary_metric():
         make_plan(primary_metric="accuracy")
 
 
+def test_rejects_non_string_primary_metric_without_type_error():
+    with pytest.raises(ValueError, match="primary_metric"):
+        make_plan(primary_metric=["log_loss"])
+
+
 def test_rejects_invalid_holdout_window():
     with pytest.raises(ValueError, match="later"):
         make_plan(holdout_end_utc=datetime(2026, 2, 1, tzinfo=UTC))

@@ -8,10 +8,10 @@ from omegaplus_engine.evaluation.preregistration_ledger import LedgerIntegrityEr
 UTC = timezone.utc
 
 
-def make_plan(plan_id="plan-1"):
+def make_plan(plan_id="plan-1", registered_at_utc=datetime(2026, 1, 1, tzinfo=UTC)):
     return create_preregistered_evaluation_plan(
         plan_id=plan_id,
-        registered_at_utc=datetime(2026, 1, 1, tzinfo=UTC),
+        registered_at_utc=registered_at_utc,
         holdout_start_utc=datetime(2027, 1, 1, tzinfo=UTC),
         holdout_end_utc=datetime(2027, 6, 1, tzinfo=UTC),
         candidate_ids=("poisson", "logistic"),
@@ -88,7 +88,6 @@ def test_verify_detects_owner_level_tampering(tmp_path, monkeypatch):
         ledger.verify()
 
 
-
 def test_rejects_incomplete_plan_even_with_recomputed_fingerprint(tmp_path, monkeypatch):
     import hashlib
     import json
@@ -97,7 +96,6 @@ def test_rejects_incomplete_plan_even_with_recomputed_fingerprint(tmp_path, monk
     ledger = PreregistrationLedger(tmp_path / "audit.sqlite")
     plan = make_plan().to_dict()
     plan.pop("hypothesis_ids")
-    plan.pop("plan_fingerprint")
     payload = json.dumps(plan, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     plan["plan_fingerprint"] = hashlib.sha256(payload.encode()).hexdigest()
     with pytest.raises(LedgerIntegrityError, match="complete MODEL-18 schema"):
@@ -120,6 +118,111 @@ def test_rejects_noncanonical_plan_fields_even_with_valid_fingerprint(tmp_path, 
 
 
 
+def test_unicode_plan_fields_round_trip_through_ledger(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
+    ledger = PreregistrationLedger(tmp_path / "audit.sqlite")
+    plan = make_plan("plan-café-東京").to_dict()
+    ledger.register(plan)
+    assert ledger.verify()["record_count"] == 1
+
+
+def test_verify_normalizes_malformed_stored_timestamp(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
+    path = tmp_path / "audit.sqlite"
+    ledger = PreregistrationLedger(path)
+    ledger.register(make_plan().to_dict())
+    with sqlite3.connect(path) as db:
+        db.execute("DROP TRIGGER preregistration_no_update")
+        db.execute(
+            "UPDATE preregistration_records SET registered_at_utc = ?",
+            ("not-a-timestamp",),
+        )
+    with pytest.raises(LedgerIntegrityError, match="stored ledger registration timestamp is invalid"):
+        ledger.verify()
+
+
+
+def test_rejects_non_json_plan_values_as_integrity_error(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
+    ledger = PreregistrationLedger(tmp_path / "audit.sqlite")
+    plan = make_plan().to_dict()
+    plan["unexpected"] = float("nan")
+    with pytest.raises(LedgerIntegrityError, match="finite JSON-compatible"):
+        ledger.register(plan)
+
+
+
+def test_verify_plan_accepts_immutable_plan_and_mapping(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
+    ledger = PreregistrationLedger(tmp_path / "audit.sqlite")
+    plan = make_plan("verify-plan")
+    ledger.register(plan.to_dict())
+
+    assert ledger.verify_plan(plan)["plan_id"] == "verify-plan"
+    assert ledger.verify_plan(plan.to_dict())["plan_id"] == "verify-plan"
+
+
+
+def test_rejects_ledger_registration_before_declared_plan_timestamp(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch, datetime(2026, 6, 1, tzinfo=UTC))
+    ledger = PreregistrationLedger(tmp_path / "audit.sqlite")
+    plan = make_plan(
+        "future-declaration",
+        registered_at_utc=datetime(2026, 7, 1, tzinfo=UTC),
+    )
+    with pytest.raises(LedgerIntegrityError, match="cannot precede"):
+        ledger.register(plan.to_dict())
+
+
+
+def test_verify_rejects_stored_ledger_time_before_declared_plan_time(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
+    path = tmp_path / "audit.sqlite"
+    ledger = PreregistrationLedger(path)
+    ledger.register(make_plan().to_dict())
+    with sqlite3.connect(path) as db:
+        db.execute("DROP TRIGGER preregistration_no_update")
+        db.execute(
+            "UPDATE preregistration_records SET registered_at_utc = ?",
+            ("2025-12-31T23:59:59Z",),
+        )
+    with pytest.raises(LedgerIntegrityError, match="predates the plan's declared"):
+        ledger.verify()
+
+
+def test_register_persists_the_validated_mapping_snapshot(tmp_path, monkeypatch):
+    from collections.abc import Mapping
+    import json
+
+    freeze_clock(monkeypatch)
+    plan = make_plan("stable-snapshot").to_dict()
+
+    class ChangingMapping(Mapping):
+        def __init__(self, values):
+            self.values = values
+            self.iterations = 0
+
+        def __iter__(self):
+            self.iterations += 1
+            return iter(self.values)
+
+        def __len__(self):
+            return len(self.values)
+
+        def __getitem__(self, key):
+            if self.iterations >= 2 and key == "plan_id":
+                return "mutated-after-validation"
+            return self.values[key]
+
+    supplied = ChangingMapping(plan)
+    ledger = PreregistrationLedger(tmp_path / "snapshot.sqlite")
+    record = ledger.register(supplied)
+
+    assert supplied.iterations == 1
+    # JSON storage normalizes tuples to arrays; compare the canonical JSON snapshot.
+    assert json.loads(record["plan_json"]) == json.loads(json.dumps(plan))
+    assert ledger.verify_plan(plan)["plan_id"] == "stable-snapshot"
+
 def test_in_memory_database_persists_across_operations(monkeypatch):
     freeze_clock(monkeypatch)
     ledger = PreregistrationLedger(":memory:")
@@ -131,7 +234,6 @@ def test_in_memory_database_persists_across_operations(monkeypatch):
     assert len(ledger.records()) == 2
     ledger.close()
 
-
 def test_in_memory_databases_are_isolated(monkeypatch):
     freeze_clock(monkeypatch)
     first = PreregistrationLedger(":memory:")
@@ -141,7 +243,6 @@ def test_in_memory_databases_are_isolated(monkeypatch):
     assert second.verify()["record_count"] == 0
     first.close()
     second.close()
-
 
 def test_closed_in_memory_ledger_rejects_operations(monkeypatch):
     freeze_clock(monkeypatch)
