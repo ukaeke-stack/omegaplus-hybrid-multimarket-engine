@@ -104,18 +104,24 @@ function renderReportPerformance(snapshot) {
 async function loadReport(id) {
   $("detail-title").textContent = "Loading report…";
   $("report-performance").replaceChildren();
+  const encoded = encodeURIComponent(id);
+  let report;
   try {
-    const encoded = encodeURIComponent(id);
-    const [report, performance] = await Promise.all([
-      api(`/api/v1/reports/${encoded}`),
-      api(`/api/v1/reports/${encoded}/performance`)
-    ]);
+    report = await api(`/api/v1/reports/${encoded}`);
     renderReport(report);
-    renderReportPerformance(performance);
   } catch (error) {
     $("detail-title").textContent = "Unable to load report";
     $("detail-meta").textContent = error.message;
-    $("report-performance").replaceChildren(el("p", "empty error", "Report performance could not be loaded."));
+    $("report-performance").replaceChildren(el("p", "empty error", "Report performance is unavailable until a report loads."));
+    return;
+  }
+  try {
+    const performance = await api(`/api/v1/reports/${encoded}/performance`);
+    renderReportPerformance(performance);
+  } catch (error) {
+    $("report-performance").replaceChildren(
+      el("p", "empty error", `Report loaded, but performance could not be retrieved: ${error.message}`)
+    );
   }
 }
 async function refresh() {
