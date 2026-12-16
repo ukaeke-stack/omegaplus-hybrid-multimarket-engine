@@ -161,3 +161,19 @@ def test_malformed_basic_auth_is_rejected(monkeypatch):
     app = create_application(PredictionPerformanceLedger())
     response, _ = request(app, "/api/v1/status", authorization="Basic !!!")
     assert response["status"] == "401 Unauthorized"
+
+
+def test_status_exposes_research_only_authorization_without_production_access(monkeypatch):
+    monkeypatch.delenv("OMEGAPLUS_ACCESS_USER", raising=False)
+    monkeypatch.delenv("OMEGAPLUS_ACCESS_PASSWORD", raising=False)
+    app = create_application(PredictionPerformanceLedger())
+    response, body = request(app, "/api/v1/status")
+    status = json.loads(body)
+    assert response["status"] == "200 OK"
+    assert status["research_forecast_generation"] == "enabled"
+    assert status["research_forecast_publication"] == "enabled"
+    assert status["forecast_authorization"] == "research_only_enabled"
+    assert status["production_forecasting"] is False
+    assert status["production_authorization"] == "not_granted"
+    assert status["model_promotion"] is False
+    assert status["betting_automation"] is False
