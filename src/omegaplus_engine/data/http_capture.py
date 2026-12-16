@@ -52,6 +52,8 @@ class UrllibCaptureProvider:
     ) -> None:
         if not isinstance(provider_name, str) or not provider_name.strip():
             raise ValueError("provider_name must be non-empty")
+        if not isinstance(allowed_hosts, (set, frozenset)):
+            raise TypeError("allowed_hosts must be a set or frozenset of hostnames")
         normalized = frozenset(
             host.strip().lower().rstrip(".") for host in allowed_hosts
             if isinstance(host, str) and host.strip()
@@ -88,7 +90,7 @@ class UrllibCaptureProvider:
             raise TypeError("request must be a CaptureRequest")
         parsed = urlparse(request.endpoint)
         host = (parsed.hostname or "").lower().rstrip(".")
-        if parsed.scheme != "https" or host not in self._allowed_hosts:
+        if parsed.scheme != "https" or host not in self._allowed_hosts or parsed.port not in (None, 443):
             raise ValueError("request endpoint is outside the provider HTTPS host allowlist")
         sensitive_query_names = {
             "api_key", "apikey", "access_token", "token", "authorization", "key", "password"
@@ -106,6 +108,8 @@ class UrllibCaptureProvider:
                 raise RuntimeError(
                     f"required provider credential environment variable is missing: {self._bearer_token_env}"
                 )
+            if "\r" in token or "\n" in token:
+                raise ValueError("provider bearer token must be a single-line value")
             headers["Authorization"] = f"Bearer {token}"
 
         outbound = Request(request.endpoint, headers=headers, method="GET")
@@ -119,11 +123,13 @@ class UrllibCaptureProvider:
             declared_length = response.headers.get("Content-Length")
             if declared_length:
                 try:
-                    if int(declared_length) > self._max_bytes:
-                        raise ValueError("provider response exceeds max_response_bytes")
+                    length = int(declared_length)
                 except ValueError as exc:
-                    if str(exc) == "provider response exceeds max_response_bytes":
-                        raise
+                    raise ValueError("provider Content-Length must be an integer") from exc
+                if length < 0:
+                    raise ValueError("provider Content-Length cannot be negative")
+                if length > self._max_bytes:
+                    raise ValueError("provider response exceeds max_response_bytes")
             body = response.read(self._max_bytes + 1)
             if len(body) > self._max_bytes:
                 raise ValueError("provider response exceeds max_response_bytes")
