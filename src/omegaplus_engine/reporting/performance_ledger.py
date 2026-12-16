@@ -133,6 +133,8 @@ class PredictionPerformanceLedger:
         if not isinstance(selections, list) or not selections:
             raise ValueError("a published report must contain at least one selection")
         published = _utc(published_at_utc, "published_at_utc")
+        if datetime.fromisoformat(published).astimezone(_WAT).date() != report_date:
+            raise ValueError("published_at_utc must fall on report_date_wat in Africa/Lagos")
         manifest = source_manifest or {}
         if not isinstance(manifest, dict):
             raise ValueError("source_manifest must be a dictionary")
