@@ -167,9 +167,7 @@ class ProviderIngestionLedger:
             raise ValueError("source_id must be non-empty")
         if not isinstance(idempotency_key, str) or not idempotency_key.strip():
             raise ValueError("idempotency_key must be non-empty")
-        if isinstance(max_attempts, bool) or max_attempts < 1:
-            raise ValueError("max_attempts must be a positive integer")
-        if not isinstance(max_attempts, int):
+        if isinstance(max_attempts, bool) or not isinstance(max_attempts, int) or max_attempts < 1:
             raise ValueError("max_attempts must be a positive integer")
         moment = _utc(now or datetime.now(timezone.utc), "now")
         run_id = secrets.token_hex(16)
@@ -341,7 +339,8 @@ class ProviderIngestionLedger:
                 row = self._db.execute("SELECT * FROM ingestion_runs WHERE run_id = ?", (run_id,)).fetchone()
                 self._require_lease(row, worker_id, lease_token, moment)
                 terminal = row["attempt_count"] >= row["max_attempts"]
-                delay = min(base_delay_seconds * (2 ** max(0, row["attempt_count"] - 1)), max_delay_seconds)
+                exponent = min(max(0, row["attempt_count"] - 1), 63)
+                delay = min(base_delay_seconds * (2 ** exponent), max_delay_seconds)
                 next_at = moment if terminal else moment + timedelta(seconds=delay)
                 status = "failed" if terminal else "retry_wait"
                 self._db.execute(
