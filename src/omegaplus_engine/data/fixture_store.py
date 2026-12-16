@@ -167,10 +167,10 @@ class FixtureStore:
                 retrieved_at_utc TEXT NOT NULL,
                 payload_json TEXT NOT NULL,
                 verified INTEGER NOT NULL CHECK(verified IN (0, 1)),
-                UNIQUE(source_id, source_record_id, source_fingerprint)
+                UNIQUE(source_id, source_record_id, source_fingerprint, retrieved_at_utc)
             );
             CREATE INDEX IF NOT EXISTS idx_fixture_observations_latest
-                ON fixture_observations(fixture_id, source_id, retrieved_at_utc);
+                ON fixture_observations(source_id, source_record_id, retrieved_at_utc);
             CREATE INDEX IF NOT EXISTS idx_fixture_observations_identity
                 ON fixture_observations(identity_key, fixture_id);
             CREATE TRIGGER IF NOT EXISTS fixture_observations_no_update
@@ -210,14 +210,23 @@ class FixtureStore:
                         "SELECT observation_id, payload_json FROM fixture_observations "
                         "WHERE source_id = ? AND source_record_id = ? AND source_fingerprint = ?",
                         (source["source_id"], source["record_id"], source["fingerprint"]),
-                    ).fetchone()
-                    if existing is not None:
-                        if existing["payload_json"] != payload:
-                            raise ValueError(
-                                "source fingerprint collision: same source record and fingerprint "
-                                "produced different canonical content"
-                            )
-                        continue
+                    ).fetchall()
+                    content_record = json.loads(payload)
+                    content_record["source"] = dict(content_record["source"])
+                    content_record["source"].pop("retrieved_at_utc", None)
+                    content_payload = _canonical_json(content_record)
+                    if existing:
+                        for prior in existing:
+                            prior_content = json.loads(prior["payload_json"])
+                            prior_content["source"] = dict(prior_content["source"])
+                            prior_content["source"].pop("retrieved_at_utc", None)
+                            if _canonical_json(prior_content) != content_payload:
+                                raise ValueError(
+                                    "source fingerprint collision: same source record and fingerprint "
+                                    "produced different canonical content"
+                                )
+                        if any(prior["payload_json"] == payload for prior in existing):
+                            continue
                     self._connection.execute(
                         "INSERT INTO fixture_observations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         (
@@ -259,7 +268,7 @@ class FixtureStore:
             SELECT o.* FROM fixture_observations o
             WHERE o.rowid = (
                 SELECT o2.rowid FROM fixture_observations o2
-                WHERE o2.fixture_id = o.fixture_id AND o2.source_id = o.source_id
+                WHERE o2.source_id = o.source_id AND o2.source_record_id = o.source_record_id
                 ORDER BY o2.retrieved_at_utc DESC, o2.rowid DESC LIMIT 1
             )
             ORDER BY o.retrieved_at_utc DESC, o.fixture_id, o.source_id
