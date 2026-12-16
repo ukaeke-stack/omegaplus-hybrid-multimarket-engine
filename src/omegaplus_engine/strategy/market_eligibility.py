@@ -113,12 +113,14 @@ class MarketEligibilityRegistry:
             self._db.execute("BEGIN IMMEDIATE")
             try:
                 latest = self._db.execute(
-                    "SELECT state FROM market_eligibility_events WHERE market_id = ? "
-                    "ORDER BY sequence_id DESC LIMIT 1", (market,),
+                    "SELECT state, evidence_fingerprint FROM market_eligibility_events "
+                    "WHERE market_id = ? ORDER BY sequence_id DESC LIMIT 1", (market,),
                 ).fetchone()
                 if selected is MarketEligibilityState.APPROVED:
                     if latest is None or latest["state"] != MarketEligibilityState.AWAITING_HUMAN_APPROVAL.value:
                         raise PermissionError("approval requires a prior awaiting_human_approval state")
+                    if latest["evidence_fingerprint"] != evidence:
+                        raise PermissionError("approval evidence fingerprint must match the reviewed evidence package")
                 self._db.execute(
                     "INSERT INTO market_eligibility_events "
                     "(event_id, market_id, state, reason, evidence_fingerprint, actor, occurred_at_utc) "
