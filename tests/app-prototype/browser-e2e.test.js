@@ -49,6 +49,15 @@ test("application browser workflow: navigation, selection, export, history, reco
   await page.locator('[data-view="history"]').click();
   await page.locator(".history-card").waitFor();
   assert.equal(await page.locator("#request-history-count").textContent(),"1");
+  await page.locator("#request-history-search").fill("Northbridge");
+  assert.equal(await page.locator("#request-history-count").textContent(),"1");
+  await page.locator("#request-history-search").fill("no matching fixture");
+  assert.equal(await page.locator("#request-history-count").textContent(),"0");
+  await page.locator("#request-history-list").getByText(/No request records match/).waitFor();
+  await page.locator("#request-history-search").fill("");
+  await page.locator("#request-history-status").selectOption("cancelled");
+  assert.equal(await page.locator("#request-history-count").textContent(),"1");
+  await page.locator("#request-history-status").selectOption("");
   await page.locator("[data-request-inspect]").click();
   await page.locator("#request-history-detail").getByText("cancelled",{exact:true}).waitFor();
   await page.locator("#command-input").count().then(async n=>{assert.equal(n,1);});
