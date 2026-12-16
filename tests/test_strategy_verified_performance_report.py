@@ -1,8 +1,5 @@
-from datetime import datetime, timezone
-import hashlib
-import json
-
 import pytest
+import sqlite3
 
 from omegaplus_engine.data.verified_result_settlement import VerifiedSettlementAuditStore
 from omegaplus_engine.strategy.verified_performance_report import VerifiedPerformanceReportService
@@ -97,15 +94,12 @@ def test_verified_audit_rejects_outcome_mismatch():
     audit.close()
 
 
-def test_tampered_audit_payload_is_rejected():
+def test_audit_store_rejects_mutation_of_recorded_events():
     audit = VerifiedSettlementAuditStore()
     append_verified_audit(audit)
-    with audit._lock:
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
         audit._db.execute(
             "UPDATE verified_settlement_events SET payload_json=? WHERE event_type='settlement_recorded'",
-            (json.dumps({"settlement_status": "settlement_recorded"}),),
+            ('{"settlement_status":"settlement_recorded"}',),
         )
-    service = VerifiedPerformanceReportService(ReportStub([]), audit)
-    with pytest.raises(ValueError, match="fingerprint mismatch"):
-        service.build("over_2_5", "candidate-1")
     audit.close()
