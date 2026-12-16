@@ -149,3 +149,14 @@ def test_rejects_non_json_plan_values_as_integrity_error(tmp_path, monkeypatch):
     plan["unexpected"] = float("nan")
     with pytest.raises(LedgerIntegrityError, match="finite JSON-compatible"):
         ledger.register(plan)
+
+
+
+def test_verify_plan_accepts_immutable_plan_and_mapping(tmp_path, monkeypatch):
+    freeze_clock(monkeypatch)
+    ledger = PreregistrationLedger(tmp_path / "audit.sqlite")
+    plan = make_plan("verify-plan")
+    ledger.register(plan.to_dict())
+
+    assert ledger.verify_plan(plan)["plan_id"] == "verify-plan"
+    assert ledger.verify_plan(plan.to_dict())["plan_id"] == "verify-plan"
