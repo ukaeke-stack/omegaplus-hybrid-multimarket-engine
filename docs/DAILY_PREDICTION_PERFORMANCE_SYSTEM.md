@@ -4,7 +4,7 @@
 
 This workstream provides a durable record of user-facing daily prediction reports, their original selections, verified outcomes, and reproducible performance summaries. It is separate from MODEL-11/MODEL-12 research validation and does not confer forecasting authorization or production readiness on a research model.
 
-The initial implementation is a local SQLite ledger contract. It does not yet fetch fixtures or results, verify provider identity, schedule workers, publish reports, or connect the daily report generators. Those integrations require separately reviewed adapters and source-rights approval.
+The initial implementation is a local SQLite ledger contract. It does not yet fetch fixtures or results, verify provider identity, schedule workers, publish reports, or connect the daily report generators. Provider adapters, source-rights approval, automated workers, and UI integrations remain separate work. A validated daily publisher adapter now accepts upstream selections and writes immutable reports; it does not itself generate fixtures or predictions.
 
 ## Permanent record
 
@@ -31,8 +31,8 @@ Publication is immutable. Repeating the exact same report is idempotent; attempt
 2. Add immutable settlement events, explicit corrections, daily/cumulative aggregation, and a score-derived Over 2.5 settlement adapter. **Implemented in this draft.**
 3. Connect verified fixture/result capture and provider-rights evidence. **Partially implemented:** the operational ledger can consume the reconciled multi-source full-time result contract and reject fixture mismatches; authenticated provider adapters, rights evidence enforcement, and automated capture are not implemented.
 4. Add scheduled result polling, retries, failure alerts, and reconciliation. **Not implemented.**
-5. Connect the OMEGAPLUS Over 2.5 report and Daily Deep Football Picks publication paths. **Not implemented.**
-6. Add a historical performance API/dashboard and exportable audit report. **Not implemented.**
+5. Add a validated daily publication adapter with deterministic report/selection identities, evidence-reference requirements, idempotent retries, and an Over 2.5-only guard for the OMEGAPLUS report type. **Adapter implemented; upstream report-generator integration not yet connected.**
+6. Add a read-only performance snapshot service for report-specific, daily WAT, and cumulative-through-day metrics. **Service implemented; HTTP API, interactive dashboard, and export endpoint remain unimplemented.**
 
 ## Scope guard
 
