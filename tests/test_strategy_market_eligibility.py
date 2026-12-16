@@ -43,8 +43,12 @@ def test_approval_requires_evidence_fingerprint_and_human_actor():
 
 def test_suspension_revokes_eligibility_without_erasing_history():
     registry = MarketEligibilityRegistry()
+    registry.set_state("over_2_5", "awaiting_human_approval",
+        reason="evidence ready for review", actor="research-operator",
+        occurred_at_utc=NOW, evidence_fingerprint=EVIDENCE)
     registry.set_state("over_2_5", "approved", reason="reviewed evidence",
-        actor="named-reviewer", occurred_at_utc=NOW, evidence_fingerprint=EVIDENCE)
+        actor="named-reviewer", occurred_at_utc=NOW.replace(minute=1),
+        evidence_fingerprint=EVIDENCE)
     registry.set_state("over_2_5", "suspended", reason="evidence integrity alert",
         actor="safety-operator", occurred_at_utc=NOW.replace(hour=9))
     assert registry.get_state("over_2_5")["eligible"] is False
