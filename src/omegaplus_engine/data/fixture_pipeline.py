@@ -42,6 +42,11 @@ def import_registered_fixtures(
     if not source.enabled:
         raise ValueError(f"fixture source is disabled: {source_id}")
 
+    if source.terms_status != "approved":
+        raise ValueError(f"fixture source terms are not approved: {source_id}")
+    if "fixture_ingestion" not in source.permitted_uses:
+        raise ValueError(f"fixture ingestion is not an approved use for source: {source_id}")
+
     records = adapter.fetch_fixtures()
     if not isinstance(records, list) or not records:
         raise ValueError("fixture adapter returned no fixture records")
