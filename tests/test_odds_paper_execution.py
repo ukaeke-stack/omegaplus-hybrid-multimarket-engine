@@ -330,3 +330,18 @@ def test_market_without_push_outcome_cannot_be_settled_as_push():
             order["order_id"], "settle-push", "push", "push", "results:source",
             KICKOFF + timedelta(hours=1),
         )
+
+
+def test_database_constraint_rejects_unsupported_push_settlement(tmp_path):
+    database = tmp_path / "paper-no-push.sqlite"
+    ledger = PaperExecutionLedger(database)
+    with sqlite3.connect(database) as connection:
+        with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"):
+            connection.execute(
+                """INSERT INTO paper_order_settlements
+                (settlement_id, order_id, settlement_status, observed_outcome,
+                 source_reference, scoreline, settled_at_utc, correction_of, reason, record_json)
+                VALUES ('s1', 'missing-order', 'push', 'push', 'source', NULL,
+                        '2026-12-21T00:00:00Z', NULL, NULL, '{}')"""
+            )
+    ledger.close()
