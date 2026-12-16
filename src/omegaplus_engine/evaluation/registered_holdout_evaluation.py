@@ -37,7 +37,7 @@ def evaluate_registered_over25_holdout(plan: Mapping, *, ledger: Preregistration
         holdout_end = datetime.fromisoformat(stored_plan["holdout_end_utc"].replace("Z", "+00:00"))
     except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
         raise LedgerIntegrityError("stored pre-registration window is invalid") from exc
-    if stored_plan != plan_data or record["plan_fingerprint"] != plan_fingerprint:
+    if json.dumps(stored_plan, sort_keys=True, separators=(",", ":"), ensure_ascii=False) != json.dumps(plan_data, sort_keys=True, separators=(",", ":"), ensure_ascii=False) or record["plan_fingerprint"] != plan_fingerprint:
         raise LedgerIntegrityError("supplied plan does not exactly match its registered record")
     if registered_at.tzinfo is None or holdout_start.tzinfo is None or holdout_end.tzinfo is None:
         raise LedgerIntegrityError("registration and holdout timestamps must be timezone-aware")
