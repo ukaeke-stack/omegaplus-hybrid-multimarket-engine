@@ -151,7 +151,7 @@ def test_rejects_invalid_http_status_and_multiline_header(tmp_path):
     with pytest.raises(ValueError, match="HTTP status"):
         ledger.append_observation(**common, response_status=99)
     with pytest.raises(ValueError, match="single-line"):
-        ledger.append_observation(**common, response_headers={"ETag": "one\\ntwo"})
+        ledger.append_observation(**common, response_headers={"ETag": "one\ntwo"})
 
 
 def test_migrates_existing_ledger_schema_without_losing_rows(tmp_path):
