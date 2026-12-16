@@ -180,3 +180,25 @@ def test_rejects_capture_clock_moving_backwards_without_ledger_append(tmp_path):
 
     assert provider.calls == 1
     assert ledger.observations_as_of(dt("2026-12-16T10:00:03Z")) == []
+
+
+
+def test_capture_persists_the_exact_grant_provenance(tmp_path):
+    provider = StubProvider(CapturedHttpResponse(200, {}, b'{"status":"scheduled"}'))
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    orchestrator = CaptureOrchestrator(
+        ledger,
+        collector_version="collector/test",
+        clock=lambda: dt("2026-12-16T10:00:00Z"),
+    )
+    authorization = grant()
+    orchestrator.register_provider(provider, authorization)
+
+    receipt = orchestrator.capture(provider.provider_name, request())
+    row = ledger.observations_as_of(dt("2026-12-16T10:00:00Z"))[0]
+
+    assert row["observation_id"] == receipt.observation_id
+    assert row["approval_reference"] == authorization.approval_reference
+    assert row["rights_review_reference"] == authorization.rights_review_reference
+    assert row["authorization_valid_from_utc"] == "2026-12-01T00:00:00+00:00"
+    assert row["authorization_valid_until_utc"] == "2027-01-01T00:00:00+00:00"
