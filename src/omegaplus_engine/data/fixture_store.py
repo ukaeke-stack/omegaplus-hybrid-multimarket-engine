@@ -5,7 +5,6 @@ normalize source payloads and preserve provenance before records reach this stor
 """
 from __future__ import annotations
 
-from collections import Counter
 from datetime import date, datetime, timezone
 import hashlib
 import json
@@ -17,12 +16,6 @@ from zoneinfo import ZoneInfo
 
 _STATUSES = {"scheduled", "live", "completed", "postponed", "cancelled", "abandoned"}
 _LAGOS = ZoneInfo("Africa/Lagos")
-_IDENTITY_FIELDS = (
-    "competition", "kickoff_utc", "home_team", "away_team",
-    "status", "home_goals", "away_goals",
-)
-
-
 def _required_text(value: Any, field: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{field} must be a non-empty string")
@@ -255,9 +248,11 @@ class FixtureStore:
         """Return latest observation per fixture/source, excluding identity conflicts by default."""
         if date_wat is not None:
             try:
-                date.fromisoformat(date_wat)
+                parsed_date = date.fromisoformat(date_wat)
             except ValueError as exc:
                 raise ValueError("date_wat must be an ISO calendar date") from exc
+            if parsed_date.isoformat() != date_wat:
+                raise ValueError("date_wat must use YYYY-MM-DD format")
         if status is not None and status not in _STATUSES:
             raise ValueError(f"unsupported fixture status: {status}")
         query = """
@@ -272,9 +267,16 @@ class FixtureStore:
         with self._lock:
             rows = self._connection.execute(query).fetchall()
             conflict_rows = self._connection.execute("""
-                SELECT identity_key FROM fixture_observations
-                GROUP BY identity_key
-                HAVING COUNT(DISTINCT fixture_id) > 1
+                WITH latest AS (
+                    SELECT o.* FROM fixture_observations o
+                    WHERE o.rowid = (
+                        SELECT o2.rowid FROM fixture_observations o2
+                        WHERE o2.fixture_id = o.fixture_id AND o2.source_id = o.source_id
+                        ORDER BY o2.retrieved_at_utc DESC, o2.rowid DESC LIMIT 1
+                    )
+                )
+                SELECT identity_key FROM latest
+                GROUP BY identity_key HAVING COUNT(DISTINCT fixture_id) > 1
             """).fetchall()
         conflicts = {row["identity_key"] for row in conflict_rows}
         result = []
@@ -322,8 +324,16 @@ class FixtureStore:
                 FROM fixture_observations
             """).fetchone()
             conflicts = self._connection.execute("""
+                WITH latest AS (
+                    SELECT o.* FROM fixture_observations o
+                    WHERE o.rowid = (
+                        SELECT o2.rowid FROM fixture_observations o2
+                        WHERE o2.fixture_id = o.fixture_id AND o2.source_id = o.source_id
+                        ORDER BY o2.retrieved_at_utc DESC, o2.rowid DESC LIMIT 1
+                    )
+                )
                 SELECT COUNT(*) FROM (
-                    SELECT identity_key FROM fixture_observations
+                    SELECT identity_key FROM latest
                     GROUP BY identity_key HAVING COUNT(DISTINCT fixture_id) > 1
                 )
             """).fetchone()[0]
