@@ -1,12 +1,15 @@
+import base64
 import io
 import json
 from wsgiref.util import setup_testing_defaults
+
+import pytest
 
 from omegaplus_engine.app_server import create_application
 from omegaplus_engine.reporting import PredictionPerformanceLedger
 
 
-def request(app, path, method="GET", query=""):
+def request(app, path, method="GET", query="", authorization=None):
     environ = {}
     setup_testing_defaults(environ)
     environ.update({
@@ -15,6 +18,8 @@ def request(app, path, method="GET", query=""):
         "QUERY_STRING": query,
         "wsgi.input": io.BytesIO(b""),
     })
+    if authorization is not None:
+        environ["HTTP_AUTHORIZATION"] = authorization
     captured = {}
 
     def start_response(status, headers):
@@ -23,6 +28,11 @@ def request(app, path, method="GET", query=""):
 
     body = b"".join(app(environ, start_response))
     return captured, body
+
+
+def basic(user, password):
+    token = base64.b64encode(f"{user}:{password}".encode()).decode()
+    return f"Basic {token}"
 
 
 def publish_real_report(ledger):
@@ -48,7 +58,9 @@ def publish_real_report(ledger):
     )
 
 
-def test_api_returns_empty_real_ledger_without_inventing_records():
+def test_api_returns_empty_real_ledger_without_inventing_records(monkeypatch):
+    monkeypatch.delenv("OMEGAPLUS_ACCESS_USER", raising=False)
+    monkeypatch.delenv("OMEGAPLUS_ACCESS_PASSWORD", raising=False)
     ledger = PredictionPerformanceLedger()
     app = create_application(ledger)
     response, body = request(app, "/api/v1/reports")
@@ -56,7 +68,9 @@ def test_api_returns_empty_real_ledger_without_inventing_records():
     assert json.loads(body) == {"reports": []}
 
 
-def test_api_serves_actual_published_report_and_performance():
+def test_api_serves_actual_published_report_and_performance(monkeypatch):
+    monkeypatch.delenv("OMEGAPLUS_ACCESS_USER", raising=False)
+    monkeypatch.delenv("OMEGAPLUS_ACCESS_PASSWORD", raising=False)
     ledger = PredictionPerformanceLedger()
     publish_real_report(ledger)
     app = create_application(ledger)
@@ -78,7 +92,9 @@ def test_api_serves_actual_published_report_and_performance():
     assert json.loads(body)["pending"] == 1
 
 
-def test_api_rejects_invalid_limit_and_non_get_requests():
+def test_api_rejects_invalid_limit_and_non_get_requests(monkeypatch):
+    monkeypatch.delenv("OMEGAPLUS_ACCESS_USER", raising=False)
+    monkeypatch.delenv("OMEGAPLUS_ACCESS_PASSWORD", raising=False)
     app = create_application(PredictionPerformanceLedger())
     response, body = request(app, "/api/v1/reports", query="limit=1000")
     assert response["status"] == "400 Bad Request"
@@ -88,7 +104,9 @@ def test_api_rejects_invalid_limit_and_non_get_requests():
     assert response["status"] == "405 Method Not Allowed"
 
 
-def test_application_serves_bundled_web_interface_assets():
+def test_application_serves_bundled_web_interface_assets(monkeypatch):
+    monkeypatch.delenv("OMEGAPLUS_ACCESS_USER", raising=False)
+    monkeypatch.delenv("OMEGAPLUS_ACCESS_PASSWORD", raising=False)
     app = create_application(PredictionPerformanceLedger())
     response, body = request(app, "/")
     assert response["status"] == "200 OK"
@@ -98,3 +116,48 @@ def test_application_serves_bundled_web_interface_assets():
     response, body = request(app, "/assets/app.js")
     assert response["status"] == "200 OK"
     assert b"/api/v1/reports" in body
+
+
+def test_basic_auth_protects_html_and_api_and_accepts_valid_credentials(monkeypatch):
+    monkeypatch.setenv("OMEGAPLUS_ACCESS_USER", "qa-user")
+    monkeypatch.setenv("OMEGAPLUS_ACCESS_PASSWORD", "a-long-test-password")
+    monkeypatch.setenv("OMEGAPLUS_HOST", "0.0.0.0")
+    app = create_application(PredictionPerformanceLedger())
+
+    response, body = request(app, "/")
+    assert response["status"] == "401 Unauthorized"
+    assert response["headers"]["WWW-Authenticate"].startswith("Basic ")
+    assert json.loads(body)["error"] == "authentication_required"
+
+    response, _ = request(app, "/api/v1/health", authorization=basic("qa-user", "wrong"))
+    assert response["status"] == "401 Unauthorized"
+
+    response, body = request(
+        app, "/api/v1/health",
+        authorization=basic("qa-user", "a-long-test-password"),
+    )
+    assert response["status"] == "200 OK"
+    assert json.loads(body)["status"] == "ok"
+
+
+def test_remote_bind_fails_closed_without_both_credentials(monkeypatch):
+    monkeypatch.setenv("OMEGAPLUS_HOST", "0.0.0.0")
+    monkeypatch.delenv("OMEGAPLUS_ACCESS_USER", raising=False)
+    monkeypatch.delenv("OMEGAPLUS_ACCESS_PASSWORD", raising=False)
+    with pytest.raises(RuntimeError, match="Remote OMEGAPLUS binds require"):
+        create_application(PredictionPerformanceLedger())
+
+
+def test_partial_auth_configuration_fails_closed(monkeypatch):
+    monkeypatch.setenv("OMEGAPLUS_ACCESS_USER", "qa-user")
+    monkeypatch.delenv("OMEGAPLUS_ACCESS_PASSWORD", raising=False)
+    with pytest.raises(RuntimeError, match="must be set together"):
+        create_application(PredictionPerformanceLedger())
+
+
+def test_malformed_basic_auth_is_rejected(monkeypatch):
+    monkeypatch.setenv("OMEGAPLUS_ACCESS_USER", "qa-user")
+    monkeypatch.setenv("OMEGAPLUS_ACCESS_PASSWORD", "a-long-test-password")
+    app = create_application(PredictionPerformanceLedger())
+    response, _ = request(app, "/api/v1/status", authorization="Basic !!!")
+    assert response["status"] == "401 Unauthorized"
