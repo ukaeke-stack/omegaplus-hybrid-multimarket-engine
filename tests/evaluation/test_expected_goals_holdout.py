@@ -316,3 +316,53 @@ def test_preregistered_expected_goals_rejects_rows_outside_frozen_window(
             ledger, plan, candidate_id="eg-candidate", candidate=candidate,
             load_holdout=lambda: ProtectedHoldoutDataset(dataset_fp, rows),
         )
+
+
+def test_preregistered_expected_goals_rechecks_artifact_after_loader_mutation(
+    tmp_path, monkeypatch
+):
+    from omegaplus_engine.evaluation import preregistration_ledger as ledger_module
+    from omegaplus_engine.evaluation.preregistered_plan import (
+        create_preregistered_evaluation_plan,
+    )
+    from omegaplus_engine.evaluation.preregistration_ledger import PreregistrationLedger
+    from omegaplus_engine.evaluation.protected_holdout import (
+        ProtectedHoldoutDataset,
+        run_preregistered_expected_goals_holdout,
+    )
+
+    monkeypatch.setattr(
+        ledger_module, "_utc_now",
+        lambda: datetime(2026, 6, 1, tzinfo=timezone.utc),
+    )
+    candidate = make_candidate()
+    rows = (record("protected-1", 520), record("protected-2", 521))
+    dataset_fp = ProtectedHoldoutDataset.compute_fingerprint(rows)
+    plan = create_preregistered_evaluation_plan(
+        plan_id="eg-loader-mutation-v1",
+        registered_at_utc=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        holdout_start_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
+        holdout_end_utc=datetime(2027, 2, 1, tzinfo=timezone.utc),
+        candidate_ids=("baseline", "eg-candidate"),
+        baseline_candidate_id="baseline",
+        candidate_artifact_fingerprints={
+            "baseline": "a" * 64,
+            "eg-candidate": candidate.artifact_fingerprint,
+        },
+        dataset_fingerprint=dataset_fp,
+        primary_metric="log_loss",
+        paired_test_method="paired_block_permutation_v1",
+        minimum_holdout_rows=2,
+    )
+    ledger = PreregistrationLedger(tmp_path / "eg-loader-mutation.sqlite")
+    ledger.register(plan.to_dict())
+
+    def load_and_mutate():
+        candidate.model.competition_rates["league"] = (8.0, 8.0)
+        return ProtectedHoldoutDataset(dataset_fp, rows)
+
+    with pytest.raises(ValueError, match="changed after preregistration"):
+        run_preregistered_expected_goals_holdout(
+            ledger, plan, candidate_id="eg-candidate", candidate=candidate,
+            load_holdout=load_and_mutate,
+        )
