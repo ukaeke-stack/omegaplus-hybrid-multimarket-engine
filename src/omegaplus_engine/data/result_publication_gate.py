@@ -91,12 +91,48 @@ def verify_result_for_publication(
                     f"result observation lacks approved canonical identity: {observation.source_id}/{observation.external_match_id}"
                 )
 
+    latest_by_identity: dict[tuple[str, str], MatchObservation] = {}
+    for observation in observation_rows:
+        if observation.entity_type != "result":
+            continue
+        identity = (observation.source_id, observation.external_match_id)
+        previous = latest_by_identity.get(identity)
+        if previous is None or (observation.observed_at_utc, observation.observation_id) > (previous.observed_at_utc, previous.observation_id):
+            latest_by_identity[identity] = observation
+
+    for record in rows:
+        identity = (record.source.strip(), record.match_id.strip())
+        observation = latest_by_identity.get(identity)
+        if observation is None:
+            raise ResultPublicationBlocked(
+                f"missing source-attributed result observation: {identity[0]}/{identity[1]}"
+            )
+        payload = observation.payload
+        if payload.get("status") not in {"finished", "completed"}:
+            raise ResultPublicationBlocked(f"result observation is not marked finished: {identity[0]}")
+        if payload.get("home_goals") != record.home_goals or payload.get("away_goals") != record.away_goals:
+            raise ResultPublicationBlocked(
+                f"result record does not match its source observation: {identity[0]}"
+            )
+
     findings = detect_observation_conflicts(
         observation_rows, approved_canonical_ids=approved_canonical_ids
     )
-    for finding in findings:
-        if finding.canonical_match_id == canonical_match_id:
-            conflict_queue.record(finding, detected_at_utc=checked_at_utc)
+    current_findings = [
+        finding for finding in findings
+        if finding.canonical_match_id == canonical_match_id
+    ]
+    for finding in current_findings:
+        conflict_queue.record(finding, detected_at_utc=checked_at_utc)
+
+    # A reviewer decision is not a source-data correction. Even a resolved
+    # historical case remains a publication blocker while the same disagreement
+    # is still present in the latest source observations.
+    if current_findings:
+        fields = sorted({finding.field for finding in current_findings})
+        raise ResultPublicationBlocked(
+            "current source observations still disagree: " + ", ".join(fields)
+        )
 
     blocking = [
         item for item in conflict_queue.list_conflicts(blocking_only=True)
