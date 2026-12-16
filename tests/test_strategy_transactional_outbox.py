@@ -69,7 +69,6 @@ def test_expired_lease_is_reclaimed_and_old_worker_cannot_acknowledge():
 
 def test_expired_lease_cannot_be_acknowledged_before_reclaim():
     store = TransactionalOutbox()
-    claim = store.claim("worker-a", lease_seconds=5, now=BASE) if False else None
     store.enqueue("expired-before-reclaim", {"fixture": "fx-4"}, now=BASE)
     claim = store.claim("worker-a", lease_seconds=5, now=BASE + timedelta(seconds=1))
     with pytest.raises(OutboxConflict, match="expired or owned"):
@@ -158,4 +157,16 @@ def test_outbox_audit_events_cannot_be_mutated():
     item = store.enqueue("immutable-events", {"fixture": "fx-8"}, now=BASE)
     with pytest.raises(Exception, match="outbox events are append-only"):
         store._db.execute("DELETE FROM outbox_events WHERE item_id=?", (item["item_id"],))
+    store.close()
+
+def test_expired_lease_cannot_be_released_for_retry():
+    store = TransactionalOutbox()
+    store.enqueue("expired-retry", {"fixture": "fx-9"}, now=BASE)
+    claim = store.claim("worker-a", lease_seconds=5, now=BASE + timedelta(seconds=1))
+    with pytest.raises(OutboxConflict, match="expired or owned"):
+        store.retry_or_dead_letter(
+            claim["item_id"], claim["lease_token"], worker="worker-a",
+            error="late retry", now=BASE + timedelta(seconds=7),
+        )
+    assert store.get(claim["item_id"])["state"] == "leased"
     store.close()
