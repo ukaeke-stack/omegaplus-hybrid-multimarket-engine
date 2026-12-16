@@ -80,7 +80,11 @@ The end-to-end `omegaplus-run-daily-report` command uses operator-supplied histo
 See [daily forecast generation](docs/DAILY_FORECAST_GENERATION.md) for the required CSV schemas, rights manifest, command and recovery behaviour. The generator fails closed when data provenance, point-in-time eligibility, competition history or team venue history is missing. Its output remains research-only and the probabilities are not calibrated confidence.
 
 
-## Scheduled provider capture\n\nThe `omegaplus-capture-scheduler` command runs due provider jobs from an operator-reviewed JSON configuration, persists cadence and bounded retry state in SQLite, and appends raw observations to the existing observation ledger. See [scheduled provider capture](docs/SCHEDULED_PROVIDER_CAPTURE.md). It does not bundle or configure a real provider.\n\n## Authorized live source capture
+## Scheduled provider capture
+
+The `omegaplus-capture-scheduler` command runs due provider jobs from an operator-reviewed JSON configuration, persists cadence and bounded retry state in SQLite, and appends raw observations to the existing observation ledger. See [scheduled provider capture](docs/SCHEDULED_PROVIDER_CAPTURE.md). It does not bundle or configure a real provider.
+
+## Authorized live source capture
 
 `omegaplus-capture` performs one real HTTPS capture using an explicitly reviewed provider grant, a hostname/redirect allowlist and an optional bearer token loaded from an environment variable. Raw response bytes and rights-grant references are stored in the append-only observation ledger. See [provider capture instructions](docs/MODEL_12_PROVIDER_NEUTRAL_CAPTURE_ORCHESTRATION.md). Provider-specific parsing and scheduled polling are still separate implementation tasks.
 
