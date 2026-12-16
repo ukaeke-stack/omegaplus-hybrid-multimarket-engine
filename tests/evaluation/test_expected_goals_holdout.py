@@ -311,6 +311,6 @@ def test_preregistered_expected_goals_rejects_rows_outside_frozen_window(
         run_preregistered_expected_goals_holdout(
             ledger, plan, candidate_id="eg-candidate", candidate=candidate,
             load_holdout=lambda: ProtectedHoldoutDataset(
-                "c" * 64, (record("too-early", 519), record("in-window", 520))
+                "c" * 64, (record("too-early", 517), record("in-window", 520))
             ),
         )
