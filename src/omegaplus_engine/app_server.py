@@ -5,7 +5,11 @@ serves only reports and settlement evidence already present in SQLite.
 """
 from __future__ import annotations
 
+import base64
+import binascii
 from datetime import datetime
+import hmac
+import ipaddress
 import json
 import os
 import sqlite3
@@ -25,32 +29,89 @@ _STATIC = {
 }
 
 
-def _json_response(start_response, status: str, payload: dict):
+def _json_response(start_response, status: str, payload: dict, extra_headers=None):
     body = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
-    start_response(status, [
+    headers = [
         ("Content-Type", "application/json; charset=utf-8"),
         ("Content-Length", str(len(body))),
         ("Cache-Control", "no-store"),
         ("X-Content-Type-Options", "nosniff"),
-    ])
+        ("Referrer-Policy", "no-referrer"),
+        ("X-Frame-Options", "DENY"),
+    ]
+    headers.extend(extra_headers or [])
+    start_response(status, headers)
     return [body]
 
 
+def _is_loopback_host(host: str) -> bool:
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _authorized(environ, username: str, password: str) -> bool:
+    header = environ.get("HTTP_AUTHORIZATION", "")
+    scheme, separator, encoded = header.partition(" ")
+    if not separator or scheme.lower() != "basic" or not encoded:
+        return False
+    try:
+        decoded = base64.b64decode(encoded, validate=True).decode("utf-8")
+    except (binascii.Error, UnicodeDecodeError, ValueError):
+        return False
+    supplied_user, separator, supplied_password = decoded.partition(":")
+    if not separator:
+        return False
+    user_ok = hmac.compare_digest(
+        supplied_user.encode("utf-8"), username.encode("utf-8")
+    )
+    password_ok = hmac.compare_digest(
+        supplied_password.encode("utf-8"), password.encode("utf-8")
+    )
+    return user_ok and password_ok
+
+
 def create_application(ledger: PredictionPerformanceLedger | None = None):
-    """Build a WSGI application around a persistent, real publication ledger."""
+    """Build a read-only WSGI app; remote binds require HTTP Basic credentials."""
     database = os.environ.get(
         "OMEGAPLUS_PERFORMANCE_DB", "data/omegaplus-performance.sqlite"
     )
     if ledger is None and database != ":memory:":
         Path(database).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
+
+    username = os.environ.get("OMEGAPLUS_ACCESS_USER", "")
+    password = os.environ.get("OMEGAPLUS_ACCESS_PASSWORD", "")
+    if bool(username) != bool(password):
+        raise RuntimeError(
+            "OMEGAPLUS_ACCESS_USER and OMEGAPLUS_ACCESS_PASSWORD must be set together"
+        )
+    bind_host = os.environ.get("OMEGAPLUS_HOST", "127.0.0.1")
+    if not _is_loopback_host(bind_host) and not (username and password):
+        raise RuntimeError(
+            "Remote OMEGAPLUS binds require OMEGAPLUS_ACCESS_USER and "
+            "OMEGAPLUS_ACCESS_PASSWORD; serve behind HTTPS"
+        )
+
     store = ledger or PredictionPerformanceLedger(database)
 
     def application(environ, start_response):
+        if username and not _authorized(environ, username, password):
+            return _json_response(
+                start_response,
+                "401 Unauthorized",
+                {"error": "authentication_required"},
+                [("WWW-Authenticate", 'Basic realm="OMEGAPLUS", charset="UTF-8"')],
+            )
+
         method = environ.get("REQUEST_METHOD", "GET").upper()
         path = environ.get("PATH_INFO", "/")
         if method != "GET":
             return _json_response(start_response, "405 Method Not Allowed", {
-                "error": "method_not_allowed", "message": "This application currently exposes read-only endpoints."
+                "error": "method_not_allowed",
+                "message": "This application currently exposes read-only endpoints.",
             })
 
         if path in _STATIC:
@@ -67,6 +128,8 @@ def create_application(ledger: PredictionPerformanceLedger | None = None):
                 ("Content-Length", str(len(body))),
                 ("Cache-Control", "no-cache"),
                 ("X-Content-Type-Options", "nosniff"),
+                ("Referrer-Policy", "no-referrer"),
+                ("X-Frame-Options", "DENY"),
             ])
             return [body]
 
@@ -137,9 +200,9 @@ def create_application(ledger: PredictionPerformanceLedger | None = None):
             return _json_response(start_response, "400 Bad Request", {
                 "error": "invalid_request", "message": str(exc)
             })
-        except (OSError, RuntimeError, sqlite3.DatabaseError) as exc:
+        except (OSError, RuntimeError, sqlite3.DatabaseError):
             return _json_response(start_response, "503 Service Unavailable", {
-                "error": "service_unavailable", "message": str(exc)
+                "error": "service_unavailable"
             })
 
     return application
