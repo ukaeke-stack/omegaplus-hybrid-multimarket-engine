@@ -246,3 +246,15 @@ class ResearchJobQueue:
                 "SELECT * FROM research_job_events WHERE job_id=? ORDER BY event_id", (job_id,)
             ).fetchall()
         return [{**dict(row), "details": json.loads(row["details_json"])} for row in rows]
+    def list_jobs(self) -> list[dict]:
+        """Return all durable queue jobs in deterministic order, including decoded payloads."""
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT * FROM research_jobs ORDER BY created_at_utc, job_id"
+            ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["payload"] = json.loads(item.pop("payload_json"))
+            result.append(item)
+        return result
