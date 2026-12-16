@@ -50,6 +50,15 @@
     }
     return { valid: true, errors: [] };
   }
+  function validateRetry(previous, next) {
+    if (!validateResponse(previous).valid || !validateResponse(next).valid) return { valid: false, errors: ["invalid_observation"] };
+    if (previous.status !== "failed" || !previous.error || previous.error.retryable !== true) return { valid: false, errors: ["retry_not_permitted"] };
+    if (next.request_id !== previous.request_id) return { valid: false, errors: ["request_identity_changed"] };
+    if (next.job_id === previous.job_id) return { valid: false, errors: ["retry_requires_new_job_id"] };
+    if (next.status !== "accepted") return { valid: false, errors: ["retry_must_start_accepted"] };
+    if (Date.parse(next.created_at) < Date.parse(previous.updated_at)) return { valid: false, errors: ["retry_created_before_failure"] };
+    return { valid: true, errors: [] };
+  }
   function nextPollDelay(options) {
     const input = isRecord(options) ? options : {};
     const minMs = Number.isInteger(input.minMs) && input.minMs >= 0 ? input.minMs : DEFAULTS.minMs;
@@ -59,5 +68,5 @@
     const suggested = Number.isInteger(input.serverHintMs) && input.serverHintMs >= 0 ? input.serverHintMs : Math.min(maxMs, baseMs * (2 ** attempt));
     return Math.max(minMs, Math.min(maxMs, suggested));
   }
-  return Object.freeze({ STATUSES, DEFAULTS, validateResponse, canTransition, validateTransition, nextPollDelay, isTerminal: status => TERMINAL.has(status) });
+  return Object.freeze({ STATUSES, DEFAULTS, validateResponse, canTransition, validateTransition, validateRetry, nextPollDelay, isTerminal: status => TERMINAL.has(status) });
 });
