@@ -65,6 +65,25 @@
       }
     }
   });
+
+  // WAI-ARIA tabs keyboard interaction: roving focus with arrow, Home and End keys.
+  document.addEventListener("keydown", (event) => {
+    const current = event.target.closest("[data-match-tab]");
+    if (!current) return;
+    const tabs = [...document.querySelectorAll("[data-match-tab]")];
+    const index = tabs.indexOf(current);
+    if (index < 0 || !tabs.length) return;
+    let next = null;
+    if (event.key === "ArrowRight") next = tabs[(index + 1) % tabs.length];
+    else if (event.key === "ArrowLeft") next = tabs[(index - 1 + tabs.length) % tabs.length];
+    else if (event.key === "Home") next = tabs[0];
+    else if (event.key === "End") next = tabs[tabs.length - 1];
+    if (!next) return;
+    event.preventDefault();
+    next.focus();
+    next.click();
+  });
+
   dateInput?.addEventListener("change", () => setDate(dateInput.value));
   if (dateInput && fixtureDate && !dateInput.value && fixtureDate.value) dateInput.value = fixtureDate.value;
   document.querySelectorAll("[data-fixture-status]").forEach((tab) => tab.setAttribute("aria-pressed", String(tab.classList.contains("active"))));
