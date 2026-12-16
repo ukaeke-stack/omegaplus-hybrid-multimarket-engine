@@ -146,7 +146,15 @@ def run_preregistered_expected_goals_holdout(
     if candidate.fit_cutoff_utc >= start:
         raise ValueError("candidate fit cutoff must precede the preregistered holdout window")
 
+    expected_artifact_fingerprint = expected_artifacts[candidate_id]
+
     def evaluate(dataset: ProtectedHoldoutDataset, registered_plan: PreregisteredEvaluationPlan) -> dict:
+        # The loader is caller-controlled; recheck the candidate after it returns
+        # to prevent mutation between the initial artifact check and scoring.
+        if candidate.artifact_fingerprint != expected_artifact_fingerprint:
+            raise ValueError("candidate artifact changed after preregistration verification")
+        if candidate.forecasting_authorized or candidate.production_authorized or candidate.evaluation_authorized:
+            raise PermissionError("candidate authorization state changed before evaluation")
         if not isinstance(dataset, ProtectedHoldoutDataset):
             raise TypeError("protected loader must return ProtectedHoldoutDataset")
         if dataset.dataset_fingerprint != registered_plan.dataset_fingerprint:
