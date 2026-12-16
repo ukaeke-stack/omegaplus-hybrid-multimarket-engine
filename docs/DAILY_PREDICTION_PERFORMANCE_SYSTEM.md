@@ -25,7 +25,17 @@ Publication is immutable. Repeating the exact same report is idempotent; attempt
 - The report-history reader returns the original report and selection fingerprints plus the complete ordered settlement/correction event chain for audit and reconstruction.
 - In-memory instances use a shared connection URI so data remains available across ledger method calls during tests or short-lived processes.
 
-## Publishing a finalized report\n\nInstall the package with its development or runtime dependencies, then invoke:\n\n```bash\nomegaplus-publish-report --input path/to/finalized-report.json --database var/omegaplus/performance.sqlite3\n```\n\nThe JSON input must use the canonical envelope described by `publish_prediction_report`: stable `report_id` and `selection_id` values, an ISO `report_date_wat`, timezone-aware ISO-8601 publication and kickoff timestamps, and a non-empty `selections` array. Include source references and a source manifest when available. The command never fabricates missing selections or source evidence. Repeating byte-equivalent report content under the same ID is idempotent; changing content under an existing ID is rejected. Back up the SQLite database as operational data.\n\n## Delivery sequence
+## Publishing a finalized report
+
+Install the package with its development or runtime dependencies, then invoke:
+
+```bash
+omegaplus-publish-report --input path/to/finalized-report.json --database var/omegaplus/performance.sqlite3
+```
+
+The JSON input must use the canonical envelope described by `publish_prediction_report`: stable `report_id` and `selection_id` values, an ISO `report_date_wat`, timezone-aware ISO-8601 publication and kickoff timestamps, and a non-empty `selections` array. Include source references and a source manifest when available. The command never fabricates missing selections or source evidence. Repeating byte-equivalent report content under the same ID is idempotent; changing content under an existing ID is rejected. Back up the SQLite database as operational data.
+
+## Delivery sequence
 
 1. Establish append-only report and selection publication storage. **Implemented in this draft.**
 2. Add immutable settlement events, explicit corrections, daily/cumulative aggregation, and a score-derived Over 2.5 settlement adapter. **Implemented in this draft.**
