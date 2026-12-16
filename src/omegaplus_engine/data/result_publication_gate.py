@@ -6,10 +6,7 @@ from datetime import datetime
 from typing import Iterable, Mapping
 
 from omegaplus_engine.data.conflict_review_queue import ConflictReviewQueue
-from omegaplus_engine.data.observation_reconciliation import (
-    ObservationConflict,
-    detect_observation_conflicts,
-)
+from omegaplus_engine.data.observation_reconciliation import detect_observation_conflicts
 from omegaplus_engine.data.observation_store import MatchObservation
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.data.results_verification import (
@@ -38,9 +35,9 @@ def verify_result_for_publication(
     Provider match identifiers must be explicitly crosswalked to the requested
     canonical match. Every supplied result record must be from a trusted,
     distinct source. Current observation disagreements are persisted for human
-    review and block publication unless their exact immutable finding has an
-    explicit resolved decision. The final consensus still requires all
-    independent result records to agree; a review decision cannot override it.
+    review and block publication while the disagreement remains present. A
+    resolved review does not substitute for corrected source observations. The
+    final consensus still requires independent result records to agree.
     """
     if not isinstance(canonical_match_id, str) or not canonical_match_id.strip():
         raise ValueError("canonical_match_id must be non-empty")
