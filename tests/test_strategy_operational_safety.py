@@ -147,3 +147,66 @@ def test_publication_wrapper_does_not_swallow_publisher_failure():
 
     with pytest.raises(RuntimeError, match="backend unavailable"):
         publish_forecast_if_eligible(valid_context(), {}, fail)
+
+
+@pytest.mark.parametrize(
+    "forecast",
+    [
+        {"status": "shadow_forecast_not_production"},
+        {"status": "paired_shadow_forecast_not_production"},
+        {"status": "research_forecast_not_validated"},
+        {"production_eligible": False},
+        {"deployment_authorized": False},
+        {"promotion_eligible": False},
+    ],
+)
+def test_non_production_forecast_envelopes_never_reach_publisher(forecast):
+    from omegaplus_engine.strategy.operational_safety import publish_forecast_if_eligible
+
+    calls = []
+    result = publish_forecast_if_eligible(
+        valid_context(),
+        forecast,
+        lambda payload: calls.append(payload),
+    )
+    assert result["status"] == "publication_blocked"
+    assert result["published"] is False
+    assert result["reason_codes"] == ("FORECAST_MARKED_NON_PRODUCTION",)
+    assert calls == []
+
+
+def test_shadow_runtime_envelope_is_blocked_even_with_serving_context():
+    from omegaplus_engine.strategy.operational_safety import publish_forecast_if_eligible
+
+    shadow_envelope = {
+        "status": "shadow_forecast_not_production",
+        "production_eligible": False,
+        "deployment_authorized": False,
+        "forecast": {"prediction": {"over_2_5_probability": 0.71}},
+    }
+    calls = []
+    result = publish_forecast_if_eligible(
+        valid_context(),
+        shadow_envelope,
+        lambda payload: calls.append(payload),
+    )
+    assert result["status"] == "publication_blocked"
+    assert "FORECAST_MARKED_NON_PRODUCTION" in result["reason_codes"]
+    assert calls == []
+
+
+def test_safe_neutral_forecast_envelope_still_reaches_publisher():
+    from omegaplus_engine.strategy.operational_safety import publish_forecast_if_eligible
+
+    payload = {
+        "fixture_id": "fixture-1",
+        "prediction": {"over_2_5_probability": 0.71},
+    }
+    calls = []
+    result = publish_forecast_if_eligible(
+        valid_context(),
+        payload,
+        lambda value: calls.append(value) or {"receipt": "test-only"},
+    )
+    assert result["published"] is True
+    assert calls == [payload]
