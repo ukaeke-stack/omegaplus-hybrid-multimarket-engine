@@ -176,3 +176,50 @@ class OddsQuoteLedger:
             query += " WHERE licence_status = 'approved'"
         with self._lock:
             return int(self._connection.execute(query).fetchone()[0])
+
+    def coverage_report(
+        self,
+        *,
+        as_of_utc: datetime,
+        max_age: Any,
+        eligible_only: bool = True,
+    ) -> dict[str, Any]:
+        """Summarize fresh/stale quote coverage at a point-in-time cutoff.
+
+        max_age is a datetime.timedelta. Quotes retrieved after the cutoff are
+        excluded; pending/rejected sources are excluded by default.
+        """
+        from datetime import timedelta
+
+        if not isinstance(max_age, timedelta) or max_age.total_seconds() <= 0:
+            raise ValueError("max_age must be a positive timedelta")
+        if as_of_utc.tzinfo is None or as_of_utc.utcoffset() is None:
+            raise ValueError("as_of_utc must be timezone-aware")
+        cutoff = _iso(as_of_utc)
+        rows = self.list_quotes(
+            eligible_only=eligible_only, as_of_utc=as_of_utc
+        )
+        fresh_after = (as_of_utc.astimezone(timezone.utc) - max_age).isoformat().replace("+00:00", "Z")
+        fresh = [
+            row for row in rows
+            if row["retrieved_at_utc"] >= fresh_after
+        ]
+        stale = [row for row in rows if row["retrieved_at_utc"] < fresh_after]
+        def counts(items: list[dict[str, Any]], key: str) -> dict[str, int]:
+            result: dict[str, int] = {}
+            for item in items:
+                result[item[key]] = result.get(item[key], 0) + 1
+            return dict(sorted(result.items()))
+        return {
+            "as_of_utc": cutoff,
+            "max_age_seconds": int(max_age.total_seconds()),
+            "licence_approved_only": eligible_only,
+            "total_quotes": len(rows),
+            "fresh_quotes": len(fresh),
+            "stale_quotes": len(stale),
+            "freshness_ratio": len(fresh) / len(rows) if rows else None,
+            "fresh_by_bookmaker": counts(fresh, "bookmaker_id"),
+            "fresh_by_market": counts(fresh, "market_id"),
+            "stale_by_bookmaker": counts(stale, "bookmaker_id"),
+            "stale_by_market": counts(stale, "market_id"),
+        }
