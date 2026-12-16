@@ -90,7 +90,7 @@ def test_rejects_unmapped_fixture_and_invalid_score_types(tmp_path):
     })
     try:
         with pytest.raises(ValueError, match="no reviewed canonical mapping"):
-            AuthenticatedResultNormalizer(fixture_map()).normalize(row)
+            configured_normalizer().normalize(row)
     finally:
         store.close()
 
@@ -121,23 +121,26 @@ def test_supports_explicit_provider_field_mapping(tmp_path):
 
 
 def test_rejects_duplicate_json_keys_and_evidence_before_kickoff(tmp_path):
-    store, row = stored_evidence(
-        tmp_path,
-        b'{"fixture_id":"provider-fixture-91","fixture_id":"provider-fixture-91",'
-        b'"status":"finished","home_score":1,"away_score":0}',
-    )
-    try:
-        with pytest.raises(ValueError, match="duplicate JSON"):
-            AuthenticatedResultNormalizer(fixture_map()).normalize(row)
-    finally:
-        store.close()
+    with pytest.raises(ValueError, match="duplicate JSON"):
+        stored_evidence(
+            tmp_path,
+            b'{"fixture_id":"provider-fixture-91","fixture_id":"provider-fixture-91",'
+            b'"status":"finished","home_score":1,"away_score":0}',
+        )
 
+    store, row = stored_evidence(tmp_path, {
+        "fixture_id": "provider-fixture-91", "status": "finished",
+        "home_score": 1, "away_score": 0,
+    })
     original = fixture_map()["provider-fixture-91"]
     late_identity = replace(original, kickoff_utc=NOW.replace(hour=16))
     late_map = {"provider-fixture-91": late_identity}
     verifier = HMACResultEvidenceVerifier({("provider-a", "key-1"): SECRET})
-    with pytest.raises(ValueError, match="predates"):
-        AuthenticatedResultNormalizer(late_map, verifier=verifier).normalize(row)
+    try:
+        with pytest.raises(ValueError, match="predates"):
+            AuthenticatedResultNormalizer(late_map, verifier=verifier).normalize(row)
+    finally:
+        store.close()
 
 
 def test_field_map_rejects_duplicate_keys():
