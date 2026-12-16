@@ -69,3 +69,6 @@
 @media(max-width:900px){.ow-stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ow-tool-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ow-assistant-layout{grid-template-columns:1fr}}
 @media(max-width:650px){.ow-hero{align-items:flex-start;flex-direction:column}.ow-hero h1{font-size:26px}.ow-two-col{grid-template-columns:1fr}.ow-stat-grid{gap:8px}.ow-stat{padding:12px}.ow-stat b{font-size:20px}.ow-datebar{gap:6px}.ow-status-tabs{width:100%;margin:4px 0 0;justify-content:space-between}.ow-status-tabs button{flex:1;padding:8px 5px}.ow-filterbar{flex-direction:column}.ow-feature-grid,.ow-filter-list{grid-template-columns:1fr}.ow-tool-grid{grid-template-columns:1fr 1fr}.ow-panel{padding:13px}}
 @media(max-width:380px){.ow-tool-grid{grid-template-columns:1fr}.ow-hero h1{font-size:23px}.ow-stat-grid{grid-template-columns:1fr 1fr}}
+
+.ow-analytics-result{display:block;max-width:100%;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:#f7f8fc;border:1px solid #e5e8f0;border-radius:8px;color:#34405c;font:11px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace}
+#ow-analytics-form textarea{min-height:150px;font:10px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace}
