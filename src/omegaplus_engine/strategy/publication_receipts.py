@@ -238,7 +238,7 @@ class PublicationReceiptStore:
                 raise KeyError(f"unknown publication receipt: {receipt_id}")
             events = self._connection.execute(
                 "SELECT event_id, event_type, actor, occurred_at_utc, details_json, event_fingerprint "
-                "FROM publication_events WHERE receipt_id = ? ORDER BY occurred_at_utc, event_id",
+                "FROM publication_events WHERE receipt_id = ? ORDER BY occurred_at_utc, CASE event_type WHEN 'prepared' THEN 0 ELSE 1 END, event_id",
                 (receipt_id,),
             ).fetchall()
         history = [{
