@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from omegaplus_engine.data.source_registry import DataSource
 from omegaplus_engine.labels.dixon_coles_training_inputs import (
     GovernedDixonColesTrainingInputs,
 )
@@ -11,6 +12,8 @@ from omegaplus_engine.models.dixon_coles_training import fit_governed_dixon_cole
 
 UTC = timezone.utc
 CUTOFF = datetime(2025, 6, 1, tzinfo=UTC)
+SOURCE = DataSource(source_id="test-dixon-source", provider_name="Synthetic test source",
+                    source_type="public_dataset", enabled=True, training_approved=True)
 
 
 def governed_inputs(count=120):
@@ -31,6 +34,9 @@ def governed_inputs(count=120):
         readiness_audit_fingerprint="b" * 64,
         fit_cutoff_utc=CUTOFF,
         source_example_count=count,
+        training_match_ids=tuple(f"match-{i}" for i in range(count)),
+        row_sources={f"match-{i}": SOURCE.source_id for i in range(count)},
+        source_registry={SOURCE.source_id: SOURCE},
     )
 
 
@@ -48,6 +54,7 @@ def test_fits_only_chronological_governed_train_observations():
     assert result.last_training_kickoff_utc < CUTOFF
     assert result.dataset_fingerprint == "a" * 64
     assert result.readiness_audit_fingerprint == "b" * 64
+    assert len(result.training_fingerprint) == 64
     assert result.training_authorized is True
     assert result.evaluation_authorized is False
     assert result.forecasting_authorized is False
@@ -93,3 +100,19 @@ def test_rejects_non_converged_optimizer():
         fit_governed_dixon_coles(
             governed_inputs(), training_authorized=True, max_iterations=1
         )
+
+
+def test_rejects_missing_unregistered_disabled_and_unapproved_fit_sources():
+    data = governed_inputs()
+    with pytest.raises(PermissionError, match="source_registry is required"):
+        fit_governed_dixon_coles(replace(data, source_registry=None), training_authorized=True)
+    with pytest.raises(PermissionError, match="missing or mismatched"):
+        fit_governed_dixon_coles(replace(data, source_registry={}), training_authorized=True)
+    disabled = DataSource(source_id="disabled", provider_name="Test", source_type="public_dataset", enabled=False, training_approved=True)
+    with pytest.raises(PermissionError, match="is disabled"):
+        fit_governed_dixon_coles(replace(data, row_sources={k: "disabled" for k in data.training_match_ids}, source_registry={"disabled": disabled}), training_authorized=True)
+    unapproved = DataSource(source_id="unapproved", provider_name="Test", source_type="public_dataset", enabled=True, training_approved=False)
+    with pytest.raises(PermissionError, match="not approved for model training"):
+        fit_governed_dixon_coles(replace(data, row_sources={k: "unapproved" for k in data.training_match_ids}, source_registry={"unapproved": unapproved}), training_authorized=True)
+    with pytest.raises(PermissionError, match="exactly one approved source"):
+        fit_governed_dixon_coles(replace(data, row_sources={}), training_authorized=True)
