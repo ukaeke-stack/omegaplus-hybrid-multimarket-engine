@@ -25,14 +25,14 @@ All timestamps are timezone-aware ISO-8601 and normalized to UTC. Matchday filte
 - An identical source record/fingerprint/retrieval-timestamp retry is idempotent.
 - Re-polling unchanged content with a later retrieval timestamp appends a new observation, preserving the retrieval history.
 - Reusing the same source record ID and fingerprint with changed canonical content is rejected as a fingerprint collision; retrieval time is excluded from this content comparison.
-- A changed fingerprint appends a new observation; prior observations remain queryable.
+- A changed fingerprint appends a new observation; prior observations remain queryable. Current reads select the latest snapshot for each provider source-record ID, so reschedules supersede old current state without deleting historical observations.
 - Current-state reads select the newest snapshot per provider source-record ID, so reschedules replace that provider record's current state without deleting its prior history.
 - Each batch is validated before a single SQLite transaction, so invalid batches write nothing.
 - Database triggers prohibit update and delete of source observations.
 
 ## Conflict handling
 
-Canonical identity is defined by competition ID, UTC kickoff, home-team ID and away-team ID. If multiple canonical fixture IDs claim the same identity, the group is flagged as conflicting and omitted from normal reads. An explicit diagnostic option can return conflicting rows for reconciliation. The store does not silently merge provider IDs or choose a winning result.
+Canonical identity is defined by competition ID, UTC kickoff, home-team ID and away-team ID. If multiple canonical fixture IDs claim the same competition/kickoff/home/away identity, the group is flagged as an identity conflict and omitted from normal reads. If multiple providers disagree on canonical fixture facts (kickoff, season, team/competition IDs, status or score) for the same fixture ID, that fixture is flagged as a source conflict and also omitted from normal reads. Separate diagnostic options expose either conflict class for reconciliation. Matching observations from multiple sources remain visible with their own provenance. The store does not silently merge provider IDs or choose a winning result.
 
 ## Remaining production gates
 
