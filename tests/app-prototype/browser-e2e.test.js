@@ -21,7 +21,7 @@ test("application browser workflow: navigation, selection, export, history, reco
   const page=await context.newPage(),pageErrors=[];
   page.on("pageerror",error=>pageErrors.push(error.message));
   await page.goto("http://127.0.0.1:"+server.address().port+"/index.html");
-  await page.getByRole("heading",{name:"Football intelligence"}).waitFor();
+  await page.getByRole("heading",{name:"Matchday intelligence"}).waitFor();
   await page.locator('[data-view="fixtures"]').click();
   await page.locator("#fixture-search").fill("Northbridge");
   await page.locator("#all-fixtures [data-detail='fx-101']").click();
