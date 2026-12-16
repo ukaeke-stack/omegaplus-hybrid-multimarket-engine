@@ -24,7 +24,7 @@ class _ApprovedRedirectHandler(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         parsed = urlparse(newurl)
         host = (parsed.hostname or "").lower().rstrip(".")
-        if parsed.scheme != "https" or host not in self._allowed_hosts:
+        if parsed.scheme != "https" or host not in self._allowed_hosts or parsed.port not in (None, 443):
             raise HTTPError(
                 req.full_url, code, "redirect target is outside the approved HTTPS host allowlist",
                 headers, fp,
