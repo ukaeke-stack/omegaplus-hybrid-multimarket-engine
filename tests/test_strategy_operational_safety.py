@@ -95,3 +95,55 @@ def test_unrecognized_operating_mode_fails_closed():
 def test_wrong_context_type_is_rejected():
     with pytest.raises(TypeError, match="PublicationContext"):
         evaluate_publication({})
+
+
+
+def test_publication_callback_is_never_invoked_when_gate_blocks():
+    from omegaplus_engine.strategy.operational_safety import publish_forecast_if_eligible
+
+    calls = []
+    result = publish_forecast_if_eligible(
+        valid_context(mode=OperatingMode.SHADOW),
+        {"prediction": "test"},
+        lambda forecast: calls.append(forecast),
+    )
+    assert result["status"] == "publication_blocked"
+    assert result["published"] is False
+    assert "OPERATING_MODE_NOT_SERVING" in result["reason_codes"]
+    assert calls == []
+
+
+def test_publication_callback_runs_once_only_after_all_checks_pass():
+    from omegaplus_engine.strategy.operational_safety import publish_forecast_if_eligible
+
+    calls = []
+    payload = {"fixture_id": "fixture-1", "prediction": {"over_2_5": 0.71}}
+    result = publish_forecast_if_eligible(
+        valid_context(),
+        payload,
+        lambda forecast: calls.append(forecast) or {"receipt": "accepted"},
+    )
+    assert calls == [payload]
+    assert result == {
+        "status": "publication_submitted",
+        "published": True,
+        "reason_codes": (),
+        "publication_result": {"receipt": "accepted"},
+    }
+
+
+def test_publication_wrapper_requires_callable_publisher():
+    from omegaplus_engine.strategy.operational_safety import publish_forecast_if_eligible
+
+    with pytest.raises(TypeError, match="publisher must be callable"):
+        publish_forecast_if_eligible(valid_context(), {}, None)
+
+
+def test_publication_wrapper_does_not_swallow_publisher_failure():
+    from omegaplus_engine.strategy.operational_safety import publish_forecast_if_eligible
+
+    def fail(_):
+        raise RuntimeError("publication backend unavailable")
+
+    with pytest.raises(RuntimeError, match="backend unavailable"):
+        publish_forecast_if_eligible(valid_context(), {}, fail)
