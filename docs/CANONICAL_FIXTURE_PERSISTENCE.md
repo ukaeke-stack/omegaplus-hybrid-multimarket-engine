@@ -22,9 +22,11 @@ All timestamps are timezone-aware ISO-8601 and normalized to UTC. Matchday filte
 
 - `verified=True` is rejected unless the source ID is included in the operator-configured `trusted_source_ids` allowlist.
 - Passing schema validation never marks a record verified.
-- An identical source record/fingerprint retry is idempotent.
-- Reusing the same source record ID and fingerprint with changed content is rejected as a fingerprint collision.
+- An identical source record/fingerprint/retrieval-timestamp retry is idempotent.
+- Re-polling unchanged content with a later retrieval timestamp appends a new observation, preserving the retrieval history.
+- Reusing the same source record ID and fingerprint with changed canonical content is rejected as a fingerprint collision; retrieval time is excluded from this content comparison.
 - A changed fingerprint appends a new observation; prior observations remain queryable.
+- Current-state reads select the newest snapshot per provider source-record ID, so reschedules replace that provider record's current state without deleting its prior history.
 - Each batch is validated before a single SQLite transaction, so invalid batches write nothing.
 - Database triggers prohibit update and delete of source observations.
 
