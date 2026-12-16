@@ -69,18 +69,15 @@ def test_http_adapter_returns_service_data_and_pagination():
 
 
 def test_host_authentication_dependency_rejects_anonymous_request():
-    store, service_app = _setup()
+    store = FixtureStore()
     try:
+        service = MatchCentreReadService(store, AllowSignedIn())
+
         def require_login():
             raise HTTPException(status_code=401, detail="Authentication required")
 
-        protected_app = create_match_centre_app(
-            service_app.state._match_centre_service
-            if hasattr(service_app.state, "_match_centre_service")
-            else MatchCentreReadService(store, AllowSignedIn()),
-            principal_dependency=require_login,
-        )
-        response = TestClient(protected_app).get("/api/v1/match-centre/fixtures")
+        app = create_match_centre_app(service, principal_dependency=require_login)
+        response = TestClient(app).get("/api/v1/match-centre/fixtures")
         assert response.status_code == 401
     finally:
         store.close()
