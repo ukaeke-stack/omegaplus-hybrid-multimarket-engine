@@ -36,6 +36,11 @@ def audit_source_observations(input_path: str | Path, output_path: str | Path | 
     by_source_file: Counter[str] = Counter()
     by_month: Counter[str] = Counter()
     by_precision: Counter[str] = Counter()
+    by_explicit_season: Counter[tuple[str, str]] = Counter()
+    competition_months: dict[str, set[str]] = defaultdict(set)
+    competition_sources: dict[str, set[str]] = defaultdict(set)
+    competition_dates: dict[str, list[date]] = defaultdict(list)
+    rows_without_explicit_season = 0
     missing: Counter[str] = Counter()
     date_values: list[date] = []
     ids: set[str] = set()
@@ -51,6 +56,13 @@ def audit_source_observations(input_path: str | Path, output_path: str | Path | 
         source_path = str(row.get("source_path") or "").strip()
         if competition:
             by_competition[competition] += 1
+            season_value = str(row.get("season") or "").strip()
+            if season_value:
+                by_explicit_season[(competition, season_value)] += 1
+            else:
+                rows_without_explicit_season += 1
+            if source_path:
+                competition_sources[competition].add(source_path)
         if source_path:
             by_source_file[source_path] += 1
         precision = str(row.get("kickoff_time_precision") or "missing")
@@ -60,7 +72,11 @@ def audit_source_observations(input_path: str | Path, output_path: str | Path | 
         try:
             parsed = date.fromisoformat(local[:10])
             date_values.append(parsed)
-            by_month[parsed.strftime("%Y-%m")] += 1
+            month = parsed.strftime("%Y-%m")
+            by_month[month] += 1
+            if competition:
+                competition_months[competition].add(month)
+                competition_dates[competition].append(parsed)
             valid_date = True
         except ValueError:
             missing["valid_calendar_date"] += 1
@@ -98,6 +114,23 @@ def audit_source_observations(input_path: str | Path, output_path: str | Path | 
         "rows_read": len(rows),
         "malformed_json_lines": malformed,
         "competition_match_counts": dict(sorted(by_competition.items())),
+        "competition_observed_coverage": {
+            name: {
+                "observed_match_rows": count,
+                "source_file_count": len(competition_sources[name]),
+                "observed_month_count": len(competition_months[name]),
+                "first_observed_date": min(competition_dates[name]).isoformat() if competition_dates[name] else None,
+                "last_observed_date": max(competition_dates[name]).isoformat() if competition_dates[name] else None,
+                "season_completeness": "not_assessed",
+            }
+            for name, count in sorted(by_competition.items())
+        },
+        "explicit_season_match_counts": {
+            f"{competition} :: {season}": count
+            for (competition, season), count in sorted(by_explicit_season.items())
+        },
+        "rows_without_explicit_season": rows_without_explicit_season,
+        "season_coverage_status": "explicit season fields only; no season inferred from dates or competition labels",
         "source_file_match_counts": dict(sorted(by_source_file.items())),
         "year_month_match_counts": dict(sorted(by_month.items())),
         "kickoff_time_precision_counts": dict(sorted(by_precision.items())),
