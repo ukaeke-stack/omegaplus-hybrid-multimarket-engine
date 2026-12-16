@@ -97,6 +97,15 @@ class VerifiedSettlementAuditStore:
             ).fetchall()
         return tuple(dict(row) for row in rows)
 
+    def list_settlement_records(self) -> tuple[dict, ...]:
+        """Return recorded settlement audit events in append order."""
+        with self._lock:
+            rows = self._db.execute(
+                """SELECT * FROM verified_settlement_events
+                   WHERE event_type='settlement_recorded' ORDER BY event_id"""
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
+
 
 class VerifiedResultSettlementService:
     """Re-verify stored evidence, reconcile it, then settle a shadow forecast.
