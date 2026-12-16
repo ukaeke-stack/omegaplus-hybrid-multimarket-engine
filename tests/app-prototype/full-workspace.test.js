@@ -45,7 +45,8 @@ test("research tools invoke OMEGAPLUS verified analytics rather than external pr
  assert.match(js,/OmegaResearchAnalytics\.summarizePlayerHitRate/);
  assert.match(js,/OmegaResearchAnalytics\.compareTeams/);
  assert.match(js,/data-analytics-kind/);
- assert.match(js,/verified:true field is only a caller assertion/);\n assert.match(js,/not certified OMEGAPLUS evidence/);
+ assert.match(js,/verified:true field is only a caller assertion/);
+ assert.match(js,/not certified OMEGAPLUS evidence/);
 });
 
 test("referee research screen uses verified event analytics",()=>{
