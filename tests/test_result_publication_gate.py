@@ -120,3 +120,27 @@ def test_naive_check_timestamp_rejected(tmp_path):
     with MatchObservationStore(tmp_path / "obs.sqlite") as store, ConflictReviewQueue(tmp_path / "review.sqlite") as queue:
         with pytest.raises(ValueError, match="timezone-aware"):
             verify_result_for_publication(records(), canonical_match_id="canonical-1", approved_canonical_ids=mappings(), observations=observations(store), trust_policy=ResultSourceTrustPolicy(frozenset({"provider-a","provider-b"})), conflict_queue=queue, checked_at_utc=datetime(2026,12,16))
+
+
+
+def test_unrelated_result_observations_in_batch_do_not_block_target(tmp_path):
+    with MatchObservationStore(tmp_path / "obs.sqlite") as store, ConflictReviewQueue(tmp_path / "review.sqlite") as queue:
+        target = observations(store)
+        store.append(
+            source_id="provider-a", entity_type="result", external_match_id="other-match",
+            observed_at_utc=T0, idempotency_key="other-result",
+            payload={"status": "finished", "home_goals": 0, "away_goals": 0},
+        )
+        # The batch includes another fixture not crosswalked to this target.
+        # It must not poison publication of canonical-1.
+        all_rows = (*target, store.latest("provider-a", "result", "other-match"))
+        result = run_gate(records(), all_rows, queue)
+        assert result.match_record.match_id == "canonical-1"
+
+
+def test_selected_result_without_approved_observation_identity_still_blocks(tmp_path):
+    with MatchObservationStore(tmp_path / "obs.sqlite") as store, ConflictReviewQueue(tmp_path / "review.sqlite") as queue:
+        obs = observations(store)
+        # The selected record's provider ID has no approved mapping.
+        with pytest.raises(ResultPublicationBlocked, match="missing source-attributed result observation"):
+            run_gate(records(), obs, queue, ids={("provider-a", "provider-a-match"): "canonical-1"})
