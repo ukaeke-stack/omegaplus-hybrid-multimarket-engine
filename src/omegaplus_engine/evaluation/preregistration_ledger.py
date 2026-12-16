@@ -9,6 +9,8 @@ from pathlib import Path
 import re
 import sqlite3
 
+from omegaplus_engine.evaluation.preregistered_plan import create_preregistered_evaluation_plan
+
 GENESIS = "0" * 64
 SHA256 = re.compile(r"[0-9a-f]{64}")
 
@@ -28,23 +30,50 @@ def _canonical(value):
 def _validate_plan(plan):
     if not isinstance(plan, Mapping):
         raise TypeError("plan must be a mapping or plan.to_dict() result")
-    data = dict(plan)
-    fingerprint = data.pop("plan_fingerprint", None)
+    supplied = dict(plan)
+    fingerprint = supplied.pop("plan_fingerprint", None)
     if not isinstance(fingerprint, str) or SHA256.fullmatch(fingerprint) is None:
         raise LedgerIntegrityError("invalid plan fingerprint")
-    if hashlib.sha256(_canonical(data).encode()).hexdigest() != fingerprint:
+    if hashlib.sha256(_canonical(supplied).encode()).hexdigest() != fingerprint:
         raise LedgerIntegrityError("plan fingerprint mismatch")
-    required = ("plan_id", "holdout_start_utc", "holdout_end_utc")
-    if any(key not in data for key in required) or not isinstance(data["plan_id"], str) or not data["plan_id"].strip():
-        raise LedgerIntegrityError("plan is missing required identity or holdout fields")
+
+    expected_keys = {
+        "schema", "plan_id", "registered_at_utc", "holdout_start_utc",
+        "holdout_end_utc", "candidate_ids", "baseline_candidate_id",
+        "candidate_artifact_fingerprints", "dataset_fingerprint",
+        "primary_metric", "metric_direction", "paired_test_method",
+        "family_alpha", "minimum_holdout_rows", "hypothesis_ids",
+    }
+    if set(supplied) != expected_keys:
+        raise LedgerIntegrityError("plan does not match the complete MODEL-18 schema")
+    if supplied["schema"] != "omegaplus-preregistered-evaluation-plan-v1":
+        raise LedgerIntegrityError("unsupported pre-registration plan schema")
+
     try:
-        start = datetime.fromisoformat(data["holdout_start_utc"].replace("Z", "+00:00"))
-        end = datetime.fromisoformat(data["holdout_end_utc"].replace("Z", "+00:00"))
-    except (AttributeError, TypeError, ValueError) as exc:
-        raise LedgerIntegrityError("holdout timestamps must be ISO-8601") from exc
-    if start.tzinfo is None or end.tzinfo is None or end <= start:
-        raise LedgerIntegrityError("holdout window must be timezone-aware and increasing")
-    return data, fingerprint, start.astimezone(timezone.utc)
+        registered = datetime.fromisoformat(supplied["registered_at_utc"].replace("Z", "+00:00"))
+        start = datetime.fromisoformat(supplied["holdout_start_utc"].replace("Z", "+00:00"))
+        end = datetime.fromisoformat(supplied["holdout_end_utc"].replace("Z", "+00:00"))
+        artifacts = dict(supplied["candidate_artifact_fingerprints"])
+        rebuilt = create_preregistered_evaluation_plan(
+            plan_id=supplied["plan_id"],
+            registered_at_utc=registered,
+            holdout_start_utc=start,
+            holdout_end_utc=end,
+            candidate_ids=supplied["candidate_ids"],
+            baseline_candidate_id=supplied["baseline_candidate_id"],
+            candidate_artifact_fingerprints=artifacts,
+            dataset_fingerprint=supplied["dataset_fingerprint"],
+            primary_metric=supplied["primary_metric"],
+            paired_test_method=supplied["paired_test_method"],
+            family_alpha=supplied["family_alpha"],
+            minimum_holdout_rows=supplied["minimum_holdout_rows"],
+        )
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise LedgerIntegrityError("plan violates the MODEL-18 validation contract") from exc
+
+    if _canonical(rebuilt.to_dict()) != _canonical({**supplied, "plan_fingerprint": fingerprint}):
+        raise LedgerIntegrityError("plan fields are not the canonical MODEL-18 plan")
+    return supplied, fingerprint, start.astimezone(timezone.utc)
 
 
 def _hash_record(row):
