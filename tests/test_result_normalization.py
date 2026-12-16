@@ -100,7 +100,7 @@ def test_rejects_unmapped_fixture_and_invalid_score_types(tmp_path):
     }, source="provider-b")
     try:
         with pytest.raises(ValueError, match="non-negative integer"):
-            AuthenticatedResultNormalizer(fixture_map()).normalize(row)
+            configured_normalizer().normalize(row)
     finally:
         store.close()
 
