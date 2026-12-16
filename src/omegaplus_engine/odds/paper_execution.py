@@ -93,6 +93,18 @@ CREATE TABLE IF NOT EXISTS paper_order_events (
 );
 CREATE INDEX IF NOT EXISTS idx_paper_order_events_order
  ON paper_order_events(order_id, occurred_at_utc, event_id);
+CREATE TABLE IF NOT EXISTS paper_order_settlements (
+ settlement_id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES paper_orders(order_id),
+ settlement_status TEXT NOT NULL CHECK(settlement_status IN ('won','lost','push','void')),
+ observed_outcome TEXT, source_reference TEXT NOT NULL, scoreline TEXT,
+ settled_at_utc TEXT NOT NULL, correction_of TEXT, reason TEXT, record_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_paper_settlements_order
+ ON paper_order_settlements(order_id, settled_at_utc, settlement_id);
+CREATE TRIGGER IF NOT EXISTS paper_settlements_no_update BEFORE UPDATE ON paper_order_settlements
+ BEGIN SELECT RAISE(ABORT, 'paper settlements are append-only'); END;
+CREATE TRIGGER IF NOT EXISTS paper_settlements_no_delete BEFORE DELETE ON paper_order_settlements
+ BEGIN SELECT RAISE(ABORT, 'paper settlements are append-only'); END;
 CREATE TRIGGER IF NOT EXISTS paper_orders_no_update BEFORE UPDATE ON paper_orders
  BEGIN SELECT RAISE(ABORT, 'paper orders are append-only'); END;
 CREATE TRIGGER IF NOT EXISTS paper_orders_no_delete BEFORE DELETE ON paper_orders
@@ -199,6 +211,10 @@ class PaperExecutionLedger:
                     "requested_stake": str(request.requested_stake),
                     "accepted_stake": str(request.requested_stake) if status == "accepted" else "0",
                     "accepted_decimal_odds": accepted_odds,
+                    "match_id": quote["match_id"] if quote is not None else None,
+                    "market_id": quote["market_id"] if quote is not None else None,
+                    "selection": quote["selection"] if quote is not None else None,
+                    "kickoff_utc": quote["kickoff_utc"] if quote is not None else None,
                     "available_balance_before": str(balance),
                     "reserved_balance_before": str(reserved),
                     "available_balance_after": str(balance - reserved - (request.requested_stake if status == "accepted" else Decimal("0"))),
@@ -256,7 +272,7 @@ class PaperExecutionLedger:
         """Append a valid paper-order lifecycle transition."""
         if not all(isinstance(v, str) and v.strip() for v in (order_id, event_id)):
             raise ValueError("order_id and event_id must be non-empty strings")
-        allowed = {"partially_accepted", "cancelled", "settled", "void"}
+        allowed = {"partially_accepted", "cancelled"}
         if status not in allowed:
             raise ValueError("unsupported paper order lifecycle status")
         occurred = _iso(_utc(occurred_at_utc, "occurred_at_utc"))
@@ -297,9 +313,9 @@ class PaperExecutionLedger:
                     raise KeyError(f"unknown paper order: {order_id}")
                 current_status = rows[0]["status"]
                 current_time = rows[0]["occurred_at_utc"]
-                if status not in ({"partially_accepted", "cancelled", "settled", "void"}
+                if status not in ({"partially_accepted", "cancelled"}
                                   if current_status == "accepted" else
-                                  {"cancelled", "settled", "void"} if current_status == "partially_accepted" else set()):
+                                  {"cancelled"} if current_status == "partially_accepted" else set()):
                     raise ValueError(f"invalid lifecycle transition from {current_status} to {status}")
                 if occurred < current_time:
                     raise ValueError("lifecycle event cannot precede the latest order event")
@@ -312,6 +328,125 @@ class PaperExecutionLedger:
             except Exception:
                 self._connection.execute("ROLLBACK")
                 raise
+
+    def record_settlement(
+        self,
+        order_id: str,
+        settlement_id: str,
+        settlement_status: str,
+        observed_outcome: str | None,
+        source_reference: str,
+        settled_at_utc: datetime,
+        *,
+        scoreline: str | None = None,
+        correction_of: str | None = None,
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        """Append a provenance-referenced paper settlement or explicit correction.
+
+        The source reference is recorded, not authenticated by this ledger.
+        """
+        if not all(isinstance(value, str) and value.strip()
+                   for value in (order_id, settlement_id, source_reference)):
+            raise ValueError("order_id, settlement_id and source_reference must be non-empty")
+        if settlement_status not in {"won", "lost", "push", "void"}:
+            raise ValueError("settlement_status must be won, lost, push or void")
+        if settlement_status == "void":
+            if observed_outcome is not None:
+                raise ValueError("void settlement must not declare an observed outcome")
+        else:
+            if not isinstance(observed_outcome, str) or not observed_outcome.strip():
+                raise ValueError("settled outcomes require observed_outcome")
+        settled = _iso(_utc(settled_at_utc, "settled_at_utc"))
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                order_row = self._connection.execute(
+                    "SELECT result_json FROM paper_orders WHERE order_id = ?", (order_id,)
+                ).fetchone()
+                if order_row is None:
+                    raise KeyError(f"unknown paper order: {order_id}")
+                order = json.loads(order_row["result_json"])
+                if order["status"] != "accepted":
+                    raise ValueError("only accepted paper orders can be settled")
+                kickoff = datetime.fromisoformat(order["kickoff_utc"].replace("Z", "+00:00"))
+                settled_dt = datetime.fromisoformat(settled.replace("Z", "+00:00"))
+                if settled_dt < kickoff:
+                    raise ValueError("settlement cannot precede fixture kickoff")
+                if settlement_status == "won" and observed_outcome != order["selection"]:
+                    raise ValueError("won settlement outcome does not match selected outcome")
+                if settlement_status == "lost" and observed_outcome == order["selection"]:
+                    raise ValueError("lost settlement outcome matches selected outcome")
+                if settlement_status == "push" and observed_outcome != "push":
+                    raise ValueError("push settlement requires observed_outcome='push'")
+                latest = self._connection.execute(
+                    """SELECT settlement_id, settled_at_utc FROM paper_order_settlements
+                    WHERE order_id = ? ORDER BY settled_at_utc DESC, settlement_id DESC LIMIT 1""",
+                    (order_id,),
+                ).fetchone()
+                if latest is None:
+                    if correction_of is not None:
+                        raise ValueError("initial settlement cannot reference a correction")
+                    current = self._connection.execute(
+                        """SELECT status, occurred_at_utc FROM paper_order_events
+                        WHERE order_id = ? ORDER BY occurred_at_utc DESC, event_id DESC LIMIT 1""",
+                        (order_id,),
+                    ).fetchone()
+                    if current is None or current["status"] not in {"accepted", "partially_accepted"}:
+                        raise ValueError("only open accepted paper orders can receive initial settlement")
+                    if settled < current["occurred_at_utc"]:
+                        raise ValueError("settlement cannot precede the latest order event")
+                else:
+                    if correction_of != latest["settlement_id"]:
+                        raise ValueError("correction must reference the latest settlement ID")
+                    if settled < latest["settled_at_utc"]:
+                        raise ValueError("correction cannot precede the settlement it corrects")
+                record = {
+                    "settlement_id": settlement_id, "order_id": order_id,
+                    "settlement_status": settlement_status, "observed_outcome": observed_outcome,
+                    "source_reference": source_reference, "scoreline": scoreline,
+                    "settled_at_utc": settled, "correction_of": correction_of, "reason": reason,
+                }
+                encoded = json.dumps(record, sort_keys=True, separators=(",", ":"))
+                prior = self._connection.execute(
+                    "SELECT record_json FROM paper_order_settlements WHERE settlement_id = ?",
+                    (settlement_id,),
+                ).fetchone()
+                if prior is not None:
+                    if prior["record_json"] != encoded:
+                        raise ValueError("settlement_id collision with different settlement evidence")
+                    self._connection.execute("COMMIT")
+                    return record
+                self._connection.execute(
+                    "INSERT INTO paper_order_settlements VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (settlement_id, order_id, settlement_status, observed_outcome,
+                     source_reference, scoreline, settled, correction_of, reason, encoded),
+                )
+                event_status = "void" if settlement_status == "void" else "settled"
+                event = {
+                    "event_id": settlement_id, "order_id": order_id, "status": event_status,
+                    "occurred_at_utc": settled, "reason": reason,
+                    "settlement_id": settlement_id,
+                }
+                self._connection.execute(
+                    "INSERT INTO paper_order_events VALUES (?, ?, ?, ?, ?)",
+                    (settlement_id, order_id, event_status, settled,
+                     json.dumps(event, sort_keys=True, separators=(",", ":"))),
+                )
+                self._connection.execute("COMMIT")
+                return record
+            except Exception:
+                self._connection.execute("ROLLBACK")
+                raise
+
+    def settlements(self, order_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._connection.execute(
+                """SELECT record_json FROM paper_order_settlements
+                WHERE order_id = ? ORDER BY settled_at_utc, settlement_id""",
+                (order_id,),
+            ).fetchall()
+        return [json.loads(row["record_json"]) for row in rows]
 
     def get_order(self, order_id: str) -> dict[str, Any]:
         with self._lock:
