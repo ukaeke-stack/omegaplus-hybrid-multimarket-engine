@@ -58,6 +58,21 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _reject_secret_fields(value: Any, path: str = "manifest") -> None:
+    """Prevent credentials from being copied into public report provenance."""
+    forbidden = {"api_key", "apikey", "access_token", "refresh_token", "token",
+                 "password", "client_secret", "secret", "authorization", "cookie"}
+    if isinstance(value, dict):
+        for key, child in value.items():
+            normalized = str(key).casefold().replace("-", "_")
+            if normalized in forbidden:
+                raise ValueError(f"{path} contains a credential-like field: {key}")
+            _reject_secret_fields(child, f"{path}.{key}")
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            _reject_secret_fields(child, f"{path}[{index}]")
+
+
 def _load_rights_manifest(path: Path) -> dict:
     try:
         manifest = json.loads(path.read_text(encoding="utf-8"))
@@ -65,9 +80,11 @@ def _load_rights_manifest(path: Path) -> dict:
         raise ValueError("unable to read source-rights manifest JSON") from exc
     if not isinstance(manifest, dict) or not manifest:
         raise ValueError("source-rights manifest must be a non-empty JSON object")
+    _reject_secret_fields(manifest)
     source_ids = manifest.get("history_source_ids")
     if (not isinstance(source_ids, list) or not source_ids
             or any(not isinstance(item, str) or not item.strip() for item in source_ids)
+            or any(item != item.strip() for item in source_ids)
             or len(set(source_ids)) != len(source_ids)):
         raise ValueError("history_source_ids must be a unique non-empty list")
     _required(manifest.get("fixture_source_id"), "fixture_source_id")
@@ -324,6 +341,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fixtures", required=True, help="Upcoming fixture CSV with explicit status and retrieval timestamp")
     parser.add_argument("--source-manifest", required=True, help="Operator-reviewed source-rights JSON")
     parser.add_argument("--report-id", required=True, help="Unique immutable report identifier")
+    parser.add_argument("--forecast-at-utc", required=True, help="Fixed timezone-aware ISO-8601 forecast timestamp; retain it for idempotent retries")
     parser.add_argument("--minimum-training-rows", required=True, type=int, help="Operator-selected minimum point-in-time training rows")
     parser.add_argument("--json-output", required=True, help="Generated JSON report path")
     parser.add_argument("--markdown-output", required=True, help="Published Markdown report path")
@@ -337,6 +355,7 @@ def main(argv: list[str] | None = None) -> int:
             history_csv=args.history, fixtures_csv=args.fixtures,
             source_manifest_json=args.source_manifest, report_id=args.report_id,
             minimum_training_rows=args.minimum_training_rows,
+            forecast_at_utc=_timestamp(args.forecast_at_utc, "forecast_at_utc"),
             json_output=args.json_output, markdown_output=args.markdown_output,
             ledger_path=args.ledger, half_life_days=args.half_life_days,
             prior_strength=args.prior_strength, dixon_coles_rho=args.dixon_coles_rho,
