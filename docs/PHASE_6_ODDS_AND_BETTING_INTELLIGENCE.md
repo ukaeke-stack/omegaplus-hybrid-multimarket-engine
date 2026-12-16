@@ -27,6 +27,7 @@
 - Added binary-market value diagnostics: complete same-book/source snapshots, proportional de-vigged implied probabilities, model edge, break-even probability, expected return per unit and caller-supplied probability-interval bounds. Proportional normalization is an explicit de-vigging convention, not a universal estimate of true market probabilities. Stale quotes/predictions, missing outcomes and mismatched approvals fail closed.
 - Added conservative diagnostics that distinguish positive expected return across the full supplied interval from positive point-estimate-only results; binary uncertainty intervals must be complementary across outcomes.
 - Added paper-only portfolio exposure checks for single-position, per-fixture, caller-assigned correlation group, total exposure and bankroll drawdown limits. Rejections are explicit and fingerprinted; no stake sizing or live execution is performed.
+- Added a persistent paper-order ledger with idempotency keys, quote freshness/licence/price checks, simulated balance reservations, partial-fill/cancel/settle/void lifecycle events and append-only audit records. It has no bookmaker transport or live account integration.
 
 ## Remaining gates
 
