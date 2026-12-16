@@ -74,6 +74,7 @@ class MatchIdentityCrosswalk:
             check_same_thread=False,
         )
         self._db.row_factory = sqlite3.Row
+        self._db.execute("PRAGMA foreign_keys = ON")
         if self.database != ":memory:":
             self._db.execute("PRAGMA journal_mode = WAL")
             self._db.execute("PRAGMA synchronous = FULL")
@@ -233,6 +234,7 @@ class MatchIdentityCrosswalk:
                             FROM identity_candidates c
                             JOIN identity_decisions d ON d.candidate_id = c.candidate_id
                             WHERE d.status = 'approved'
+                              AND d.decision_id = (SELECT MAX(d2.decision_id) FROM identity_decisions d2 WHERE d2.candidate_id = c.candidate_id)
                               AND ((c.left_source_id = ? AND c.left_external_match_id = ?)
                                 OR (c.right_source_id = ? AND c.right_external_match_id = ?))
                             ORDER BY d.decision_id DESC""",
@@ -284,6 +286,7 @@ class MatchIdentityCrosswalk:
                 FROM identity_candidates c
                 JOIN identity_decisions d ON d.candidate_id = c.candidate_id
                 WHERE d.status = 'approved'
+                  AND d.decision_id = (SELECT MAX(d2.decision_id) FROM identity_decisions d2 WHERE d2.candidate_id = c.candidate_id)
                   AND ((c.left_source_id = ? AND c.left_external_match_id = ?)
                     OR (c.right_source_id = ? AND c.right_external_match_id = ?))
                 ORDER BY d.decision_id""",
