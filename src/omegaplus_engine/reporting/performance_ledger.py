@@ -426,6 +426,26 @@ class PredictionPerformanceLedger:
                 connection.execute("ROLLBACK")
                 raise
 
+    def list_reports(self, *, limit: int = 20) -> list[dict]:
+        """List actual immutable publications, newest first; never synthesize rows."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer from 1 to 100")
+        with self._connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT r.report_id, r.report_date_wat, r.report_type,
+                       r.timezone_name, r.published_at_utc, r.report_fingerprint,
+                       COUNT(s.selection_id) AS selection_count
+                FROM published_reports r
+                LEFT JOIN published_selections s ON s.report_id = r.report_id
+                GROUP BY r.report_id
+                ORDER BY r.report_date_wat DESC, r.published_at_utc DESC, r.report_id DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def report_history(self, report_id: str) -> dict:
         """Return a report's original selections and complete settlement event history."""
         report_id = _required_text(report_id, "report_id")
