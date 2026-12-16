@@ -391,7 +391,7 @@ class PredictionPerformanceLedger:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 selection = connection.execute(
-                    "SELECT kickoff_utc FROM published_selections WHERE selection_id = ?",
+                    "SELECT kickoff_utc, market, selection FROM published_selections WHERE selection_id = ?",
                     (selection_id,),
                 ).fetchone()
                 if selection is None:
@@ -399,6 +399,16 @@ class PredictionPerformanceLedger:
                 kickoff = datetime.fromisoformat(selection["kickoff_utc"])
                 if datetime.fromisoformat(settled) < kickoff:
                     raise ValueError("settlement cannot precede fixture kickoff")
+                if (
+                    status != "void"
+                    and selection["market"] == "over_2_5"
+                    and selection["selection"].strip().lower() in {"over 2.5", "over 2.5 goals"}
+                ):
+                    expected_status = "win" if home_goals + away_goals >= 3 else "loss"
+                    if status != expected_status:
+                        raise ValueError(
+                            "Over 2.5 settlement status must agree with the recorded full-time score"
+                        )
                 latest = connection.execute(
                     "SELECT event_id, event_fingerprint FROM settlement_events "
                     "WHERE selection_id = ? ORDER BY event_id DESC LIMIT 1",
