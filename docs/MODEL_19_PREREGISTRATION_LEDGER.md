@@ -32,3 +32,14 @@ reconstructs the plan through the MODEL-18 factory and compares the normalized
 payload and fingerprint before registration and during verification. A
 self-consistent hash over an incomplete or extended arbitrary mapping is not
 accepted as a valid pre-registration plan.
+
+
+## In-memory operation
+
+The ledger supports `PreregistrationLedger(":memory:")` using a unique named
+SQLite shared-cache URI and a retained anchor connection. This keeps the same
+in-memory database available across the ledger's short-lived operation
+connections. Each ledger instance receives an isolated database. Call
+`close()` (or use the ledger as a context manager) to release the anchor;
+operations after close raise `RuntimeError`. In-memory ledgers are ephemeral
+and are not a substitute for a durable audit database.
