@@ -20,6 +20,7 @@ from wsgiref.simple_server import WSGIServer, make_server
 from zoneinfo import ZoneInfo
 
 from omegaplus_engine.reporting.performance_ledger import PredictionPerformanceLedger
+from omegaplus_engine.reporting.performance_snapshot import PerformanceSnapshotService
 
 _WAT = ZoneInfo("Africa/Lagos")
 _APP_DIR = Path(__file__).resolve().parent / "static"
@@ -176,6 +177,13 @@ def create_application(ledger: PredictionPerformanceLedger | None = None):
                 return _json_response(start_response, "200 OK", {
                     "reports": store.list_reports(limit=limit)
                 })
+
+            if path.startswith("/api/v1/reports/") and path.endswith("/performance"):
+                report_id = path.removeprefix("/api/v1/reports/").removesuffix("/performance").strip("/")
+                if not report_id or "/" in report_id:
+                    return _json_response(start_response, "404 Not Found", {"error": "not_found"})
+                snapshot = PerformanceSnapshotService(store).for_report(report_id)
+                return _json_response(start_response, "200 OK", snapshot)
 
             if path.startswith("/api/v1/reports/"):
                 report_id = path.removeprefix("/api/v1/reports/")
