@@ -80,6 +80,11 @@ class ShadowForecastLedger:
     upstream results process.
     """
 
+    @property
+    def allows_unverified_settlement(self) -> bool:
+        """Whether this ledger permits the legacy unverified settlement API."""
+        return self._allow_unverified_settlement
+
     def __init__(self, database: str | Path = ":memory:", *, allow_unverified_settlement: bool = False) -> None:
         if not isinstance(allow_unverified_settlement, bool):
             raise ValueError("allow_unverified_settlement must be a boolean")
