@@ -149,3 +149,38 @@ def test_rejects_naive_fit_cutoff_and_missing_fixture_source_refs():
             kickoff_utc=datetime(2026, 12, 20, 15, tzinfo=timezone.utc),
             source_refs=(),
         )
+
+
+
+def test_requires_final_history_and_source_manifest_coverage():
+    publisher = RecordingPublisher()
+    rows = history_rows()
+    rows[0] = MatchRecord(
+        match_id=rows[0].match_id,
+        kickoff_utc=rows[0].kickoff_utc,
+        competition=rows[0].competition,
+        home_team=rows[0].home_team,
+        away_team=rows[0].away_team,
+        home_goals=rows[0].home_goals,
+        away_goals=rows[0].away_goals,
+        source=rows[0].source,
+        retrieved_at_utc=rows[0].retrieved_at_utc,
+        result_state=None,
+    )
+    with pytest.raises(ValueError, match="final result state"):
+        generate_and_publish_research_over25_report(
+            rows, [fixture()], candidate(),
+            fit_cutoff_utc=datetime(2026, 12, 1, tzinfo=timezone.utc),
+            generated_at_utc=datetime(2026, 12, 16, 10, tzinfo=timezone.utc),
+            source_manifest=manifest(), publisher=publisher,
+        )
+
+    bad_manifest = manifest()
+    bad_manifest["sources"] = ["another-source"]
+    with pytest.raises(ValueError, match="does not cover"):
+        generate_and_publish_research_over25_report(
+            history_rows(), [fixture()], candidate(),
+            fit_cutoff_utc=datetime(2026, 12, 1, tzinfo=timezone.utc),
+            generated_at_utc=datetime(2026, 12, 16, 10, tzinfo=timezone.utc),
+            source_manifest=bad_manifest, publisher=publisher,
+        )
