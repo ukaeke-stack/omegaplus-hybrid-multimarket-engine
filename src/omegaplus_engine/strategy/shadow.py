@@ -80,7 +80,10 @@ class ShadowForecastLedger:
     upstream results process.
     """
 
-    def __init__(self, database: str | Path = ":memory:") -> None:
+    def __init__(self, database: str | Path = ":memory:", *, allow_unverified_settlement: bool = False) -> None:
+        if not isinstance(allow_unverified_settlement, bool):
+            raise ValueError("allow_unverified_settlement must be a boolean")
+        self._allow_unverified_settlement = allow_unverified_settlement
         self._connection = sqlite3.connect(
             str(database), check_same_thread=False, isolation_level=None,
         )
@@ -270,6 +273,8 @@ class ShadowForecastLedger:
         settled_at_utc: datetime,
         retrieved_at_utc: datetime,
     ) -> dict:
+        if not self._allow_unverified_settlement:
+            raise PermissionError("direct unverified settlement is disabled; use VerifiedResultSettlementService")
         for name, value in (("market_id", market_id), ("candidate_id", candidate_id), ("match_id", match_id)):
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{name} must be non-empty")
@@ -339,6 +344,17 @@ class ShadowForecastLedger:
         candidate_id: str,
         match: MatchRecord,
     ) -> dict:
+        if not self._allow_unverified_settlement:
+            raise PermissionError("direct MatchRecord settlement is disabled; use VerifiedResultSettlementService")
+        return self._settle_from_verified_match_record(market_id, candidate_id, match)
+
+    def _settle_from_verified_match_record(
+        self,
+        market_id: str,
+        candidate_id: str,
+        match: MatchRecord,
+    ) -> dict:
+        """Internal sink used after the verified settlement service reconciles evidence."""
         """Settle from a canonical full-time MatchRecord matching the frozen fixture.
 
         This validates record structure and fixture identity, then derives the

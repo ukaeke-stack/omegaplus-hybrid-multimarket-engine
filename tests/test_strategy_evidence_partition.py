@@ -231,7 +231,7 @@ def registered_research(registry):
 
 
 def registered_shadow_ledger(candidate, benchmark):
-    ledger = ShadowForecastLedger()
+    ledger = ShadowForecastLedger(allow_unverified_settlement=True)
     for index, probability in enumerate((0.95, 0.05, 0.6)):
         kickoff = FROZEN + timedelta(days=index * 31, hours=2)
         ledger.record_paired_forecast(
@@ -327,7 +327,7 @@ def test_registered_promotion_assessment_rejects_unfinished_experiment():
     registry.register(manifest, created_at_utc=FROZEN)
     with pytest.raises(ValueError, match="fully evaluated registered experiment"):
         assess_registered_promotion_eligibility_with_partitions(
-            registry, manifest.experiment_id, holdout(), ShadowForecastLedger(), policy(),
+            registry, manifest.experiment_id, holdout(), ShadowForecastLedger(allow_unverified_settlement=True), policy(),
             registered_partitions(),
         )
     registry.close()

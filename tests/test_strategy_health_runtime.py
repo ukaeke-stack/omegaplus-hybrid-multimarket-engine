@@ -86,7 +86,7 @@ def test_settled_ledger_drives_two_consecutive_health_windows_and_authorized_rol
     activation = NOW + timedelta(days=2)
     promote(registry, active, monkeypatch, activation)
 
-    ledger = ShadowForecastLedger()
+    ledger = ShadowForecastLedger(allow_unverified_settlement=True)
     for index in range(200):
         kickoff = NOW + timedelta(days=index + 3)
         match_id = f"health-fixture-{index}"
