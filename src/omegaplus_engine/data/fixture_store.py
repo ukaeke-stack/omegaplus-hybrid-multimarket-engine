@@ -277,7 +277,7 @@ class FixtureStore:
         include_identity_conflicts: bool = False,
         include_source_conflicts: bool = False,
     ) -> list[dict[str, Any]]:
-        """Return latest observation per fixture/source, excluding identity conflicts by default."""
+        """Return current source snapshots, excluding canonical/source conflicts by default."""
         if date_wat is not None:
             try:
                 parsed_date = date.fromisoformat(date_wat)
