@@ -120,7 +120,7 @@ def test_rejects_bad_fingerprints_scope_and_downstream_permissions():
 
 def test_fit_rejects_missing_unregistered_disabled_and_unapproved_sources():
     data = rows()
-    with pytest.raises(PermissionError, match="row_sources and source_registry are required"):
+    with pytest.raises(PermissionError, match="row_sources must identify exactly one approved source"):
         fit_governed_expected_goals(
             GovernedExpectedGoalsInputs(
                 training_records=data, dataset_fingerprint=DATASET_FP,
