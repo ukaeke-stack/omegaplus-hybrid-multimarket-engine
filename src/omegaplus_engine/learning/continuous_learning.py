@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 import sqlite3
@@ -72,6 +73,7 @@ def create_training_snapshot(
         raise ValueError("snapshot cannot be generated before its training cutoff")
     payload = {
         "snapshot_schema": _SNAPSHOT_SCHEMA,
+        "partition_scope": "train_only",
         "snapshot_id": snapshot_id.strip(),
         "market_id": market_id.strip(),
         "feature_version": feature_version.strip(),
@@ -96,11 +98,11 @@ def _validate_snapshot(snapshot: Mapping[str, Any], name: str) -> dict[str, Any]
         raise ValueError(f"{name} must be a training snapshot mapping")
     data = dict(snapshot)
     expected = {
-        "snapshot_schema", "snapshot_id", "market_id", "feature_version", "label_schema",
+        "snapshot_schema", "partition_scope", "snapshot_id", "market_id", "feature_version", "label_schema",
         "training_partition_fingerprint", "source_audit_fingerprint", "training_cutoff_utc",
         "generated_at_utc", "example_count", "snapshot_fingerprint",
     }
-    if set(data) != expected or data.get("snapshot_schema") != _SNAPSHOT_SCHEMA:
+    if set(data) != expected or data.get("snapshot_schema") != _SNAPSHOT_SCHEMA or data.get("partition_scope") != "train_only":
         raise ValueError(f"{name} does not match the {_SNAPSHOT_SCHEMA} contract")
     supplied = _fingerprint(data.pop("snapshot_fingerprint"), f"{name}.snapshot_fingerprint")
     if hashlib.sha256(_canonical(data).encode("utf-8")).hexdigest() != supplied:
@@ -139,7 +141,7 @@ def assess_continuous_learning_trigger(
     evaluated = _aware_datetime(evaluated_at_utc, "evaluated_at_utc")
     if isinstance(minimum_new_examples, bool) or not isinstance(minimum_new_examples, int) or minimum_new_examples < 1:
         raise ValueError("minimum_new_examples must be a positive integer")
-    if isinstance(minimum_interval_hours, bool) or not isinstance(minimum_interval_hours, (int, float)) or minimum_interval_hours < 0:
+    if isinstance(minimum_interval_hours, bool) or not isinstance(minimum_interval_hours, (int, float)) or not math.isfinite(float(minimum_interval_hours)) or minimum_interval_hours < 0:
         raise ValueError("minimum_interval_hours must be a non-negative number")
     if previous["snapshot_id"] == current["snapshot_id"]:
         raise ValueError("previous and current snapshot IDs must differ")
@@ -186,6 +188,11 @@ def assess_continuous_learning_trigger(
         "champion_selected": False,
         "forecasting_authorized": False,
         "production_authorized": False,
+        "limitations": [
+            "The caller attests that the fingerprint describes only the training partition; metadata cannot independently prove partition isolation.",
+            "The trigger does not verify source rights, label correctness, representativeness, or point-in-time feature availability.",
+            "A proposal is not permission to fit, evaluate, promote, forecast, or deploy a model.",
+        ],
     }
     proposal_fingerprint = hashlib.sha256(_canonical(proposal_payload).encode("utf-8")).hexdigest()
     return {
