@@ -55,12 +55,18 @@ def test_batch_parses_nested_competitions_and_writes_provenance(tmp_path):
     assert report["matches_parsed"] == 2
     assert report["timezone_conversion"] == "not_performed"
     assert report["training_eligibility"] == "not_approved"
+    observed = report["source_observation_audit"]
+    assert observed["rows_read"] == 2
+    assert observed["competition_match_counts"] == {"Nigeria Professional League 2024/25": 1, "Sample League 2024/25": 1}
+    assert observed["kickoff_time_precision_counts"] == {"minute": 2}
+    assert observed["training_eligibility"] == "not_approved"
     assert {row["source_path"] for row in rows} == {
         "world/africa/nigeria/league.txt",
         "world/europe/sample/league.txt",
     }
     saved_report = json.loads((tmp_path / "parsed.jsonl.report.json").read_text())
     assert saved_report["archive_sha256"] == report["archive_sha256"]
+    assert saved_report["source_observation_audit"]["input_sha256"] == observed["input_sha256"]
 
 
 def test_batch_rejects_archive_checksum_mismatch(tmp_path):
