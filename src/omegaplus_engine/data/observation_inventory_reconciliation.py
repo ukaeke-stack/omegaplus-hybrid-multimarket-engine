@@ -101,4 +101,18 @@ def assess_observation_coverage(observation_report: Mapping[str, object], invent
         for item in sorted(inventory_gaps, key=lambda item: (item["priority"], item["competition_name"].casefold()))
         if item["observation_status"] == "no_mapped_source_observations"
     ][:10]
+    priority_gap_summary = []
+    for priority in sorted({item["priority"] for item in inventory_gaps}):
+        tier_rows = [item for item in inventory_gaps if item["priority"] == priority]
+        priority_gap_summary.append({
+            "priority": priority,
+            "inventory_competition_count": len(tier_rows),
+            "with_observed_source_rows": sum(item["observation_status"] == "observed_source_rows_only" for item in tier_rows),
+            "without_mapped_source_observations": sum(item["observation_status"] == "no_mapped_source_observations" for item in tier_rows),
+        })
+    highest_priority_unobserved = [
+        {"competition_id": item["competition_id"], "competition_name": item["competition_name"], "priority": item["priority"]}
+        for item in sorted(inventory_gaps, key=lambda item: (item["priority"], item["competition_name"].casefold()))
+        if item["observation_status"] == "no_mapped_source_observations"
+    ][:10]
     return {"report_version": "observation_inventory_reconciliation_v1", "assessment_scope": "explicit_source_label_mappings_and_observed_rows_only", "input_observation_fingerprint": observation_report.get("input_sha256"), "mapped_observation_count": len(mapped), "unmapped_observation_count": len(unmapped), "mapped_observations": mapped, "unmapped_observations": unmapped, "inventory_gaps": inventory_gaps, "priority_gap_summary": priority_gap_summary, "highest_priority_unobserved_competitions": highest_priority_unobserved, "state_changes": [], "training_eligibility": "not_approved", "limitations": ["observed rows do not prove complete competition or season coverage", "competition identity is assigned only through explicit reviewed mappings", "source coverage state and rights state are reported independently and never upgraded", "inventory coverage stages and season declarations are not modified"]}
