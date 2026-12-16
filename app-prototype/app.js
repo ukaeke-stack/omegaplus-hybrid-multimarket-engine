@@ -68,12 +68,12 @@ function showDetail(id){
  const panel=$("fixture-detail");panel.dataset.fixtureId=id;panel.hidden=false;
  panel.innerHTML=`<div class="detail-heading"><div><span class="eyebrow">MATCH CENTRE · SAMPLE RECORD</span><h2>${escapeHTML(f.home)} vs ${escapeHTML(f.away)}</h2><p>${escapeHTML(f.competition)} · ${escapeHTML(f.country)}</p></div><button class="text-button" data-close-detail>Close ×</button></div>
  <div class="match-centre-tabs" role="tablist" aria-label="Match analysis sections">
-  <button type="button" class="match-tab active" role="tab" aria-selected="true" data-match-tab="overview">Overview</button>
-  <button type="button" class="match-tab" role="tab" aria-selected="false" data-match-tab="statistics">Statistics</button>
-  <button type="button" class="match-tab" role="tab" aria-selected="false" data-match-tab="projections">Projections</button>
-  <button type="button" class="match-tab" role="tab" aria-selected="false" data-match-tab="lineups">Lineups</button>
+  <button type="button" id="match-tab-overview" class="match-tab active" role="tab" aria-selected="true" aria-controls="match-centre-panel" tabindex="0" data-match-tab="overview">Overview</button>
+  <button type="button" id="match-tab-statistics" class="match-tab" role="tab" aria-selected="false" aria-controls="match-centre-panel" tabindex="-1" data-match-tab="statistics">Statistics</button>
+  <button type="button" id="match-tab-projections" class="match-tab" role="tab" aria-selected="false" aria-controls="match-centre-panel" tabindex="-1" data-match-tab="projections">Projections</button>
+  <button type="button" id="match-tab-lineups" class="match-tab" role="tab" aria-selected="false" aria-controls="match-centre-panel" tabindex="-1" data-match-tab="lineups">Lineups</button>
  </div>
- <div class="match-centre-panel" id="match-centre-panel" role="tabpanel">
+ <div class="match-centre-panel" id="match-centre-panel" role="tabpanel" aria-labelledby="match-tab-overview" tabindex="0">
   <div class="detail-grid"><div><small>Date</small><b>${escapeHTML(f.date)}</b></div><div><small>Kick-off</small><b>${escapeHTML(f.kickoff)} WAT</b></div><div><small>Status</small><b>${escapeHTML(f.status)}</b></div><div><small>Venue (illustrative)</small><b>${escapeHTML(f.venue)}</b></div></div>
   <p class="detail-warning">Illustrative sample only. Team, venue, competition, date and status are not verified fixture information.</p>
   <button class="button button-primary" data-select="${escapeHTML(f.id)}">${selected.has(f.id)?"Remove from research set":"Add to research set"}</button>
