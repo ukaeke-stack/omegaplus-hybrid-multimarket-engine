@@ -66,7 +66,10 @@
         const retryMessage = retryable
           ? "A retry may be created as a new job when a provider is configured. This failed job remains unchanged."
           : "This failure is not eligible for retry under the response contract.";
-        content = '<div class="forecast-state forecast-state-error" role="status" data-retryable="' + (retryable ? "true" : "false") + '"><b>Forecast failed</b><p>No prediction is available because the forecast job failed.</p><span>Error code: ' + escapeHTML(response.error && response.error.code || "unspecified_error") + '</span><span>Retry eligible: ' + (retryable ? "Yes" : "No") + '</span><p>' + retryMessage + '</p></div>';
+        const retryPolicy = retryable
+          ? '<details class="forecast-retry-policy"><summary>Retry requirements</summary><ul><li>Keep the original request ID: ' + escapeHTML(response.request_id) + '.</li><li>Create a new job ID; never reopen or mutate failed job ' + escapeHTML(response.job_id) + '.</li><li>The new job must begin in accepted state.</li><li>Its creation timestamp must not precede this failure update.</li></ul><p>Retry is not available in this prototype because no forecast provider is configured.</p></details>'
+          : "";
+        content = '<div class="forecast-state forecast-state-error" role="status" data-retryable="' + (retryable ? "true" : "false") + '"><b>Forecast failed</b><p>No prediction is available because the forecast job failed.</p><span>Error code: ' + escapeHTML(response.error && response.error.code || "unspecified_error") + '</span><span>Retry eligible: ' + (retryable ? "Yes" : "No") + '</span><p>' + retryMessage + '</p>' + retryPolicy + '</div>';
         break;
       }
       case "abstained":
