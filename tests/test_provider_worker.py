@@ -99,3 +99,28 @@ def test_worker_does_not_process_when_queue_is_empty(tmp_path):
             output_root=tmp_path / "artifacts",
         )
     assert result is None
+
+
+def test_worker_heartbeats_lease_during_long_adapter_call(tmp_path):
+    import time
+
+    registry, source = _setup(tmp_path)
+
+    class SlowAdapter(CanonicalCsvAdapter):
+        def fetch_matches(self):
+            time.sleep(1.2)
+            return super().fetch_matches()
+
+    with ProviderIngestionLedger(tmp_path / "ledger.sqlite") as ledger:
+        queued = ledger.enqueue("demo", "batch:slow")
+        result = process_next_provider_run(
+            ledger,
+            worker_id="worker-slow",
+            registry_path=registry,
+            adapters={"demo": SlowAdapter("demo", source)},
+            output_root=tmp_path / "artifacts",
+            lease_seconds=1,
+        )
+        assert result.status == "succeeded"
+        event_types = [event["event_type"] for event in ledger.list_events(queued.run_id)]
+        assert "heartbeat" in event_types
