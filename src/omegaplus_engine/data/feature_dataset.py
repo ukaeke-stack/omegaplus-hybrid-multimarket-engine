@@ -13,6 +13,7 @@ from typing import Sequence
 from omegaplus_engine.data.schema_v2 import CanonicalMatchV2, to_feature_match_record
 from omegaplus_engine.data.team_mapping import TeamMapping
 from omegaplus_engine.features.pre_match import build_team_form_features
+from omegaplus_engine.data.source_registry import DataSource, require_source_permission
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,4 +118,41 @@ def build_v2_feature_dataset(
         input_rows=len(records),
         timestamped_rows=len(timestamped),
         date_only_excluded=len(records) - len(timestamped),
+    )
+
+
+
+def build_approved_v2_feature_dataset(
+    records: Sequence[CanonicalMatchV2],
+    *,
+    source_registry: dict[str, DataSource],
+    team_mapping: TeamMapping | None = None,
+    window: int = 5,
+) -> FeatureDataset:
+    """Build training features only when every dataset source is approved.
+
+    This is the governed training entry point. The source identifier recorded
+    on each canonical row must resolve to a registered DataSource whose
+    acquisition is enabled and whose model_training approval is explicit.
+    The lower-level builder remains available for non-training research and
+    tests; callers preparing model-training data should use this wrapper.
+    """
+    if not records:
+        raise ValueError("records must not be empty")
+    if not isinstance(source_registry, dict):
+        raise TypeError("source_registry must be a source_id-to-DataSource mapping")
+    source_ids = sorted({record.source for record in records})
+    for source_id in source_ids:
+        source = source_registry.get(source_id)
+        if source is None:
+            raise PermissionError(
+                f"dataset source {source_id!r} is missing from the source registry"
+            )
+        if not isinstance(source, DataSource) or source.source_id != source_id:
+            raise ValueError(
+                f"source registry entry {source_id!r} is not a matching DataSource"
+            )
+        require_source_permission(source, "model_training")
+    return build_v2_feature_dataset(
+        records, team_mapping=team_mapping, window=window,
     )
