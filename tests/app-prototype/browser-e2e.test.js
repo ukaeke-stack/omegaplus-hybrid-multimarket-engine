@@ -25,6 +25,16 @@ test("application browser workflow: navigation, selection, export, history, reco
   await page.locator('[data-view="fixtures"]').click();
   await page.locator("#fixture-search").fill("Northbridge");
   await page.locator("#all-fixtures [data-detail='fx-101']").click();
+  const statsTab=page.getByRole("tab",{name:"Statistics"});
+  await statsTab.click();
+  assert.equal(await statsTab.getAttribute("aria-selected"),"true");
+  assert.equal(await statsTab.getAttribute("tabindex"),"0");
+  assert.equal(await page.locator("#match-centre-panel").getAttribute("aria-labelledby"),"match-tab-statistics");
+  await statsTab.press("End");
+  assert.equal(await page.getByRole("tab",{name:"Lineups"}).getAttribute("aria-selected"),"true");
+  await page.getByRole("tab",{name:"Lineups"}).press("ArrowLeft");
+  assert.equal(await page.getByRole("tab",{name:"Projections"}).getAttribute("aria-selected"),"true");
+  await page.getByRole("tab",{name:"Overview"}).click();
   await page.locator("#fixture-detail").getByRole("button",{name:/Add to research set/}).click();
   await page.locator('[data-view="builder"]').click();
   await page.locator('[data-market-fixture="fx-101"]').selectOption("over_2_5");
