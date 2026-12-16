@@ -61,7 +61,7 @@ def test_api_serves_actual_published_report_and_performance():
     publish_real_report(ledger)
     app = create_application(ledger)
 
-    response, body = request(app, "/api/v1/reports?limit=10")
+    response, body = request(app, "/api/v1/reports", query="limit=10")
     assert response["status"] == "200 OK"
     reports = json.loads(body)["reports"]
     assert reports[0]["report_id"] == "integration-report-001"
