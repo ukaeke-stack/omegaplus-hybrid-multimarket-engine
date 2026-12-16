@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import json
 from decimal import Decimal
 import sqlite3
 
@@ -348,3 +349,123 @@ def test_database_constraint_rejects_unsupported_push_settlement(tmp_path):
                         '2026-12-21T00:00:00Z', NULL, NULL, '{}')"""
             )
     ledger.close()
+
+
+def test_partial_acceptance_settles_only_the_accepted_stake_and_corrections_preserve_it():
+    quotes = setup_quotes()
+    ledger = PaperExecutionLedger()
+    order = ledger.submit(quotes, request(stake="60"), available_balance="100")
+    ledger.record_event(
+        order["order_id"], "partial-settle-1", "partially_accepted",
+        NOW + timedelta(seconds=1), accepted_stake="25",
+    )
+    first = ledger.record_settlement(
+        order["order_id"], "partial-settlement-1", "won", "over",
+        "results:official-partial", KICKOFF + timedelta(hours=1), scoreline="3-1",
+    )
+    assert first["accepted_stake"] == "25"
+    corrected = ledger.record_settlement(
+        order["order_id"], "partial-settlement-2", "lost", "under",
+        "results:official-correction", KICKOFF + timedelta(days=1),
+        correction_of="partial-settlement-1",
+    )
+    assert corrected["accepted_stake"] == "25"
+    assert [item["accepted_stake"] for item in ledger.settlements(order["order_id"])] == ["25", "25"]
+
+
+def test_cancelled_order_cannot_receive_initial_settlement():
+    quotes = setup_quotes()
+    ledger = PaperExecutionLedger()
+    order = ledger.submit(quotes, request(), available_balance="100")
+    ledger.record_event(
+        order["order_id"], "cancel-before-settle", "cancelled",
+        NOW + timedelta(seconds=1),
+    )
+    with pytest.raises(ValueError, match="only open accepted paper orders"):
+        ledger.record_settlement(
+            order["order_id"], "cancelled-settlement", "won", "over",
+            "results:official", KICKOFF + timedelta(hours=1),
+        )
+    assert ledger.settlements(order["order_id"]) == []
+
+
+def test_rejected_order_cannot_receive_initial_settlement():
+    quotes = OddsQuoteLedger()
+    ledger = PaperExecutionLedger()
+    order = ledger.submit(quotes, request(), available_balance="100")
+    assert order["status"] == "rejected"
+    with pytest.raises(ValueError, match="only open accepted paper orders"):
+        ledger.record_settlement(
+            order["order_id"], "rejected-settlement", "won", "over",
+            "results:official", KICKOFF + timedelta(hours=1),
+        )
+    assert ledger.settlements(order["order_id"]) == []
+
+
+def test_settlement_id_collision_rejects_changed_evidence():
+    quotes = setup_quotes()
+    ledger = PaperExecutionLedger()
+    order = ledger.submit(quotes, request(), available_balance="100")
+    ledger.record_settlement(
+        order["order_id"], "settlement-collision", "won", "over",
+        "results:official", KICKOFF + timedelta(hours=1),
+    )
+    with pytest.raises(ValueError, match="collision"):
+        ledger.record_settlement(
+            order["order_id"], "settlement-collision", "lost", "under",
+            "results:changed", KICKOFF + timedelta(hours=1),
+        )
+
+
+def test_original_settlement_retry_remains_idempotent_after_correction():
+    quotes = setup_quotes()
+    ledger = PaperExecutionLedger()
+    order = ledger.submit(quotes, request(), available_balance="100")
+    first = ledger.record_settlement(
+        order["order_id"], "settle-original", "won", "over",
+        "results:original", KICKOFF + timedelta(hours=1),
+    )
+    ledger.record_settlement(
+        order["order_id"], "settle-correction", "lost", "under",
+        "results:corrected", KICKOFF + timedelta(days=1),
+        correction_of="settle-original",
+    )
+    assert ledger.record_settlement(
+        order["order_id"], "settle-original", "won", "over",
+        "results:original", KICKOFF + timedelta(hours=1),
+    ) == first
+
+
+def test_legacy_settlement_without_accepted_stake_remains_retryable_and_correctable():
+    quotes = setup_quotes()
+    ledger = PaperExecutionLedger()
+    order = ledger.submit(quotes, request(), available_balance="100")
+    original = ledger.record_settlement(
+        order["order_id"], "legacy-settle-1", "won", "over", "results:legacy",
+        KICKOFF + timedelta(hours=1),
+    )
+
+    # Simulate a row written by the pre-Work-Plan-35 schema/serializer.
+    ledger._connection.execute("DROP TRIGGER paper_settlements_no_update")
+    legacy_record = dict(original)
+    legacy_record.pop("accepted_stake")
+    ledger._connection.execute(
+        "UPDATE paper_order_settlements SET record_json = ? WHERE settlement_id = ?",
+        (json.dumps(legacy_record, sort_keys=True, separators=(",", ":")), "legacy-settle-1"),
+    )
+    ledger._connection.execute(
+        """CREATE TRIGGER paper_settlements_no_update BEFORE UPDATE ON paper_order_settlements
+        BEGIN SELECT RAISE(ABORT, 'paper settlements are append-only'); END"""
+    )
+
+    retry = ledger.record_settlement(
+        order["order_id"], "legacy-settle-1", "won", "over", "results:legacy",
+        KICKOFF + timedelta(hours=1),
+    )
+    assert retry["accepted_stake"] == "20"
+
+    corrected = ledger.record_settlement(
+        order["order_id"], "legacy-settle-2", "lost", "under", "results:legacy-correction",
+        KICKOFF + timedelta(days=1), correction_of="legacy-settle-1",
+    )
+    assert corrected["accepted_stake"] == "20"
