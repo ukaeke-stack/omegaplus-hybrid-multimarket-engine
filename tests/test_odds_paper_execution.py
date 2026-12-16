@@ -1,0 +1,156 @@
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+
+import pytest
+
+from omegaplus_engine.odds.ledger import OddsQuoteLedger
+from omegaplus_engine.odds.quotes import OddsQuote
+from omegaplus_engine.odds.source_reviews import SourceLicenceReview
+from omegaplus_engine.odds.paper_execution import PaperExecutionLedger, PaperOrderRequest
+
+UTC = timezone.utc
+NOW = datetime(2026, 12, 20, 11, 0, tzinfo=UTC)
+KICKOFF = datetime(2026, 12, 20, 14, 0, tzinfo=UTC)
+TERMS = "https://feed.example/terms-v1"
+
+
+def setup_quotes():
+    quotes = OddsQuoteLedger()
+    quotes.append_source_review(SourceLicenceReview(
+        review_id="source-review", source_id="feed-1", decision="approved",
+        terms_reference=TERMS, evidence_reference="audit:approved",
+        reviewer_id="reviewer", reviewed_at_utc=NOW - timedelta(hours=1),
+        effective_from_utc=NOW - timedelta(hours=1),
+    ))
+    quotes.append(OddsQuote(
+        quote_id="q-1", match_id="match-1", source_id="feed-1",
+        bookmaker_id="book-1", market_id="over_2_5", selection="over",
+        decimal_odds=2.0, quoted_at_utc=NOW - timedelta(seconds=10),
+        retrieved_at_utc=NOW, kickoff_utc=KICKOFF, source_record_id="event-1",
+        raw_payload_sha256="d" * 64, source_terms_reference=TERMS,
+        licence_status="approved",
+    ))
+    return quotes
+
+
+def request(key="key-1", *, stake="20", expected_odds="2.0", at=NOW, age=60):
+    return PaperOrderRequest(
+        idempotency_key=key, portfolio_id="paper-portfolio-1", quote_id="q-1",
+        requested_stake=Decimal(stake), expected_decimal_odds=Decimal(expected_odds),
+        requested_at_utc=at, max_quote_age=timedelta(seconds=age),
+    )
+
+
+def test_paper_submit_accepts_approved_fresh_quote_without_live_execution():
+    quotes = setup_quotes()
+    ledger = PaperExecutionLedger()
+    result = ledger.submit(quotes, request(), available_balance="100")
+    assert result["status"] == "accepted"
+    assert result["accepted_decimal_odds"] == "2.0"
+    assert result["paper_only"] is True
+    assert result["live_execution"] is False
+    assert ledger.get_order(result["order_id"])["current_status"] == "accepted"
+
+
+def test_idempotency_returns_same_result_and_rejects_payload_collision():
+    quotes = setup_quotes()
+    ledger = PaperExecutionLedger()
+    first = ledger.submit(quotes, request(), available_balance="100")
+    retry = ledger.submit(quotes, request(), available_balance="1")
+    assert retry == first
+    with pytest.raises(ValueError, match="idempotency_key reused"):
+        ledger.submit(quotes, request(stake="21"), available_balance="100")
+
+
+def test_open_paper_orders_reserve_portfolio_balance():
+    quotes = setup_quotes()
+    ledger = PaperExecutionLedger()
+    first = ledger.submit(quotes, request(stake="60"), available_balance="100")
+    second = ledger.submit(quotes, request("key-2", stake="50"), available_balance="100")
+    assert first["status"] == "accepted"
+    assert second["status"] == "rejected"
+    assert second["reason"] == "insufficient_paper_balance"
+    assert second["reserved_balance_before"] == "60"
+
+
+def test_stale_quote_is_rejected():
+    quotes = setup_quotes()
+    ledger = PaperExecutionLedger()
+    result = ledger.submit(
+        quotes, request(at=NOW + timedelta(minutes=2), age=60), available_balance="100"
+    )
+    assert result["status"] == "rejected"
+    assert result["reason"] == "quote_stale"
+
+
+def test_price_movement_beyond_tolerance_is_rejected():
+    quotes = setup_quotes()
+    ledger = PaperExecutionLedger()
+    result = ledger.submit(
+        quotes, request(expected_odds="2.2"), available_balance="100"
+    )
+    assert result["status"] == "rejected"
+    assert result["reason"] == "price_moved_beyond_tolerance"
+
+
+def test_unapproved_quote_is_rejected():
+    quotes = OddsQuoteLedger()
+    quotes.append(OddsQuote(
+        quote_id="q-1", match_id="match-1", source_id="feed-1",
+        bookmaker_id="book-1", market_id="over_2_5", selection="over",
+        decimal_odds=2.0, quoted_at_utc=NOW - timedelta(seconds=10),
+        retrieved_at_utc=NOW, kickoff_utc=KICKOFF, source_record_id="event-1",
+        raw_payload_sha256="d" * 64, source_terms_reference=TERMS,
+        licence_status="approved",
+    ))
+    ledger = PaperExecutionLedger()
+    result = ledger.submit(quotes, request(), available_balance="100")
+    assert result["status"] == "rejected"
+    assert result["reason"] == "quote_not_authoritatively_approved"
+
+
+def test_partial_acceptance_reduces_reserved_balance():
+    quotes = setup_quotes()
+    ledger = PaperExecutionLedger()
+    first = ledger.submit(quotes, request(stake="60"), available_balance="100")
+    ledger.record_event(
+        first["order_id"], "partial-1", "partially_accepted",
+        NOW + timedelta(seconds=1), accepted_stake="30",
+    )
+    second = ledger.submit(quotes, request("key-2", stake="70", at=NOW + timedelta(seconds=2)),
+                           available_balance="100")
+    assert second["status"] == "accepted"
+    assert second["reserved_balance_before"] == "30"
+
+
+def test_partial_acceptance_requires_a_valid_partial_amount():
+    quotes = setup_quotes()
+    ledger = PaperExecutionLedger()
+    order = ledger.submit(quotes, request(stake="60"), available_balance="100")
+    with pytest.raises(ValueError, match="require accepted_stake"):
+        ledger.record_event(order["order_id"], "partial-1", "partially_accepted", NOW + timedelta(seconds=1))
+    with pytest.raises(ValueError, match="less than requested"):
+        ledger.record_event(order["order_id"], "partial-2", "partially_accepted",
+                            NOW + timedelta(seconds=1), accepted_stake="60")
+
+
+def test_terminal_event_releases_reservation_and_prevents_more_transitions():
+    quotes = setup_quotes()
+    ledger = PaperExecutionLedger()
+    first = ledger.submit(quotes, request(stake="60"), available_balance="100")
+    ledger.record_event(first["order_id"], "cancel-1", "cancelled", NOW + timedelta(seconds=1))
+    second = ledger.submit(quotes, request("key-2", stake="100", at=NOW + timedelta(seconds=2)),
+                           available_balance="100")
+    assert second["status"] == "accepted"
+    with pytest.raises(ValueError, match="invalid lifecycle transition"):
+        ledger.record_event(first["order_id"], "settle-1", "settled", NOW + timedelta(seconds=3))
+
+
+def test_lifecycle_events_are_idempotent_and_append_only():
+    quotes = setup_quotes()
+    ledger = PaperExecutionLedger()
+    first = ledger.submit(quotes, request(), available_balance="100")
+    event = ledger.record_event(first["order_id"], "cancel-1", "cancelled", NOW + timedelta(seconds=1))
+    assert ledger.record_event(first["order_id"], "cancel-1", "cancelled", NOW + timedelta(seconds=1)) == event
+    with pytest.raises(ValueError, match="collision"):
+        ledger.record_event(first["order_id"], "cancel-1", "void", NOW + timedelta(seconds=1))
