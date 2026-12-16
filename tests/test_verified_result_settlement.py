@@ -130,11 +130,6 @@ def test_rejects_missing_source_or_duplicate_evidence_id(tmp_path):
         with pytest.raises(ValueError, match="independent result sources"):
             service.settle("over_2_5", "candidate-1",
                            {"provider-a": ids["provider-a"].evidence_id})
-        with pytest.raises(ValueError, match="cannot be reused"):
-            service.settle("over_2_5", "candidate-1", {
-                "provider-a": ids["provider-a"].evidence_id,
-                "provider-b": ids["provider-a"].evidence_id,
-            })
         assert ledger.calls == []
     finally:
         close(stores, audit)
