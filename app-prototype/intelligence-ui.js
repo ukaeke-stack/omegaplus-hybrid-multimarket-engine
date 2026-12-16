@@ -52,12 +52,9 @@
         item.setAttribute("aria-selected", String(active));
       });
       if (!panel) return;
+      if (!panel.dataset.overviewMarkup) panel.dataset.overviewMarkup = panel.innerHTML;
       if (key === "overview") {
-        const detail = document.querySelector("#fixture-detail .detail-grid");
-        const warning = document.querySelector("#fixture-detail .detail-warning");
-        const action = document.querySelector("#fixture-detail [data-select]");
-        panel.replaceChildren();
-        [detail, warning, action].filter(Boolean).forEach((node) => panel.appendChild(node.cloneNode(true)));
+        panel.innerHTML = panel.dataset.overviewMarkup;
       } else {
         const copy = {
           statistics: ["Match statistics unavailable", "Verified in-match and historical statistics have not been connected. Possession, shots, expected goals and form comparisons will appear here only when source-backed records are available."],
