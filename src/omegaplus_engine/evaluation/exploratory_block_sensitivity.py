@@ -85,7 +85,7 @@ def exploratory_block_sign_flip_sensitivity(
         rows.append({
             "block_length": length,
             "block_count": count,
-            "final_partial_block_rows": len(values) % length or (length if len(values) else 0),
+            "final_partial_block_rows": len(values) % length,
             "raw_p_value": p_value,
             "observed_absolute_mean_loss_delta": observed,
             "method": method,
