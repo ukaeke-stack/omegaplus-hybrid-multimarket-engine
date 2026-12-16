@@ -203,3 +203,114 @@ def test_snapshot_uses_latest_observation_time_not_latest_insert_order(tmp_path)
     assert len(latest) == 1
     assert latest[0]["result_state"] == "finished"
     assert latest[0]["observed_at_utc"] == "2026-12-16T10:05:00+00:00"
+
+
+
+def test_authorization_provenance_is_persisted_with_observation(tmp_path):
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    observation_id = ledger.append_observation(
+        source_name="provider-x",
+        source_record_id="fixture-99",
+        observed_at_utc=dt("2026-12-16T10:00:00Z"),
+        collector_version="collector/1.2",
+        source_endpoint="https://api.example.test/fixtures/99",
+        raw_payload=b'{"status":"scheduled"}',
+        approval_reference="approval-2026-99",
+        rights_review_reference="rights-2026-99",
+        authorization_valid_from_utc=dt("2026-12-01T00:00:00Z"),
+        authorization_valid_until_utc=dt("2027-01-01T00:00:00Z"),
+    )
+    row = ledger.observations_as_of(dt("2026-12-16T10:00:00Z"))[0]
+    assert row["observation_id"] == observation_id
+    assert row["approval_reference"] == "approval-2026-99"
+    assert row["rights_review_reference"] == "rights-2026-99"
+    assert row["authorization_valid_from_utc"] == "2026-12-01T00:00:00+00:00"
+    assert row["authorization_valid_until_utc"] == "2027-01-01T00:00:00+00:00"
+
+
+def test_authorization_provenance_must_be_complete_and_bounded(tmp_path):
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    common = dict(
+        source_name="provider-x",
+        source_record_id="fixture-99",
+        observed_at_utc=dt("2026-12-16T10:00:00Z"),
+        collector_version="collector/1.2",
+        source_endpoint="https://api.example.test/fixtures/99",
+        raw_payload=b'{"status":"scheduled"}',
+    )
+    with pytest.raises(ValueError, match="approval_reference"):
+        ledger.append_observation(
+            **common,
+            rights_review_reference="rights-2026-99",
+            authorization_valid_from_utc=dt("2026-12-01T00:00:00Z"),
+            authorization_valid_until_utc=dt("2027-01-01T00:00:00Z"),
+        )
+    with pytest.raises(ValueError, match="later than"):
+        ledger.append_observation(
+            **common,
+            approval_reference="approval-2026-99",
+            rights_review_reference="rights-2026-99",
+            authorization_valid_from_utc=dt("2026-12-01T00:00:00Z"),
+            authorization_valid_until_utc=dt("2026-12-01T00:00:00Z"),
+        )
+
+
+def test_identical_retry_rejects_conflicting_authorization_provenance(tmp_path):
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    common = dict(
+        source_name="provider-x",
+        source_record_id="fixture-99",
+        observed_at_utc=dt("2026-12-16T10:00:00Z"),
+        collector_version="collector/1.2",
+        source_endpoint="https://api.example.test/fixtures/99",
+        raw_payload=b'{"status":"scheduled"}',
+        rights_review_reference="rights-2026-99",
+        authorization_valid_from_utc=dt("2026-12-01T00:00:00Z"),
+        authorization_valid_until_utc=dt("2027-01-01T00:00:00Z"),
+    )
+    first = ledger.append_observation(**common, approval_reference="approval-A")
+    retry = ledger.append_observation(**common, approval_reference="approval-A")
+    assert retry == first
+    with pytest.raises(ValueError, match="conflicts"):
+        ledger.append_observation(**common, approval_reference="approval-B")
+    assert len(ledger.observations_as_of(dt("2026-12-16T10:00:00Z"))) == 1
+
+
+def test_migration_adds_authorization_columns_without_changing_legacy_rows(tmp_path):
+    path = tmp_path / "legacy.sqlite"
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            """
+            CREATE TABLE provider_observations (
+                observation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source_name TEXT NOT NULL,
+                source_record_id TEXT NOT NULL,
+                observed_at_utc TEXT NOT NULL,
+                collector_version TEXT NOT NULL,
+                source_endpoint TEXT NOT NULL,
+                provider_revision TEXT,
+                result_state TEXT,
+                kickoff_at_utc TEXT,
+                payload_sha256 TEXT NOT NULL,
+                raw_payload BLOB NOT NULL,
+                UNIQUE (source_name, source_record_id, observed_at_utc, payload_sha256)
+            )
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO provider_observations (
+                source_name, source_record_id, observed_at_utc, collector_version,
+                source_endpoint, payload_sha256, raw_payload
+            ) VALUES ('provider-x', 'legacy-1', '2026-12-16T10:00:00+00:00',
+                      'collector/1.0', 'https://api.example.test/1', 'abc', X'7B7D')
+            """
+        )
+    ledger = ObservationLedger(path)
+    row = ledger.observations_as_of(dt("2026-12-16T10:00:00Z"))[0]
+    assert row["observation_id"] == 1
+    assert row["raw_payload"] == b"{}"
+    assert row["approval_reference"] is None
+    assert row["rights_review_reference"] is None
+    assert row["authorization_valid_from_utc"] is None
+    assert row["authorization_valid_until_utc"] is None

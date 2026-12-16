@@ -30,6 +30,10 @@ CREATE TABLE IF NOT EXISTS provider_observations (
     raw_payload BLOB NOT NULL,
     response_status INTEGER,
     response_headers_json TEXT NOT NULL DEFAULT '{}',
+    approval_reference TEXT,
+    rights_review_reference TEXT,
+    authorization_valid_from_utc TEXT,
+    authorization_valid_until_utc TEXT,
     UNIQUE (source_name, source_record_id, observed_at_utc, payload_sha256)
 );
 CREATE INDEX IF NOT EXISTS idx_observation_record_time
@@ -79,6 +83,18 @@ class ObservationLedger:
                     "ALTER TABLE provider_observations "
                     "ADD COLUMN response_headers_json TEXT NOT NULL DEFAULT '{}'"
                 )
+            # Additive migration: existing observations remain intact and have
+            # NULL authorization provenance because it cannot be reconstructed.
+            for column in (
+                "approval_reference",
+                "rights_review_reference",
+                "authorization_valid_from_utc",
+                "authorization_valid_until_utc",
+            ):
+                if column not in columns:
+                    connection.execute(
+                        f"ALTER TABLE provider_observations ADD COLUMN {column} TEXT"
+                    )
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.database)
@@ -99,6 +115,10 @@ class ObservationLedger:
         kickoff_at_utc: datetime | None = None,
         response_status: int | None = None,
         response_headers: Mapping[str, str] | None = None,
+        approval_reference: str | None = None,
+        rights_review_reference: str | None = None,
+        authorization_valid_from_utc: datetime | None = None,
+        authorization_valid_until_utc: datetime | None = None,
     ) -> int:
         """Append a captured response; identical retries are idempotent."""
         for value, field in (
@@ -135,6 +155,28 @@ class ObservationLedger:
             safe_headers[normalized] = value
         headers_json = json.dumps(safe_headers, sort_keys=True, separators=(",", ":"))
 
+        provenance_values = (
+            approval_reference, rights_review_reference,
+            authorization_valid_from_utc, authorization_valid_until_utc,
+        )
+        if any(value is not None for value in provenance_values):
+            if not approval_reference or not approval_reference.strip():
+                raise ValueError("approval_reference is required with authorization provenance")
+            if not rights_review_reference or not rights_review_reference.strip():
+                raise ValueError("rights_review_reference is required with authorization provenance")
+            if authorization_valid_from_utc is None or authorization_valid_until_utc is None:
+                raise ValueError("authorization validity bounds are required with authorization provenance")
+        valid_from = (
+            _utc_iso(authorization_valid_from_utc, "authorization_valid_from_utc")
+            if authorization_valid_from_utc is not None else None
+        )
+        valid_until = (
+            _utc_iso(authorization_valid_until_utc, "authorization_valid_until_utc")
+            if authorization_valid_until_utc is not None else None
+        )
+        if valid_from is not None and valid_until is not None and valid_until <= valid_from:
+            raise ValueError("authorization_valid_until_utc must be later than authorization_valid_from_utc")
+
         with self._connect() as connection:
             connection.execute(
                 """
@@ -142,23 +184,37 @@ class ObservationLedger:
                     source_name, source_record_id, observed_at_utc,
                     collector_version, source_endpoint, provider_revision,
                     result_state, kickoff_at_utc, payload_sha256, raw_payload,
-                    response_status, response_headers_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    response_status, response_headers_json, approval_reference,
+                    rights_review_reference, authorization_valid_from_utc,
+                    authorization_valid_until_utc
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     source_name, source_record_id, observed, collector_version,
                     source_endpoint, provider_revision, result_state, kickoff,
                     digest, sqlite3.Binary(payload), response_status, headers_json,
+                    approval_reference, rights_review_reference, valid_from, valid_until,
                 ),
             )
             row = connection.execute(
                 """
-                SELECT observation_id FROM provider_observations
+                SELECT observation_id, approval_reference, rights_review_reference,
+                       authorization_valid_from_utc, authorization_valid_until_utc
+                FROM provider_observations
                 WHERE source_name = ? AND source_record_id = ?
                   AND observed_at_utc = ? AND payload_sha256 = ?
                 """,
                 (source_name, source_record_id, observed, digest),
             ).fetchone()
+            expected_provenance = (approval_reference, rights_review_reference, valid_from, valid_until)
+            stored_provenance = (
+                row["approval_reference"], row["rights_review_reference"],
+                row["authorization_valid_from_utc"], row["authorization_valid_until_utc"],
+            )
+            if stored_provenance != expected_provenance:
+                raise ValueError(
+                    "idempotent observation retry conflicts with stored authorization provenance"
+                )
         return int(row["observation_id"])
 
     def observations_as_of(
