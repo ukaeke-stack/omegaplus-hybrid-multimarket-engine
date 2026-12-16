@@ -72,3 +72,18 @@
 
 .ow-analytics-result{display:block;max-width:100%;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:#f7f8fc;border:1px solid #e5e8f0;border-radius:8px;color:#34405c;font:11px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace}
 #ow-analytics-form textarea{min-height:150px;font:10px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace}
+
+/* APP-30 canonical Match Centre list and detail presentation */
+.ow-match-row{display:grid;grid-template-columns:100px minmax(0,1fr) auto;align-items:center;gap:12px;padding:13px 4px;border-bottom:1px solid #e8ebf2}
+.ow-match-time{display:flex;flex-direction:column;gap:4px;color:#293653;font-size:12px}
+.ow-match-time small,.ow-match-open small{color:#77839a;font-size:10px}
+.ow-match-open{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0;padding:0;border:0;background:transparent;text-align:left;color:inherit;cursor:pointer}
+.ow-match-open b{font-size:14px;overflow-wrap:anywhere}
+.ow-match-open b span{color:#8a94a7;font-weight:400}
+.ow-match-score{font-size:15px;white-space:nowrap}
+.ow-detail-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.ow-detail-grid>div{display:flex;flex-direction:column;gap:5px;padding:11px;border:1px solid #e7eaf1;border-radius:8px;min-width:0}
+.ow-detail-grid small{color:#77839a;font-size:10px}
+.ow-detail-grid b{font-size:12px;overflow-wrap:anywhere}
+.ow-contract-list{margin:0;padding-left:18px;color:#56627a;font-size:12px;line-height:1.9}
+@media(max-width:650px){.ow-match-row{grid-template-columns:76px minmax(0,1fr);gap:8px}.ow-match-score{grid-column:2}.ow-detail-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
