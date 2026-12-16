@@ -8,13 +8,13 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Mapping
 
 from omegaplus_engine.markets.contracts import Prediction
 from omegaplus_engine.markets.catalog import get_market
 from omegaplus_engine.odds.ledger import OddsQuoteLedger
+from omegaplus_engine.odds.model_approvals import ModelValueApproval
 
 
 def _utc(value: datetime, field: str) -> datetime:
@@ -23,49 +23,11 @@ def _utc(value: datetime, field: str) -> datetime:
     return value.astimezone(timezone.utc)
 
 
-@dataclass(frozen=True, slots=True)
-class ModelValueApproval:
-    """Explicit independent-review record bound to one model/market contract.
-
-    The approver and evidence reference must be authenticated by the caller's
-    governance process; this record alone is not a cryptographic attestation.
-    """
-
-    approval_id: str
-    model_id: str
-    model_version: str
-    market_id: str
-    dataset_fingerprint: str
-    feature_version: str
-    evidence_reference: str
-    approver_id: str
-    approved_at_utc: datetime
-    effective_from_utc: datetime
-    expires_at_utc: datetime | None = None
-
-    def __post_init__(self) -> None:
-        for name in ("approval_id", "model_id", "model_version", "market_id",
-                     "dataset_fingerprint", "feature_version", "evidence_reference", "approver_id"):
-            value = getattr(self, name)
-            if not isinstance(value, str) or not value.strip():
-                raise ValueError(f"{name} must be a non-empty string")
-        approved = _utc(self.approved_at_utc, "approved_at_utc")
-        effective = _utc(self.effective_from_utc, "effective_from_utc")
-        expires = _utc(self.expires_at_utc, "expires_at_utc") if self.expires_at_utc else None
-        if effective < approved:
-            raise ValueError("effective_from_utc cannot precede approval")
-        if expires is not None and expires <= effective:
-            raise ValueError("expires_at_utc must follow effective_from_utc")
-        object.__setattr__(self, "approved_at_utc", approved)
-        object.__setattr__(self, "effective_from_utc", effective)
-        object.__setattr__(self, "expires_at_utc", expires)
-
-
 def analyze_binary_market_value(
     ledger: OddsQuoteLedger,
     quote_ids: tuple[str, ...] | list[str],
     prediction: Prediction,
-    approval: ModelValueApproval,
+    approval_id: str,
     probability_intervals: Mapping[str, tuple[float, float]],
     *,
     as_of_utc: datetime,
@@ -89,24 +51,25 @@ def analyze_binary_market_value(
         raise ValueError("max_quote_age and max_prediction_age must be positive")
     if not isinstance(ledger, OddsQuoteLedger):
         raise ValueError("ledger must be an OddsQuoteLedger")
-    if not isinstance(prediction, Prediction) or not isinstance(approval, ModelValueApproval):
-        raise ValueError("a validated Prediction and ModelValueApproval are required")
+    if not isinstance(prediction, Prediction) or not isinstance(approval_id, str) or not approval_id.strip():
+        raise ValueError("a validated Prediction and persisted approval_id are required")
+    approval = ledger.get_model_value_approval(approval_id)
 
     market = get_market(prediction.market_id)
     if market.probability_kind != "binary" or market.status != "research":
         raise ValueError("value analysis currently supports research-status binary markets only")
     if prediction.probability_kind != "binary":
         raise ValueError("prediction must contain binary probabilities")
-    if (approval.model_id, approval.model_version, approval.market_id,
-        approval.dataset_fingerprint, approval.feature_version) != (
+    if (approval["model_id"], approval["model_version"], approval["market_id"],
+        approval["dataset_fingerprint"], approval["feature_version"]) != (
         prediction.model_id, prediction.model_version, prediction.market_id,
         prediction.dataset_fingerprint, prediction.feature_version
     ):
         raise ValueError("model approval does not match prediction identity and provenance")
     generated = prediction.generated_at_utc
-    if approval.approved_at_utc > generated or approval.effective_from_utc > generated:
+    if datetime.fromisoformat(approval["approved_at_utc"].replace("Z", "+00:00")) > generated or datetime.fromisoformat(approval["effective_from_utc"].replace("Z", "+00:00")) > generated:
         raise ValueError("model approval was not effective when prediction was generated")
-    if approval.expires_at_utc is not None and generated >= approval.expires_at_utc:
+    if approval["expires_at_utc"] is not None and generated >= datetime.fromisoformat(approval["expires_at_utc"].replace("Z", "+00:00")):
         raise ValueError("model approval had expired when prediction was generated")
     if generated > as_of or as_of - generated > max_prediction_age:
         raise ValueError("prediction is future-dated or stale")
@@ -180,7 +143,7 @@ def analyze_binary_market_value(
         "bookmaker_id": first["bookmaker_id"], "source_id": first["source_id"],
         "quote_ids": sorted(ids), "prediction_model_id": prediction.model_id,
         "prediction_model_version": prediction.model_version,
-        "approval_id": approval.approval_id, "approval_evidence_reference": approval.evidence_reference,
+        "approval_id": approval["approval_id"], "approval_evidence_reference": approval["evidence_reference"],
         "as_of_utc": as_of.isoformat(), "overround": overround,
         "margin_estimate": overround - 1.0, "outcomes": results,
         "uncertainty_method": "caller-supplied probability intervals; not inferred by this function",
