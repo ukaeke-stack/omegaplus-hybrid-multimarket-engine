@@ -48,13 +48,22 @@ class DataSource:
         if self.terms_status not in _TERMS_STATUSES:
             raise ValueError(f"unsupported terms_status: {self.terms_status}")
         uses = tuple(self.permitted_uses)
+        if any(not isinstance(use, str) or not use.strip() for use in uses):
+            raise ValueError("permitted_uses must contain non-empty strings")
         if len(uses) != len(set(uses)):
             raise ValueError("permitted_uses must be unique")
         unknown_uses = set(uses) - _PERMITTED_USES
         if unknown_uses:
             raise ValueError(f"unsupported permitted uses: {sorted(unknown_uses)}")
         object.__setattr__(self, "permitted_uses", uses)
+        if self.terms_review_reference is not None and (
+            not isinstance(self.terms_review_reference, str)
+            or not self.terms_review_reference.strip()
+        ):
+            raise ValueError("terms_review_reference must be a non-empty string")
         if self.terms_reviewed_at_utc is not None:
+            if not isinstance(self.terms_reviewed_at_utc, str):
+                raise ValueError("terms_reviewed_at_utc must be timezone-aware ISO-8601")
             try:
                 reviewed = datetime.fromisoformat(
                     self.terms_reviewed_at_utc.strip().replace("Z", "+00:00")
