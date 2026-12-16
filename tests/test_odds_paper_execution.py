@@ -433,3 +433,38 @@ def test_original_settlement_retry_remains_idempotent_after_correction():
         order["order_id"], "settle-original", "won", "over",
         "results:original", KICKOFF + timedelta(hours=1),
     ) == first
+
+
+def test_legacy_settlement_without_accepted_stake_remains_retryable_and_correctable():
+    quotes = setup_quotes()
+    ledger = PaperExecutionLedger()
+    order = ledger.submit(quotes, request(), available_balance="100")
+    original = ledger.record_settlement(
+        order["order_id"], "legacy-settle-1", "won", "over", "results:legacy",
+        KICKOFF + timedelta(hours=1),
+    )
+
+    # Simulate a row written by the pre-Work-Plan-35 schema/serializer.
+    ledger._connection.execute("DROP TRIGGER paper_settlements_no_update")
+    legacy_record = dict(original)
+    legacy_record.pop("accepted_stake")
+    ledger._connection.execute(
+        "UPDATE paper_order_settlements SET record_json = ? WHERE settlement_id = ?",
+        (json.dumps(legacy_record, sort_keys=True, separators=(",", ":")), "legacy-settle-1"),
+    )
+    ledger._connection.execute(
+        """CREATE TRIGGER paper_settlements_no_update BEFORE UPDATE ON paper_order_settlements
+        BEGIN SELECT RAISE(ABORT, 'paper settlements are append-only'); END"""
+    )
+
+    retry = ledger.record_settlement(
+        order["order_id"], "legacy-settle-1", "won", "over", "results:legacy",
+        KICKOFF + timedelta(hours=1),
+    )
+    assert retry["accepted_stake"] == "20"
+
+    corrected = ledger.record_settlement(
+        order["order_id"], "legacy-settle-2", "lost", "under", "results:legacy-correction",
+        KICKOFF + timedelta(days=1), correction_of="legacy-settle-1",
+    )
+    assert corrected["accepted_stake"] == "20"
