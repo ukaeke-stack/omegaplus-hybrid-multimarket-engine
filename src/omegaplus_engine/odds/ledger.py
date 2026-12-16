@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from omegaplus_engine.odds.quotes import OddsQuote
+from omegaplus_engine.odds.source_reviews import SourceLicenceReview
 
 
 _SCHEMA = """
@@ -41,6 +42,19 @@ BEGIN SELECT RAISE(ABORT, 'odds quotes are append-only'); END;
 CREATE TRIGGER IF NOT EXISTS odds_quotes_no_delete
 BEFORE DELETE ON odds_quotes
 BEGIN SELECT RAISE(ABORT, 'odds quotes are append-only'); END;
+CREATE TABLE IF NOT EXISTS source_licence_reviews (
+ review_id TEXT PRIMARY KEY, source_id TEXT NOT NULL,
+ decision TEXT NOT NULL CHECK(decision IN ('pending','approved','rejected')),
+ terms_reference TEXT NOT NULL, evidence_reference TEXT NOT NULL, reviewer_id TEXT NOT NULL,
+ reviewed_at_utc TEXT NOT NULL, effective_from_utc TEXT NOT NULL, expires_at_utc TEXT,
+ record_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_source_reviews_lookup
+ ON source_licence_reviews(source_id, terms_reference, effective_from_utc);
+CREATE TRIGGER IF NOT EXISTS source_reviews_no_update BEFORE UPDATE ON source_licence_reviews
+ BEGIN SELECT RAISE(ABORT, 'source reviews are append-only'); END;
+CREATE TRIGGER IF NOT EXISTS source_reviews_no_delete BEFORE DELETE ON source_licence_reviews
+ BEGIN SELECT RAISE(ABORT, 'source reviews are append-only'); END;
 """
 
 
@@ -128,6 +142,59 @@ class OddsQuoteLedger:
                 self._connection.execute("ROLLBACK")
                 raise
 
+    def append_source_review(self, review: SourceLicenceReview) -> str:
+        """Append a human/governance source-terms decision."""
+        if not isinstance(review, SourceLicenceReview):
+            raise ValueError("review must be a SourceLicenceReview")
+        record = {
+            "review_id": review.review_id, "source_id": review.source_id,
+            "decision": review.decision, "terms_reference": review.terms_reference,
+            "evidence_reference": review.evidence_reference, "reviewer_id": review.reviewer_id,
+            "reviewed_at_utc": _iso(review.reviewed_at_utc),
+            "effective_from_utc": _iso(review.effective_from_utc),
+            "expires_at_utc": _iso(review.expires_at_utc) if review.expires_at_utc else None,
+        }
+        encoded = json.dumps(record, sort_keys=True, separators=(",", ":"))
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                old = self._connection.execute("SELECT record_json FROM source_licence_reviews WHERE review_id = ?", (review.review_id,)).fetchone()
+                if old is not None:
+                    if old["record_json"] != encoded:
+                        raise ValueError("review_id collision with different review evidence")
+                    self._connection.execute("COMMIT")
+                    return review.review_id
+                self._connection.execute(
+                    """INSERT INTO source_licence_reviews
+                    (review_id, source_id, decision, terms_reference, evidence_reference,
+                     reviewer_id, reviewed_at_utc, effective_from_utc, expires_at_utc, record_json)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (review.review_id, review.source_id, review.decision, review.terms_reference,
+                     review.evidence_reference, review.reviewer_id, record["reviewed_at_utc"],
+                     record["effective_from_utc"], record["expires_at_utc"], encoded),
+                )
+                self._connection.execute("COMMIT")
+                return review.review_id
+            except Exception:
+                self._connection.execute("ROLLBACK")
+                raise
+
+    def _source_approved_at(self, source_id: str, terms_reference: str, at_utc: str) -> bool:
+        with self._lock:
+            rows = self._connection.execute(
+                """SELECT record_json FROM source_licence_reviews
+                WHERE source_id = ? AND terms_reference = ?
+                AND reviewed_at_utc <= ? AND effective_from_utc <= ?
+                ORDER BY effective_from_utc DESC, reviewed_at_utc DESC, review_id DESC""",
+                (source_id, terms_reference, at_utc, at_utc),
+            ).fetchall()
+        if not rows:
+            return False
+        latest = json.loads(rows[0]["record_json"])
+        return latest["decision"] == "approved" and (
+            latest["expires_at_utc"] is None or at_utc < latest["expires_at_utc"]
+        )
+
     def get(self, quote_id: str) -> dict[str, Any]:
         with self._lock:
             row = self._connection.execute(
@@ -155,8 +222,6 @@ class OddsQuoteLedger:
             if value is not None:
                 clauses.append(f"{column} = ?")
                 params.append(value)
-        if eligible_only:
-            clauses.append("licence_status = 'approved'")
         if as_of_utc is not None:
             if as_of_utc.tzinfo is None or as_of_utc.utcoffset() is None:
                 raise ValueError("as_of_utc must be timezone-aware")
@@ -168,14 +233,17 @@ class OddsQuoteLedger:
         query += " ORDER BY retrieved_at_utc, quote_id"
         with self._lock:
             rows = self._connection.execute(query, params).fetchall()
-        return [json.loads(row["record_json"]) for row in rows]
+        records = [json.loads(row["record_json"]) for row in rows]
+        if eligible_only:
+            records = [r for r in records if r["licence_status"] == "approved"
+                and self._source_approved_at(r["source_id"], r["source_terms_reference"], r["retrieved_at_utc"])]
+        return records
 
     def count(self, *, eligible_only: bool = False) -> int:
-        query = "SELECT COUNT(*) FROM odds_quotes"
         if eligible_only:
-            query += " WHERE licence_status = 'approved'"
+            return len(self.list_quotes(eligible_only=True))
         with self._lock:
-            return int(self._connection.execute(query).fetchone()[0])
+            return int(self._connection.execute("SELECT COUNT(*) FROM odds_quotes").fetchone()[0])
 
     def coverage_report(
         self,
