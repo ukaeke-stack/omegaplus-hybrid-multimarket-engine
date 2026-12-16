@@ -306,3 +306,25 @@ def test_settlement_rows_are_append_only(tmp_path):
     with sqlite3.connect(database) as connection:
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
             connection.execute("DELETE FROM paper_order_settlements")
+
+
+def test_settlement_rejects_outcomes_outside_registered_market():
+    quotes = setup_quotes()
+    ledger = PaperExecutionLedger()
+    order = ledger.submit(quotes, request(), available_balance="100")
+    with pytest.raises(ValueError, match="registered market outcome contract"):
+        ledger.record_settlement(
+            order["order_id"], "settle-invalid", "lost", "draw", "results:source",
+            KICKOFF + timedelta(hours=1),
+        )
+
+
+def test_market_without_push_outcome_cannot_be_settled_as_push():
+    quotes = setup_quotes()
+    ledger = PaperExecutionLedger()
+    order = ledger.submit(quotes, request(), available_balance="100")
+    with pytest.raises(ValueError, match="won, lost or void"):
+        ledger.record_settlement(
+            order["order_id"], "settle-push", "push", "push", "results:source",
+            KICKOFF + timedelta(hours=1),
+        )
