@@ -244,6 +244,7 @@ def test_research_candidate_shadow_rejects_non_active_benchmark(monkeypatch):
     with pytest.raises(ValueError, match="does not match the active market champion"):
         run_candidate_shadow_forecast(
             registry, research_candidate, wrong_benchmark, records(),
+            eligibility_registry=approved_eligibility_registry(),
             ledger=ShadowForecastLedger(),
             match_id="wrong-benchmark-fixture",
             competition="League",
@@ -362,4 +363,20 @@ def test_previous_champion_lookup_uses_latest_transition_after_rollback(monkeypa
     assert registry.get_champion("over_2_5")["candidate_id"] == first.candidate_id
     previous = registry.get_previous_champion("over_2_5")
     assert previous["candidate_id"] == second.candidate_id
+    registry.close()
+
+
+def test_shadow_runtime_fails_closed_when_market_is_not_approved(monkeypatch):
+    registry, _ = register_champion(monkeypatch)
+    blocked = MarketEligibilityRegistry()
+    with pytest.raises(PermissionError, match="market is not approved"):
+        run_champion_shadow_forecast(
+            registry, "over_2_5", records(),
+            eligibility_registry=blocked,
+            fit_cutoff_utc=NOW - timedelta(days=1),
+            forecast_at_utc=NOW + timedelta(days=1),
+            expected_code_version="git:runtime-test",
+            home_team="A", away_team="B", competition="League",
+        )
+    blocked.close()
     registry.close()
