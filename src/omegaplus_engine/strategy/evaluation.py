@@ -15,6 +15,10 @@ import random
 from typing import Iterable, Sequence
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.markets.goal_distribution import goal_market_probabilities
+from omegaplus_engine.models.governed_expected_goals import (
+    GovernedExpectedGoalsInputs, fit_governed_expected_goals,
+)
 from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.runner import fit_decayed_goal_rate_model
 
@@ -48,30 +52,65 @@ def _validate_candidate(candidate: StrategyCandidate, name: str) -> None:
         raise ValueError(f"{name} must be a StrategyCandidate")
     if candidate.market_id != "over_2_5":
         raise ValueError(f"{name} must use the over_2_5 market contract")
-    if candidate.strategy_family not in {"poisson_decay", "dixon_coles_decay"}:
+    if candidate.strategy_family not in {"poisson_decay", "dixon_coles_decay", "governed_expected_goals"}:
         raise ValueError(f"{name} uses a strategy family unsupported by the evaluator")
 
 
 def _candidate_probability(candidate: StrategyCandidate, training: list[MatchRecord],
                            fold: EvaluationFold, fixture: MatchRecord) -> float:
     params = dict(candidate.parameters)
-    allowed = {"half_life_days", "prior_strength"}
-    if candidate.strategy_family == "dixon_coles_decay":
-        allowed.add("rho")
-    if set(params) != allowed:
-        raise ValueError(f"candidate {candidate.candidate_id} parameters do not match its family")
-    model = fit_decayed_goal_rate_model(
-        training,
-        fit_cutoff_utc=fold.fit_cutoff_utc,
-        half_life_days=params["half_life_days"],
-        prior_strength=params["prior_strength"],
-        rho=params.get("rho", 0.0),
-    )
-    prediction = model.predict(
-        home_team=fixture.home_team,
-        away_team=fixture.away_team,
-        competition=fixture.competition,
-    )["over_2_5_probability"]
+    if candidate.strategy_family == "governed_expected_goals":
+        if set(params) != {"prior_strength"}:
+            raise ValueError(f"candidate {candidate.candidate_id} parameters do not match its family")
+        training_rows = tuple(sorted(training, key=lambda row: (row.kickoff_utc, row.match_id)))
+        dataset_payload = [
+            [row.match_id, row.kickoff_utc.astimezone(timezone.utc).isoformat(),
+             row.home_goals, row.away_goals, row.source]
+            for row in training_rows
+        ]
+        dataset_fingerprint = hashlib.sha256(
+            json.dumps(dataset_payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+        audit_payload = f"{candidate.candidate_id}:{fold.fold_id}:{fold.fit_cutoff_utc.isoformat()}"
+        audit_fingerprint = hashlib.sha256(audit_payload.encode("utf-8")).hexdigest()
+        governed = fit_governed_expected_goals(
+            GovernedExpectedGoalsInputs(
+                training_records=training_rows,
+                dataset_fingerprint=dataset_fingerprint,
+                readiness_audit_fingerprint=audit_fingerprint,
+                fit_cutoff_utc=fold.fit_cutoff_utc,
+            ),
+            training_authorized=True,
+            minimum_rows=2,
+            prior_strength=params["prior_strength"],
+        )
+        rates = governed.predict(
+            home_team=fixture.home_team,
+            away_team=fixture.away_team,
+            competition=fixture.competition,
+        )
+        prediction = goal_market_probabilities(
+            rates["home_expected_goals"], rates["away_expected_goals"],
+            total_goal_lines=(2.5,), team_goal_lines=(0.5,),
+        )["markets"]["total_goals"]["2.5"]["over"]
+    else:
+        allowed = {"half_life_days", "prior_strength"}
+        if candidate.strategy_family == "dixon_coles_decay":
+            allowed.add("rho")
+        if set(params) != allowed:
+            raise ValueError(f"candidate {candidate.candidate_id} parameters do not match its family")
+        model = fit_decayed_goal_rate_model(
+            training,
+            fit_cutoff_utc=fold.fit_cutoff_utc,
+            half_life_days=params["half_life_days"],
+            prior_strength=params["prior_strength"],
+            rho=params.get("rho", 0.0),
+        )
+        prediction = model.predict(
+            home_team=fixture.home_team,
+            away_team=fixture.away_team,
+            competition=fixture.competition,
+        )["over_2_5_probability"]
     if not math.isfinite(prediction) or not 0.0 <= prediction <= 1.0:
         raise ArithmeticError("candidate emitted an invalid Over 2.5 probability")
     return prediction
