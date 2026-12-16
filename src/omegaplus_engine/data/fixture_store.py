@@ -287,7 +287,8 @@ class FixtureStore:
                     SELECT o.* FROM fixture_observations o
                     WHERE o.rowid = (
                         SELECT o2.rowid FROM fixture_observations o2
-                        WHERE o2.source_id = o.source_id AND o2.source_record_id = o.source_record_id
+                        WHERE o2.source_id = o.source_id
+                        AND o2.source_record_id = o.source_record_id
                         ORDER BY o2.retrieved_at_utc DESC, o2.rowid DESC LIMIT 1
                     )
                 )
@@ -344,7 +345,8 @@ class FixtureStore:
                     SELECT o.* FROM fixture_observations o
                     WHERE o.rowid = (
                         SELECT o2.rowid FROM fixture_observations o2
-                        WHERE o2.source_id = o.source_id AND o2.source_record_id = o.source_record_id
+                        WHERE o2.source_id = o.source_id
+                        AND o2.source_record_id = o.source_record_id
                         ORDER BY o2.retrieved_at_utc DESC, o2.rowid DESC LIMIT 1
                     )
                 )
