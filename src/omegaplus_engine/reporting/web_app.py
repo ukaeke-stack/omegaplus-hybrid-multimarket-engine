@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import sqlite3
 from socketserver import ThreadingMixIn
 from urllib.parse import parse_qs
 from wsgiref.simple_server import WSGIServer, make_server
@@ -149,7 +150,7 @@ class LedgerReadApplication:
                 }.get(candidate.suffix, "application/octet-stream")
                 return self._response(start_response, "200 OK", candidate.read_bytes(), content_type)
             return self._response(start_response, "404 Not Found", _json_bytes({"error": "not_found"}))
-        except (OSError, ValueError):
+        except (OSError, ValueError, sqlite3.Error):
             return self._response(start_response, "503 Service Unavailable", _json_bytes({"error": "ledger_unavailable"}))
 
 
