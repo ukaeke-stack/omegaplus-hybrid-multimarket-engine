@@ -125,6 +125,7 @@ def test_fit_rejects_missing_unregistered_disabled_and_unapproved_sources():
             GovernedExpectedGoalsInputs(
                 training_records=data, dataset_fingerprint=DATASET_FP,
                 readiness_audit_fingerprint=AUDIT_FP, fit_cutoff_utc=CUTOFF,
+                row_sources={}, source_registry={},
             ), training_authorized=True, minimum_rows=5,
         )
     with pytest.raises(PermissionError, match="missing or mismatched"):
