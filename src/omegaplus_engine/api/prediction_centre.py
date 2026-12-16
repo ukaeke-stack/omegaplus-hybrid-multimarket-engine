@@ -105,38 +105,42 @@ class PredictionCentreAPI:
             return APIResponse(405, {"error": "method_not_allowed"})
         if not isinstance(path, str):
             return APIResponse(404, {"error": "not_found"})
-        match = self._FORECAST.fullmatch(path) or self._PERFORMANCE.fullmatch(path)
+        forecast_match = self._FORECAST.fullmatch(path)
+        performance_match = self._PERFORMANCE.fullmatch(path)
+        match = forecast_match or performance_match
         if match is None:
             return APIResponse(404, {"error": "not_found"})
         account_id = unquote(match.group(1))
         if not account_id or "/" in account_id:
             return APIResponse(404, {"error": "not_found"})
 
+        # Authentication failures are 401; account/resource authorization is 403.
         try:
             token = self._bearer(headers)
             authenticated = self._authenticator.authenticate(token)
-            now = self._clock()
-            bound_directory = _BoundDirectory(self._directory, authenticated, now)
-            current = bound_directory.get(authenticated.subject)
-            if current is None:
-                raise PermissionError("principal is not active in the trusted account directory")
-            service = PredictionCentreReadService(
-                ledger=self._ledger,
-                verified_report_service=self._reports,
-                authorizer=AccountReadAuthorizer(directory=bound_directory, clock=self._clock),
-            )
+            bound_directory = _BoundDirectory(self._directory, authenticated, self._clock())
+            if bound_directory.get(authenticated.subject) is None:
+                raise PermissionError("principal is not active")
+        except (PermissionError, TypeError, AttributeError):
+            return APIResponse(401, {"error": "unauthorized"})
+
+        try:
             params = self._strict_query(
                 query or {},
                 {"market_id", "candidate_id", "limit", "cursor",
                  "window_start_utc", "window_end_utc", "minimum_samples", "page_size"},
             )
-            market_id = params.get("market_id", "")
-            candidate_id = params.get("candidate_id", "")
+            market_id, candidate_id = params.get("market_id", ""), params.get("candidate_id", "")
             if not market_id.strip() or not candidate_id.strip():
                 raise ValueError("market_id and candidate_id are required")
+            service = PredictionCentreReadService(
+                ledger=self._ledger,
+                verified_report_service=self._reports,
+                authorizer=AccountReadAuthorizer(directory=bound_directory, clock=self._clock),
+            )
 
-            if self._FORECAST.fullmatch(path):
-                if "window_start_utc" in params or "window_end_utc" in params or "minimum_samples" in params or "page_size" in params:
+            if forecast_match:
+                if any(key in params for key in ("window_start_utc", "window_end_utc", "minimum_samples", "page_size")):
                     raise ValueError("performance parameters are not valid for forecast history")
                 limit = self._integer(params.get("limit"), "limit", 50, 1, 100)
                 result = service.list_forecasts(
@@ -151,7 +155,8 @@ class PredictionCentreAPI:
             start_raw, end_raw = params.get("window_start_utc"), params.get("window_end_utc")
             if not start_raw or not end_raw:
                 raise ValueError("window_start_utc and window_end_utc are required")
-            start, end = datetime.fromisoformat(start_raw.replace("Z", "+00:00")), datetime.fromisoformat(end_raw.replace("Z", "+00:00"))
+            start = datetime.fromisoformat(start_raw.replace("Z", "+00:00"))
+            end = datetime.fromisoformat(end_raw.replace("Z", "+00:00"))
             if start.tzinfo is None or end.tzinfo is None:
                 raise ValueError("report window timestamps must include a timezone")
             minimum_samples = self._integer(params.get("minimum_samples"), "minimum_samples", 100, 1, 1_000_000)
@@ -164,6 +169,6 @@ class PredictionCentreAPI:
             )
             return APIResponse(200, {"data": result})
         except PermissionError:
-            return APIResponse(401, {"error": "unauthorized"})
+            return APIResponse(403, {"error": "forbidden"})
         except (ValueError, TypeError, KeyError):
             return APIResponse(400, {"error": "invalid_request"})
