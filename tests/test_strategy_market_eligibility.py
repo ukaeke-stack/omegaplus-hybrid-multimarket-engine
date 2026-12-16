@@ -52,7 +52,9 @@ def test_suspension_revokes_eligibility_without_erasing_history():
     registry.set_state("over_2_5", "suspended", reason="evidence integrity alert",
         actor="safety-operator", occurred_at_utc=NOW.replace(hour=9))
     assert registry.get_state("over_2_5")["eligible"] is False
-    assert [e["state"] for e in registry.list_events("over_2_5")] == ["approved", "suspended"]
+    assert [e["state"] for e in registry.list_events("over_2_5")] == [
+        "awaiting_human_approval", "approved", "suspended"
+    ]
     registry.close()
 
 
