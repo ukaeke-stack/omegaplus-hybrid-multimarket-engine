@@ -9,6 +9,7 @@ from datetime import datetime
 import json
 import mimetypes
 import os
+import sqlite3
 from pathlib import Path
 from urllib.parse import parse_qs
 from wsgiref.simple_server import make_server
@@ -41,6 +42,8 @@ def create_application(ledger: PredictionPerformanceLedger | None = None):
     database = os.environ.get(
         "OMEGAPLUS_PERFORMANCE_DB", "data/omegaplus-performance.sqlite"
     )
+    if ledger is None and database != ":memory:":
+        Path(database).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
     store = ledger or PredictionPerformanceLedger(database)
 
     def application(environ, start_response):
@@ -135,7 +138,7 @@ def create_application(ledger: PredictionPerformanceLedger | None = None):
             return _json_response(start_response, "400 Bad Request", {
                 "error": "invalid_request", "message": str(exc)
             })
-        except (OSError, RuntimeError) as exc:
+        except (OSError, RuntimeError, sqlite3.DatabaseError) as exc:
             return _json_response(start_response, "503 Service Unavailable", {
                 "error": "service_unavailable", "message": str(exc)
             })
