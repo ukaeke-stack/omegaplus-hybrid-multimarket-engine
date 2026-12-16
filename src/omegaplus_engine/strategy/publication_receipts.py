@@ -184,10 +184,12 @@ class PublicationReceiptStore:
             self._connection.execute("BEGIN IMMEDIATE")
             try:
                 intent = self._connection.execute(
-                    "SELECT 1 FROM publication_intents WHERE receipt_id = ?", (receipt_id,)
+                    "SELECT created_at_utc FROM publication_intents WHERE receipt_id = ?", (receipt_id,)
                 ).fetchone()
                 if intent is None:
                     raise KeyError(f"unknown publication receipt: {receipt_id}")
+                if occurred < intent["created_at_utc"]:
+                    raise ValueError("delivery event cannot precede publication intent")
                 existing = self._connection.execute(
                     "SELECT event_fingerprint FROM publication_events WHERE receipt_id = ? AND event_type = ?",
                     (receipt_id, event_type),
