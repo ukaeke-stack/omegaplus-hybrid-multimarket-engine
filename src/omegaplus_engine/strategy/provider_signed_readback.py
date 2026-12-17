@@ -12,7 +12,7 @@ class Ed25519ProviderReadbackVerifier:
     """Verify signed readback claims against a registered request challenge."""
     def __init__(self, *, authenticator: Ed25519ProviderResponseAuthenticator,
                  replay_store: ReplayProtectionStore, provider_id: str,
-                 challenge_lookup: Callable[[str], tuple[str, str]]) -> None:
+                 challenge_lookup: Callable[[str, str], tuple[str, str]]) -> None:
         if not isinstance(provider_id, str) or not provider_id.strip():
             raise ValueError("provider_id must be non-empty")
         if not callable(challenge_lookup):
@@ -59,7 +59,7 @@ class Ed25519ProviderReadbackVerifier:
                 claims, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
             if body != expected_body or claims["market_id"] != expected_market_id:
                 return False
-            request_id, nonce = self.challenge_lookup(expected_market_id)
+            request_id, nonce = self.challenge_lookup(expected_market_id, str(envelope.request_id))
             return self.boundary.accept(
                 envelope, expected_request_id=request_id, expected_nonce=nonce,
                 expected_market_id=expected_market_id,
