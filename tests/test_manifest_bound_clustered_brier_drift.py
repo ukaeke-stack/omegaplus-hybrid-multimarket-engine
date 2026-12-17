@@ -152,3 +152,23 @@ def test_rejects_nonmatching_cross_window_cluster_identities():
             later, predictions(later, 0.6), later_artifact,
             bootstrap_replicates=1000,
         )
+
+
+@pytest.mark.parametrize("field,value", [
+    ("assignment_method", "different grouping method"),
+    ("method_version", "2.0.0"),
+])
+def test_rejects_inconsistent_cross_window_assignment_method(field, value):
+    earlier, later = windows()
+    later_artifact = assignments(later)
+    metadata = dict(later_artifact["metadata"])
+    metadata[field] = value
+    later_artifact = build_cluster_assignment_artifact(
+        metadata, later_artifact["assignments"]
+    )
+    with pytest.raises(ValueError, match="same cluster assignment method"):
+        evaluate_manifest_bound_over25_clustered_brier_drift(
+            earlier, predictions(earlier, 0.5), assignments(earlier),
+            later, predictions(later, 0.6), later_artifact,
+            bootstrap_replicates=1000,
+        )
