@@ -22,10 +22,10 @@ test("application browser workflow: navigation, selection, export, history, reco
   page.on("pageerror",error=>pageErrors.push(error.message));
   await page.goto("http://127.0.0.1:"+server.address().port+"/index.html");
   await page.getByRole("heading",{name:"Football matchday"}).waitFor();
-  // Use the persistent sidebar navigation for the legacy fixture workflow.
-  // Full-workspace handoffs are covered separately by the workspace contract tests.
-  await page.locator('[data-view="fixtures"]').click();
-  await page.locator("#fixture-search").waitFor({state:"visible"});
+  // Exercise the explicit matchday-to-legacy-fixture handoff; the workspace
+  // refreshes the fixture view only after activating its legacy container.
+  await page.locator('[data-workspace-action="legacy-fixtures"]').click();
+  await page.locator("#view-fixtures.active #fixture-search").waitFor({state:"visible"});
   await page.locator("#all-fixtures [data-detail='fx-101']").waitFor({state:"visible"});
   await page.locator("#fixture-search").fill("Northbridge");
   await page.locator("#fixture-search").dispatchEvent("input");
