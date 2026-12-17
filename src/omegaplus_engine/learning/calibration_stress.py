@@ -23,6 +23,8 @@ _ALLOWED_SCENARIO_FIELDS = {
     "size_imbalance",
     "within_cluster_sd",
     "cluster_sd",
+    "cluster_shock_distribution",
+    "student_t_degrees_freedom",
     "true_improvement",
 }
 
