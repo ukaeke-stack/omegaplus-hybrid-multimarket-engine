@@ -341,3 +341,7 @@ restoreBuilderState();renderSelected();
 $("refresh-request-history")?.addEventListener("click",()=>{renderRequestHistory();renderForecastResultHistory();renderForecastEvaluationDashboard();});
 $("request-history-search")?.addEventListener("input",renderRequestHistory);
 $("request-history-status")?.addEventListener("change",renderRequestHistory);
+
+// Keep fixture discovery results synchronized with the visible search and filters.
+document.addEventListener("input",event=>{if(event.target.id==="fixture-search")renderFixtures();});
+document.addEventListener("change",event=>{if(["date-filter","competition-filter","country-filter","status-filter"].includes(event.target.id))renderFixtures();});
