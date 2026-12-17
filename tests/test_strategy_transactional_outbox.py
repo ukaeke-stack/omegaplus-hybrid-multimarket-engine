@@ -1,0 +1,162 @@
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+import sqlite3
+
+import pytest
+
+from omegaplus_engine.strategy.transactional_outbox import TransactionalOutbox
+
+
+NOW = datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc)
+NOW_TEXT = "2026-12-17T12:00:00Z"
+
+
+def enqueue(outbox, event_id="event-1", *, max_attempts=3):
+    return outbox.enqueue(
+        account_id="acct-a", event_id=event_id, event_type="forecast.published",
+        payload={"forecast_id": "forecast-1", "market": "over_2_5"},
+        created_at_utc=NOW_TEXT, max_attempts=max_attempts,
+    )
+
+
+def test_enqueue_is_idempotent_and_conflicting_reuse_is_rejected():
+    outbox = TransactionalOutbox()
+    assert enqueue(outbox)["status"] == "event_enqueued"
+    assert enqueue(outbox)["status"] == "existing_event_reused"
+    with pytest.raises(ValueError, match="conflicting reuse"):
+        outbox.enqueue(
+            account_id="acct-a", event_id="event-1", event_type="forecast.changed",
+            payload={"forecast_id": "different"}, created_at_utc=NOW_TEXT,
+            max_attempts=3,
+        )
+    outbox.close()
+
+
+def test_claim_acknowledgement_and_account_isolation():
+    outbox = TransactionalOutbox()
+    enqueue(outbox)
+    claimed = outbox.claim(worker_id="worker-a", now=NOW, account_id="acct-a")
+    assert len(claimed) == 1
+    assert claimed[0].attempts == 1
+    assert claimed[0].payload["market"] == "over_2_5"
+    assert outbox.claim(worker_id="worker-b", now=NOW, account_id="acct-a") == []
+    with pytest.raises(PermissionError, match="current matching lease"):
+        outbox.acknowledge(
+            account_id="acct-a", event_id="event-1", lease_token="wrong",
+            delivered_at_utc=NOW_TEXT,
+        )
+    outbox.acknowledge(
+        account_id="acct-a", event_id="event-1", lease_token=claimed[0].lease_token,
+        delivered_at_utc=NOW_TEXT,
+    )
+    assert outbox.get_event(account_id="acct-a", event_id="event-1")["status"] == "delivered"
+    assert [x["action"] for x in outbox.list_audit(
+        account_id="acct-a", event_id="event-1"
+    )] == ["enqueued", "claimed", "delivered"]
+    outbox.close()
+
+
+def test_failure_schedules_bounded_exponential_retry_then_dead_letters():
+    outbox = TransactionalOutbox(base_retry_seconds=10, max_retry_seconds=30)
+    enqueue(outbox, max_attempts=2)
+    first = outbox.claim(worker_id="worker-a", now=NOW)[0]
+    failed = outbox.fail(
+        account_id="acct-a", event_id="event-1", lease_token=first.lease_token,
+        error="provider timeout", failed_at_utc=NOW_TEXT,
+    )
+    assert failed["status"] == "retry_scheduled"
+    assert outbox.claim(worker_id="worker-b", now=NOW) == []
+    retry_time = datetime(2026, 12, 17, 12, 0, 10, tzinfo=timezone.utc)
+    second = outbox.claim(worker_id="worker-b", now=retry_time)[0]
+    assert second.attempts == 2
+    dead = outbox.fail(
+        account_id="acct-a", event_id="event-1", lease_token=second.lease_token,
+        error="provider unavailable", failed_at_utc="2026-12-17T12:00:10Z",
+    )
+    assert dead["status"] == "dead_lettered"
+    assert outbox.get_event(account_id="acct-a", event_id="event-1")["status"] == "dead"
+    letters = outbox.list_dead_letters(account_id="acct-a")
+    assert len(letters) == 1
+    assert letters[0]["final_error"] == "provider unavailable"
+    outbox.close()
+
+
+def test_expired_lease_is_requeued_and_old_token_cannot_acknowledge():
+    outbox = TransactionalOutbox()
+    enqueue(outbox)
+    first = outbox.claim(worker_id="worker-a", now=NOW, lease_seconds=5)[0]
+    later = datetime(2026, 12, 17, 12, 0, 6, tzinfo=timezone.utc)
+    second = outbox.claim(worker_id="worker-b", now=later)[0]
+    assert second.attempts == 2
+    with pytest.raises(PermissionError, match="current matching lease"):
+        outbox.acknowledge(
+            account_id="acct-a", event_id="event-1", lease_token=first.lease_token,
+            delivered_at_utc=later.isoformat(),
+        )
+    outbox.acknowledge(
+        account_id="acct-a", event_id="event-1", lease_token=second.lease_token,
+        delivered_at_utc=later.isoformat(),
+    )
+    outbox.close()
+
+
+def test_exhausted_expired_lease_moves_to_dead_letter_on_recovery():
+    outbox = TransactionalOutbox()
+    enqueue(outbox, max_attempts=1)
+    outbox.claim(worker_id="worker-a", now=NOW, lease_seconds=5)
+    later = datetime(2026, 12, 17, 12, 0, 6, tzinfo=timezone.utc)
+    assert outbox.claim(worker_id="worker-b", now=later) == []
+    assert outbox.get_event(account_id="acct-a", event_id="event-1")["status"] == "dead"
+    assert len(outbox.list_dead_letters(account_id="acct-a")) == 1
+    outbox.close()
+
+
+def test_outbox_state_survives_database_restart(tmp_path):
+    database = tmp_path / "outbox.sqlite"
+    first = TransactionalOutbox(str(database))
+    enqueue(first)
+    claim = first.claim(worker_id="worker-a", now=NOW)[0]
+    first.close()
+
+    reopened = TransactionalOutbox(str(database))
+    event = reopened.get_event(account_id="acct-a", event_id="event-1")
+    assert event["status"] == "inflight"
+    assert event["lease_token"] == claim.lease_token
+    assert len(reopened.list_audit(account_id="acct-a", event_id="event-1")) == 2
+    reopened.close()
+
+
+def test_two_connections_cannot_claim_the_same_event_concurrently(tmp_path):
+    database = tmp_path / "concurrent-outbox.sqlite"
+    setup = TransactionalOutbox(str(database))
+    enqueue(setup)
+    setup.close()
+    left = TransactionalOutbox(str(database))
+    right = TransactionalOutbox(str(database))
+
+    def claim(outbox, worker):
+        return outbox.claim(worker_id=worker, now=NOW, limit=1)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(
+            lambda args: claim(*args),
+            [(left, "worker-left"), (right, "worker-right")],
+        ))
+    assert sum(len(batch) for batch in results) == 1
+    left.close()
+    right.close()
+
+
+def test_invalid_naive_clock_and_invalid_limits_are_rejected():
+    outbox = TransactionalOutbox()
+    enqueue(outbox)
+    with pytest.raises(ValueError, match="timezone-aware"):
+        outbox.claim(worker_id="worker", now=datetime(2026, 12, 17, 12, 0))
+    with pytest.raises(ValueError, match="limit"):
+        outbox.claim(worker_id="worker", now=NOW, limit=0)
+    with pytest.raises(ValueError, match="timezone-aware"):
+        outbox.acknowledge(
+            account_id="acct-a", event_id="event-1", lease_token="token",
+            delivered_at_utc="2026-12-17T12:00:00",
+        )
+    outbox.close()
