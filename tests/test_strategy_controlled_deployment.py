@@ -38,7 +38,7 @@ class FakeTarget:
     def read_release(self, *, market_id):
         return self.current.get(market_id, {
             "market_id": market_id, "release_id": None, "artifact_digest": None,
-            "observed_at": NOW.isoformat(), "authenticated": True,
+            "observed_at": datetime.now(timezone.utc).isoformat(), "authenticated": True,
             "consistency": "strong", "revision": "fake-provider-revision",
         })
 
