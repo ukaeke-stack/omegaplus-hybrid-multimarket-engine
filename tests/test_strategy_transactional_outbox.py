@@ -251,3 +251,42 @@ def test_lease_renewal_rejects_wrong_token_and_non_extending_expiry():
             renewed_at_utc="2026-12-17T12:00:01Z", lease_seconds=10,
         )
     outbox.close()
+
+
+def test_dead_letter_redrive_creates_new_identity_and_preserves_original_record():
+    outbox = TransactionalOutbox()
+    enqueue(outbox, max_attempts=1)
+    claim = outbox.claim(worker_id="worker-a", now=NOW)[0]
+    outbox.fail(
+        account_id="acct-a", event_id="event-1", lease_token=claim.lease_token,
+        error="terminal provider error", failed_at_utc=NOW_TEXT,
+    )
+    result = outbox.redrive_dead_letter(
+        account_id="acct-a", event_id="event-1", new_event_id="event-1-redrive-1",
+        redriven_at_utc="2026-12-17T12:05:00Z", max_attempts=2,
+    )
+    assert result == {
+        "status": "redrive_created",
+        "source_event_id": "event-1",
+        "new_event_id": "event-1-redrive-1",
+    }
+    original = outbox.get_event(account_id="acct-a", event_id="event-1")
+    redrive = outbox.get_event(account_id="acct-a", event_id="event-1-redrive-1")
+    assert original["status"] == "dead"
+    assert redrive["status"] == "pending"
+    assert redrive["payload"] == original["payload"]
+    assert len(outbox.list_dead_letters(account_id="acct-a")) == 1
+    assert outbox.list_audit(account_id="acct-a", event_id="event-1")[-1]["detail"] == "event-1-redrive-1"
+    assert outbox.list_audit(account_id="acct-a", event_id="event-1-redrive-1")[0]["detail"] == "event-1"
+    outbox.close()
+
+
+def test_dead_letter_redrive_rejects_non_dead_or_reused_identity():
+    outbox = TransactionalOutbox()
+    enqueue(outbox)
+    with pytest.raises(ValueError, match="only a persisted dead-letter"):
+        outbox.redrive_dead_letter(
+            account_id="acct-a", event_id="event-1", new_event_id="event-1-redrive",
+            redriven_at_utc=NOW_TEXT,
+        )
+    outbox.close()
