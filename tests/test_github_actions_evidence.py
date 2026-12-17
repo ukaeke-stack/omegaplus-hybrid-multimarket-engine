@@ -43,7 +43,7 @@ def fixtures():
     return run, jobs, artifacts, attestation, archive_bytes
 
 
-def build(run, jobs, artifacts, attestation):
+def build(run, jobs, artifacts, attestation, archive_bytes):
     return build_github_actions_evidence(
         run, jobs, artifacts, expected_repository="owner/repo",
         expected_commit_sha="a" * 40, artifact_name="trained-model",
@@ -54,7 +54,7 @@ def build(run, jobs, artifacts, attestation):
 
 def test_builds_deterministic_github_provider_evidence():
     run, jobs, artifacts, attestation, archive_bytes = fixtures()
-    first = build(run, jobs, artifacts, attestation)
+    first = build(run, jobs, artifacts, attestation, archive_bytes)
     second = build(run, jobs, artifacts, attestation)
     assert first == second
     assert first["provider"] == "github-actions"
@@ -79,7 +79,7 @@ def test_rejects_run_mismatch_or_failure(field, value):
 
 
 def test_rejects_repository_mismatch():
-    run, jobs, artifacts, attestation = fixtures()
+    run, jobs, artifacts, attestation, archive_bytes = fixtures()
     run["repository"]["full_name"] = "other/repo"
     with pytest.raises(ValueError, match="repository mismatch"):
         build(run, jobs, artifacts, attestation)
@@ -123,7 +123,7 @@ def test_rejects_missing_or_mismatched_artifact_digest():
 def test_rejects_invalid_response_shapes_and_timestamps():
     run, jobs, artifacts, attestation = fixtures()
     with pytest.raises(ValueError, match="jobs array"):
-        build(run, {"jobs": "not-an-array"}, artifacts, attestation)
+        build(run, {"jobs": "not-an-array"}, artifacts, attestation, archive_bytes)
     run["updated_at"] = "2025-12-31T09:00:00Z"
     with pytest.raises(ValueError, match="timestamps"):
         build(run, jobs, artifacts, attestation)
