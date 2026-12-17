@@ -48,6 +48,10 @@ test("transition validation preserves job identity and monotonic update time", (
   assert.deepEqual(api.validateTransition(at("queued"), { ...at("processing"), job_id: "job-other" }).errors, ["job_identity_changed"]);
   assert.deepEqual(api.validateTransition(at("processing"), at("queued")).errors, ["invalid_status_transition"]);
   assert.deepEqual(api.validateTransition(at("queued", {}, "2026-12-14T10:02:00Z"), at("processing")).errors, ["updated_at_regressed"]);
+  const stale = at("processing", {}, "2026-12-14T10:00:30.000Z");
+  const current = at("processing", {}, "2026-12-14T10:01:00.000Z");
+  assert.deepEqual(api.validateTransition(current, stale).errors, ["updated_at_regressed"]);
+  assert.deepEqual(api.validateTransition(at("accepted"), { ...at("queued"), created_at: "2026-12-14T10:00:01.000Z" }).errors, ["job_creation_time_changed"]);
   assert.equal(api.validateTransition(at("completed", { result: {} }), at("completed", { result: {} })).valid, true);
 });
 
