@@ -121,7 +121,7 @@ def test_rejects_too_few_clusters():
     grouped = {row["fixture_id"]: "single-cluster" for row in earlier["rows"]}
     bad = build_cluster_assignment_artifact({
         "assignment_id": "single-cluster-test",
-        "assignment_method": "single group",
+        "assignment_method": "synthetic matchweek grouping",
         "method_version": "1.0.0",
         "source_reference": "https://example.invalid/source",
         "access_basis": "synthetic test data",
