@@ -7,9 +7,10 @@ intended to make sensitivity analysis across cluster counts, cluster-size
 imbalance, within-cluster noise, shared-cluster noise, and null/non-null
 effects easier to run and compare.
 
-Each scenario returns MODEL-32's empirical joint rejection frequency and
-bootstrap interval coverage, plus Monte Carlo standard errors and two-sided
-95% Wilson intervals for those proportions. Scenario seeds are deterministic
+Each scenario reports the standalone one-sided sign-flip rejection frequency,
+the separate joint sign-flip-plus-positive-bootstrap-bound frequency, and
+bootstrap interval coverage. Monte Carlo standard errors and two-sided 95%
+Wilson intervals are reported separately for each proportion. Scenario seeds are deterministic
 and distinct by position. The aggregate report fingerprints the scenario
 outputs and their underlying MODEL-32 report fingerprints.
 
