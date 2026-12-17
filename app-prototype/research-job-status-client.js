@@ -16,23 +16,25 @@
   if(typeof validateResponse!=="function")throw new Error("A research-job response validator is required.");
   if(typeof validateTransition!=="function")throw new Error("A research-job transition validator is required.");
   const generations=new Map();
-  const keyFor=(requestId,jobId)=>JSON.stringify([requestId,jobId]);
+  const keyFor=(requestId,jobId,accountScopeId)=>JSON.stringify([accountScopeId||"default",requestId,jobId]);
   function invalidate(identity){
    if(!isRecord(identity)||typeof identity.request_id!=="string"||identity.request_id.trim().length===0||typeof identity.job_id!=="string"||identity.job_id.trim().length===0)return {ok:false,status:"invalid_identity"};
-   const key=keyFor(identity.request_id,identity.job_id);
+   const scope=typeof identity.account_scope_id==="string"&&identity.account_scope_id.trim()?identity.account_scope_id.trim():"default";
+   const key=keyFor(identity.request_id,identity.job_id,scope);
    generations.set(key,(generations.get(key)||0)+1);
    return {ok:true};
   }
   async function getStatus(input){
-   if(!isRecord(input)||typeof input.request_id!=="string"||!input.request_id.trim()||typeof input.job_id!=="string"||!input.job_id.trim())return {ok:false,status:"invalid_identity",error:{code:"invalid_identity"}};
+   if(!isRecord(input)||typeof input.request_id!=="string"||!input.request_id.trim()||typeof input.job_id!=="string"||!input.job_id.trim()||(input.account_scope_id!==undefined&&(typeof input.account_scope_id!=="string"||!input.account_scope_id.trim())))return {ok:false,status:"invalid_identity",error:{code:"invalid_identity"}};
    const identity={request_id:input.request_id,job_id:input.job_id};
-   const key=keyFor(identity.request_id,identity.job_id);
+   const scope=typeof input.account_scope_id==="string"?input.account_scope_id.trim():"default";
+   const key=keyFor(identity.request_id,identity.job_id,scope);
    const generation=(generations.get(key)||0)+1;
    generations.set(key,generation);
    if(input.signal&&input.signal.aborted)return {ok:false,status:"cancelled",error:{code:"cancelled"}};
    let envelope;
    try{
-    envelope=await retrieveStatus({request_id:identity.request_id,job_id:identity.job_id,signal:input.signal});
+    envelope=await retrieveStatus({request_id:identity.request_id,job_id:identity.job_id,account_scope_id:scope,signal:input.signal});
    }catch(error){
     if(input.signal&&input.signal.aborted)return {ok:false,status:"cancelled",error:{code:"cancelled"}};
     const code=error&&SAFE_FAILURES.has(error.code)?error.code:"network_error";
