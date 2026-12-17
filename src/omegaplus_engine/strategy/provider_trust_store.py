@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import hashlib
 import sqlite3
 import threading
 from dataclasses import dataclass
@@ -103,13 +104,30 @@ class ProviderTrustStoreManager:
             if database != ":memory:":
                 self._db.execute("PRAGMA journal_mode=WAL")
                 self._db.execute("PRAGMA synchronous=FULL")
-            self._db.execute("""
+            self._db.executescript("""
                 CREATE TABLE IF NOT EXISTS provider_trust_state (
                     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
                     store_id TEXT NOT NULL,
                     version INTEGER NOT NULL,
                     bundle BLOB NOT NULL
-                )
+                );
+                CREATE TABLE IF NOT EXISTS provider_trust_audit (
+                    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                    event_type TEXT NOT NULL,
+                    store_id TEXT NOT NULL,
+                    version INTEGER NOT NULL,
+                    payload_digest TEXT NOT NULL,
+                    previous_hash TEXT NOT NULL,
+                    event_hash TEXT NOT NULL UNIQUE
+                );
+                CREATE TRIGGER IF NOT EXISTS provider_trust_audit_no_update
+                BEFORE UPDATE ON provider_trust_audit BEGIN
+                    SELECT RAISE(ABORT, 'trust audit is append-only');
+                END;
+                CREATE TRIGGER IF NOT EXISTS provider_trust_audit_no_delete
+                BEFORE DELETE ON provider_trust_audit BEGIN
+                    SELECT RAISE(ABORT, 'trust audit is append-only');
+                END;
             """)
             self._db.commit()
             row = self._db.execute(
@@ -170,8 +188,67 @@ class ProviderTrustStoreManager:
         with self._lock:
             return self._read_persisted()
 
+    @staticmethod
+    def _audit_hash(sequence: int, event_type: str, store_id: str, version: int,
+                    payload_digest: str, previous_hash: str) -> str:
+        canonical = json.dumps({
+            "sequence": sequence, "event_type": event_type, "store_id": store_id,
+            "version": version, "payload_digest": payload_digest,
+            "previous_hash": previous_hash,
+        }, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(b"OMEGAPLUS-TRUST-AUDIT-V1\\x00" + canonical).hexdigest()
+
+    def _append_audit_in_transaction(self, event_type: str,
+                                     snapshot: ProviderTrustStoreSnapshot) -> None:
+        if self._db is None:
+            return
+        payload = self._encode(snapshot)
+        digest = hashlib.sha256(payload).hexdigest()
+        row = self._db.execute(
+            "SELECT sequence,event_hash FROM provider_trust_audit ORDER BY sequence DESC LIMIT 1"
+        ).fetchone()
+        previous = row[1] if row else "0" * 64
+        sequence = row[0] + 1 if row else 1
+        event_hash = self._audit_hash(
+            sequence, event_type, snapshot.store_id, snapshot.version, digest, previous
+        )
+        self._db.execute(
+            """INSERT INTO provider_trust_audit
+            (sequence,event_type,store_id,version,payload_digest,previous_hash,event_hash)
+            VALUES(?,?,?,?,?,?,?)""",
+            (sequence, event_type, snapshot.store_id, snapshot.version,
+             digest, previous, event_hash),
+        )
+
+    def audit_chain_valid(self) -> bool:
+        if self._db is None:
+            raise RuntimeError("durable audit requires a configured database")
+        with self._lock:
+            rows = self._db.execute(
+                """SELECT sequence,event_type,store_id,version,payload_digest,previous_hash,event_hash
+                FROM provider_trust_audit ORDER BY sequence"""
+            ).fetchall()
+        previous = "0" * 64
+        for expected, row in enumerate(rows, start=1):
+            sequence, event_type, store_id, version, digest, prior, event_hash = row
+            if sequence != expected or prior != previous:
+                return False
+            if self._audit_hash(sequence, event_type, store_id, version, digest, prior) != event_hash:
+                return False
+            previous = event_hash
+        return True
+
+    def audit_events(self) -> tuple[tuple, ...]:
+        if self._db is None:
+            raise RuntimeError("durable audit requires a configured database")
+        with self._lock:
+            return tuple(self._db.execute(
+                """SELECT sequence,event_type,store_id,version,payload_digest,previous_hash,event_hash
+                FROM provider_trust_audit ORDER BY sequence"""
+            ).fetchall())
+
     def replace(self, candidate: ProviderTrustStoreSnapshot) -> None:
-        """Persist only a newer snapshot; a revoked key ID can never be re-enabled."""
+        """Atomically persist trust state and its audit event; revocation is sticky."""
         if not isinstance(candidate, ProviderTrustStoreSnapshot):
             raise TypeError("candidate snapshot is required")
         self._validate(candidate)
@@ -180,14 +257,21 @@ class ProviderTrustStoreManager:
                 self._db.execute("BEGIN IMMEDIATE")
                 try:
                     current = self._read_persisted()
-                    self._validate_transition(current, candidate)
+                    try:
+                        self._validate_transition(current, candidate)
+                    except Exception:
+                        self._append_audit_in_transaction("rejected", candidate)
+                        self._db.commit()
+                        raise
                     self._db.execute(
                         "UPDATE provider_trust_state SET store_id=?, version=?, bundle=? WHERE singleton=1",
                         (candidate.store_id, candidate.version, self._encode(candidate)),
                     )
+                    self._append_audit_in_transaction("accepted", candidate)
                     self._db.commit()
                 except Exception:
-                    self._db.rollback()
+                    if self._db.in_transaction:
+                        self._db.rollback()
                     raise
                 self._snapshot = candidate
                 return
