@@ -200,15 +200,16 @@
       const name = actionEl.dataset.workspaceAction;
       if (name === "legacy-fixtures" || name === "legacy-builder" || name === "legacy-history" || name === "legacy-command") {
         const view = name === "legacy-fixtures" ? "fixtures" : name === "legacy-builder" ? "builder" : name === "legacy-history" ? "history" : "command";
-        document.querySelectorAll(".content > .view").forEach((el) => el.classList.toggle("active", el.id === "view-" + view));
-        document.querySelectorAll(".sidebar .nav-item").forEach((el) => el.classList.toggle("active", el.dataset.view === view));
-        if (view === "fixtures") {
-          // Refresh after activating the legacy view; dispatching an input event
-          // before the view is visible is not a reliable render handoff.
-          window.OmegaLegacyFixtureView?.refresh();
+        if (view === "fixtures" && typeof window.OmegaLegacyFixtureView?.showFixtures === "function") {
+          // Delegate the handoff to the legacy shell's canonical navigator so
+          // visibility, navigation state and fixture rendering stay in sync.
+          window.OmegaLegacyFixtureView.showFixtures();
+        } else {
+          document.querySelectorAll(".content > .view").forEach((el) => el.classList.toggle("active", el.id === "view-" + view));
+          document.querySelectorAll(".sidebar .nav-item").forEach((el) => el.classList.toggle("active", el.dataset.view === view));
+          $("page-name").textContent = view === "fixtures" ? "Fixtures" : "Multi-Match Builder";
+          window.scrollTo({top:0,behavior:"auto"});
         }
-        $("page-name").textContent = view === "fixtures" ? "Fixtures" : "Multi-Match Builder";
-        window.scrollTo({top:0,behavior:"auto"});
       } else if (name === "clear-chat") {
         assistantHistory = [];
         try { sessionStorage.removeItem("omegaplus.assistant.history.v1"); } catch (_) {}
