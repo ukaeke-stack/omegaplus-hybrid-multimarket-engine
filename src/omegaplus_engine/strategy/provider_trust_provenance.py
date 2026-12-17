@@ -8,7 +8,8 @@ import json
 import sqlite3
 import threading
 from dataclasses import dataclass
-from typing import Mapping\nfrom datetime import datetime
+from typing import Mapping
+from datetime import datetime
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
