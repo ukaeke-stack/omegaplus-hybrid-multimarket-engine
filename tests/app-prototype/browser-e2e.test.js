@@ -27,7 +27,8 @@ test("application browser workflow: navigation, selection, export, history, reco
   // without relying on a transient action inside the matchday screen.
   await page.locator("#main-navigation [data-view='fixtures']").click();
   await page.locator("#view-fixtures.active #fixture-search").waitFor({state:"visible"});
-  await page.locator("#all-fixtures [data-detail='fx-101']").waitFor({state:"visible"});
+  const fixtureDebug=await page.evaluate(()=>({activeViews:[...document.querySelectorAll(".content > .view.active")].map(el=>el.id),fixtureSearch:document.querySelector("#fixture-search")?.value,resultCount:document.querySelector("#result-count")?.textContent,fixtureContainer:document.querySelector("#all-fixtures")?.innerHTML,fixtureChildren:document.querySelector("#all-fixtures")?.children.length,bodyErrors:document.querySelector("#fixture-validation-status")?.textContent}));
+  assert.ok(await page.locator("#all-fixtures [data-detail='fx-101']").isVisible().catch(()=>false), "Fixture row missing: "+JSON.stringify({fixtureDebug,pageErrors}));
   await page.locator("#fixture-search").fill("Northbridge");
   await page.waitForFunction(()=>{const node=document.querySelector("#result-count");return Boolean(node&&/1 fixture record\\(s\\)/.test(node.textContent));});
   assert.match(await page.locator("#result-count").textContent(),/1 fixture record\(s\)/);
