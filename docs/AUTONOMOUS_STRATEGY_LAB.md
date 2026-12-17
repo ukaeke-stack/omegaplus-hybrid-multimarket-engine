@@ -238,3 +238,21 @@ The component deliberately does not claim to verify signatures or provider ident
 Added a provider-response trust orchestrator that accepts an injected authenticator and a durable replay store. It rejects missing verifier configuration, empty response/signature/key identity, verifier exceptions or rejection, and mismatched request ID, nonce, market, or provider identity. Only after the authenticator returns an explicit true result does the boundary atomically consume the challenge; expired, invalid, and replayed challenges are rejected. The authenticator contract requires verification of a canonical signed representation covering the response bytes and all envelope context fields.
 
 Tests use a fake authenticator solely to exercise ordering, context binding, failure handling, and replay prevention. No signature algorithm, key parser, trust-root store, provider public key, or live transport identity is configured. The fake tests are not cryptographic conformance evidence. The boundary is an integration primitive and is not yet connected to a real provider or the controlled deployment adapter; production remains disabled until a real established-library verifier and live-provider conformance suite are implemented.
+
+
+## WP43.27 — Ed25519 provider response verification
+
+Added a concrete verifier using the established Python cryptography package. Ed25519 is
+pinned in a versioned canonical representation; the algorithm is not negotiated from
+provider-controlled input. Signed bytes bind the response body, key ID, provider ID,
+market ID, request ID, nonce, and UTC-normalized issue/expiry timestamps. Trusted
+public keys are allowlisted by key ID and provider. Unknown, malformed, wrong-provider,
+and revoked keys fail closed. Replacing the configured key set supports key rotation.
+
+Only public keys are accepted by this library. Private-key custody, secure distribution,
+rotation orchestration, and provider-side signing remain deployment responsibilities.
+Deterministic tests use ephemeral local Ed25519 keys; they do not prove real provider
+signing behavior, key provenance, transport identity, or operational key management.
+The verifier is not yet wired to a live provider integration or production target.
+Production remains disabled pending managed trust-root configuration, provider
+conformance, deployment integration, and independent infrastructure checks.
