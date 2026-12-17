@@ -548,3 +548,69 @@ class TransactionalOutbox:
 
     def close(self) -> None:
         self._db.close()
+
+
+    def backup_to(self, destination: str) -> dict[str, Any]:
+        """Create a consistent SQLite snapshot and verify its integrity before reporting success.
+
+        The caller must place the destination on durable storage and manage retention,
+        encryption, access controls, and off-host replication.
+        """
+        from pathlib import Path
+
+        if not isinstance(destination, str) or not destination.strip():
+            raise ValueError("destination must be a non-empty path")
+        target = Path(destination).expanduser().resolve()
+        if target == Path(":memory:"):
+            raise ValueError("backup destination must be a filesystem path")
+        source = self._db.execute("PRAGMA database_list").fetchone()
+        source_path = Path(source["file"]).resolve() if source and source["file"] else None
+        if source_path is not None and target == source_path:
+            raise ValueError("backup destination must differ from the active database")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        backup_db = sqlite3.connect(str(target))
+        try:
+            self._db.backup(backup_db)
+            integrity = backup_db.execute("PRAGMA integrity_check").fetchone()[0]
+            foreign_key_errors = backup_db.execute("PRAGMA foreign_key_check").fetchall()
+            if integrity != "ok" or foreign_key_errors:
+                raise sqlite3.DatabaseError(
+                    f"backup verification failed: integrity={integrity!r}, "
+                    f"foreign_key_errors={len(foreign_key_errors)}"
+                )
+            backup_db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            backup_db.commit()
+        finally:
+            backup_db.close()
+        return {
+            "status": "backup_verified",
+            "destination": str(target),
+            "integrity": integrity,
+            "foreign_key_errors": len(foreign_key_errors),
+        }
+
+    @staticmethod
+    def verify_database(database: str) -> dict[str, Any]:
+        """Run SQLite integrity and foreign-key checks on an existing database."""
+        from pathlib import Path
+
+        if not isinstance(database, str) or not database.strip():
+            raise ValueError("database must be a non-empty path")
+        target = Path(database).expanduser().resolve()
+        if not target.is_file():
+            raise FileNotFoundError(str(target))
+        connection = sqlite3.connect(f"{target.as_uri()}?mode=ro", uri=True)
+        try:
+            integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]
+            foreign_key_errors = connection.execute("PRAGMA foreign_key_check").fetchall()
+        finally:
+            connection.close()
+        result = {
+            "status": "verified" if integrity == "ok" and not foreign_key_errors else "failed",
+            "database": str(target),
+            "integrity": integrity,
+            "foreign_key_errors": len(foreign_key_errors),
+        }
+        if result["status"] != "verified":
+            raise sqlite3.DatabaseError(f"database verification failed: {result}")
+        return result
