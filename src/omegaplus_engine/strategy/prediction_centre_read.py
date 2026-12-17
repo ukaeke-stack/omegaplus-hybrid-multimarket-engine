@@ -62,10 +62,10 @@ class PredictionCentreReadService:
 
     def __init__(self, *, ledger: object, verified_report_service: object,
                  authorizer: ReadAuthorizer) -> None:
-        if not callable(getattr(ledger, "list_forecasts_page", None)):
-            raise ValueError("ledger must expose list_forecasts_page")
-        if not callable(getattr(verified_report_service, "build", None)):
-            raise ValueError("verified_report_service must expose build")
+        if not callable(getattr(ledger, "list_forecasts_page_for_account", None)):
+            raise ValueError("ledger must expose list_forecasts_page_for_account")
+        if not callable(getattr(verified_report_service, "build_for_account", None)):
+            raise ValueError("verified_report_service must expose build_for_account")
         if not callable(getattr(authorizer, "can_read", None)):
             raise ValueError("authorizer must expose can_read")
         self.ledger = ledger
@@ -93,12 +93,12 @@ class PredictionCentreReadService:
         self, *, principal_id: str, account_id: str, market_id: str,
         candidate_id: str, limit: int = 50, cursor: str | None = None,
     ) -> dict[str, Any]:
-        _, _, market, candidate = self._authorize(
+        _, account, market, candidate = self._authorize(
             principal_id, account_id, market_id, candidate_id, "forecast_history"
         )
         limit, cursor = _validate_page_request(limit, cursor)
-        page = self.ledger.list_forecasts_page(
-            market, candidate, limit=limit, cursor=cursor
+        page = self.ledger.list_forecasts_page_for_account(
+            account, market, candidate, limit=limit, cursor=cursor
         )
         return _validate_page(page)
 
@@ -106,11 +106,11 @@ class PredictionCentreReadService:
         self, *, principal_id: str, account_id: str, market_id: str,
         candidate_id: str, **report_options: Any,
     ) -> dict[str, Any]:
-        _, _, market, candidate = self._authorize(
+        _, account, market, candidate = self._authorize(
             principal_id, account_id, market_id, candidate_id, "verified_performance"
         )
-        report = self.verified_report_service.build(
-            market, candidate, **report_options
+        report = self.verified_report_service.build_for_account(
+            account, market, candidate, **report_options
         )
         if not isinstance(report, dict):
             raise RuntimeError("performance report service returned an invalid report")

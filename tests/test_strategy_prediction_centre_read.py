@@ -18,8 +18,8 @@ class Ledger:
         self.calls = []
         self.page = page or {"items": [{"match_id": "m1"}], "next_cursor": None, "has_more": False}
 
-    def list_forecasts_page(self, market_id, candidate_id, *, limit, cursor):
-        self.calls.append((market_id, candidate_id, limit, cursor))
+    def list_forecasts_page_for_account(self, account_id, market_id, candidate_id, *, limit, cursor):
+        self.calls.append((account_id, market_id, candidate_id, limit, cursor))
         return self.page
 
 
@@ -28,8 +28,8 @@ class ReportService:
         self.calls = []
         self.report = report or {"settlement_verification": "verified_audit_backed"}
 
-    def build(self, market_id, candidate_id, **kwargs):
-        self.calls.append((market_id, candidate_id, kwargs))
+    def build_for_account(self, account_id, market_id, candidate_id, **kwargs):
+        self.calls.append((account_id, market_id, candidate_id, kwargs))
         return self.report
 
 
@@ -48,7 +48,7 @@ def test_forecast_reads_are_authorized_before_ledger_access():
     )
     assert result["items"] == [{"match_id": "m1"}]
     assert auth.calls[0]["resource"] == "forecast_history"
-    assert ledger.calls == [("over_2_5", "champion", 50, None)]
+    assert ledger.calls == [("account-1", "over_2_5", "champion", 50, None)]
 
 
 def test_denied_account_never_reaches_ledger_or_report_builder():
@@ -139,4 +139,25 @@ def test_valid_cursor_and_limit_are_forwarded_after_authorization():
         limit=25, cursor="opaque-token",
     )
     assert auth.calls
-    assert ledger.calls == [("over_2_5", "champion", 25, "opaque-token")]
+    assert ledger.calls == [("account-1", "over_2_5", "champion", 25, "opaque-token")]
+
+
+def test_read_service_rejects_unscoped_global_ledger_and_report_adapters():
+    class GlobalLedger:
+        def list_forecasts_page(self, market_id, candidate_id, *, limit, cursor):
+            return {"items": [], "next_cursor": None, "has_more": False}
+
+    class GlobalReports:
+        def build(self, market_id, candidate_id, **kwargs):
+            return {"settlement_verification": "verified_audit_backed"}
+
+    with pytest.raises(ValueError, match="list_forecasts_page_for_account"):
+        PredictionCentreReadService(
+            ledger=GlobalLedger(), verified_report_service=ReportService(),
+            authorizer=Authorizer(),
+        )
+    with pytest.raises(ValueError, match="build_for_account"):
+        PredictionCentreReadService(
+            ledger=Ledger(), verified_report_service=GlobalReports(),
+            authorizer=Authorizer(),
+        )
