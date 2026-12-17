@@ -46,7 +46,9 @@ def _wilson_interval(successes: int, trials: int, z: float = 1.959963984540054) 
     radius = z * math.sqrt(
         proportion * (1.0 - proportion) / trials + z2 / (4.0 * trials * trials)
     ) / denominator
-    return [max(0.0, center - radius), min(1.0, center + radius)]
+    lower = 0.0 if successes == 0 else max(0.0, center - radius)
+    upper = 1.0 if successes == trials else min(1.0, center + radius)
+    return [lower, upper]
 
 
 def run_calibration_stress_grid(
