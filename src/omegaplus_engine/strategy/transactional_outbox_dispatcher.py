@@ -2,6 +2,7 @@
 
 Handlers must be idempotent by (account_id, event_id). Delivery is at-least-once:
 a process can complete a side effect and stop before the acknowledgement commits.
+Lease-aware handlers may call the supplied heartbeat callback during long work.
 """
 from __future__ import annotations
 
@@ -19,14 +20,19 @@ class OutboxDispatcher:
         *,
         outbox: TransactionalOutbox,
         worker_id: str,
-        handler: Callable[[OutboxEvent], None],
+        handler: Callable[[OutboxEvent], None] | None = None,
+        lease_aware_handler: Callable[[OutboxEvent, Callable[[], dict[str, str]]], None] | None = None,
         clock: Callable[[], datetime] | None = None,
         lease_seconds: int = 60,
         batch_size: int = 10,
         account_id: str | None = None,
     ) -> None:
-        if not callable(handler):
+        if (handler is None) == (lease_aware_handler is None):
+            raise ValueError("provide exactly one of handler or lease_aware_handler")
+        if handler is not None and not callable(handler):
             raise ValueError("handler must be callable")
+        if lease_aware_handler is not None and not callable(lease_aware_handler):
+            raise ValueError("lease_aware_handler must be callable")
         if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or lease_seconds <= 0:
             raise ValueError("lease_seconds must be a positive integer")
         if isinstance(batch_size, bool) or not isinstance(batch_size, int) or not 1 <= batch_size <= 500:
@@ -36,6 +42,7 @@ class OutboxDispatcher:
         self.outbox = outbox
         self.worker_id = worker_id.strip()
         self.handler = handler
+        self.lease_aware_handler = lease_aware_handler
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.lease_seconds = lease_seconds
         self.batch_size = batch_size
@@ -53,7 +60,21 @@ class OutboxDispatcher:
         outcomes: list[dict[str, str]] = []
         for event in events:
             try:
-                self.handler(event)
+                def heartbeat() -> dict[str, str]:
+                    renewed_at = self.clock()
+                    return self.outbox.extend_lease(
+                        account_id=event.account_id,
+                        event_id=event.event_id,
+                        lease_token=event.lease_token,
+                        renewed_at_utc=renewed_at.isoformat().replace("+00:00", "Z"),
+                        lease_seconds=self.lease_seconds,
+                    )
+
+                if self.lease_aware_handler is not None:
+                    self.lease_aware_handler(event, heartbeat)
+                else:
+                    assert self.handler is not None
+                    self.handler(event)
             except Exception as exc:
                 failure_time = self.clock()
                 result = self.outbox.fail(
