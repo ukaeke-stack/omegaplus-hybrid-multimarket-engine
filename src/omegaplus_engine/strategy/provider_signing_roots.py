@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+from contextlib import contextmanager
 import hashlib
 import json
 import sqlite3
@@ -178,6 +179,12 @@ class ProviderSigningRootManager:
         if row is None:
             raise RuntimeError("durable signing-root state is missing")
         return parse_signing_root_bundle(row[0])
+
+    @contextmanager
+    def verification_lease(self):
+        """Hold root state stable through a dependent trust-store transaction."""
+        with self._lock:
+            yield self
 
     def resolve(self, key_id: str, *, now: datetime | None = None) -> bytes:
         now = now or datetime.now(timezone.utc)
