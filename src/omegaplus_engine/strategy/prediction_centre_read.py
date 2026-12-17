@@ -21,11 +21,43 @@ def _required(value: str, name: str) -> str:
     return value.strip()
 
 
+def _validate_page_request(limit: int, cursor: str | None) -> tuple[int, str | None]:
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+        raise ValueError("limit must be an integer between 1 and 100")
+    if cursor is not None:
+        if not isinstance(cursor, str) or not cursor.strip():
+            raise ValueError("cursor must be a non-empty opaque string")
+        if len(cursor) > 2048:
+            raise ValueError("cursor exceeds the maximum supported length")
+        cursor = cursor.strip()
+    return limit, cursor
+
+
+def _validate_page(page: object) -> dict[str, Any]:
+    if not isinstance(page, dict):
+        raise RuntimeError("forecast ledger returned an invalid page")
+    items = page.get("items")
+    next_cursor = page.get("next_cursor")
+    has_more = page.get("has_more")
+    if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
+        raise RuntimeError("forecast ledger returned invalid page items")
+    if next_cursor is not None and (
+        not isinstance(next_cursor, str) or not next_cursor.strip()
+    ):
+        raise RuntimeError("forecast ledger returned an invalid continuation cursor")
+    if not isinstance(has_more, bool):
+        raise RuntimeError("forecast ledger returned an invalid has_more flag")
+    if has_more != (next_cursor is not None):
+        raise RuntimeError("forecast ledger page continuation state is inconsistent")
+    return {"items": items, "next_cursor": next_cursor, "has_more": has_more}
+
+
 class PredictionCentreReadService:
     """Expose forecast history and verified performance after account authorization.
 
-    This service is deliberately transport-neutral. Authentication, session/token
-    validation, rate limiting and HTTP response mapping belong to the API adapter.
+    This service is transport-neutral. Authentication, token validation, rate
+    limiting, HTTP status mapping, and request parsing belong to the API adapter.
+    Account authorization is checked before any ledger or report access.
     """
 
     def __init__(self, *, ledger: object, verified_report_service: object,
@@ -64,15 +96,11 @@ class PredictionCentreReadService:
         _, _, market, candidate = self._authorize(
             principal_id, account_id, market_id, candidate_id, "forecast_history"
         )
+        limit, cursor = _validate_page_request(limit, cursor)
         page = self.ledger.list_forecasts_page(
             market, candidate, limit=limit, cursor=cursor
         )
-        # Return only the page contract; no write or settlement operation is exposed.
-        return {
-            "items": page["items"],
-            "next_cursor": page["next_cursor"],
-            "has_more": page["has_more"],
-        }
+        return _validate_page(page)
 
     def get_performance_report(
         self, *, principal_id: str, account_id: str, market_id: str,
@@ -84,6 +112,8 @@ class PredictionCentreReadService:
         report = self.verified_report_service.build(
             market, candidate, **report_options
         )
+        if not isinstance(report, dict):
+            raise RuntimeError("performance report service returned an invalid report")
         if report.get("settlement_verification") != "verified_audit_backed":
             raise PermissionError("performance report is not backed by verified settlement audit")
         return report
