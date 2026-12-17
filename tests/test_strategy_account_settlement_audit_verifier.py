@@ -278,3 +278,39 @@ def test_duplicate_settlement_delivery_is_idempotent():
         "acct-a", "over_2_5", "champion"
     )) == 1
     ledger.close()
+
+
+def test_duplicate_delivery_after_database_reopen_reuses_persisted_settlement(tmp_path):
+    database = tmp_path / "settlements.sqlite"
+    ledger = AccountScopedForecastLedger(str(database))
+    ledger.record_published_forecast(
+        "acct-a", "over_2_5", "champion", "f-restart",
+        "2026-12-17T08:00:00Z", {"market_id": "over_2_5"},
+    )
+    ledger.record_fixture_binding(
+        "acct-a", "f-restart", canonical_match_id="fixture-1",
+        competition="League One", home_team="Alpha", away_team="Beta",
+        kickoff_utc=KICKOFF.isoformat(), mapping_provenance="reviewed",
+        reviewed_by="reviewer", bound_at_utc="2026-12-17T08:01:00Z",
+    )
+    args = dict(
+        account_id="acct-a", forecast_id="f-restart",
+        results=[result("provider-a"), result("provider-b")],
+        settled_at_utc=NOW.isoformat(),
+    )
+    first = AccountBoundResultConsensusWriter(
+        ledger=ledger, policy=policy()
+    ).settle_forecast(**args)
+    ledger.close()
+
+    reopened = AccountScopedForecastLedger(str(database))
+    duplicate = AccountBoundResultConsensusWriter(
+        ledger=reopened, policy=policy()
+    ).settle_forecast(**args)
+    assert first["status"] == "settlement_recorded"
+    assert duplicate["status"] == "existing_settlement_reused"
+    rows = reopened.list_verified_settlements_for_account(
+        "acct-a", "over_2_5", "champion"
+    )
+    assert len(rows) == 1
+    reopened.close()
