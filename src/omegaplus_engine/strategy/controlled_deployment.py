@@ -26,6 +26,9 @@ class DeploymentTarget(Protocol):
     ) -> Mapping[str, object]:
         """Apply an activation/rollback atomically or reject the compare-and-swap."""
 
+    def read_release(self, *, market_id: str) -> Mapping[str, object]:
+        """Return provider readback: market_id, release_id, artifact_digest."""
+
 
 class ControlledDeploymentAdapter:
     """Coordinate verified releases without embedding provider credentials."""
@@ -72,6 +75,23 @@ class ControlledDeploymentAdapter:
         CREATE TRIGGER IF NOT EXISTS deployment_operations_no_delete
         BEFORE DELETE ON deployment_operations BEGIN
             SELECT RAISE(ABORT, 'deployment operation journal is append-only');
+        END;
+        CREATE TABLE IF NOT EXISTS deployment_reconciliation_events (
+            event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            idempotency_key TEXT NOT NULL,
+            market_id TEXT NOT NULL,
+            observed_release_id TEXT,
+            observed_digest TEXT,
+            outcome TEXT NOT NULL,
+            observed_at TEXT NOT NULL
+        );
+        CREATE TRIGGER IF NOT EXISTS deployment_reconciliation_no_update
+        BEFORE UPDATE ON deployment_reconciliation_events BEGIN
+            SELECT RAISE(ABORT, 'reconciliation events are append-only');
+        END;
+        CREATE TRIGGER IF NOT EXISTS deployment_reconciliation_no_delete
+        BEFORE DELETE ON deployment_reconciliation_events BEGIN
+            SELECT RAISE(ABORT, 'reconciliation events are append-only');
         END;
         """)
         self._db.commit()
@@ -183,6 +203,96 @@ class ControlledDeploymentAdapter:
         return {"decision": "applied", "market_id": market_id, "release_id": release_id,
                 "artifact_digest": artifact_digest, "operation": operation,
                 "target_result": dict(result)}
+
+    def reconcile(self, idempotency_key: str) -> dict[str, object]:
+        """Resolve an ambiguous operation using provider readback only.
+
+        This method never repeats apply_release. Local release state advances
+        only when readback proves the exact intended market/release/digest.
+        """
+        if not isinstance(idempotency_key, str) or not idempotency_key.strip():
+            raise ValueError("idempotency_key must be non-empty")
+        if self.target is None or not callable(getattr(self.target, "read_release", None)):
+            return {"decision": "unresolved", "reason": "target_readback_unavailable"}
+        operation = self._db.execute(
+            "SELECT * FROM deployment_operations WHERE idempotency_key=?",
+            (idempotency_key,),
+        ).fetchone()
+        if operation is None:
+            return {"decision": "not_found"}
+        if operation["status"] == "succeeded":
+            return {"decision": "already_reconciled", "status": "succeeded"}
+        if operation["status"] == "failed":
+            return {"decision": "already_reconciled", "status": "failed"}
+        if operation["status"] not in {"outcome_unknown", "pending"}:
+            return {"decision": "unresolved", "reason": "operation_not_reconcilable"}
+        observed_at = datetime.now(timezone.utc).isoformat()
+        try:
+            readback = self.target.read_release(market_id=operation["market_id"])
+        except Exception as exc:
+            self._db.execute(
+                "INSERT INTO deployment_reconciliation_events "
+                "(idempotency_key,market_id,outcome,observed_at) VALUES(?,?,?,?)",
+                (idempotency_key, operation["market_id"],
+                 "readback_unavailable:" + type(exc).__name__, observed_at),
+            )
+            self._db.commit()
+            return {"decision": "unresolved", "reason": "target_readback_failed"}
+        if not isinstance(readback, Mapping):
+            outcome = "invalid_readback"
+            observed_release = observed_digest = None
+        else:
+            observed_market = readback.get("market_id")
+            observed_release = readback.get("release_id")
+            observed_digest = readback.get("artifact_digest")
+            if observed_market != operation["market_id"]:
+                outcome = "market_mismatch"
+            elif (observed_release == operation["release_id"]
+                  and observed_digest == operation["artifact_digest"]):
+                outcome = "applied"
+            elif observed_release == operation["expected_current_release_id"]:
+                outcome = "not_applied"
+            else:
+                outcome = "state_mismatch"
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            self._db.execute(
+                "INSERT INTO deployment_reconciliation_events "
+                "(idempotency_key,market_id,observed_release_id,observed_digest,outcome,observed_at) "
+                "VALUES(?,?,?,?,?,?)",
+                (idempotency_key, operation["market_id"], observed_release,
+                 observed_digest, outcome, observed_at),
+            )
+            if outcome == "applied":
+                self._db.execute(
+                    """INSERT INTO deployment_market_state
+                    (market_id,current_release_id,current_digest,updated_at) VALUES(?,?,?,?)
+                    ON CONFLICT(market_id) DO UPDATE SET
+                    current_release_id=excluded.current_release_id,
+                    current_digest=excluded.current_digest,updated_at=excluded.updated_at""",
+                    (operation["market_id"], operation["release_id"],
+                     operation["artifact_digest"], observed_at),
+                )
+                self._db.execute(
+                    "UPDATE deployment_operations SET status='succeeded',updated_at=? "
+                    "WHERE idempotency_key=? AND status IN ('outcome_unknown','pending')",
+                    (observed_at, idempotency_key),
+                )
+            elif outcome == "not_applied":
+                self._db.execute(
+                    "UPDATE deployment_operations SET status='failed',updated_at=? "
+                    "WHERE idempotency_key=? AND status IN ('outcome_unknown','pending')",
+                    (observed_at, idempotency_key),
+                )
+            self._db.commit()
+        except Exception:
+            self._db.rollback()
+            raise
+        if outcome == "applied":
+            return {"decision": "reconciled_applied", "release_id": operation["release_id"]}
+        if outcome == "not_applied":
+            return {"decision": "reconciled_not_applied"}
+        return {"decision": "unresolved", "reason": outcome}
 
     def deploy(
         self, *, policy_evidence: ReleaseEvidence, release_id: str,
