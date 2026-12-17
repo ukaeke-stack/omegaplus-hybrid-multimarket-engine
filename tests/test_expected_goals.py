@@ -1,12 +1,17 @@
 from datetime import datetime, timezone
 import pytest
-from omegaplus_engine.data.ingest import MatchRecord\nfrom omegaplus_engine.data.source_registry import DataSource
+from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.source_registry import DataSource
 from omegaplus_engine.models.expected_goals import fit_expected_goals_model
 
 def match(mid, day, home, away, hg, ag, comp="League"):
     return MatchRecord(mid, datetime(2025, 8, day, 15, tzinfo=timezone.utc), comp, home, away, hg, ag, "test", datetime(2025, 9, 1, tzinfo=timezone.utc))
 
-def registry(**overrides):\n    source = DataSource("test", "Synthetic test provider", "manual", enabled=True, training_approved=True, **overrides)\n    return {"test": source}\n\ndef training_rows():
+def registry(**overrides):
+    source = DataSource("test", "Synthetic test provider", "manual", enabled=True, training_approved=True, **overrides)
+    return {"test": source}
+
+def training_rows():
     return [match("1",1,"A","B",2,1), match("2",2,"B","A",0,2), match("3",3,"A","C",3,0), match("4",4,"C","B",1,2), match("5",5,"B","C",1,1)]
 
 def test_fit_excludes_cutoff_and_future_rows():
@@ -20,7 +25,7 @@ def test_prediction_is_positive_and_shrunk():
     assert pred["training_rows"] == 5 and pred["competition_prior"] == "competition"
 
 def test_unknown_competition_uses_global_fallback():
-    model = fit_expected_goals_model(training_rows(), fit_cutoff_utc=datetime(2025,8,10,tzinfo=timezone.utc))
+    model = fit_expected_goals_model(training_rows(), fit_cutoff_utc=datetime(2025,8,10,tzinfo=timezone.utc), source_registry=registry())
     assert model.predict(home_team="X",away_team="Y",competition="Unknown")["competition_prior"] == "global_fallback"
 
 def test_rejects_naive_cutoff_and_empty_history():
