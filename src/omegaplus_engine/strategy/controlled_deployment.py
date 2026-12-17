@@ -14,6 +14,7 @@ from typing import Mapping, Protocol
 
 from .artifact_registry import SQLiteArtifactRegistry
 from .deployment_release_gate import GatePolicy, ReleaseEvidence, evaluate_release
+from .provider_contract import parse_provider_readback
 
 
 class DeploymentTarget(Protocol):
@@ -259,23 +260,24 @@ class ControlledDeploymentAdapter:
             )
             self._db.commit()
             return {"decision": "unresolved", "reason": "target_readback_failed"}
-        if not isinstance(readback, Mapping):
-            outcome = "invalid_readback"
-            observed_release = observed_digest = None
-        else:
-            observed_market = readback.get("market_id")
-            observed_release = readback.get("release_id")
-            observed_digest = readback.get("artifact_digest")
-            if observed_market != operation["market_id"]:
-                outcome = "market_mismatch"
-            elif (observed_release == operation["release_id"]
-                  and observed_digest == operation["artifact_digest"]):
+        try:
+            validated = parse_provider_readback(
+                readback, expected_market_id=operation["market_id"]
+            )
+            observed_release = validated.release_id
+            observed_digest = validated.artifact_digest
+            if (observed_release == operation["release_id"]
+                    and observed_digest == operation["artifact_digest"]):
                 outcome = "applied"
             elif (observed_release == operation["expected_current_release_id"]
-                  and observed_digest == operation["expected_current_digest"]):
+                    and observed_digest == operation["expected_current_digest"]):
                 outcome = "not_applied"
             else:
                 outcome = "state_mismatch"
+        except ValueError as exc:
+            observed_release = readback.get("release_id") if isinstance(readback, Mapping) else None
+            observed_digest = readback.get("artifact_digest") if isinstance(readback, Mapping) else None
+            outcome = "invalid_readback:" + str(exc).replace(" ", "_")[:120]
         self._db.execute("BEGIN IMMEDIATE")
         try:
             self._db.execute(
