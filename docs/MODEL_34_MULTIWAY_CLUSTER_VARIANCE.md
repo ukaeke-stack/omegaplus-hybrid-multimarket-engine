@@ -33,3 +33,20 @@ Research-only statistical infrastructure. It does not consume historical
 football data, validate provenance, authenticate cluster labels, access a
 protected holdout, train models, select a champion, activate forecasting, or
 authorize production deployment.
+
+
+## Guarded asymptotic interval
+
+The `multiway_clustered_mean_inference` wrapper now adds a two-sided
+asymptotic normal Wald interval and two-sided normal-approximation p-value
+for testing a zero mean. By default it refuses inference unless every
+clustering dimension contains at least 30 distinct clusters. The threshold
+is configurable and is explicitly a conservative operational heuristic,
+not a guarantee of valid coverage. It also refuses to calculate an interval
+when the inclusion-exclusion variance estimate is non-positive.
+
+This is not a genuine finite-sample correction. There is no Satterthwaite
+degrees-of-freedom approximation, wild cluster bootstrap, or validated
+multiway small-sample method here. The interval is asymptotic and should be
+treated as exploratory, especially with unbalanced clusters or few effective
+independent units. It is not a model-comparison or forecasting authorization.
