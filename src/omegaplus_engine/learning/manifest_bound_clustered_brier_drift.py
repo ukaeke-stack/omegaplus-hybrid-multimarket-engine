@@ -127,6 +127,15 @@ def evaluate_manifest_bound_over25_clustered_brier_drift(
     except (TypeError, ValueError, KeyError) as exc:
         raise ValueError("cluster assignment provenance artifact is invalid") from exc
 
+    earlier_metadata = earlier_cluster_assignments["metadata"]
+    later_metadata = later_cluster_assignments["metadata"]
+    if (earlier_metadata["assignment_method"] != later_metadata["assignment_method"]
+            or earlier_metadata["method_version"] != later_metadata["method_version"]):
+        raise ValueError(
+            "paired cross-window bootstrap requires the same cluster assignment "
+            "method and method version in both holdout windows"
+        )
+
     earlier_map = earlier_cluster_assignments["assignments"]
     later_map = later_cluster_assignments["assignments"]
     earlier_groups = _cluster_losses(earlier_manifest, earlier_predictions, earlier_map)
