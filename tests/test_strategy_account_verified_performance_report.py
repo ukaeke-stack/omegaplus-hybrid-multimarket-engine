@@ -44,7 +44,7 @@ def _report(account="acct-a"):
 def _proof(account="acct-a"):
     return {
         "status": "verified_audit_backed",
-        "audit_fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,
+        "audit_fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "verified_settlements": [{
             "account_id": account,
             "market_id": "over_2_5",
@@ -55,7 +55,7 @@ def _proof(account="acct-a"):
             "home_goals": 2,
             "away_goals": 1,
             "outcome": 1,
-            "audit_event_fingerprint": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,
+            "audit_event_fingerprint": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
             "verified_source_ids": ["provider-a", "provider-b"],
             "independence_group_ids": ["group-a", "group-b"],
             "policy_version": "trust-policy-v1",
