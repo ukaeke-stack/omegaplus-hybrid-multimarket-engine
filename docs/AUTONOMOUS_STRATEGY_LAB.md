@@ -160,3 +160,11 @@ Added a side-effect-free systemd unit renderer for a non-root service account. G
 Added an independent loopback-only HTTP readiness probe with a bounded timeout. It rejects non-loopback targets, embedded credentials, unsupported schemes, and redirects; non-2xx responses and network failures are unhealthy. The probe is designed to be passed as the external process supervisor's `health_check` callback.
 
 This is deployable configuration generation, not host installation or activation. No `systemctl` command is executed and no service is installed, enabled, or started from CI. Actual integration still requires an operator-controlled Linux host, review of the service account and writable paths, protected environment-file permissions, resource-limit tuning, an application-owned readiness endpoint, service-manager installation, and host-level restart/stop/rollback drills. The current CI environment does not prove the generated unit starts successfully under the target host's systemd version or sandbox policy.
+
+
+
+## WP43.17 — Fail-closed release gates and rollback recommendation
+
+Added a deterministic release-evidence evaluator bound to a market identifier and immutable artifact digest. It blocks release eligibility when required evidence is absent or false, evidence is stale/future-dated, the chronological holdout sample floor is missed, or Brier score, calibration error, or live error rate exceed policy thresholds. Decisions include explicit failure reasons and evaluation timestamps. A separate health/error-rate evaluator recommends rollback when consecutive health failures or live error rates cross configured limits.
+
+These functions only evaluate evidence and return decisions. They do not grant production authorization, deploy artifacts, switch traffic, or execute rollback. Market-specific contracts and thresholds must be independently approved/versioned; values in the library defaults are conservative engineering placeholders, not validated OMEGAPLUS market thresholds. Production activation still requires signed/provenance-bound evidence, an artifact registry, protected deployment credentials, an actual serving runtime, independent telemetry, tested last-known-good artifact restoration, and host-level recovery drills. A recommendation is not a rollback action.
