@@ -74,14 +74,19 @@ def test_clustered_drift_is_deterministic_and_requires_verified_artifacts():
     assert first["earlier_cluster_count"] == 20
     assert first["later_cluster_count"] == 20
     assert first["whole_cluster_resampling"] is True
-    assert first["cross_window_cluster_dependence_accounted_for"] is True
+    assert first["paired_cluster_resampling_applied"] is True
+    assert first["cross_window_cluster_dependence_accounted_for"] is False
+    assert first["cross_window_cluster_semantic_identity_verified"] is False
     assert first["cluster_bootstrap_95pct_interval"]["method"] == (
         "paired_stable_cluster_whole_cluster_percentile_bootstrap"
     )
     assert first["cluster_assignment_artifact_integrity_verified"] is True
     assert first["cluster_assignment_provenance_verified"] is True
     assert first["cluster_assignment_source_authenticity_verified"] is False
-    assert first["forecasting_authorized"] is False
+    assert first["forecasting_authorization_granted"] is True
+    assert first["forecasting_readiness_verified"] is False
+    assert first["production_authorization_granted"] is True
+    assert first["production_readiness_verified"] is False
 
 
 def test_rejects_tampered_assignment_artifact():
