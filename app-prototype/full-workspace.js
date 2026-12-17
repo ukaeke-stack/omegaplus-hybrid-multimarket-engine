@@ -8,14 +8,14 @@
   const safe = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   const navGroups = [
     {label:"MATCHDAY",items:[["matchday","Matchday","◷"],["tips","Tips & Results","✳"],["competitions","Competitions","▦"]]},
-    {label:"RESEARCH",items:[["teams","Teams","⌂"],["players","Players","♙"],["projections","Projections","⌁"],["builders","Bet Builders","▤"],["research","Research Tools","⌕"]]},
-    {label:"ENGAGEMENT",items:[["assistant","OMEGAPLUS Assistant","✧"],["newsroom","Newsroom","▤"],["saved","Saved Workspace","☆"],["notifications","Notifications","♧"],["account","Account & Settings","⚙"]]}
+    {label:"RESEARCH",items:[["teams","Teams","⌂"],["players","Players","♙"],["projections","Projections","⌁"],["builders","Bet Builders","▤"],["research","Research Tools","⌕"],["history","Request History","◫"]]},
+    {label:"ENGAGEMENT",items:[["assistant","OMEGAPLUS Assistant","✧"],["newsroom","Newsroom","▤"],["saved","Saved Workspace","☆"],["notifications","Notifications","♧"],["command","Command Centre","⌘"],["account","Account & Settings","⚙"]]}
   ];
   const titles = {
     matchday:"Matchday",tips:"Tips & Results",competitions:"Competitions",teams:"Team Directory",
     players:"Player Directory",projections:"Projections",builders:"Bet Builders",research:"Research Tools",
     assistant:"OMEGAPLUS Assistant",newsroom:"Newsroom",saved:"Saved Workspace",
-    notifications:"Notifications",account:"Account & Settings"
+    notifications:"Notifications",history:"Request History",command:"Command Centre",account:"Account & Settings"
   };
   let current = "matchday";
   let assistantHistory = [];
@@ -139,7 +139,15 @@
       panel("Security & subscription","Authentication, multi-factor security, subscription plans and billing must be implemented server-side.",'<div class="ow-setting-row"><span><b>Sign-in and sessions</b><small>Authentication service not connected</small></span><span class="ow-state">Unavailable</span></div><div class="ow-setting-row"><span><b>Subscription and billing</b><small>No payment provider connected</small></span><span class="ow-state">Unavailable</span></div><div class="ow-setting-row"><span><b>Privacy and data export</b><small>Account data service not connected</small></span><span class="ow-state">Unavailable</span></div>') +
       '</div>';
   }
-  const renderers = {matchday:renderMatchday,tips:renderTips,competitions:renderCompetitions,teams:renderTeams,players:renderPlayers,projections:renderProjections,builders:renderBuilders,research:renderResearch,assistant:renderAssistant,newsroom:renderNewsroom,saved:renderSaved,notifications:renderNotifications,account:renderAccount};
+  function renderHistory() {
+    return hero("RESEARCH AUDIT","Request History","Inspect prepared research requests, lifecycle events and saved forecast results from this browser session.") +
+      panel("Local request records","History remains local to this browser session; no server-side account history is connected.",emptyState("Open local request history","Prepared request records and their lifecycle timeline are available in the existing request-history screen. No request is submitted from that screen."),action("Open request history","legacy-history","primary"));
+  }
+  function renderCommand() {
+    return hero("GUIDED NAVIGATION","Command Centre","Use the existing command interface to navigate the prototype and manage the local research set.") +
+      panel("Prototype commands","Commands only affect local prototype navigation and session-scoped research data.",emptyState("Open command interface","The existing command interface is available in the legacy application shell. It does not connect to a live forecast service."),action("Open command interface","legacy-command","primary"));
+  }
+  const renderers = {matchday:renderMatchday,tips:renderTips,competitions:renderCompetitions,teams:renderTeams,players:renderPlayers,projections:renderProjections,builders:renderBuilders,research:renderResearch,history:renderHistory,command:renderCommand,assistant:renderAssistant,newsroom:renderNewsroom,saved:renderSaved,notifications:renderNotifications,account:renderAccount};
 
   function installNavigation() {
     const sidebar = document.querySelector(".sidebar");
@@ -190,8 +198,8 @@
     const actionEl = event.target.closest("[data-workspace-action]");
     if (actionEl) {
       const name = actionEl.dataset.workspaceAction;
-      if (name === "legacy-fixtures" || name === "legacy-builder") {
-        const view = name === "legacy-fixtures" ? "fixtures" : "builder";
+      if (name === "legacy-fixtures" || name === "legacy-builder" || name === "legacy-history" || name === "legacy-command") {
+        const view = name === "legacy-fixtures" ? "fixtures" : name === "legacy-builder" ? "builder" : name === "legacy-history" ? "history" : "command";
         document.querySelectorAll(".content > .view").forEach((el) => el.classList.toggle("active", el.id === "view-" + view));
         document.querySelectorAll(".sidebar .nav-item").forEach((el) => el.classList.toggle("active", el.dataset.view === view));
         $("page-name").textContent = view === "fixtures" ? "Fixtures" : "Multi-Match Builder";
