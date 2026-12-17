@@ -203,3 +203,51 @@ def test_outbox_event_identity_and_audit_records_are_append_only():
     with pytest.raises(Exception, match="append-only"):
         outbox._db.execute("DELETE FROM outbox_dead_letters")
     outbox.close()
+
+
+def test_live_lease_can_be_extended_and_audit_is_appended():
+    outbox = TransactionalOutbox()
+    enqueue(outbox)
+    claim = outbox.claim(worker_id="worker-a", now=NOW, lease_seconds=5)[0]
+    renewed = outbox.extend_lease(
+        account_id="acct-a", event_id="event-1", lease_token=claim.lease_token,
+        renewed_at_utc="2026-12-17T12:00:04Z", lease_seconds=20,
+    )
+    assert renewed == {
+        "status": "lease_extended",
+        "event_id": "event-1",
+        "lease_expires_at_utc": "2026-12-17T12:00:24Z",
+    }
+    event = outbox.get_event(account_id="acct-a", event_id="event-1")
+    assert event["lease_expires_at_utc"] == "2026-12-17T12:00:24Z"
+    assert outbox.list_audit(account_id="acct-a", event_id="event-1")[-1]["action"] == "lease_extended"
+    outbox.close()
+
+
+def test_expired_lease_cannot_be_renewed_by_old_worker():
+    outbox = TransactionalOutbox()
+    enqueue(outbox)
+    claim = outbox.claim(worker_id="worker-a", now=NOW, lease_seconds=5)[0]
+    with pytest.raises(PermissionError, match="expired lease cannot be renewed"):
+        outbox.extend_lease(
+            account_id="acct-a", event_id="event-1", lease_token=claim.lease_token,
+            renewed_at_utc="2026-12-17T12:00:06Z", lease_seconds=30,
+        )
+    outbox.close()
+
+
+def test_lease_renewal_rejects_wrong_token_and_non_extending_expiry():
+    outbox = TransactionalOutbox()
+    enqueue(outbox)
+    claim = outbox.claim(worker_id="worker-a", now=NOW, lease_seconds=30)[0]
+    with pytest.raises(PermissionError, match="current matching lease"):
+        outbox.extend_lease(
+            account_id="acct-a", event_id="event-1", lease_token="wrong",
+            renewed_at_utc="2026-12-17T12:00:01Z", lease_seconds=60,
+        )
+    with pytest.raises(ValueError, match="must extend"):
+        outbox.extend_lease(
+            account_id="acct-a", event_id="event-1", lease_token=claim.lease_token,
+            renewed_at_utc="2026-12-17T12:00:01Z", lease_seconds=10,
+        )
+    outbox.close()
