@@ -26,6 +26,10 @@ class FakeTarget:
             "market_id": kwargs["market_id"],
             "release_id": kwargs["release_id"],
             "artifact_digest": kwargs["artifact_digest"],
+            "observed_at": NOW.isoformat(),
+            "authenticated": True,
+            "consistency": "strong",
+            "revision": "fake-provider-revision",
         }
         if self.fail:
             raise TimeoutError("target response lost")
@@ -34,6 +38,8 @@ class FakeTarget:
     def read_release(self, *, market_id):
         return self.current.get(market_id, {
             "market_id": market_id, "release_id": None, "artifact_digest": None,
+            "observed_at": NOW.isoformat(), "authenticated": True,
+            "consistency": "strong", "revision": "fake-provider-revision",
         })
 
 
