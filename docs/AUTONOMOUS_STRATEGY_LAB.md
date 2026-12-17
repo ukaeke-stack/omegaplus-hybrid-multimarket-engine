@@ -130,3 +130,10 @@ The supervisor now acquires a durable run lease, restores its counters, and pers
 
 
 Recovery semantics: reclaiming an expired run whose last persisted state was `running` or `failed` consumes one restart from the existing budget. If that exhausts the configured allowance, the run is durably marked `terminal_failure`; it cannot be resumed under the same ID. A run last recorded in `backoff` has already consumed its restart before the backoff transition and does not consume another on recovery.
+
+
+## WP43.13 atomic-transition hardening
+
+Supervisor-driven lifecycle transitions now use a single SQLite `BEGIN IMMEDIATE` transaction to append the immutable event and update the recoverable run-state row under the current owner token. If ownership validation or either write fails, both changes roll back. The supervisor no longer performs the audit append and budget update as separate commits. Tests exercise stale-owner rollback and verify that successful supervisor transitions keep the event journal and run-state view aligned.
+
+This closes the identified database crash window for transitions made through the supervisor's atomic API. Direct low-level journal writes remain available for audit/test use and do not mutate run state; production supervisor integration must use `transition_with_event`. This does not remove the need for external process supervision, lease renewal/heartbeat, durable protected storage, or multi-process deployment drills.
