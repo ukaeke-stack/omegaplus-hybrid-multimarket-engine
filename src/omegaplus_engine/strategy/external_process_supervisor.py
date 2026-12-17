@@ -130,13 +130,23 @@ class ProcessSupervisor:
             history.append({"state": "running", "attempt": attempts, "pid": process.pid})
             failure_reason: str | None = None
             while process.poll() is None:
-                if stop_requested():
+                try:
+                    should_stop = stop_requested()
+                except Exception:
+                    self._stop_process(process)
+                    raise
+                if should_stop:
                     self._stop_process(process)
                     history.append({"state": "stopped", "attempt": attempts})
                     return {"state": "stopped", "attempts": attempts, "restarts": restarts,
                             "reason": "stop_requested", "history": history}
                 if heartbeat is not None:
-                    heartbeat()
+                    try:
+                        heartbeat()
+                    except Exception:
+                        failure_reason = "heartbeat_failed"
+                        self._stop_process(process)
+                        break
                 if health_check is not None:
                     try:
                         healthy = health_check(process.pid)
