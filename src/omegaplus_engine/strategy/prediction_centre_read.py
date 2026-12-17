@@ -6,6 +6,7 @@ Never populate principal_id from an untrusted request parameter.
 from __future__ import annotations
 
 from typing import Any, Protocol
+import re
 
 
 class ReadAuthorizer(Protocol):
@@ -114,6 +115,21 @@ class PredictionCentreReadService:
         )
         if not isinstance(report, dict):
             raise RuntimeError("performance report service returned an invalid report")
+        if (report.get("account_id"), report.get("market_id"), report.get("candidate_id")) != (
+            account, market, candidate
+        ):
+            raise PermissionError("performance report identity does not match authorized request")
         if report.get("settlement_verification") != "verified_audit_backed":
             raise PermissionError("performance report is not backed by verified settlement audit")
+        audit_fingerprint = report.get("verification_audit_fingerprint")
+        if not isinstance(audit_fingerprint, str) or re.fullmatch(r"sha256:[0-9a-f]{64}", audit_fingerprint) is None:
+            raise PermissionError("performance report is missing its verification audit fingerprint")
+        evidence = report.get("settlement_evidence")
+        if not isinstance(evidence, list) or any(
+            not isinstance(row, dict) or row.get("verification") != "verified_audit_match"
+            for row in evidence
+        ):
+            raise PermissionError("performance report contains unverified settlement evidence")
+        if report.get("settled_count") != len(evidence):
+            raise PermissionError("performance report settlement count does not match verified evidence")
         return report

@@ -152,6 +152,22 @@ class AccountPerformanceReportService:
             "pending_count": total - len(settled_by_forecast),
             "overall": _stats(wins, losses),
             "daily": daily_rows,
+            "settlement_evidence": [
+                {
+                    "settlement_id": row["settlement_id"],
+                    "forecast_id": row["forecast_id"],
+                    "home_goals": row["home_goals"],
+                    "away_goals": row["away_goals"],
+                    "outcome": row["outcome"],
+                    "source_provenance": row["source_provenance"],
+                    "settled_at_utc": row["settled_at_utc"],
+                    "retrieved_at_utc": row["retrieved_at_utc"],
+                }
+                for row in sorted(
+                    settled_by_forecast.values(),
+                    key=lambda item: (item["settled_at_utc"], item["settlement_id"]),
+                )
+            ],
             "probability_metrics": None,
             "probability_metrics_unavailable_reason": (
                 "Published forecast payloads do not define a canonical calibrated probability field; "

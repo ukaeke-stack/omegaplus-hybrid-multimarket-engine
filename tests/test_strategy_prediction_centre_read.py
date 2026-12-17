@@ -26,7 +26,15 @@ class Ledger:
 class ReportService:
     def __init__(self, report=None):
         self.calls = []
-        self.report = report or {"settlement_verification": "verified_audit_backed"}
+        self.report = report or {
+            "account_id": "account-1",
+            "market_id": "over_2_5",
+            "candidate_id": "champion",
+            "settlement_verification": "verified_audit_backed",
+            "verification_audit_fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,
+            "settled_count": 0,
+            "settlement_evidence": [],
+        }
 
     def build_for_account(self, account_id, market_id, candidate_id, **kwargs):
         self.calls.append((account_id, market_id, candidate_id, kwargs))
@@ -68,7 +76,11 @@ def test_denied_account_never_reaches_ledger_or_report_builder():
 
 
 def test_performance_report_requires_verified_audit_backed_status():
-    service, _, reports, _ = make_service(report={"settlement_verification": "unverified"})
+    service, _, reports, _ = make_service(report={
+        "account_id": "account-1", "market_id": "over_2_5",
+        "candidate_id": "champion", "settlement_verification": "unverified",
+        "settled_count": 0, "settlement_evidence": [],
+    })
     with pytest.raises(PermissionError, match="not backed"):
         service.get_performance_report(
             principal_id="user-1", account_id="account-1",
@@ -160,4 +172,60 @@ def test_read_service_rejects_unscoped_global_ledger_and_report_adapters():
         PredictionCentreReadService(
             ledger=Ledger(), verified_report_service=GlobalReports(),
             authorizer=Authorizer(),
+        )
+
+    
+def test_performance_report_rejects_cross_account_identity_even_if_authorizer_allows():
+    service, _, _, _ = make_service(report={
+        "account_id": "another-account",
+        "market_id": "over_2_5",
+        "candidate_id": "champion",
+        "settlement_verification": "verified_audit_backed",
+        "settled_count": 0,
+        "settlement_evidence": [],
+    })
+    with pytest.raises(PermissionError, match="identity"):
+        service.get_performance_report(
+            principal_id="user-1", account_id="account-1",
+            market_id="over_2_5", candidate_id="champion",
+        )
+
+
+def test_performance_report_rejects_missing_or_unverified_evidence_rows():
+    service, _, _, _ = make_service(report={
+        "account_id": "account-1",
+        "market_id": "over_2_5",
+        "candidate_id": "champion",
+        "settlement_verification": "verified_audit_backed",
+        "verification_audit_fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,
+        "settled_count": 1,
+        "settlement_evidence": [{
+            "settlement_id": "s1", "forecast_id": "f1",
+            "verification": "unverified",
+        }],
+    })
+    with pytest.raises(PermissionError, match="unverified settlement"):
+        service.get_performance_report(
+            principal_id="user-1", account_id="account-1",
+            market_id="over_2_5", candidate_id="champion",
+        )
+
+
+def test_performance_report_requires_exact_verified_evidence_count():
+    service, _, _, _ = make_service(report={
+        "account_id": "account-1",
+        "market_id": "over_2_5",
+        "candidate_id": "champion",
+        "settlement_verification": "verified_audit_backed",
+        "verification_audit_fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,
+        "settled_count": 2,
+        "settlement_evidence": [{
+            "settlement_id": "s1", "forecast_id": "f1",
+            "verification": "verified_audit_match",
+        }],
+    })
+    with pytest.raises(PermissionError, match="count"):
+        service.get_performance_report(
+            principal_id="user-1", account_id="account-1",
+            market_id="over_2_5", candidate_id="champion",
         )
