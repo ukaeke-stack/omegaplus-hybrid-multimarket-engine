@@ -26,7 +26,7 @@ class FakeTarget:
             "market_id": kwargs["market_id"],
             "release_id": kwargs["release_id"],
             "artifact_digest": kwargs["artifact_digest"],
-            "observed_at": NOW.isoformat(),
+            "observed_at": datetime.now(timezone.utc).isoformat(),
             "authenticated": True,
             "consistency": "strong",
             "revision": "fake-provider-revision",
