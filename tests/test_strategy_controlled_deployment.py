@@ -1,0 +1,169 @@
+from datetime import datetime, timezone
+
+import pytest
+
+from omegaplus_engine.strategy.artifact_registry import SQLiteArtifactRegistry
+from omegaplus_engine.strategy.controlled_deployment import ControlledDeploymentAdapter
+from omegaplus_engine.strategy.deployment_release_gate import GatePolicy, ReleaseEvidence
+
+
+NOW = datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc)
+KEY = b"z" * 32
+
+
+class FakeTarget:
+    def __init__(self, *, fail=False):
+        self.calls = []
+        self.fail = fail
+
+    def apply_release(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.fail:
+            raise TimeoutError("target response lost")
+        return {"success": True, "provider_release": kwargs["release_id"]}
+
+
+def setup(*, enabled=True, target=None):
+    registry = SQLiteArtifactRegistry()
+    manifest = registry.register(
+        b"model-binary-v1", market_id="over_2_5", model_version="2.0",
+        dataset_lineage=("dataset:2026-11",),
+        evaluation_policy_version="policy:over25-v2",
+        evidence_refs=("holdout:release-22", "shadow:release-22"),
+        signer_key_id="signer-1", signing_key=KEY, created_at=NOW,
+    )
+    policy = GatePolicy(required_evidence=("holdout", "shadow", "data_rights"))
+    adapter = ControlledDeploymentAdapter(
+        registry=registry, gate_policy=policy, verification_keys={"signer-1": KEY},
+        target=target, enabled=enabled,
+    )
+    candidate = ReleaseEvidence(
+        artifact_digest=manifest.artifact_digest, market_id="over_2_5",
+        generated_at=NOW,
+        evidence={"holdout": True, "shadow": True, "data_rights": True},
+        holdout_samples=1000, brier_score=0.17, calibration_error=0.02,
+        live_error_rate=0.01,
+    )
+    return adapter, candidate, manifest
+
+
+def test_deployment_is_disabled_by_default_and_never_calls_target():
+    target = FakeTarget()
+    adapter, candidate, _ = setup(enabled=False, target=target)
+    result = adapter.deploy(
+        policy_evidence=candidate, release_id="release-2",
+        expected_current_release_id=None, idempotency_key="deploy-2", now=NOW,
+    )
+    assert result["decision"] == "blocked"
+    assert result["reason"] == "deployment_adapter_disabled_or_target_missing"
+    assert target.calls == []
+
+
+def test_release_gates_block_activation_before_target_call():
+    target = FakeTarget()
+    adapter, candidate, _ = setup(target=target)
+    candidate = ReleaseEvidence(
+        artifact_digest=candidate.artifact_digest, market_id=candidate.market_id,
+        generated_at=NOW, evidence={"holdout": True, "shadow": False, "data_rights": True},
+        holdout_samples=1000, brier_score=0.17, calibration_error=0.02,
+    )
+    result = adapter.deploy(
+        policy_evidence=candidate, release_id="release-2",
+        expected_current_release_id=None, idempotency_key="deploy-2", now=NOW,
+    )
+    assert result["reason"] == "release_gates_failed"
+    assert target.calls == []
+
+
+def test_verified_release_is_activated_and_market_state_advances():
+    target = FakeTarget()
+    adapter, candidate, _ = setup(target=target)
+    result = adapter.deploy(
+        policy_evidence=candidate, release_id="release-2",
+        expected_current_release_id=None, idempotency_key="deploy-2", now=NOW,
+    )
+    assert result["decision"] == "applied"
+    assert target.calls[0]["artifact"] == b"model-binary-v1"
+    assert adapter.current_release("over_2_5")["current_release_id"] == "release-2"
+
+
+def test_idempotent_replay_does_not_call_target_twice():
+    target = FakeTarget()
+    adapter, candidate, _ = setup(target=target)
+    args = {
+        "policy_evidence": candidate, "release_id": "release-2",
+        "expected_current_release_id": None, "idempotency_key": "deploy-2", "now": NOW,
+    }
+    assert adapter.deploy(**args)["decision"] == "applied"
+    assert adapter.deploy(**args)["decision"] == "already_applied"
+    assert len(target.calls) == 1
+
+
+def test_idempotency_key_cannot_be_reused_for_different_release():
+    target = FakeTarget()
+    adapter, candidate, _ = setup(target=target)
+    adapter.deploy(
+        policy_evidence=candidate, release_id="release-2",
+        expected_current_release_id=None, idempotency_key="same-key", now=NOW,
+    )
+    with pytest.raises(ValueError, match="already bound"):
+        adapter.deploy(
+            policy_evidence=candidate, release_id="release-3",
+            expected_current_release_id="release-2", idempotency_key="same-key", now=NOW,
+        )
+
+
+def test_compare_and_swap_rejects_stale_expected_current_release():
+    target = FakeTarget()
+    adapter, candidate, _ = setup(target=target)
+    with pytest.raises(RuntimeError, match="compare-and-swap"):
+        adapter.deploy(
+            policy_evidence=candidate, release_id="release-2",
+            expected_current_release_id="release-old", idempotency_key="deploy-2", now=NOW,
+        )
+    assert target.calls == []
+
+
+def test_ambiguous_target_failure_is_not_silently_retried():
+    target = FakeTarget(fail=True)
+    adapter, candidate, _ = setup(target=target)
+    args = {
+        "policy_evidence": candidate, "release_id": "release-2",
+        "expected_current_release_id": None, "idempotency_key": "deploy-2", "now": NOW,
+    }
+    first = adapter.deploy(**args)
+    second = adapter.deploy(**args)
+    assert first["decision"] == "outcome_unknown_requires_reconciliation"
+    assert second["decision"] == "blocked"
+    assert second["status"] == "outcome_unknown"
+    assert len(target.calls) == 1
+
+
+def test_rollback_requires_authorization_and_verified_market_artifact():
+    target = FakeTarget()
+    adapter, candidate, manifest = setup(target=target)
+    assert adapter.rollback(
+        target_digest=manifest.artifact_digest, market_id="over_2_5",
+        release_id="release-previous", expected_current_release_id="release-current",
+        idempotency_key="rollback-1", authorized=False,
+    )["reason"] == "rollback_authorization_missing"
+    result = adapter.rollback(
+        target_digest=manifest.artifact_digest, market_id="draw",
+        release_id="release-previous", expected_current_release_id="release-current",
+        idempotency_key="rollback-2", authorized=True,
+    )
+    assert result["decision"] == "blocked"
+    assert target.calls == []
+
+
+def test_verified_rollback_uses_compare_and_swap_and_target_confirmation():
+    target = FakeTarget()
+    adapter, _, manifest = setup(target=target)
+    result = adapter.rollback(
+        target_digest=manifest.artifact_digest, market_id="over_2_5",
+        release_id="release-previous", expected_current_release_id="release-current",
+        idempotency_key="rollback-1", authorized=True,
+    )
+    assert result["decision"] == "applied"
+    assert target.calls[0]["operation"] == "rollback"
+    assert adapter.current_release("over_2_5")["current_release_id"] == "release-previous"
