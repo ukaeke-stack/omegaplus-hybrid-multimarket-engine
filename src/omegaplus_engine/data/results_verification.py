@@ -47,33 +47,35 @@ class ResultSourceTrustPolicy:
         if not isinstance(self.policy_version, str) or not self.policy_version.strip():
             raise ValueError("policy_version must be non-empty")
         groups = self.source_independence_groups
-        if groups is not None:
-            if not isinstance(groups, Mapping):
-                raise ValueError("source_independence_groups must be a mapping")
-            normalized_groups: dict[str, str] = {}
-            for source, group in groups.items():
-                if not isinstance(source, str) or not source.strip():
-                    raise ValueError("source independence group source IDs must be non-empty strings")
-                if not isinstance(group, str) or not group.strip():
-                    raise ValueError("source independence group IDs must be non-empty strings")
-                normalized_source = source.strip()
-                if normalized_source in normalized_groups:
-                    raise ValueError("source_independence_groups contains duplicate source IDs after normalization")
-                normalized_groups[normalized_source] = group.strip()
-            if set(normalized_groups) != set(sources):
-                raise ValueError("source_independence_groups must map every trusted source exactly once")
-            if len(set(normalized_groups.values())) < self.minimum_independent_sources:
-                raise ValueError("source_independence_groups contains too few distinct groups")
-            object.__setattr__(
-                self, "source_independence_groups", MappingProxyType(normalized_groups)
+        if groups is None:
+            raise ValueError(
+                "source_independence_groups is required; feed IDs alone do not prove publisher independence"
             )
+        if not isinstance(groups, Mapping):
+            raise ValueError("source_independence_groups must be a mapping")
+        normalized_groups: dict[str, str] = {}
+        for source, group in groups.items():
+            if not isinstance(source, str) or not source.strip():
+                raise ValueError("source independence group source IDs must be non-empty strings")
+            if not isinstance(group, str) or not group.strip():
+                raise ValueError("source independence group IDs must be non-empty strings")
+            normalized_source = source.strip()
+            if normalized_source in normalized_groups:
+                raise ValueError("source_independence_groups contains duplicate source IDs after normalization")
+            normalized_groups[normalized_source] = group.strip()
+        if set(normalized_groups) != set(sources):
+            raise ValueError("source_independence_groups must map every trusted source exactly once")
+        if len(set(normalized_groups.values())) < self.minimum_independent_sources:
+            raise ValueError("source_independence_groups contains too few distinct groups")
+        object.__setattr__(
+            self, "source_independence_groups", MappingProxyType(normalized_groups)
+        )
         object.__setattr__(self, "trusted_source_ids", sources)
         object.__setattr__(self, "policy_version", self.policy_version.strip())
 
     def independence_group_for(self, source_id: str) -> str:
         """Resolve the operator-declared publisher group for one source ID."""
-        if self.source_independence_groups is None:
-            return source_id
+        assert self.source_independence_groups is not None
         return self.source_independence_groups[source_id]
 
 
