@@ -75,3 +75,13 @@ test("controller has no direct network or timer dependencies",()=>{
  const fs=require("node:fs"),source=fs.readFileSync(require.resolve("../../app-prototype/research-job-status-controller.js"),"utf8");
  assert.doesNotMatch(source,/\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|setTimeout|setInterval/);
 });
+
+
+test("does not reuse a prior observation when delimiter-containing identities differ",async()=>{
+ const calls=[];
+ const client={getStatus:async input=>{calls.push(input);return {ok:true,status:"retrieved",data:{...accepted,request_id:input.request_id,job_id:input.job_id}};}};
+ const controller=createResearchJobStatusController({client});
+ await controller.retrieve({request_id:"a::b",job_id:"c"});
+ await controller.retrieve({request_id:"a",job_id:"b::c"});
+ assert.equal(calls[1].previous,null);
+});
