@@ -153,6 +153,27 @@ class SQLiteArtifactRegistry:
                 "artifact_digest": actual_digest, "signer_key_id": key_id,
                 "model_version": payload.get("model_version")}
 
+    def get_verified_artifact(
+        self, digest: str, *, market_id: str,
+        verification_keys: Mapping[str, bytes],
+    ) -> bytes:
+        """Return artifact bytes only after digest, market, and signature verification."""
+        result = self.verify(
+            digest, market_id=market_id, verification_keys=verification_keys
+        )
+        if result["valid"] is not True:
+            raise ValueError(f"artifact verification failed: {result['reason']}")
+        row = self._db.execute(
+            "SELECT artifact FROM model_artifacts WHERE digest=? AND market_id=?",
+            (digest, market_id),
+        ).fetchone()
+        if row is None:
+            raise ValueError("verified artifact disappeared from registry")
+        artifact = bytes(row["artifact"])
+        if hashlib.sha256(artifact).hexdigest() != digest:
+            raise ValueError("artifact digest changed after verification")
+        return artifact
+
     def verified_rollback_plan(
         self, *, target_digest: str, market_id: str,
         verification_keys: Mapping[str, bytes], current_release_id: str,
