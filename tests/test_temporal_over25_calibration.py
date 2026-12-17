@@ -15,7 +15,7 @@ def sample_rows():
                 rows.append({
                     "fixture_id": f"{competition}-{index:03d}",
                     "competition_season_id": competition,
-                    "kickoff_utc": f"2026-01-{1 + window * 30:02d}T12:00:00Z",
+                    "kickoff_utc": ["2026-01-01", "2026-01-31", "2026-03-02", "2026-04-01"][window] + "T12:00:00Z",
                     "target_over_2_5": target,
                     "probability": 0.75 if target else 0.25,
                 })
