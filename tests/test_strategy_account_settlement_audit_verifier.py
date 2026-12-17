@@ -250,3 +250,31 @@ def test_failed_settlement_write_leaves_no_partial_record_and_can_retry():
         "acct-a", "over_2_5", "champion"
     )) == 1
     ledger.close()
+
+
+def test_duplicate_settlement_delivery_is_idempotent():
+    ledger = AccountScopedForecastLedger()
+    ledger.record_published_forecast(
+        "acct-a", "over_2_5", "champion", "f-duplicate",
+        "2026-12-17T08:00:00Z", {"market_id": "over_2_5"},
+    )
+    ledger.record_fixture_binding(
+        "acct-a", "f-duplicate", canonical_match_id="fixture-1",
+        competition="League One", home_team="Alpha", away_team="Beta",
+        kickoff_utc=KICKOFF.isoformat(), mapping_provenance="reviewed",
+        reviewed_by="reviewer", bound_at_utc="2026-12-17T08:01:00Z",
+    )
+    writer = AccountBoundResultConsensusWriter(ledger=ledger, policy=policy())
+    args = dict(
+        account_id="acct-a", forecast_id="f-duplicate",
+        results=[result("provider-a"), result("provider-b")],
+        settled_at_utc=NOW.isoformat(),
+    )
+    first = writer.settle_forecast(**args)
+    duplicate = writer.settle_forecast(**args)
+    assert first["status"] == "settlement_recorded"
+    assert duplicate["status"] == "existing_settlement_reused"
+    assert len(ledger.list_verified_settlements_for_account(
+        "acct-a", "over_2_5", "champion"
+    )) == 1
+    ledger.close()
