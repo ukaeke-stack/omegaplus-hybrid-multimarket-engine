@@ -1,21 +1,37 @@
 from copy import deepcopy
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from omegaplus_engine.data.results_verification import reconcile_result_sources
+from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.results_verification import ResultSourceTrustPolicy, reconcile_result_sources
 from omegaplus_engine.data.verified_result_dataset import (
     build_verified_result_dataset_manifest,
     verify_verified_result_dataset_manifest,
 )
-from tests.test_results_verification import KICKOFF, policy, result
+UTC = timezone.utc
+KICKOFF = datetime(2026, 12, 1, 15, 0, tzinfo=UTC)
+
+
+def result(source, match_id="fixture-1", retrieved=None):
+    return MatchRecord(
+        match_id=match_id, kickoff_utc=KICKOFF, competition="Premier Division",
+        home_team="Home FC", away_team="Away FC", home_goals=2, away_goals=1,
+        source=source, retrieved_at_utc=retrieved or KICKOFF + timedelta(hours=3),
+    )
 
 
 def consensus(match_id="fixture-1"):
+    trust = ResultSourceTrustPolicy(
+        frozenset({"provider-a", "provider-b"}),
+        source_independence_groups={
+            "provider-a": "publisher-a", "provider-b": "publisher-b",
+        },
+    )
     return reconcile_result_sources(
-        [result("provider-a", match_id=match_id), result("provider-b", match_id=match_id,
+        [result("provider-a", match_id), result("provider-b", match_id,
          retrieved=KICKOFF + timedelta(hours=4))],
-        policy(),
+        trust,
     )
 
 
