@@ -264,24 +264,31 @@ class ProviderTrustStoreManager:
         self._replace(candidate, audit_payload=raw)
 
     def replace_signed_managed(self, raw: bytes, *, signing_root_manager,
-                               expected_store_id: str, now=None) -> None:
-        """Production-oriented signed update using the durable managed root resolver."""
+                               expected_store_id: str, expected_signing_root_store_id: str,
+                               now=None) -> None:
+        """Verify against a pinned durable root store before atomically updating trust."""
         if not isinstance(raw, bytes) or not raw:
             raise ValueError("signed trust bundle must be non-empty bytes")
         if not isinstance(expected_store_id, str) or not expected_store_id.strip():
             raise ValueError("expected_store_id is required")
+        if (not isinstance(expected_signing_root_store_id, str)
+                or not expected_signing_root_store_id.strip()):
+            raise ValueError("expected_signing_root_store_id is required")
         if self._db is None:
             raise RuntimeError("signed trust updates require durable SQLite audit")
         if not callable(getattr(signing_root_manager, "resolve", None)):
             raise TypeError("managed signing-root manager is required")
         lease = getattr(signing_root_manager, "verification_lease", None)
-        if not callable(lease):
-            raise TypeError("managed signing-root manager must provide verification_lease()")
+        snapshot_reader = getattr(signing_root_manager, "snapshot", None)
+        if not callable(lease) or not callable(snapshot_reader):
+            raise TypeError("managed signing-root manager must provide verification_lease() and snapshot()")
         from .provider_trust_provenance import verify_signed_provider_trust_bundle
-        # Keep root revocation/rotation serialized until the provider trust
-        # state and its audit event have committed or the attempt is rejected.
+        # Pin root authority identity as well as holding it stable until commit.
         with lease():
             try:
+                root_snapshot = snapshot_reader()
+                if root_snapshot.store_id != expected_signing_root_store_id:
+                    raise ValueError("managed signing-root store identity mismatch")
                 candidate = verify_signed_provider_trust_bundle(
                     raw, signing_root_manager=signing_root_manager, now=now
                 )
