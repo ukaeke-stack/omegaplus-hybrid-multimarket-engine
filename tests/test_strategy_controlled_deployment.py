@@ -220,6 +220,27 @@ def test_reconciliation_survives_adapter_restart(tmp_path):
     assert reopened.current_release("over_2_5")["current_release_id"] == "release-2"
     assert len(target.calls) == 1
 
+
+def test_reconciliation_rejects_prior_release_id_with_wrong_digest():
+    target = FakeTarget()
+    adapter, candidate, _ = setup(target=target)
+    adapter.deploy(
+        policy_evidence=candidate, release_id="release-current",
+        expected_current_release_id=None, idempotency_key="deploy-base", now=NOW,
+    )
+    target.fail_before_apply = True
+    ambiguous = adapter.deploy(
+        policy_evidence=candidate, release_id="release-next",
+        expected_current_release_id="release-current",
+        expected_current_digest=candidate.artifact_digest,
+        idempotency_key="deploy-next", now=NOW,
+    )
+    assert ambiguous["decision"] == "outcome_unknown_requires_reconciliation"
+    target.current["over_2_5"]["artifact_digest"] = "f" * 64
+    result = adapter.reconcile("deploy-next")
+    assert result == {"decision": "unresolved", "reason": "state_mismatch"}
+    assert adapter.current_release("over_2_5")["current_release_id"] == "release-current"
+
 def test_verified_rollback_uses_compare_and_swap_and_target_confirmation():
     target = FakeTarget()
     adapter, candidate, manifest = setup(target=target)
@@ -231,6 +252,7 @@ def test_verified_rollback_uses_compare_and_swap_and_target_confirmation():
     result = adapter.rollback(
         target_digest=manifest.artifact_digest, market_id="over_2_5",
         release_id="release-previous", expected_current_release_id="release-current",
+        expected_current_digest=manifest.artifact_digest,
         idempotency_key="rollback-1", authorized=True,
     )
     assert result["decision"] == "applied"
