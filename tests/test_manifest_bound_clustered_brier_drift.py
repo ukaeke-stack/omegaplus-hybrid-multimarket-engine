@@ -1,5 +1,10 @@
+import copy
+
 import pytest
 
+from omegaplus_engine.learning.cluster_assignment_provenance import (
+    build_cluster_assignment_artifact,
+)
 from omegaplus_engine.learning.dataset_provenance import build_dataset_manifest
 from omegaplus_engine.learning.manifest_bound_clustered_brier_drift import (
     evaluate_manifest_bound_over25_clustered_brier_drift,
@@ -32,8 +37,16 @@ def predictions(manifest, probability):
 
 
 def assignments(manifest):
-    return {row["fixture_id"]: f"round-{i // 6:02d}"
-            for i, row in enumerate(manifest["rows"])}
+    mapping = {row["fixture_id"]: f"round-{i // 6:02d}"
+               for i, row in enumerate(manifest["rows"])}
+    return build_cluster_assignment_artifact({
+        "assignment_id": f"groups-{manifest['metadata']['dataset_id']}",
+        "assignment_method": "synthetic matchweek grouping",
+        "method_version": "1.0.0",
+        "source_reference": "https://example.invalid/competition-calendar",
+        "access_basis": "synthetic test data",
+        "created_at_utc": "2026-03-10T12:00:00Z",
+    }, mapping)
 
 
 def run(earlier, later, **kwargs):
@@ -45,28 +58,48 @@ def run(earlier, later, **kwargs):
     )
 
 
-def test_clustered_drift_is_deterministic_and_whole_cluster_based():
-    earlier = make_manifest("early", "2026-01-01T00:00:00Z",
-                            "2026-02-01T00:00:00Z", "01-15")
-    later = make_manifest("late", "2026-02-01T00:00:00Z",
-                          "2026-03-01T00:00:00Z", "02-15")
+def windows():
+    return (
+        make_manifest("early", "2026-01-01T00:00:00Z",
+                      "2026-02-01T00:00:00Z", "01-15"),
+        make_manifest("late", "2026-02-01T00:00:00Z",
+                      "2026-03-01T00:00:00Z", "02-15"),
+    )
+
+
+def test_clustered_drift_is_deterministic_and_requires_verified_artifacts():
+    earlier, later = windows()
     first, second = run(earlier, later), run(earlier, later)
     assert first == second
     assert first["earlier_cluster_count"] == 20
     assert first["later_cluster_count"] == 20
     assert first["whole_cluster_resampling"] is True
-    assert first["cluster_assignment_provenance_verified"] is False
+    assert first["cluster_assignment_artifact_integrity_verified"] is True
+    assert first["cluster_assignment_provenance_verified"] is True
+    assert first["cluster_assignment_source_authenticity_verified"] is False
     assert first["forecasting_authorized"] is False
 
 
-def test_rejects_incomplete_cluster_assignment():
-    earlier = make_manifest("early", "2026-01-01T00:00:00Z",
-                            "2026-02-01T00:00:00Z", "01-15")
-    later = make_manifest("late", "2026-02-01T00:00:00Z",
-                          "2026-03-01T00:00:00Z", "02-15")
+def test_rejects_tampered_assignment_artifact():
+    earlier, later = windows()
     bad = assignments(earlier)
-    bad.pop(next(iter(bad)))
-    with pytest.raises(ValueError, match="exactly the manifest fixture IDs"):
+    bad["assignments"][next(iter(bad["assignments"]))] = "tampered"
+    with pytest.raises(ValueError, match="provenance artifact is invalid"):
+        evaluate_manifest_bound_over25_clustered_brier_drift(
+            earlier, predictions(earlier, 0.5), bad,
+            later, predictions(later, 0.6), assignments(later),
+            bootstrap_replicates=1000,
+        )
+
+
+def test_rejects_artifact_with_incomplete_fixture_coverage():
+    earlier, later = windows()
+    bad = assignments(earlier)
+    bad["assignments"].pop(next(iter(bad["assignments"])))
+    # Rebuild a valid fingerprint over the incomplete mapping; exact coverage must
+    # still fail independently of the fingerprint check.
+    bad = build_cluster_assignment_artifact(bad["metadata"], bad["assignments"])
+    with pytest.raises(ValueError, match="provenance artifact is invalid"):
         evaluate_manifest_bound_over25_clustered_brier_drift(
             earlier, predictions(earlier, 0.5), bad,
             later, predictions(later, 0.6), assignments(later),
@@ -75,14 +108,19 @@ def test_rejects_incomplete_cluster_assignment():
 
 
 def test_rejects_too_few_clusters():
-    earlier = make_manifest("early", "2026-01-01T00:00:00Z",
-                            "2026-02-01T00:00:00Z", "01-15")
-    later = make_manifest("late", "2026-02-01T00:00:00Z",
-                          "2026-03-01T00:00:00Z", "02-15")
+    earlier, later = windows()
     grouped = {row["fixture_id"]: "single-cluster" for row in earlier["rows"]}
+    bad = build_cluster_assignment_artifact({
+        "assignment_id": "single-cluster-test",
+        "assignment_method": "single group",
+        "method_version": "1.0.0",
+        "source_reference": "https://example.invalid/source",
+        "access_basis": "synthetic test data",
+        "created_at_utc": "2026-03-10T12:00:00Z",
+    }, grouped)
     with pytest.raises(ValueError, match="minimum_clusters"):
         evaluate_manifest_bound_over25_clustered_brier_drift(
-            earlier, predictions(earlier, 0.5), grouped,
+            earlier, predictions(earlier, 0.5), bad,
             later, predictions(later, 0.6), assignments(later),
             bootstrap_replicates=1000,
         )
