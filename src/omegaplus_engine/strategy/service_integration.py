@@ -53,7 +53,7 @@ class SystemdServiceSpec:
             raise ValueError("ExecStart executable must be an absolute path")
         if not self.user or self.user == "root" or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", self.user):
             raise ValueError("user must be a valid non-root service account")
-        if not self.working_directory.startswith("/") or "\n" in self.working_directory:
+        if not re.fullmatch(r"/[A-Za-z0-9_./-]+", self.working_directory):
             raise ValueError("working_directory must be an absolute path")
         if self.environment_file is not None and not re.fullmatch(r"/[A-Za-z0-9_./-]+", self.environment_file):
             raise ValueError("environment_file must be an absolute path")
