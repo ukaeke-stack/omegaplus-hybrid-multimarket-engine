@@ -137,3 +137,10 @@ Recovery semantics: reclaiming an expired run whose last persisted state was `ru
 Supervisor-driven lifecycle transitions now use a single SQLite `BEGIN IMMEDIATE` transaction to append the immutable event and update the recoverable run-state row under the current owner token. If ownership validation or either write fails, both changes roll back. The supervisor no longer performs the audit append and budget update as separate commits. Tests exercise stale-owner rollback and verify that successful supervisor transitions keep the event journal and run-state view aligned.
 
 This closes the identified database crash window for transitions made through the supervisor's atomic API. Direct low-level journal writes remain available for audit/test use and do not mutate run state; production supervisor integration must use `transition_with_event`. This does not remove the need for external process supervision, lease renewal/heartbeat, durable protected storage, or multi-process deployment drills.
+
+
+## WP43.14 — Cooperative heartbeat and non-revivable lease renewal
+
+The durable supervisor store now exposes lease renewal guarded by both the current owner token and an unexpired lease. A stale or expired owner cannot revive its lease. Atomic lifecycle transitions also reject decreasing attempt/restart counters and validate the lease before appending an event. The supervisor supplies a heartbeat callback to worker implementations whose `run` method explicitly accepts `heartbeat` or keyword arguments; compatible long-running workers must call it periodically while making progress.
+
+This is cooperative renewal, not an independent heartbeat thread or OS/container process supervisor. Workers blocked in non-yielding calls cannot heartbeat, and no external process is started or terminated by this controller. Production still requires a real process/container manager, independent health monitoring, lease-renewal policy, fencing at external side-effect boundaries, and process-kill/restart failure drills. A heartbeat callback must not be treated as proof that a worker is healthy unless the worker invokes it only after meaningful progress.
