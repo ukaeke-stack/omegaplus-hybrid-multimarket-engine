@@ -12,7 +12,7 @@ from typing import Any
 
 from omegaplus_engine.models.expected_goals import ExpectedGoalsModel, RateStats
 
-SCHEMA = "omegaplus-expected-goals-v1"
+SCHEMA = "omegaplus-expected-goals-v2"
 
 
 def _finite_positive(value: Any, field: str) -> float:
@@ -45,7 +45,7 @@ def model_to_dict(model: ExpectedGoalsModel) -> dict[str, Any]:
         ],
         "team_home": rates(model.team_home),
         "team_away": rates(model.team_away),
-        "training_rows": model.training_rows,
+        "training_rows": model.training_rows,\n        "training_fingerprint": model.training_fingerprint,
     }
 
 
@@ -53,7 +53,7 @@ def model_from_dict(payload: Any) -> ExpectedGoalsModel:
     """Validate and reconstruct a model from untrusted JSON-compatible data."""
     required = {"schema", "fit_cutoff_utc", "prior_strength", "global_home_goals",
                 "global_away_goals", "competition_rates", "team_home", "team_away",
-                "training_rows"}
+                "training_rows", "training_fingerprint"}
     if not isinstance(payload, dict) or set(payload) != required:
         raise ValueError("model payload has missing or unexpected fields")
     if payload["schema"] != SCHEMA:
