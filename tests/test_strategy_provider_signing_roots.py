@@ -43,9 +43,10 @@ def test_root_rotation_overlap_revocation_and_restart(tmp_path):
     with pytest.raises(ValueError, match="revoked"):
         manager.resolve("root-old")
     assert manager.audit_chain_valid()
+    persisted_snapshot = manager.snapshot()
     manager.close()
 
-    reopened = ProviderSigningRootManager(bundle(1, [root("root-old", old_public)]), database=db)
+    reopened = ProviderSigningRootManager(persisted_snapshot, database=db)
     assert reopened.snapshot().version == 3
     with pytest.raises(ValueError, match="rejected"):
         reopened.replace_signed(signed_root_update(encode_signing_root_bundle(
