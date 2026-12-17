@@ -302,6 +302,7 @@ def run_active_champion_health_shadow_forecast(
     active_result = run_strategy_candidate(
         current, rows, fit_cutoff_utc=cutoff,
         home_team=home_team, away_team=away_team, competition=competition,
+        source_registry=source_registry,
     )
     previous_result = run_strategy_candidate(
         previous, rows, fit_cutoff_utc=cutoff,
