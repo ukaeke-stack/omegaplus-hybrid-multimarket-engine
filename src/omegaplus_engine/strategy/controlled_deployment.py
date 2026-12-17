@@ -142,8 +142,13 @@ class ControlledDeploymentAdapter:
                 (idempotency_key,),
             ).fetchone()
             if prior is not None:
-                if (prior["market_id"], prior["release_id"], prior["artifact_digest"], prior["operation"]) != (
-                    market_id, release_id, artifact_digest, operation
+                if (
+                    prior["market_id"], prior["release_id"], prior["artifact_digest"],
+                    prior["operation"], prior["expected_current_release_id"],
+                    prior["expected_current_digest"]
+                ) != (
+                    market_id, release_id, artifact_digest, operation,
+                    expected_current_release_id, expected_current_digest
                 ):
                     raise ValueError("idempotency key is already bound to a different operation")
                 if prior["status"] == "succeeded":
