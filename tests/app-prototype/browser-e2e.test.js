@@ -19,7 +19,7 @@ test("application browser workflow: navigation, selection, export, history, reco
   browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||undefined});
   const context=await browser.newContext({acceptDownloads:true,viewport:{width:1280,height:900}});
   const page=await context.newPage(),pageErrors=[];
-  page.on("pageerror",error=>pageErrors.push(error.message));
+  page.on("pageerror",error=>pageErrors.push(error.stack || error.message));
   await page.goto("http://127.0.0.1:"+server.address().port+"/index.html");
   await page.getByRole("heading",{name:"Football matchday"}).waitFor();
   // Exercise the legacy shell's exported canonical navigator directly.
