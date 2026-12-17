@@ -7,6 +7,7 @@ import json
 from typing import Iterable, Mapping, Sequence
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.source_registry import DataSource
 from omegaplus_engine.strategy.contracts import ExperimentManifest, FoldComparison, StrategyCandidate
 from omegaplus_engine.strategy.evaluation import (
     EvaluationFold, evaluate_candidate_cohort, evaluate_rolling_origin,
@@ -21,6 +22,7 @@ def evaluate_registered_experiment(
     champion: StrategyCandidate | None = None, minimum_total_samples: int = 1,
     minimum_samples_per_fold: int = 1, bootstrap_iterations: int = 2000,
     confidence_level: float = 0.95, bootstrap_seed: int = 1729,
+    source_registry: Mapping[str, DataSource] | None = None,
 ) -> dict:
     """Evaluate, persist fold comparisons and full evidence, then mark evaluated.
 
@@ -64,6 +66,7 @@ def evaluate_registered_experiment(
         manifest.candidate, tuple(matches), normalized_folds, champion=champion,
         minimum_total_samples=minimum_total_samples, minimum_samples_per_fold=minimum_samples_per_fold,
         bootstrap_iterations=bootstrap_iterations, confidence_level=confidence_level, bootstrap_seed=bootstrap_seed,
+        source_registry=source_registry,
     )
     comparison_ids = []
     for fold_index, fold_result in enumerate(evidence["folds"]):
@@ -110,6 +113,7 @@ def evaluate_registered_cohort(
     bootstrap_iterations: int = 5000,
     confidence_level: float = 0.95,
     bootstrap_seed: int = 1729,
+    source_registry: Mapping[str, DataSource] | None = None,
 ) -> dict:
     """Pre-register and persist a multiple-candidate research cohort.
 
@@ -184,6 +188,7 @@ def evaluate_registered_cohort(
         bootstrap_iterations=bootstrap_iterations,
         confidence_level=confidence_level,
         bootstrap_seed=bootstrap_seed,
+        source_registry=source_registry,
     )
     ranking_by_id = {row["candidate_id"]: row for row in cohort_evidence["ranking"]}
     comparison_ids_by_experiment = {}

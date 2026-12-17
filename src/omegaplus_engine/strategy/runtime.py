@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from collections.abc import Mapping
 from typing import Iterable
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.source_registry import DataSource
 from omegaplus_engine.strategy.champion import ChampionRegistry
 from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.runner import run_strategy_candidate
@@ -22,6 +24,7 @@ def run_champion_shadow_forecast(
     home_team: str,
     away_team: str,
     competition: str,
+    source_registry: Mapping[str, DataSource] | None = None,
 ) -> dict:
     """Execute the current registered champion as a non-production shadow forecast.
 
@@ -77,6 +80,7 @@ def run_champion_shadow_forecast(
         home_team=home_team,
         away_team=away_team,
         competition=competition,
+        source_registry=source_registry,
     )
     return {
         "market_id": market_id,
@@ -111,6 +115,7 @@ def run_candidate_shadow_forecast(
     expected_benchmark_code_version: str,
     home_team: str,
     away_team: str,
+    source_registry: Mapping[str, DataSource] | None = None,
 ) -> dict:
     """Forecast a frozen research candidate alongside the active champion.
 
@@ -169,10 +174,12 @@ def run_candidate_shadow_forecast(
     candidate_result = run_strategy_candidate(
         candidate, rows, fit_cutoff_utc=cutoff,
         home_team=home_team, away_team=away_team, competition=competition,
+        source_registry=source_registry,
     )
     benchmark_result = run_strategy_candidate(
         benchmark, rows, fit_cutoff_utc=cutoff,
         home_team=home_team, away_team=away_team, competition=competition,
+        source_registry=source_registry,
     )
     recorded = ledger.record_paired_forecast(
         candidate, benchmark,
@@ -221,6 +228,7 @@ def run_active_champion_health_shadow_forecast(
     expected_previous_code_version: str,
     home_team: str,
     away_team: str,
+    source_registry: Mapping[str, DataSource] | None = None,
 ) -> dict:
     """Record the active champion and its immediately prior champion on one fixture.
 
@@ -294,10 +302,12 @@ def run_active_champion_health_shadow_forecast(
     active_result = run_strategy_candidate(
         current, rows, fit_cutoff_utc=cutoff,
         home_team=home_team, away_team=away_team, competition=competition,
+        source_registry=source_registry,
     )
     previous_result = run_strategy_candidate(
         previous, rows, fit_cutoff_utc=cutoff,
         home_team=home_team, away_team=away_team, competition=competition,
+        source_registry=source_registry,
     )
     recorded = ledger.record_paired_forecast(
         current, previous,

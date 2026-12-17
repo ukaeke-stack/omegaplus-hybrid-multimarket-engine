@@ -13,6 +13,7 @@ import json
 from typing import Iterable, Sequence
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.source_registry import DataSource
 from omegaplus_engine.strategy.contracts import ExperimentManifest, StrategyCandidate
 from omegaplus_engine.strategy.evaluation import EvaluationFold
 from omegaplus_engine.strategy.experiment import evaluate_registered_cohort, evaluate_registered_experiment
@@ -38,6 +39,7 @@ def run_registered_candidate_cohort(
     bootstrap_iterations: int = 2000,
     confidence_level: float = 0.95,
     bootstrap_seed: int = 1729,
+    source_registry: dict[str, DataSource] | None = None,
 ) -> dict:
     """Register the cohort first, persist complete candidate evidence, then rank.
 
@@ -109,6 +111,7 @@ def run_registered_candidate_cohort(
             bootstrap_iterations=bootstrap_iterations,
             confidence_level=adjusted_confidence,
             bootstrap_seed=bootstrap_seed + index * 1009,
+            source_registry=source_registry,
         )
         results.append(result)
 
@@ -180,6 +183,7 @@ def generate_and_evaluate_registered_cohort(
     bootstrap_iterations: int = 2000,
     confidence_level: float = 0.95,
     bootstrap_seed: int = 1729,
+    source_registry: dict[str, DataSource] | None = None,
 ) -> dict:
     """Generate a deterministic bounded search cohort and evaluate it.
 
@@ -228,6 +232,7 @@ def generate_and_evaluate_registered_cohort(
         bootstrap_iterations=bootstrap_iterations,
         confidence_level=confidence_level,
         bootstrap_seed=bootstrap_seed,
+        source_registry=source_registry,
     )
     return {
         **result,
