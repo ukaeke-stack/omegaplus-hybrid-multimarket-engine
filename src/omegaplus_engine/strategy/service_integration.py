@@ -129,7 +129,9 @@ class LoopbackHTTPHealthProbe:
             self.url, headers={"Accept": "application/json", "User-Agent": "omegaplus-health-probe"}
         )
         try:
-            with urllib.request.build_opener(_NoRedirectHandler).open(\n                request, timeout=self.timeout_seconds\n            ) as response:
+            with urllib.request.build_opener(_NoRedirectHandler).open(
+                request, timeout=self.timeout_seconds
+            ) as response:
                 return 200 <= response.status < 300
         except (urllib.error.URLError, TimeoutError, OSError, ValueError):
             return False
