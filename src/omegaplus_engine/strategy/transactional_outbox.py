@@ -460,6 +460,67 @@ class TransactionalOutbox:
             raise
         return {"status": status, "event_id": event_id}
 
+    def redrive_dead_letter(
+        self,
+        *,
+        account_id: str,
+        event_id: str,
+        new_event_id: str,
+        redriven_at_utc: str,
+        max_attempts: int | None = None,
+    ) -> dict[str, str]:
+        """Create a separately identified retry event while preserving the dead-letter record."""
+        account_id = self._required(account_id, "account_id")
+        event_id = self._required(event_id, "event_id")
+        new_event_id = self._required(new_event_id, "new_event_id")
+        if event_id == new_event_id:
+            raise ValueError("redrive must use a new event identifier")
+        redriven_at = self._timestamp(redriven_at_utc, "redriven_at_utc")
+        attempts_limit = max_attempts if max_attempts is not None else self.default_max_attempts
+        if isinstance(attempts_limit, bool) or not isinstance(attempts_limit, int) or attempts_limit < 1:
+            raise ValueError("max_attempts must be a positive integer")
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            source = self._db.execute(
+                """SELECT event_type,payload_json,payload_sha256,status
+                FROM outbox_events WHERE account_id=? AND event_id=?""",
+                (account_id, event_id),
+            ).fetchone()
+            dead_letter = self._db.execute(
+                "SELECT 1 FROM outbox_dead_letters WHERE account_id=? AND event_id=?",
+                (account_id, event_id),
+            ).fetchone()
+            if not source or source["status"] != "dead" or not dead_letter:
+                raise ValueError("only a persisted dead-letter event can be redriven")
+            if self._db.execute(
+                "SELECT 1 FROM outbox_events WHERE account_id=? AND event_id=?",
+                (account_id, new_event_id),
+            ).fetchone():
+                raise ValueError("redrive event identifier already exists")
+            self._db.execute(
+                """INSERT INTO outbox_events
+                (account_id,event_id,event_type,payload_json,payload_sha256,created_at_utc,
+                 available_at_utc,attempts,max_attempts,status)
+                VALUES (?,?,?,?,?,?,?,0,?,'pending')""",
+                (account_id, new_event_id, source["event_type"], source["payload_json"],
+                 source["payload_sha256"], redriven_at, redriven_at, attempts_limit),
+            )
+            self._db.execute(
+                "INSERT INTO outbox_delivery_audit(account_id,event_id,action,occurred_at_utc,attempt,detail) "
+                "VALUES(?,?,?,?,0,?)",
+                (account_id, event_id, "redriven_as_new_event", redriven_at, new_event_id),
+            )
+            self._db.execute(
+                "INSERT INTO outbox_delivery_audit(account_id,event_id,action,occurred_at_utc,attempt,detail) "
+                "VALUES(?,?,?,?,0,?)",
+                (account_id, new_event_id, "created_from_dead_letter", redriven_at, event_id),
+            )
+            self._db.commit()
+        except Exception:
+            self._db.rollback()
+            raise
+        return {"status": "redrive_created", "source_event_id": event_id, "new_event_id": new_event_id}
+
     def get_event(self, *, account_id: str, event_id: str) -> dict[str, Any] | None:
         row = self._db.execute(
             "SELECT * FROM outbox_events WHERE account_id=? AND event_id=?",
