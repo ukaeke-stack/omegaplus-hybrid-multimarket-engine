@@ -3,32 +3,31 @@
 ## Purpose
 
 Record explicit, scoped operator decisions for champion selection and rollback.
-Events bind the decision to immutable model and evidence fingerprints, an
-approver identifier, timestamp, reason, and a narrow authorization scope.
+Champion approval verifies the complete MODEL-24 report fingerprint and
+requires the report's candidate-model fingerprint and evidence fingerprint to
+match the model and evidence named in the approval event.
 
 ## Decision types
 
-- `approve_champion`: requires a passing MODEL-24 validation report fingerprint
-  and the exact `champion_selection_only` scope.
+- `approve_champion`: requires a valid, fingerprint-verified MODEL-24 report
+  with `validation_passed=true`, exact model/evidence binding, and the
+  `champion_selection_only` scope.
 - `approve_rollback`: binds the currently designated champion to a distinct
   rollback target and requires the exact `rollback_only` scope.
 
 Events are fingerprinted, idempotent by event ID, stored append-only, and
-linked in a hash chain. Registry reads re-verify the chain and event content.
+linked in a hash chain. Registry reads re-verify event content and chain links.
 
 ## Hard boundaries
 
 This is a decision-recording layer, not an identity or authorization provider.
-The approver identifier, explicit authorization attestation, evidence
-fingerprint, and validation outcome are supplied by the caller. The module
-cannot authenticate the approver, independently verify the evidence package,
-or establish that a real-world authorization was granted.
+The approver identifier and explicit authorization attestation are caller
+supplied. The module cannot authenticate the approver or independently verify
+the underlying evidence package.
 
 Recording an approval does not switch a champion, execute a rollback, fit a
-model, activate forecasting, or deploy software. There is deliberately no
-activation or deployment API in this module. Forecasting and production
-deployment remain separate authorization gates and must not be inferred from
-champion-selection or rollback approval.
+model, activate forecasting, or deploy software. Forecasting and production
+deployment remain separate authorization gates.
 
 ## Evidence required before real use
 
