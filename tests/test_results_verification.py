@@ -22,7 +22,14 @@ def result(source, *, home_goals=2, away_goals=1, match_id="fixture-1",
 
 
 def policy():
-    return ResultSourceTrustPolicy(frozenset({"provider-a", "provider-b", "provider-c"}))
+    return ResultSourceTrustPolicy(
+        frozenset({"provider-a", "provider-b", "provider-c"}),
+        source_independence_groups={
+            "provider-a": "publisher-a",
+            "provider-b": "publisher-b",
+            "provider-c": "publisher-c",
+        },
+    )
 
 
 def test_reconcile_requires_two_trusted_independent_sources_and_emits_fingerprint():
@@ -146,3 +153,40 @@ def test_consensus_fingerprint_changes_when_publisher_group_mapping_changes():
     first = reconcile_result_sources(records, first_policy)
     second = reconcile_result_sources(records, second_policy)
     assert first.consensus_fingerprint != second.consensus_fingerprint
+
+
+
+def test_policy_normalizes_source_and_publisher_group_identifiers():
+    configured = ResultSourceTrustPolicy(
+        frozenset({" provider-a ", "provider-b"}),
+        source_independence_groups={
+            " provider-a ": " publisher-a ",
+            "provider-b": "publisher-b",
+        },
+    )
+    assert configured.trusted_source_ids == frozenset({"provider-a", "provider-b"})
+    assert configured.independence_group_for("provider-a") == "publisher-a"
+    consensus = reconcile_result_sources(
+        [result(" provider-a "), result("provider-b")], configured
+    )
+    assert consensus.source_ids == ("provider-a", "provider-b")
+
+
+def test_policy_rejects_source_and_group_key_collisions_after_normalization():
+    with pytest.raises(ValueError, match="unique after whitespace normalization"):
+        ResultSourceTrustPolicy(
+            frozenset({"provider-a", " provider-a "}),
+            source_independence_groups={
+                "provider-a": "publisher-a",
+                " provider-a ": "publisher-b",
+            },
+        )
+    with pytest.raises(ValueError, match="duplicate source IDs after normalization"):
+        ResultSourceTrustPolicy(
+            frozenset({"provider-a", "provider-b"}),
+            source_independence_groups={
+                "provider-a": "publisher-a",
+                " provider-a ": "publisher-b",
+                "provider-b": "publisher-c",
+            },
+        )
