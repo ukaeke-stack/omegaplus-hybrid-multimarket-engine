@@ -104,3 +104,30 @@ def test_runner_does_not_replay_future_schedule_early(tmp_path):
     assert report.jobs_dispatched == 0
     schedules.close()
     queues.close()
+
+
+def test_runner_uses_cycle_lock_and_releases_it_after_cycle(tmp_path):
+    from omegaplus_engine.data.scheduler_cycle_lock import (
+        SchedulerCycleLock,
+        SchedulerLeaseBusy,
+    )
+
+    lock_path = tmp_path / "runner-lock.sqlite3"
+    runner_lock = SchedulerCycleLock(lock_path)
+    competing_lock = SchedulerCycleLock(lock_path)
+    schedules = TenantScheduleRouter(tmp_path / "schedules")
+    queues = TenantJobQueueRouter(tmp_path / "queues")
+    runner = TenantSchedulerRunner(
+        Directory([]), schedules, queues, cycle_lock=runner_lock
+    )
+    assert runner.run_once(now=STAMP).accounts_seen == 0
+    assert runner_lock.is_held is False
+    assert competing_lock.try_acquire() is True
+    competing_lock.release()
+
+    assert runner_lock.try_acquire() is True
+    with pytest.raises(SchedulerLeaseBusy):
+        runner.run_once(now=STAMP)
+    runner_lock.release()
+    schedules.close()
+    queues.close()
