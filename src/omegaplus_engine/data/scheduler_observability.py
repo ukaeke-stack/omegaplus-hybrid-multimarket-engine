@@ -140,18 +140,26 @@ class SchedulerHealthStore:
                    ORDER BY occurred_at_utc,event_id""",
                 (cutoff,_stamp(moment)),
             ).fetchall()
+            recent_cycles = self._db.execute(
+                """SELECT * FROM scheduler_health_events
+                   WHERE event_type IN ('cycle_completed','cycle_failed')
+                   ORDER BY occurred_at_utc DESC,event_id DESC LIMIT 1000"""
+            ).fetchall()
+            last_success_row = self._db.execute(
+                """SELECT occurred_at_utc FROM scheduler_health_events
+                   WHERE event_type='cycle_completed' AND accounts_failed=0
+                   ORDER BY occurred_at_utc DESC,event_id DESC LIMIT 1"""
+            ).fetchone()
         cycles = [row for row in rows if row["event_type"] in ("cycle_completed","cycle_failed")]
-        last = cycles[-1] if cycles else None
-        successful = [row for row in cycles if row["event_type"] == "cycle_completed"
-                      and row["accounts_failed"] == 0]
+        last = recent_cycles[0] if recent_cycles else None
         consecutive = 0
-        for row in reversed(cycles):
+        for row in recent_cycles:
             if row["event_type"] == "cycle_failed" or row["accounts_failed"] > 0:
                 consecutive += 1
             else:
                 break
         last_at = last["occurred_at_utc"] if last else None
-        success_at = successful[-1]["occurred_at_utc"] if successful else None
+        success_at = last_success_row["occurred_at_utc"] if last_success_row else None
         if last is None:
             status = "unknown"
         elif moment - _utc(datetime.fromisoformat(last_at.replace("Z","+00:00"))) > stale_after:
