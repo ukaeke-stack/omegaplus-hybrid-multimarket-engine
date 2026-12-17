@@ -7,6 +7,7 @@ import pytest
 import omegaplus_engine.strategy.champion as champion_module
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.source_registry import DataSource
 from omegaplus_engine.strategy.champion import AutoPromotionAuthorization, ChampionRegistry
 from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.runtime import run_candidate_shadow_forecast, run_champion_shadow_forecast
@@ -15,6 +16,9 @@ from omegaplus_engine.strategy.shadow import ShadowForecastLedger
 UTC = timezone.utc
 BASE = datetime(2025, 1, 1, tzinfo=UTC)
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
+TEST_SOURCE = DataSource(source_id="test-source", provider_name="Synthetic runtime source",
+                         source_type="public_dataset", enabled=True, training_approved=True)
+TEST_SOURCE_REGISTRY = {TEST_SOURCE.source_id: TEST_SOURCE}
 
 
 def candidate(half_life=90, code_version="git:runtime-test"):
@@ -100,6 +104,7 @@ def test_registered_champion_runs_as_version_checked_shadow_forecast(monkeypatch
         forecast_at_utc=NOW + timedelta(days=1),
         expected_code_version="git:runtime-test",
         home_team="A", away_team="B", competition="League",
+        source_registry=TEST_SOURCE_REGISTRY,
     )
     assert result["candidate_id"] == item.candidate_id
     assert result["artifact_fingerprint"] == item.artifact_fingerprint
@@ -193,6 +198,7 @@ def test_research_candidate_is_shadowed_against_active_champion_and_persisted(mo
         expected_candidate_code_version="git:runtime-test",
         expected_benchmark_code_version="git:runtime-test",
         home_team="A", away_team="B",
+        source_registry=TEST_SOURCE_REGISTRY,
     )
     assert result["status"] == "paired_shadow_forecast_not_production"
     assert result["promotion_eligible"] is False
