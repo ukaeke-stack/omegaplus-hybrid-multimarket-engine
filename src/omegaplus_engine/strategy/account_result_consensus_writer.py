@@ -19,13 +19,13 @@ class AccountBoundResultConsensusWriter:
             raise PermissionError("forecast has no reviewed account-scoped fixture binding")
         record = consensus.match_record
         expected = (binding["canonical_match_id"], binding["competition"], binding["home_team"], binding["away_team"], binding["kickoff_utc"])
-        actual = (record.match_id, record.competition, record.home_team, record.away_team, record.kickoff_utc.isoformat())
+        actual = (record.match_id, record.competition, record.home_team, record.away_team, record.kickoff_utc.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"))
+        expected = (*expected[:4], datetime.fromisoformat(expected[4].replace("Z", "+00:00")).astimezone(timezone.utc).isoformat().replace("+00:00", "Z"))
         if expected != actual:
             raise PermissionError("authenticated result does not match reviewed fixture binding")
-        forecast_rows = self.ledger.list_forecasts_page_for_account(account_id, "over_2_5", "champion", limit=100)["items"]
-        forecast = next((x for x in forecast_rows if x["forecast_id"] == forecast_id), None)
+        forecast = self.ledger.get_published_forecast_for_account(account_id, forecast_id)
         if forecast is None:
-            raise PermissionError("forecast not found in requested account and market scope")
+            raise PermissionError("forecast not found in requested account scope")
         market = forecast["market_id"]
         if market != "over_2_5":
             raise PermissionError("settlement writer only supports over_2_5")
