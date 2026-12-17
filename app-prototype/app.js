@@ -169,6 +169,31 @@ function initPredictionCentre(){
 }
 initPredictionCentre();
 
+// APP-28: status tracking is intentionally unconfigured until an approved adapter is supplied.
+function renderResearchJobStatusPanel(state){
+ const target=$("research-job-status-panel");if(!target)return;
+ const labels={
+  unconfigured:["Status retrieval unavailable","No approved provider adapter is configured. No status request has been sent."],
+  idle:["Ready for provider connection","A validated request/job identity and approved provider adapter are required."],
+  loading:["Retrieving job status","Waiting for the approved provider response. No forecast is shown before completion."],
+  ready:["Job status retrieved","The response passed identity, schema and lifecycle-transition validation."],
+  blocked:["Status retrieval blocked","The request/job identity is invalid or the provider adapter is unavailable."],
+  error:["Status retrieval rejected","The provider response could not be safely accepted. No unvalidated status is displayed."],
+  cancelled:["Status retrieval cancelled","The in-flight observation was invalidated and will not update this view."]
+ };
+ const copy=labels[state.phase]||labels.error;
+ target.className="provider-status provider-offline";
+ target.innerHTML="<b>"+escapeHTML(copy[0])+"</b><span>"+escapeHTML(copy[1])+"</span>";
+ if(state.data)target.innerHTML+="<span>Request "+escapeHTML(state.data.request_id)+" · Job "+escapeHTML(state.data.job_id)+" · "+escapeHTML(state.data.status)+"</span>";
+}
+const researchJobStatusController=window.OmegaResearchJobStatusController
+ ?window.OmegaResearchJobStatusController.createResearchJobStatusController({client:null,onChange:renderResearchJobStatusPanel})
+ :null;
+if(researchJobStatusController){
+ renderResearchJobStatusPanel(researchJobStatusController.getState());
+ window.OmegaPlusResearchJobStatus=researchJobStatusController;
+}
+
 // APP-20: render only validated job/result envelopes; this bridge performs no submission or I/O.
 function renderForecastJobResponse(response){
  const target=$("forecast-result-content");
