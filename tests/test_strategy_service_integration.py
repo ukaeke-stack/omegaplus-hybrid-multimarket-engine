@@ -74,3 +74,27 @@ def test_loopback_health_probe_checks_http_readiness():
 def test_loopback_probe_rejects_non_loopback_or_credential_urls(url):
     with pytest.raises(ValueError):
         LoopbackHTTPHealthProbe(url)
+
+
+def test_loopback_probe_does_not_follow_redirects():
+    class RedirectHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Location", "http://127.0.0.1:1/redirect-target")
+            self.end_headers()
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), RedirectHandler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        probe = LoopbackHTTPHealthProbe(
+            f"http://127.0.0.1:{server.server_port}/health", timeout_seconds=1
+        )
+        assert probe() is False
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
