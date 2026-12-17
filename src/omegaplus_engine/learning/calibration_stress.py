@@ -132,7 +132,7 @@ def run_calibration_stress_grid(
         "model_performance_evidence": False,
         "limitations": [
             "Monte Carlo intervals quantify simulation noise, not uncertainty about real-world validity.",
-            "Every scenario inherits MODEL-32's exchangeable clusters and Gaussian shared-shock assumptions.",
+            "Every scenario inherits MODEL-32's exchangeable-cluster assumption; shock distributions are synthetic stress settings.",
             "Wilson intervals are descriptive Monte Carlo intervals and do not correct misspecified inference procedures.",
             "The joint rejection rule is not the same estimand as the standalone permutation test's type-I error.",
             "Scenario selection and parameter values must be preregistered; this tool does not enforce preregistration.",
