@@ -7,7 +7,7 @@ an ordinary MatchRecord as proof of a final result.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import timezone
+from datetime import datetime, timezone
 import re
 from typing import Protocol
 
@@ -30,7 +30,7 @@ class AccountAuthenticatedFinalResult:
     competition: str
     home_team: str
     away_team: str
-    kickoff_utc: object
+    kickoff_utc: datetime
     final_status: str
     match_record: MatchRecord
     provider_payload: VerifiedProviderPayload
@@ -51,11 +51,19 @@ class AccountAuthenticatedFinalResult:
             raise PermissionError("provider_payload must be authenticated by HMACResultEvidenceVerifier")
         if self.provider_payload.source_id != self.match_record.source:
             raise PermissionError("normalized source identity does not match authenticated provider identity")
-        if not _SHA256_RE.fullmatch(self.provider_payload.payload_sha256):
+        if not isinstance(self.provider_payload.payload_sha256, str) or not _SHA256_RE.fullmatch(self.provider_payload.payload_sha256):
             raise PermissionError("authenticated provider payload hash is malformed")
         kickoff = self.kickoff_utc
-        if not hasattr(kickoff, "tzinfo") or kickoff.tzinfo is None or kickoff.utcoffset() is None:
+        if not isinstance(kickoff, datetime) or kickoff.tzinfo is None or kickoff.utcoffset() is None:
             raise ValueError("kickoff_utc must be timezone-aware")
+        record_kickoff = self.match_record.kickoff_utc
+        retrieved_at = self.match_record.retrieved_at_utc
+        if (not isinstance(record_kickoff, datetime) or record_kickoff.tzinfo is None
+                or record_kickoff.utcoffset() is None):
+            raise ValueError("match_record.kickoff_utc must be timezone-aware")
+        if (not isinstance(retrieved_at, datetime) or retrieved_at.tzinfo is None
+                or retrieved_at.utcoffset() is None):
+            raise ValueError("match_record.retrieved_at_utc must be timezone-aware")
         kickoff = kickoff.astimezone(timezone.utc)
         object.__setattr__(self, "kickoff_utc", kickoff)
         identity = (
@@ -70,11 +78,11 @@ class AccountAuthenticatedFinalResult:
             self.match_record.competition.strip(),
             self.match_record.home_team.strip(),
             self.match_record.away_team.strip(),
-            self.match_record.kickoff_utc.astimezone(timezone.utc),
+            record_kickoff.astimezone(timezone.utc),
         )
         if identity != record_identity:
             raise PermissionError("normalized result does not exactly match the immutable fixture binding")
-        if self.match_record.retrieved_at_utc < self.provider_payload.verified_at_utc:
+        if retrieved_at.astimezone(timezone.utc) < self.provider_payload.verified_at_utc.astimezone(timezone.utc):
             raise PermissionError("normalized retrieval timestamp predates provider authentication")
 
 
@@ -89,7 +97,7 @@ class AccountFixtureResultNormalizer(Protocol):
         competition: str,
         home_team: str,
         away_team: str,
-        kickoff_utc: object,
+        kickoff_utc: datetime,
     ) -> AccountAuthenticatedFinalResult:
         """Return only when the authenticated payload explicitly says the fixture is FT."""
         ...
