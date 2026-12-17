@@ -70,9 +70,9 @@ Not included in this authorization:
 
 ## Durable delivery and recovery substrate
 
-The repository now includes a SQLite-backed transactional outbox component with account-scoped event identifiers, immutable event identity, append-only delivery audit and dead-letter records, atomic worker claims, expiring leases, bounded exponential retries, stale-worker rejection, and restart persistence. The delivery contract is at-least-once: downstream consumers must deduplicate using the stable event ID because a worker can complete an external side effect and crash before acknowledging it.
+The repository now includes a SQLite-backed transactional outbox with account-scoped event identifiers, immutable event identity, append-only delivery audit and dead-letter records, atomic worker claims, expiring leases, bounded exponential retries, stale-worker rejection, and restart persistence. A synchronous one-batch dispatcher invokes an injected handler and persists success or retry/dead-letter outcomes. The delivery contract is at-least-once: downstream consumers must deduplicate using the stable event ID because a worker can complete an external side effect and crash before acknowledging it.
 
-The outbox is a persistence and coordination primitive, not yet a running worker service. Production integration still requires a supervised dispatcher, durable database provisioning/backup, operational dead-letter review and redrive controls, metrics/alerts, and end-to-end tests against the actual downstream consumers. Until those are integrated and verified, this component does not establish production delivery reliability by itself.
+The dispatcher is not yet a supervised long-running worker. It has no lease heartbeat/extension for long-running handlers, so batch size and lease duration must be configured conservatively. Production integration still requires a supervised worker lifecycle, durable database provisioning/backup, operational dead-letter review and controlled redrive, metrics/alerts, and end-to-end tests against actual downstream consumers. Until those are integrated and verified, this component does not establish production delivery reliability by itself.
 
 ## Current implementation status
 
