@@ -157,3 +157,55 @@ def test_rejects_wrong_market_and_candidate_scope():
         settlement_evidence=[],
     )["verified_settlements"] == []
     ledger.close()
+
+
+def test_writer_does_not_assume_champion_candidate_or_first_page():
+    ledger = AccountScopedForecastLedger()
+    ledger.record_published_forecast(
+        "acct-a", "over_2_5", "candidate-v2", "custom-forecast",
+        "2026-12-17T08:00:00Z", {"market_id": "over_2_5"},
+    )
+    ledger.record_fixture_binding(
+        "acct-a", "custom-forecast", canonical_match_id="fixture-1",
+        competition="League One", home_team="Alpha", away_team="Beta",
+        kickoff_utc=KICKOFF.isoformat(), mapping_provenance="reviewed",
+        reviewed_by="reviewer", bound_at_utc="2026-12-17T08:01:00Z",
+    )
+    settled = AccountBoundResultConsensusWriter(ledger=ledger, policy=policy()).settle_forecast(
+        account_id="acct-a", forecast_id="custom-forecast",
+        results=[result("provider-a"), result("provider-b")],
+        settled_at_utc=NOW.isoformat(),
+    )
+    assert settled["status"] == "settlement_recorded"
+    rows = ledger.list_verified_settlements_for_account("acct-a", "over_2_5", "candidate-v2")
+    assert len(rows) == 1
+    ledger.close()
+
+
+def test_ledger_recomputes_over_2_5_outcome_and_checks_forecast_scope():
+    ledger = AccountScopedForecastLedger()
+    ledger.record_published_forecast(
+        "acct-a", "over_2_5", "candidate-v2", "f-1",
+        "2026-12-17T08:00:00Z", {"market_id": "over_2_5"},
+    )
+    ledger.record_fixture_binding(
+        "acct-a", "f-1", canonical_match_id="fixture-1",
+        competition="League One", home_team="Alpha", away_team="Beta",
+        kickoff_utc=KICKOFF.isoformat(), mapping_provenance="reviewed",
+        reviewed_by="reviewer", bound_at_utc="2026-12-17T08:01:00Z",
+    )
+    common = dict(
+        account_id="acct-a", settlement_id="s-1", forecast_id="f-1",
+        market_id="over_2_5", candidate_id="candidate-v2",
+        canonical_match_id="fixture-1", home_goals=2, away_goals=1,
+        settled_at_utc=NOW.isoformat(), source_provenance={"verified_source_ids": ["provider-a"]},
+    )
+    with pytest.raises(ValueError, match="does not match the Over 2.5 score"):
+        ledger.record_verified_settlement(**common, outcome=0)
+    with pytest.raises(ValueError, match="candidate"):
+        ledger.record_verified_settlement(**{**common, "candidate_id": "other"}, outcome=1)
+    ledger.record_verified_settlement(**common, outcome=1)
+    assert ledger.list_verified_settlements_for_account(
+        "acct-a", "over_2_5", "candidate-v2"
+    )[0]["outcome"] == 1
+    ledger.close()
