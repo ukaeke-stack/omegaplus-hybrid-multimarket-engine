@@ -45,7 +45,8 @@ def model_to_dict(model: ExpectedGoalsModel) -> dict[str, Any]:
         ],
         "team_home": rates(model.team_home),
         "team_away": rates(model.team_away),
-        "training_rows": model.training_rows,\n        "training_fingerprint": model.training_fingerprint,
+        "training_rows": model.training_rows,
+        "training_fingerprint": model.training_fingerprint,
     }
 
 
@@ -107,6 +108,10 @@ def model_from_dict(payload: Any) -> ExpectedGoalsModel:
             output[key] = RateStats(*values)
         return output
 
+    fingerprint = payload["training_fingerprint"]
+    if not isinstance(fingerprint, str) or len(fingerprint) != 64 or any(ch not in "0123456789abcdef" for ch in fingerprint):
+        raise ValueError("training_fingerprint must be a lowercase SHA-256 hex digest")
+
     return ExpectedGoalsModel(
         fit_cutoff_utc=cutoff,
         prior_strength=prior,
@@ -116,13 +121,15 @@ def model_from_dict(payload: Any) -> ExpectedGoalsModel:
         team_home=parse_team_rates(payload["team_home"]),
         team_away=parse_team_rates(payload["team_away"]),
         training_rows=rows,
+        training_fingerprint=fingerprint,
     )
 
 
 def save_model(model: ExpectedGoalsModel, path: str | Path) -> None:
     """Write a stable, human-readable JSON model file."""
     Path(path).write_text(
-        json.dumps(model_to_dict(model), sort_keys=True, indent=2) + "\n",
+        json.dumps(model_to_dict(model), sort_keys=True, indent=2) + "
+",
         encoding="utf-8",
     )
 
