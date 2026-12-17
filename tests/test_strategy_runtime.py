@@ -308,6 +308,7 @@ def test_active_champion_health_shadow_runs_against_previous_champion(monkeypatc
         expected_current_code_version="git:runtime-test",
         expected_previous_code_version="git:runtime-test",
         home_team="A", away_team="B",
+        source_registry=TEST_SOURCE_REGISTRY,
     )
     assert forecast["candidate_id"] == second.candidate_id
     assert forecast["benchmark_id"] == first.candidate_id
