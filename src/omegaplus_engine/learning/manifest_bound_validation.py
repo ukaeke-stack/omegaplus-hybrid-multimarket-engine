@@ -1,8 +1,8 @@
-"""Bind retraining evaluation evidence to verified dataset provenance manifests.
+"""Bind retraining evidence to verified dataset provenance manifests.
 
-This adapter checks content-addressed manifests and exact dataset roles before
-passing caller-supplied statistical evidence to the MODEL-24 validation gate.
-It does not independently authenticate sources or calculate statistics.
+This adapter verifies content-addressed manifests and temporal/partition
+separation before passing caller-supplied statistical evidence to MODEL-24.
+It does not authenticate source providers or calculate statistical outputs.
 """
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ def validate_manifest_bound_retraining_evidence(
     maximum_p_value: float = 0.05,
     minimum_improvement: float = 0.0,
 ) -> dict:
-    """Validate MODEL-24 evidence only when all three dataset manifests bind exactly."""
+    """Validate MODEL-24 evidence only when all dataset manifests bind exactly."""
     manifests = {
         "baseline_training": baseline_training_manifest,
         "candidate_training": candidate_training_manifest,
@@ -51,26 +51,23 @@ def validate_manifest_bound_retraining_evidence(
         if not isinstance(manifest, Mapping) or not verify_dataset_manifest(manifest):
             raise ValueError(f"{name} dataset manifest is invalid")
 
-    roles = {
+    expected_roles = {
         "baseline_training": "train",
         "candidate_training": "train",
         "holdout": "holdout",
     }
-    for name, expected_role in roles.items():
-        if manifest_role := manifests[name]["metadata"].get("dataset_role") != expected_role:
+    for name, expected_role in expected_roles.items():
+        actual_role = manifests[name]["metadata"].get("dataset_role")
+        if actual_role != expected_role:
             raise ValueError(f"{name} manifest must have dataset_role={expected_role}")
 
     if not isinstance(evidence, Mapping):
         raise ValueError("evidence must be a mapping")
     data = dict(evidence)
-    baseline = baseline_training_manifest
-    candidate = candidate_training_manifest
-    holdout = holdout_manifest
-
     expected_fingerprints = {
-        "baseline_training_data_fingerprint": baseline["manifest_fingerprint"],
-        "candidate_training_data_fingerprint": candidate["manifest_fingerprint"],
-        "holdout_dataset_fingerprint": holdout["manifest_fingerprint"],
+        "baseline_training_data_fingerprint": baseline_training_manifest["manifest_fingerprint"],
+        "candidate_training_data_fingerprint": candidate_training_manifest["manifest_fingerprint"],
+        "holdout_dataset_fingerprint": holdout_manifest["manifest_fingerprint"],
     }
     for field, expected in expected_fingerprints.items():
         if data.get(field) != expected:
@@ -79,21 +76,36 @@ def validate_manifest_bound_retraining_evidence(
     training_cutoff = _timestamp(data.get("training_cutoff_utc"), "training_cutoff_utc")
     holdout_start = _timestamp(data.get("holdout_start_utc"), "holdout_start_utc")
     holdout_end = _timestamp(data.get("holdout_end_utc"), "holdout_end_utc")
+    evaluated_at = _timestamp(data.get("evaluated_at_utc"), "evaluated_at_utc")
 
-    for name, manifest in (("baseline_training", baseline), ("candidate_training", candidate)):
+    training_fixture_ids = set()
+    for name in ("baseline_training", "candidate_training"):
+        manifest = manifests[name]
         metadata = manifest["metadata"]
         cutoff = _timestamp(metadata["settlement_cutoff_utc"], f"{name}.settlement_cutoff_utc")
         window_end = _timestamp(metadata["window_end_utc"], f"{name}.window_end_utc")
         if cutoff > training_cutoff or window_end > training_cutoff:
             raise ValueError(f"{name} manifest contains data beyond the declared training cutoff")
+        training_fixture_ids.update(row["fixture_id"] for row in manifest["rows"])
 
+    holdout = holdout_manifest
     holdout_metadata = holdout["metadata"]
-    if _timestamp(holdout_metadata["window_start_utc"], "holdout.window_start_utc") != holdout_start:
-        raise ValueError("holdout manifest start does not match evaluation evidence")
-    if _timestamp(holdout_metadata["window_end_utc"], "holdout.window_end_utc") != holdout_end:
-        raise ValueError("holdout manifest end does not match evaluation evidence")
-    if training_cutoff >= holdout_start:
+    manifest_start = _timestamp(holdout_metadata["window_start_utc"], "holdout.window_start_utc")
+    manifest_end = _timestamp(holdout_metadata["window_end_utc"], "holdout.window_end_utc")
+    holdout_settlement_cutoff = _timestamp(
+        holdout_metadata["settlement_cutoff_utc"], "holdout.settlement_cutoff_utc"
+    )
+    if manifest_start != holdout_start or manifest_end != holdout_end:
+        raise ValueError("holdout manifest window does not match evaluation evidence")
+    if training_cutoff >= manifest_start:
         raise ValueError("training cutoff must precede the holdout manifest window")
+    if evaluated_at < holdout_settlement_cutoff:
+        raise ValueError("evaluation cannot precede the holdout manifest settlement cutoff")
+
+    holdout_fixture_ids = {row["fixture_id"] for row in holdout["rows"]}
+    overlap = training_fixture_ids.intersection(holdout_fixture_ids)
+    if overlap:
+        raise ValueError("holdout fixtures overlap training manifests")
 
     report = validate_retraining_evidence(
         data,
@@ -108,6 +120,7 @@ def validate_manifest_bound_retraining_evidence(
             name: manifest["manifest_fingerprint"] for name, manifest in manifests.items()
         },
         "manifest_binding_schema": "omegaplus-retraining-manifest-binding-v1",
+        "training_holdout_fixture_overlap": False,
     }
     fingerprint = hashlib.sha256(_canonical(bound).encode("utf-8")).hexdigest()
     return {
