@@ -75,3 +75,14 @@ def test_preflight_rejects_negative_or_boolean_free_space():
         SchedulerDeploymentPreflight("/tmp", minimum_free_bytes=-1)
     with pytest.raises(ValueError):
         SchedulerDeploymentPreflight("/tmp", minimum_free_bytes=True)
+
+
+def test_preflight_rejects_broken_database_symlink(tmp_path):
+    root = private_root(tmp_path / "runtime")
+    link = root / "scheduler-cycle.sqlite3"
+    try:
+        link.symlink_to(root / "missing-target.db")
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks unavailable on this platform")
+    with pytest.raises(RuntimeError, match="symlink"):
+        SchedulerDeploymentPreflight(root).check()
