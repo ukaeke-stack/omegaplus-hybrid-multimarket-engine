@@ -85,3 +85,35 @@ test("does not reuse a prior observation when delimiter-containing identities di
  await controller.retrieve({request_id:"a",job_id:"b::c"});
  assert.equal(calls[1].previous,null);
 });
+
+ 
+test("passes the authenticated account scope to retrieval and invalidation",async()=>{
+ const calls=[],invalidations=[];
+ const client={
+  getStatus:async input=>{
+   calls.push(input.account_scope_id);
+   return {ok:true,status:"retrieved",data:{...accepted,request_id:input.request_id,job_id:input.job_id}};
+  },
+  invalidate:identity=>invalidations.push(identity.account_scope_id)
+ };
+ const controller=createResearchJobStatusController({client,accountScopeId:"session-account-a"});
+ await controller.retrieve({request_id:"req-1",job_id:"job-1"});
+ controller.invalidate({request_id:"req-1",job_id:"job-1"});
+ assert.deepEqual(calls,["session-account-a"]);
+ assert.deepEqual(invalidations,["session-account-a"]);
+});
+
+test("does not reuse observations between separate account-scoped controllers",async()=>{
+ const calls=[];
+ const makeClient=scope=>({getStatus:async input=>{
+  calls.push({scope,previous:input.previous,accountScope:input.account_scope_id});
+  return {ok:true,status:"retrieved",data:{...accepted,request_id:input.request_id,job_id:input.job_id}};
+ }});
+ const a=createResearchJobStatusController({client:makeClient("a"),accountScopeId:"account-a"});
+ const b=createResearchJobStatusController({client:makeClient("b"),accountScopeId:"account-b"});
+ await a.retrieve({request_id:"same-request",job_id:"same-job"});
+ await b.retrieve({request_id:"same-request",job_id:"same-job"});
+ assert.equal(calls[0].previous,null);
+ assert.equal(calls[1].previous,null);
+ assert.deepEqual(calls.map(call=>call.accountScope),["account-a","account-b"]);
+});
