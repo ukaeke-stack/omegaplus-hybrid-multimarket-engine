@@ -274,17 +274,23 @@ class ProviderTrustStoreManager:
             raise RuntimeError("signed trust updates require durable SQLite audit")
         if not callable(getattr(signing_root_manager, "resolve", None)):
             raise TypeError("managed signing-root manager is required")
+        lease = getattr(signing_root_manager, "verification_lease", None)
+        if not callable(lease):
+            raise TypeError("managed signing-root manager must provide verification_lease()")
         from .provider_trust_provenance import verify_signed_provider_trust_bundle
-        try:
-            candidate = verify_signed_provider_trust_bundle(
-                raw, signing_root_manager=signing_root_manager, now=now
-            )
-            if candidate.store_id != expected_store_id:
-                raise ValueError("signed trust bundle store identity mismatch")
-        except Exception:
-            self._record_rejected_signed_payload(raw, expected_store_id)
-            raise
-        self._replace(candidate, audit_payload=raw)
+        # Keep root revocation/rotation serialized until the provider trust
+        # state and its audit event have committed or the attempt is rejected.
+        with lease():
+            try:
+                candidate = verify_signed_provider_trust_bundle(
+                    raw, signing_root_manager=signing_root_manager, now=now
+                )
+                if candidate.store_id != expected_store_id:
+                    raise ValueError("signed trust bundle store identity mismatch")
+            except Exception:
+                self._record_rejected_signed_payload(raw, expected_store_id)
+                raise
+            self._replace(candidate, audit_payload=raw)
 
     def audit_chain_valid(self) -> bool:
         if self._db is None:
