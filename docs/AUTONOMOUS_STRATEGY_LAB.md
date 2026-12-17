@@ -88,3 +88,10 @@ The autonomous lifecycle is operational only when it can reproduce each experime
 A cooperative `OutboxWorker` now provides polling, graceful stop checks, bounded execution for controlled runs, cycle-level exception isolation, and injectable cycle/error callbacks. The dispatcher also supports an optional lease-aware handler contract: the handler receives a heartbeat callback and can renew its own active lease during long-running work. Each renewal is persisted in the append-only delivery audit; stale or expired leases remain rejected.
 
 This is cooperative heartbeat, not an independent heartbeat thread. The handler must call the callback often enough to stay within its lease, and a handler blocked in an operation that cannot yield cannot be protected by this mechanism. Production use still needs process supervision, durable database operations and backup, alert delivery/metrics sinks, downstream idempotency tests, and failure drills. The worker and heartbeat additions are not production activation.
+
+
+## WP43.9 — SQLite backup and recovery verification
+
+The transactional outbox now exposes a consistent SQLite online-backup operation. It verifies the resulting snapshot with SQLite integrity and foreign-key checks before reporting success. A read-only verification helper can independently check an existing backup, and tests reopen the backup as a separate database to confirm event state and append-only audit history survive restoration.
+
+This is a local snapshot/recovery primitive, not a complete production backup service. Production still requires durable off-host storage, encryption and access controls, retention policy, backup scheduling, restore drills, recovery-point/recovery-time objectives, and monitoring. SQLite remains a single-node persistence choice; it is not being represented as a multi-node production database.
