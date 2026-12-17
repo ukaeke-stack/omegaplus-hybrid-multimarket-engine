@@ -115,6 +115,31 @@ class AccountScopedForecastLedger:
             CREATE TRIGGER IF NOT EXISTS verified_settlement_no_delete
                 BEFORE DELETE ON verified_settlement_audit
                 BEGIN SELECT RAISE(ABORT, 'verified settlement audit is immutable'); END;
+
+            CREATE TABLE IF NOT EXISTS account_forecast_fixture_bindings (
+                account_id TEXT NOT NULL,
+                forecast_id TEXT NOT NULL,
+                canonical_match_id TEXT NOT NULL,
+                competition TEXT NOT NULL,
+                home_team TEXT NOT NULL,
+                away_team TEXT NOT NULL,
+                kickoff_utc TEXT NOT NULL,
+                mapping_provenance TEXT NOT NULL,
+                reviewed_by TEXT NOT NULL,
+                bound_at_utc TEXT NOT NULL,
+                binding_fingerprint TEXT NOT NULL,
+                PRIMARY KEY(account_id, forecast_id),
+                FOREIGN KEY(account_id, forecast_id)
+                    REFERENCES published_forecasts(account_id, forecast_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_fixture_binding_canonical_match
+                ON account_forecast_fixture_bindings(account_id, canonical_match_id);
+            CREATE TRIGGER IF NOT EXISTS fixture_binding_no_update
+                BEFORE UPDATE ON account_forecast_fixture_bindings
+                BEGIN SELECT RAISE(ABORT, 'fixture bindings are immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS fixture_binding_no_delete
+                BEFORE DELETE ON account_forecast_fixture_bindings
+                BEGIN SELECT RAISE(ABORT, 'fixture bindings are immutable'); END;
         """)
 
     def close(self) -> None:
@@ -279,3 +304,92 @@ class AccountScopedForecastLedger:
                 (account, market, candidate),
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def record_fixture_binding(
+        self, account_id: str, forecast_id: str, *,
+        canonical_match_id: str, competition: str, home_team: str,
+        away_team: str, kickoff_utc: str, mapping_provenance: str,
+        reviewed_by: str, bound_at_utc: str,
+    ) -> dict[str, str]:
+        """Bind an account-owned forecast to one reviewed canonical fixture.
+
+        The binding is append-only and must be recorded no earlier than
+        publication. This records reviewed mapping provenance; it does not
+        itself authenticate the reviewer or prove provider fixture identity.
+        """
+        account = _required(account_id, "account_id")
+        forecast = _required(forecast_id, "forecast_id")
+        values = {
+            "canonical_match_id": _required(canonical_match_id, "canonical_match_id"),
+            "competition": _required(competition, "competition"),
+            "home_team": _required(home_team, "home_team"),
+            "away_team": _required(away_team, "away_team"),
+            "kickoff_utc": _utc_timestamp(kickoff_utc, "kickoff_utc"),
+            "mapping_provenance": _required(mapping_provenance, "mapping_provenance"),
+            "reviewed_by": _required(reviewed_by, "reviewed_by"),
+            "bound_at_utc": _utc_timestamp(bound_at_utc, "bound_at_utc"),
+        }
+        if values["home_team"].casefold() == values["away_team"].casefold():
+            raise ValueError("home_team and away_team must be different")
+        import hashlib
+        encoded = json.dumps(
+            {"account_id": account, "forecast_id": forecast, **values},
+            sort_keys=True, separators=(",", ":"), allow_nan=False,
+        )
+        fingerprint = "sha256:" + hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                publication = self._db.execute(
+                    """SELECT published_at_utc FROM published_forecasts
+                       WHERE account_id = ? AND forecast_id = ?""",
+                    (account, forecast),
+                ).fetchone()
+                if publication is None:
+                    raise KeyError("no published forecast exists for this account and forecast_id")
+                if values["bound_at_utc"] < publication["published_at_utc"]:
+                    raise ValueError("bound_at_utc cannot precede forecast publication")
+                existing = self._db.execute(
+                    """SELECT binding_fingerprint FROM account_forecast_fixture_bindings
+                       WHERE account_id = ? AND forecast_id = ?""",
+                    (account, forecast),
+                ).fetchone()
+                if existing is not None:
+                    if existing["binding_fingerprint"] != fingerprint:
+                        raise ValueError("forecast already has a conflicting fixture binding")
+                    self._db.execute("COMMIT")
+                    return {"forecast_id": forecast, "binding_fingerprint": fingerprint,
+                            "status": "existing_binding_reused"}
+                self._db.execute(
+                    """INSERT INTO account_forecast_fixture_bindings
+                       (account_id, forecast_id, canonical_match_id, competition,
+                        home_team, away_team, kickoff_utc, mapping_provenance,
+                        reviewed_by, bound_at_utc, binding_fingerprint)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (account, forecast, values["canonical_match_id"], values["competition"],
+                     values["home_team"], values["away_team"], values["kickoff_utc"],
+                     values["mapping_provenance"], values["reviewed_by"],
+                     values["bound_at_utc"], fingerprint),
+                )
+                self._db.execute("COMMIT")
+                return {"forecast_id": forecast, "binding_fingerprint": fingerprint,
+                        "status": "fixture_binding_recorded"}
+            except Exception:
+                self._db.execute("ROLLBACK")
+                raise
+
+    def get_fixture_binding_for_account(
+        self, account_id: str, forecast_id: str,
+    ) -> dict[str, str] | None:
+        account = _required(account_id, "account_id")
+        forecast = _required(forecast_id, "forecast_id")
+        with self._lock:
+            row = self._db.execute(
+                """SELECT account_id, forecast_id, canonical_match_id, competition,
+                          home_team, away_team, kickoff_utc, mapping_provenance,
+                          reviewed_by, bound_at_utc, binding_fingerprint
+                   FROM account_forecast_fixture_bindings
+                   WHERE account_id = ? AND forecast_id = ?""",
+                (account, forecast),
+            ).fetchone()
+        return dict(row) if row is not None else None
