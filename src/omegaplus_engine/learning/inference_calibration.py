@@ -37,6 +37,8 @@ def simulate_cluster_inference_calibration(
     size_imbalance: float = 0.0,
     within_cluster_sd: float = 0.08,
     cluster_sd: float = 0.04,
+    cluster_shock_distribution: str = "gaussian",
+    student_t_degrees_freedom: float = 5.0,
     true_improvement: float = 0.0,
     bootstrap_iterations: int = 1000,
     permutation_iterations: int = 1000,
@@ -69,6 +71,10 @@ def simulate_cluster_inference_calibration(
                         ("true_improvement", true_improvement)):
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
             raise ValueError(f"{name} must be finite")
+    if cluster_shock_distribution not in {"gaussian", "centered_exponential", "student_t"}:
+        raise ValueError("cluster_shock_distribution must be gaussian, centered_exponential, or student_t")
+    if isinstance(student_t_degrees_freedom, bool) or not isinstance(student_t_degrees_freedom, (int, float)) or not math.isfinite(float(student_t_degrees_freedom)) or student_t_degrees_freedom <= 2:
+        raise ValueError("student_t_degrees_freedom must be finite and greater than 2")
     if size_imbalance < 0 or size_imbalance > 3:
         raise ValueError("size_imbalance must be between 0 and 3")
     if within_cluster_sd < 0 or cluster_sd < 0:
@@ -76,6 +82,7 @@ def simulate_cluster_inference_calibration(
 
     rng = random.Random(seed)
     rejected = 0
+    sign_flip_rejected = 0
     covered = 0
     interval_widths = []
     observed_effects = []
@@ -84,7 +91,15 @@ def simulate_cluster_inference_calibration(
         for _cluster in range(cluster_count):
             multiplier = math.exp(rng.uniform(-size_imbalance, size_imbalance))
             size = max(1, round(mean_cluster_size * multiplier))
-            shared = rng.gauss(0.0, cluster_sd)
+            if cluster_shock_distribution == "gaussian":
+                shock = rng.gauss(0.0, 1.0)
+            elif cluster_shock_distribution == "centered_exponential":
+                shock = rng.expovariate(1.0) - 1.0
+            else:
+                df = float(student_t_degrees_freedom)
+                shock = rng.gauss(0.0, 1.0) / math.sqrt(rng.gammavariate(df / 2.0, 2.0 / df))
+                shock *= math.sqrt((df - 2.0) / df)
+            shared = shock * cluster_sd
             groups.append([
                 true_improvement + shared + rng.gauss(0.0, within_cluster_sd)
                 for _ in range(size)
@@ -109,12 +124,15 @@ def simulate_cluster_inference_calibration(
             permuted = math.fsum(value if rng.getrandbits(1) else -value for value in sums) / total_n
             extreme += int(permuted >= estimate - 1e-15)
         p_value = (extreme + 1) / (permutation_iterations + 1)
+        sign_flip_rejected += int(p_value <= 0.05)
         rejected += int(p_value <= 0.05 and lower > 0)
 
     result = {
         "schema": _SCHEMA,
         "method": "cluster_percentile_bootstrap_plus_cluster_sign_flip",
-        "data_generating_process": "exchangeable_clusters_with_shared_gaussian_shock_and_unequal_sizes",
+        "data_generating_process": f"exchangeable_clusters_with_{cluster_shock_distribution}_shared_shock_and_unequal_sizes",
+        "cluster_shock_distribution": cluster_shock_distribution,
+        "student_t_degrees_freedom": float(student_t_degrees_freedom),
         "repetitions": repetitions,
         "cluster_count": cluster_count,
         "mean_cluster_size": mean_cluster_size,
@@ -125,6 +143,8 @@ def simulate_cluster_inference_calibration(
         "bootstrap_iterations": bootstrap_iterations,
         "permutation_iterations": permutation_iterations,
         "seed": seed,
+        "empirical_sign_flip_rejection_rate": sign_flip_rejected / repetitions,
+        "empirical_joint_rejection_rate": rejected / repetitions,
         "empirical_rejection_rate": rejected / repetitions,
         "empirical_interval_coverage": covered / repetitions,
         "mean_interval_width": math.fsum(interval_widths) / repetitions,
@@ -135,9 +155,11 @@ def simulate_cluster_inference_calibration(
         "model_performance_evidence": False,
         "limitations": [
             "Synthetic operating characteristics do not establish validity on real football data.",
-            "The simulator assumes exchangeable clusters and a Gaussian shared-shock data-generating process.",
+            "The simulator assumes exchangeable clusters; the selected shared-shock distribution is synthetic and may not match football dependence.",
+            "Centered-exponential shocks are asymmetric, so cluster sign-flip exchangeability is not justified under that scenario.",
             "The sign-flip test requires symmetric cluster-level null contributions; this is not guaranteed by pairing.",
-            "The reported rejection rate combines the one-sided sign-flip test and a positive lower bootstrap bound.",
+            "empirical_sign_flip_rejection_rate is the standalone one-sided sign-flip rejection frequency.",
+            "empirical_joint_rejection_rate additionally requires a positive bootstrap lower bound and is a different estimand.",
             "A single parameter configuration is not a comprehensive calibration study."
         ],
     }
