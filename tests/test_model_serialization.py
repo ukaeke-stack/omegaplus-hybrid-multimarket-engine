@@ -4,14 +4,14 @@ import json
 
 import pytest
 
-from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.ingest import MatchRecord\nfrom omegaplus_engine.data.source_registry import DataSource
 from omegaplus_engine.models.expected_goals import fit_expected_goals_model
 from omegaplus_engine.models.serialization import (
     load_model, model_from_dict, model_to_dict, save_model,
 )
 
 
-def _history():
+def _registry():\n    return {"test": DataSource("test", "Synthetic test provider", "manual", enabled=True, training_approved=True)}\n\ndef _history():
     rows = []
     values = [("A", "B", 2, 1), ("B", "A", 0, 2), ("A", "C", 3, 0),
               ("C", "B", 1, 2), ("B", "C", 1, 1)]
@@ -42,7 +42,7 @@ def test_file_round_trip(tmp_path):
     path = tmp_path / "model.json"
     save_model(_model(), path)
     assert load_model(path).training_rows == 5
-    assert json.loads(path.read_text())["schema"] == "omegaplus-expected-goals-v1"
+    assert json.loads(path.read_text())["schema"] == "omegaplus-expected-goals-v2"
 
 
 @pytest.mark.parametrize("mutate", [
@@ -71,3 +71,16 @@ def test_load_rejects_invalid_json(tmp_path):
     path.write_text("{not-json")
     with pytest.raises(ValueError, match="valid model JSON"):
         load_model(path)
+
+
+def test_serialization_preserves_training_fingerprint():
+    model = _model()
+    restored = model_from_dict(model_to_dict(model))
+    assert restored.training_fingerprint == model.training_fingerprint
+
+
+def test_rejects_invalid_training_fingerprint():
+    payload = model_to_dict(_model())
+    payload["training_fingerprint"] = "not-a-sha256"
+    with pytest.raises(ValueError, match="training_fingerprint"):
+        model_from_dict(payload)
