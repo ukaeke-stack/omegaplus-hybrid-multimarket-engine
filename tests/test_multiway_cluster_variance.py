@@ -87,3 +87,59 @@ def test_negative_variance_is_not_silently_clipped():
     assert report["variance_estimate_nonnegative"] == (report["variance_estimate"] >= 0)
     if report["variance_estimate"] < 0:
         assert report["standard_error"] is None
+
+
+
+def test_inference_refuses_dimensions_below_minimum_cluster_count():
+    from omegaplus_engine.learning.multiway_cluster_variance import (
+        multiway_clustered_mean_inference,
+    )
+
+    report = multiway_clustered_mean_inference(
+        list(range(20)),
+        {"team": [f"t{i}" for i in range(20)]},
+        minimum_clusters_per_dimension=30,
+    )
+    assert report["inference_available"] is False
+    assert report["inference_status"] == "insufficient_clusters"
+    assert report["confidence_interval"] is None
+
+
+def test_inference_reports_asymptotic_interval_when_cluster_gate_passes():
+    from omegaplus_engine.learning.multiway_cluster_variance import (
+        multiway_clustered_mean_inference,
+    )
+
+    values = [float(i) for i in range(60)]
+    labels = [f"cluster-{i}" for i in range(60)]
+    report = multiway_clustered_mean_inference(
+        values,
+        {"team": labels, "time": labels},
+        minimum_clusters_per_dimension=30,
+    )
+    assert report["inference_available"] is True
+    assert report["inference_status"] == "asymptotic_interval_available"
+    low, high = report["confidence_interval"]
+    assert low < report["variance_report"]["mean"] < high
+    assert 0 <= report["two_sided_p_value"] <= 1
+    assert report["model_performance_evidence"] is False
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"confidence_level": 1.0},
+    {"confidence_level": 0.0},
+    {"confidence_level": True},
+    {"minimum_clusters_per_dimension": 1},
+    {"minimum_clusters_per_dimension": True},
+])
+def test_inference_rejects_invalid_gate_parameters(kwargs):
+    from omegaplus_engine.learning.multiway_cluster_variance import (
+        multiway_clustered_mean_inference,
+    )
+
+    with pytest.raises(ValueError):
+        multiway_clustered_mean_inference(
+            [1.0, 2.0, 3.0],
+            {"team": ["a", "b", "c"]},
+            **kwargs,
+        )
