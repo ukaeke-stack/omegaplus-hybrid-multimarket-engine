@@ -246,6 +246,8 @@ def test_signed_identity_contract_enables_semantic_identity_report_flag():
         earlier, predictions(earlier, 0.5), earlier_artifact,
         later, predictions(later, 0.6), later_artifact,
         minimum_sample_size=100, minimum_clusters=20, bootstrap_replicates=1000,
+        earlier_attestation=signed_attestation(earlier_artifact, key),
+        later_attestation=signed_attestation(later_artifact, key),
         trusted_issuers={"trusted-league-source": key},
         cross_window_identity_contract=signed_identity_contract(
             earlier_artifact, later_artifact, key
