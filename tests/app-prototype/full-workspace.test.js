@@ -7,7 +7,7 @@ test("full workspace assets are loaded after the existing prototype controllers"
 });
 test("workspace exposes the complete football research navigation catalogue",()=>{
  const js=read("app-prototype/full-workspace.js");
- for(const key of ["matchday","tips","competitions","teams","players","projections","builders","research","assistant","newsroom","saved","notifications","account"]) assert.ok(js.includes('"'+key+'"'),key);
+ for(const key of ["matchday","tips","competitions","teams","players","projections","builders","research","history","command","assistant","newsroom","saved","notifications","account"]) assert.ok(js.includes('"'+key+'"'),key);
 });
 test("workspace screens expose empty states instead of inventing fixtures, profiles, tips or projections",()=>{
  const js=read("app-prototype/full-workspace.js");
@@ -36,4 +36,9 @@ test("workspace stylesheet includes responsive tablet and mobile layouts",()=>{
  assert.match(css,/@media\(max-width:900px\)/);
  assert.match(css,/@media\(max-width:650px\)/);
  assert.match(css,/@media\(max-width:380px\)/);
+});
+
+test("request history and command centre are reachable through workspace handoffs",()=>{
+ const js=read("app-prototype/full-workspace.js");
+ for(const action of ["legacy-history","legacy-command","Open request history","Open command interface"]) assert.ok(js.includes(action),action);
 });
