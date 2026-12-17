@@ -13,6 +13,7 @@ import math
 import random
 
 from .dataset_provenance import verify_dataset_manifest
+from .dependency_components import build_dependency_components
 
 _SCHEMA = "omegaplus-cluster-holdout-evaluation-v1"
 _METHOD = "paired_cluster_bootstrap_and_cluster_sign_flip_v1"
@@ -47,7 +48,7 @@ def _quantile(values, p):
 def evaluate_clustered_over25_holdout(
     holdout_manifest: Mapping,
     predictions: Sequence[Mapping],
-    cluster_assignments: Mapping,
+    cluster_assignments: Mapping | None = None,
     *,
     preregistration_fingerprint: str,
     baseline_model_fingerprint: str,
@@ -56,6 +57,7 @@ def evaluate_clustered_over25_holdout(
     minimum_cluster_count: int = 20,
     bootstrap_iterations: int = 10000,
     permutation_iterations: int = 20000,
+    dependency_fixtures: Sequence[Mapping] | None = None,
 ) -> dict:
     """Evaluate paired Brier improvement while resampling/sign-flipping clusters."""
     if not isinstance(holdout_manifest, Mapping) or not verify_dataset_manifest(holdout_manifest):
@@ -80,8 +82,18 @@ def evaluate_clustered_over25_holdout(
         raise ValueError("bootstrap and permutation iterations must each be at least 1000")
     if not isinstance(predictions, Sequence) or isinstance(predictions, (str, bytes)):
         raise ValueError("predictions must be a sequence")
+    if dependency_fixtures is not None:
+        if cluster_assignments is not None:
+            raise ValueError("provide dependency_fixtures or cluster_assignments, not both")
+        dependency_manifest = build_dependency_components(dependency_fixtures)
+        cluster_assignments = dependency_manifest["fixture_to_component"]
+        dependency_fingerprint = dependency_manifest["manifest_fingerprint"]
+        dependency_mode = "transitive_shared_team_competition_season_time_components"
+    else:
+        dependency_fingerprint = None
+        dependency_mode = "caller_supplied_cluster_assignments"
     if not isinstance(cluster_assignments, Mapping):
-        raise ValueError("cluster_assignments must be a fixture-to-cluster mapping")
+        raise ValueError("cluster_assignments or dependency_fixtures are required")
 
     targets = {}
     for row in holdout_manifest["rows"]:
@@ -135,6 +147,7 @@ def evaluate_clustered_over25_holdout(
         "baseline": baseline_model_fingerprint,
         "candidate": candidate_model_fingerprint,
         "clusters": {c: grouped[c] for c in cluster_ids},
+        "dependency_components_fingerprint": dependency_fingerprint,
         "method": _METHOD,
         "bootstrap_iterations": bootstrap_iterations,
         "permutation_iterations": permutation_iterations,
@@ -173,6 +186,8 @@ def evaluate_clustered_over25_holdout(
         "candidate_model_fingerprint": candidate_model_fingerprint,
         "paired_sample_size": n,
         "cluster_count": cluster_count,
+        "dependency_mode": dependency_mode,
+        "dependency_components_fingerprint": dependency_fingerprint,
         "cluster_size_min": min(map(len, grouped.values())),
         "cluster_size_max": max(map(len, grouped.values())),
         "observed_improvement": observed,
@@ -191,10 +206,11 @@ def evaluate_clustered_over25_holdout(
         "forecasting_authorized": False,
         "production_authorized": False,
         "limitations": [
-            "Cluster assignments are caller-supplied and are not authenticated or validated as independent sampling units.",
+            "Dependency keys or cluster assignments are caller-supplied and are not authenticated or validated as independent sampling units.",
             "The cluster bootstrap assumes clusters are sampled exchangeably from the target population.",
             "The one-sided cluster sign-flip test additionally assumes independent, sign-exchangeable cluster-level null contributions; it is not justified merely by pairing fixtures.",
-            "Competition-season clusters may still share teams or temporal shocks across cluster boundaries; multiway dependence is not handled.",
+            "Connected components group shared declared teams, competition-seasons, and time blocks transitively, but undeclared dependencies and shared shocks remain possible.",
+            "A small component count or giant component means the available holdout does not support the configured cluster inference; components must not be split post hoc.",
             "The evaluator does not authenticate data providers, rights, source truth, labels, or preregistration timing.",
             "A passing synthetic/software result is not evidence of real-world predictive superiority or deployment authorization."
         ],
