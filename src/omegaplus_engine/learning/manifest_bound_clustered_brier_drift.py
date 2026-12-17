@@ -202,6 +202,7 @@ def evaluate_manifest_bound_over25_clustered_brier_drift(
         "paired_cluster_resampling_applied": True,
         "cross_window_cluster_dependence_accounted_for": False,
         "cross_window_cluster_identity_matching": "exact_cluster_id_set",
+        "cross_window_pairing_assumption": "declared_cluster_id_and_method_match_only",
         "cross_window_cluster_semantic_identity_verified": False,
         "drift_significance_tested": False,
         "holdout_custody_verified": False,
