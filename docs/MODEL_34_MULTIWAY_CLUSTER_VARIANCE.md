@@ -1,0 +1,35 @@
+# MODEL-34 — Multiway clustered mean variance
+
+## Purpose
+
+MODEL-34 adds an inclusion-exclusion multiway cluster sandwich variance
+estimator for an intercept-only, fixture-weighted mean. It accepts one
+caller-supplied cluster label per observation for each dependence dimension
+and computes all non-empty intersections with alternating inclusion-exclusion
+signs.
+
+For two dimensions, the numerator is the sum of squared cluster scores for
+each dimension minus the sum for their intersections. Higher dimensions
+continue the alternating inclusion-exclusion pattern.
+
+## Scope and limitations
+
+This is a variance component, not a complete inference procedure. It does not
+supply degrees of freedom, finite-sample corrections, confidence intervals,
+p-values, bootstrap resampling, or candidate-versus-baseline evaluation.
+Negative estimates are preserved and surfaced with no standard error rather
+than silently clipped.
+
+Each dimension assigns one label per fixture. This does not directly model
+multi-membership dependence such as a fixture belonging to both a home-team
+and away-team cluster within the same dimension. Callers must choose a valid
+representation and independently justify the dimensions and labels.
+The estimator does not establish that all relevant dependence has been
+captured.
+
+## Evidence boundary
+
+Research-only statistical infrastructure. It does not consume historical
+football data, validate provenance, authenticate cluster labels, access a
+protected holdout, train models, select a champion, activate forecasting, or
+authorize production deployment.
