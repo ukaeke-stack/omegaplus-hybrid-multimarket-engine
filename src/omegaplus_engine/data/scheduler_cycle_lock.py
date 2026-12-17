@@ -29,7 +29,7 @@ class SchedulerCycleLock:
             os.chmod(self.path.parent, 0o700)
         except OSError:
             pass
-        connection = sqlite3.connect(str(self.path), timeout=0, isolation_level=None)
+        connection = sqlite3.connect(str(self.path), timeout=0, isolation_level=None, check_same_thread=False)
         try:
             connection.execute("PRAGMA journal_mode=WAL")
             connection.execute("PRAGMA synchronous=FULL")
@@ -54,7 +54,7 @@ class SchedulerCycleLock:
         """Acquire immediately; return False rather than waiting behind another runner."""
         with self._guard:
             if self._connection is not None:
-                raise RuntimeError("this lock instance already owns the scheduler cycle")
+                return False
             connection = sqlite3.connect(str(self.path), timeout=0, isolation_level=None)
             connection.execute("PRAGMA busy_timeout=0")
             try:
