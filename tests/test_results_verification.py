@@ -125,3 +125,24 @@ def test_trust_policy_requires_complete_and_sufficient_independence_groups():
                 "provider-b": "same-publisher",
             },
         )
+
+
+def test_consensus_fingerprint_changes_when_publisher_group_mapping_changes():
+    first_policy = ResultSourceTrustPolicy(
+        frozenset({"provider-a", "provider-b"}),
+        source_independence_groups={
+            "provider-a": "publisher-a",
+            "provider-b": "publisher-b",
+        },
+    )
+    second_policy = ResultSourceTrustPolicy(
+        frozenset({"provider-a", "provider-b"}),
+        source_independence_groups={
+            "provider-a": "publisher-a",
+            "provider-b": "publisher-c",
+        },
+    )
+    records = [result("provider-a"), result("provider-b")]
+    first = reconcile_result_sources(records, first_policy)
+    second = reconcile_result_sources(records, second_policy)
+    assert first.consensus_fingerprint != second.consensus_fingerprint
