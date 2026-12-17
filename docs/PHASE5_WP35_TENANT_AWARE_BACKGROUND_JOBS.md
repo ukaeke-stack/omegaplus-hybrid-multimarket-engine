@@ -5,8 +5,8 @@
 - `TenantJobQueueRouter` opens a distinct SQLite job database for each account, using a SHA-256-derived filename. Account identifiers are never path components.
 - `TenantJobQueue` scopes every lookup, claim, transition, cancellation and idempotency constraint to its account.
 - Enqueue is idempotent on (account, idempotency key). Reusing a key with a different type or payload fails closed. Payloads are canonical finite JSON and limited to 64 KiB; credentials and bearer tokens must never be placed in them.
-- Claims use SQLite `BEGIN IMMEDIATE`, bounded leases and a transactional state change. A concurrent worker cannot claim the same queued row.
-- Expired leases are reclaimed. Attempts are incremented on claim; the configured attempt ceiling causes terminal failure after the final lease expires or the final retry fails.
+- Claims use SQLite `BEGIN IMMEDIATE`, bounded leases, a fresh random lease token and a transactional state change. A concurrent worker cannot claim the same queued row. Completion/failure requires the exact active lease token and an unexpired lease; an old worker cannot commit after another worker has reclaimed the job.
+- Expired leases are reclaimed. Attempts are incremented on claim; the configured attempt ceiling causes terminal failure after the final lease expires or the final retry fails. Expired workers are fenced from both success and failure transitions.
 - Retry delay is exponential and capped at one hour. Unsupported job types and handler exceptions are converted to bounded failure codes.
 - Queued jobs can be cancelled. Running jobs cannot be force-cancelled because a worker may already be performing an external side effect.
 - `TenantJobWorker` opens the tenant's account storage through `TenantStorageRouter` before calling a registered handler. Handler registration is server-side configuration, not job payload input.
