@@ -256,3 +256,25 @@ signing behavior, key provenance, transport identity, or operational key managem
 The verifier is not yet wired to a live provider integration or production target.
 Production remains disabled pending managed trust-root configuration, provider
 conformance, deployment integration, and independent infrastructure checks.
+
+
+## WP43.28 — Signed provider readback and replay integration
+
+Added `Ed25519ProviderReadbackVerifier`, implementing the controlled deployment
+readback-verifier contract. It decodes a signed envelope, verifies Ed25519 over the
+canonical response, compares the signed body byte-for-byte with returned readback
+claims, binds the expected market, and consumes the registered request ID/nonce
+through durable replay protection. The request ID and nonce come from an injected
+challenge lookup registered by the caller before the readback request; they are not
+accepted from the provider response as their own authority.
+
+Tests cover valid signed readback, exact replay, wrong request challenge, market
+mismatch, changed claims, invalid signatures, malformed envelopes, and an end-to-end
+controlled-deployment reconciliation using the real verifier. The integration test
+uses a local fake provider and ephemeral test key; it is not live provider conformance.
+
+The challenge registrar/lookup, managed public-key source, provider signing
+implementation, authenticated network transport, and actual deployment target remain
+external. The verifier must be explicitly injected into `ControlledDeploymentAdapter`;
+it does not enable deployment. Production remains disabled pending live provider
+conformance and infrastructure validation.
