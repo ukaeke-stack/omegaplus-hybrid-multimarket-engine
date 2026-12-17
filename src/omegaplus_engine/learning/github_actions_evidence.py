@@ -82,6 +82,7 @@ def build_github_actions_evidence(
     if not isinstance(jobs, Sequence) or isinstance(jobs, (str, bytes)) or not jobs:
         raise ValueError("GitHub jobs response must contain a non-empty jobs array")
     normalized_jobs = []
+    job_completion_times = []
     seen = set()
     for index, job in enumerate(jobs):
         if not isinstance(job, Mapping):
@@ -95,13 +96,14 @@ def build_github_actions_evidence(
         job_completed = _required_text(job, "completed_at")
         if _utc(job_completed, f"jobs[{index}].completed_at") < _utc(started, "run_started_at"):
             raise ValueError(f"GitHub job {job_id} completed before the workflow started")
+        job_completion_times.append(job_completed)
         normalized_jobs.append({
             "job_id": job_id,
             "name": _required_text(job, "name"),
             "conclusion": "success",
         })
 
-    completed = max((job["completed_at"] for job in normalized_jobs), key=lambda value: _utc(value, "job.completed_at"))
+    completed = max(job_completion_times, key=lambda value: _utc(value, "job.completed_at"))
     if _utc(run_updated, "run.updated_at") < _utc(completed, "job.completed_at"):
         raise ValueError("GitHub workflow update timestamp precedes job completion")
 
