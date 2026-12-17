@@ -78,20 +78,33 @@ class AccountVerifiedPerformanceReportService:
         enriched = []
         for row in evidence:
             proof = verified_by_pair[(row["settlement_id"], row["forecast_id"])]
+            if (
+                proof.get("account_id") != account
+                or proof.get("market_id") != market
+                or proof.get("candidate_id") != candidate
+            ):
+                raise PermissionError("trusted audit proof scope does not match the requested account")
             if proof.get("verification") != "verified" or not isinstance(
                 proof.get("audit_event_fingerprint"), str
             ) or not proof["audit_event_fingerprint"].startswith("sha256:"):
                 raise PermissionError("trusted verifier returned an incomplete audit proof")
             source_ids = proof.get("verified_source_ids")
-            if not isinstance(source_ids, list) or not source_ids or any(
-                not isinstance(source, str) or not source for source in source_ids
+            group_ids = proof.get("independence_group_ids")
+            if (
+                not isinstance(source_ids, list) or not source_ids
+                or any(not isinstance(source, str) or not source for source in source_ids)
+                or len(set(source_ids)) != len(source_ids)
+                or not isinstance(group_ids, list) or len(group_ids) != len(source_ids)
+                or any(not isinstance(group, str) or not group for group in group_ids)
+                or len(set(group_ids)) != len(group_ids)
             ):
                 raise PermissionError("trusted verifier did not establish independent source provenance")
             enriched.append({
                 **row,
                 "verification": "verified_audit_match",
                 "audit_event_fingerprint": proof["audit_event_fingerprint"],
-                "verified_source_ids": sorted(set(source_ids)),
+                "verified_source_ids": sorted(source_ids),
+                "independence_group_ids": sorted(group_ids),
                 "policy_version": proof.get("policy_version"),
                 "consensus_fingerprint": proof.get("consensus_fingerprint"),
             })
