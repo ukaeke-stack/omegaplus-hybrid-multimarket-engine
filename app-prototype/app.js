@@ -291,17 +291,9 @@ function renderRequestHistory(){
   if(status&&record.status!==status)return false;
   if(!query)return true;
   const summary=record.request?.fixtures?.map(f=>f.home_team+" vs "+f.away_team).join(" · ")||"No fixture details";
-  return [record.request_id,record.correlation_id,record.status,summary].some(value=>String(value||"").toLowerCase().includes(query));
+  const eventText=(record.events||[]).flatMap(event=>[event.type,event.at,JSON.stringify(event.details||{})]).join(" ");
+  return [record.request_id,record.correlation_id,record.status,record.created_at,record.updated_at,summary,eventText].some(value=>String(value||"").toLowerCase().includes(query));
  });
- if(count)count.textContent=String(list.length);
- if(countLabel)countLabel.textContent=list.length===all.length?" request record(s)":" of "+all.length+" request record(s)";
- host.innerHTML=list.length?list.map(record=>{
-  const summary=record.request?.fixtures?.map(f=>f.home_team+" vs "+f.away_team).join(" · ")||"No fixture details";
-  const actions=record.status==="prepared"?'<button class="text-button" data-request-download="'+record.request_id+'">Download again</button>':"";
-  const cancel=["draft","validated","prepared","rejected"].includes(record.status)?'<button class="text-button" data-request-cancel="'+record.request_id+'">Cancel</button>':"";
-  return '<article class="history-card"><div class="history-top"><div><b>'+escapeHistoryText(record.request_id)+'</b><small>'+escapeHistoryText(record.created_at)+' · '+escapeHistoryText(record.correlation_id)+'</small></div><span class="history-status status-'+record.status+'">'+record.status.replaceAll("_"," ")+'</span></div><p>'+escapeHistoryText(summary)+'</p><div class="history-actions"><button class="text-button" data-request-inspect="'+record.request_id+'">Inspect</button>'+actions+cancel+'</div></article>';
- }).join(""):(all.length?'<div class="empty-state">No request records match the current search and status filters.</div>':'<div class="empty-state">No research requests have been prepared in this browser session.</div>');
-}
 function escapeHistoryText(value){return escapeHTML(value);}
 function inspectResearchRequest(id){
  const record=requestLifecycle.get(id),panel=$("request-history-detail");if(!panel)return;
