@@ -77,6 +77,18 @@ class TenantSchedulerRunner:
         return tuple(accounts)
 
     def run_once(self, *, now: datetime | None = None) -> SchedulerCycleReport:
+        acquired = False
+        if self.cycle_lock is not None:
+            acquired = self.cycle_lock.try_acquire()
+            if not acquired:
+                raise SchedulerLeaseBusy("another scheduler cycle is already running")
+        try:
+            return self._run_cycle(now=now)
+        finally:
+            if acquired:
+                self.cycle_lock.release()
+
+    def _run_cycle(self, *, now: datetime | None = None) -> SchedulerCycleReport:
         moment = _utc(now or datetime.now(timezone.utc))
         accounts = self._validate_accounts(
             self.directory.list_active_account_ids(limit=self.max_accounts_per_cycle),
