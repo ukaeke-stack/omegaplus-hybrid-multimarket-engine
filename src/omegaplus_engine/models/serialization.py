@@ -128,7 +128,7 @@ def model_from_dict(payload: Any) -> ExpectedGoalsModel:
 def save_model(model: ExpectedGoalsModel, path: str | Path) -> None:
     """Write a stable, human-readable JSON model file."""
     Path(path).write_text(
-        json.dumps(model_to_dict(model), sort_keys=True, indent=2) + "\\n",
+        json.dumps(model_to_dict(model), sort_keys=True, indent=2) + "\n",
         encoding="utf-8",
     )
 
