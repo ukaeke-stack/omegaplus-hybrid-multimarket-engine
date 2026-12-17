@@ -6,6 +6,8 @@ ledger's source_provenance string alone is not proof of authenticated results.
 from __future__ import annotations
 
 from typing import Any, Protocol
+import hashlib
+import json
 
 
 class AccountSettlementVerifier(Protocol):
@@ -57,13 +59,19 @@ class AccountVerifiedPerformanceReportService:
         )
         if not isinstance(verification, dict) or verification.get("status") != "verified_audit_backed":
             raise PermissionError("account settlements are not backed by the trusted verification audit")
+        audit_fingerprint = verification.get("audit_fingerprint")
+        if not isinstance(audit_fingerprint, str) or not audit_fingerprint.startswith("sha256:"):
+            raise PermissionError("trusted verifier did not provide a batch audit fingerprint")
         verified_rows = verification.get("verified_settlements")
         if not isinstance(verified_rows, list) or any(not isinstance(row, dict) for row in verified_rows):
             raise RuntimeError("trusted verifier returned malformed settlement evidence")
 
-        expected = {
+        evidence_pairs = [
             (row.get("settlement_id"), row.get("forecast_id")) for row in evidence
-        }
+        ]
+        expected = set(evidence_pairs)
+        if len(expected) != len(evidence) or len({pair[0] for pair in evidence_pairs}) != len(evidence):
+            raise ValueError("account report contains duplicate settlement identities")
         if any(not all(isinstance(value, str) and value for value in pair) for pair in expected):
             raise ValueError("account settlement evidence is missing stable identifiers")
         actual_pairs = [
@@ -84,6 +92,12 @@ class AccountVerifiedPerformanceReportService:
                 or proof.get("candidate_id") != candidate
             ):
                 raise PermissionError("trusted audit proof scope does not match the requested account")
+            if (
+                proof.get("outcome") != row.get("outcome")
+                or proof.get("home_goals") != row.get("home_goals")
+                or proof.get("away_goals") != row.get("away_goals")
+            ):
+                raise PermissionError("trusted audit score or outcome does not match account settlement")
             if proof.get("verification") != "verified" or not isinstance(
                 proof.get("audit_event_fingerprint"), str
             ) or not proof["audit_event_fingerprint"].startswith("sha256:"):
@@ -112,5 +126,10 @@ class AccountVerifiedPerformanceReportService:
         result = dict(report)
         result["settlement_evidence"] = enriched
         result["settlement_verification"] = "verified_audit_backed"
-        result["verification_audit_fingerprint"] = verification.get("audit_fingerprint")
+        result["verification_audit_fingerprint"] = audit_fingerprint
+        result.pop("report_fingerprint", None)
+        result.pop("report_id", None)
+        canonical = json.dumps(result, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        result["report_fingerprint"] = "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        result["report_id"] = result["report_fingerprint"]
         return result
