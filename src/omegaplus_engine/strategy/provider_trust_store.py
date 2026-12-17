@@ -263,6 +263,29 @@ class ProviderTrustStoreManager:
             raise
         self._replace(candidate, audit_payload=raw)
 
+    def replace_signed_managed(self, raw: bytes, *, signing_root_manager,
+                               expected_store_id: str, now=None) -> None:
+        """Production-oriented signed update using the durable managed root resolver."""
+        if not isinstance(raw, bytes) or not raw:
+            raise ValueError("signed trust bundle must be non-empty bytes")
+        if not isinstance(expected_store_id, str) or not expected_store_id.strip():
+            raise ValueError("expected_store_id is required")
+        if self._db is None:
+            raise RuntimeError("signed trust updates require durable SQLite audit")
+        if not callable(getattr(signing_root_manager, "resolve", None)):
+            raise TypeError("managed signing-root manager is required")
+        from .provider_trust_provenance import verify_signed_provider_trust_bundle
+        try:
+            candidate = verify_signed_provider_trust_bundle(
+                raw, signing_root_manager=signing_root_manager, now=now
+            )
+            if candidate.store_id != expected_store_id:
+                raise ValueError("signed trust bundle store identity mismatch")
+        except Exception:
+            self._record_rejected_signed_payload(raw, expected_store_id)
+            raise
+        self._replace(candidate, audit_payload=raw)
+
     def audit_chain_valid(self) -> bool:
         if self._db is None:
             raise RuntimeError("durable audit requires a configured database")
