@@ -11,6 +11,11 @@ from omegaplus_engine.strategy.provider_trust_provenance import (
 from omegaplus_engine.strategy.provider_trust_store import (
     ProviderTrustStoreManager, parse_provider_trust_bundle,
 )
+from omegaplus_engine.strategy.provider_signing_roots import (
+    ProviderSigningRootManager, SigningRootSnapshot, SigningRoot,
+    encode_signing_root_bundle, signed_root_update,
+)
+
 
 
 def make_bundle():
@@ -163,3 +168,44 @@ def test_signed_update_rolls_back_state_when_audit_insert_fails(tmp_path):
     assert manager.snapshot().version == 1
     assert manager.audit_events() == ()
     manager.close()
+
+
+
+def test_managed_signing_root_resolves_provider_trust_update_and_audits(tmp_path):
+    provider = Ed25519PrivateKey.generate()
+    provider_public = provider.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw)
+    signer = Ed25519PrivateKey.generate()
+    root_public = signer.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw)
+    initial = parse_provider_trust_bundle(_manager_bundle(1, provider_public))
+    trust = ProviderTrustStoreManager(initial, database=str(tmp_path / "trust.sqlite"))
+    roots = ProviderSigningRootManager(
+        SigningRootSnapshot("root-authority", 1, (
+            SigningRoot("root-current", root_public, False, None, None),
+        )), database=str(tmp_path / "signing-roots.sqlite"))
+
+    raw = signed_wrapper(_manager_bundle(2, provider_public, revoked=True), signer)
+    trust.replace_signed_managed(
+        raw, signing_root_manager=roots, expected_store_id="roots")
+    assert trust.snapshot().version == 2
+    assert trust.audit_events()[0][1] == "accepted"
+
+    replacement = Ed25519PrivateKey.generate()
+    replacement_public = replacement.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw)
+    next_roots = SigningRootSnapshot("root-authority", 2, (
+        SigningRoot("root-current", root_public, True, None, None),
+        SigningRoot("root-next", replacement_public, False, None, None),
+    ))
+    roots.replace_signed(signed_root_update(
+        encode_signing_root_bundle(next_roots), signer, "root-current"))
+    rejected = signed_wrapper(_manager_bundle(3, provider_public), signer)
+    with pytest.raises(ValueError, match="unknown or revoked"):
+        trust.replace_signed_managed(
+            rejected, signing_root_manager=roots, expected_store_id="roots")
+    assert trust.snapshot().version == 2
+    assert [event[1] for event in trust.audit_events()] == ["accepted", "rejected"]
+    assert trust.audit_chain_valid()
+    trust.close()
+    roots.close()
