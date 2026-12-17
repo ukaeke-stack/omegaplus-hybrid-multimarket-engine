@@ -131,20 +131,17 @@ def test_two_connections_cannot_claim_the_same_event_concurrently(tmp_path):
     setup = TransactionalOutbox(str(database))
     enqueue(setup)
     setup.close()
-    left = TransactionalOutbox(str(database))
-    right = TransactionalOutbox(str(database))
-
-    def claim(outbox, worker):
-        return outbox.claim(worker_id=worker, now=NOW, limit=1)
+    def claim(worker):
+        # Each worker owns a connection created and closed in its own thread.
+        outbox = TransactionalOutbox(str(database))
+        try:
+            return outbox.claim(worker_id=worker, now=NOW, limit=1)
+        finally:
+            outbox.close()
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(
-            lambda args: claim(*args),
-            [(left, "worker-left"), (right, "worker-right")],
-        ))
+        results = list(pool.map(claim, ["worker-left", "worker-right"]))
     assert sum(len(batch) for batch in results) == 1
-    left.close()
-    right.close()
 
 
 def test_invalid_naive_clock_and_invalid_limits_are_rejected():
