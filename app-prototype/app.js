@@ -313,6 +313,7 @@ function renderForecastEvaluationDashboard(){
 function renderRequestHistory(){
  const all=requestLifecycle.list().sort((a,b)=>b.created_at.localeCompare(a.created_at)),host=$("request-history-list"),count=$("request-history-count"),countLabel=$("request-history-count-label");
  if(!host)return;
+ if(count)count.textContent=String(all.length);
  const query=($("request-history-search")?.value||"").trim().toLowerCase(),status=$("request-history-status")?.value||"";
  const list=all.filter(record=>{
   if(status&&record.status!==status)return false;
@@ -321,6 +322,14 @@ function renderRequestHistory(){
   const eventText=(record.events||[]).flatMap(event=>[event.type,event.at,JSON.stringify(event.details||{})]).join(" ");
   return [record.request_id,record.correlation_id,record.status,record.created_at,record.updated_at,summary,eventText].some(value=>String(value||"").toLowerCase().includes(query));
  });
+ if(countLabel)countLabel.textContent="Showing "+list.length+" of "+all.length+" request(s)";
+ host.innerHTML=list.length?list.map(record=>{
+  const summary=record.request?.fixtures?.map(f=>f.home_team+" vs "+f.away_team).join(" · ")||"No fixture details";
+  const actions=record.status==="prepared"?'<button class="text-button" data-request-download="'+escapeHistoryText(record.request_id)+'">Download again</button>':"";
+  const cancel=["draft","validated","prepared","rejected"].includes(record.status)?'<button class="text-button" data-request-cancel="'+escapeHistoryText(record.request_id)+'">Cancel</button>':"";
+  return '<article class="history-card"><div class="history-top"><div><b>'+escapeHistoryText(record.request_id)+'</b><small>'+escapeHistoryText(record.created_at)+' · '+escapeHistoryText(record.correlation_id)+'</small></div><span class="history-status status-'+escapeHistoryText(record.status)+'">'+escapeHistoryText(record.status.replaceAll("_"," "))+'</span></div><p>'+escapeHistoryText(summary)+'</p><div class="history-actions"><button class="text-button" data-request-inspect="'+escapeHistoryText(record.request_id)+'">Inspect</button>'+actions+cancel+'</div></article>';
+ }).join(""):'<div class="empty-state">'+(all.length?"No requests match the current search and status filters.":"No research requests have been prepared in this browser session.")+'</div>';
+}
 function escapeHistoryText(value){return escapeHTML(value);}
 function inspectResearchRequest(id){
  const record=requestLifecycle.get(id),panel=$("request-history-detail");if(!panel)return;
