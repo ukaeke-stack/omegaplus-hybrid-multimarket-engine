@@ -74,6 +74,10 @@ def test_clustered_drift_is_deterministic_and_requires_verified_artifacts():
     assert first["earlier_cluster_count"] == 20
     assert first["later_cluster_count"] == 20
     assert first["whole_cluster_resampling"] is True
+    assert first["cross_window_cluster_dependence_accounted_for"] is True
+    assert first["cluster_bootstrap_95pct_interval"]["method"] == (
+        "paired_stable_cluster_whole_cluster_percentile_bootstrap"
+    )
     assert first["cluster_assignment_artifact_integrity_verified"] is True
     assert first["cluster_assignment_provenance_verified"] is True
     assert first["cluster_assignment_source_authenticity_verified"] is False
@@ -122,5 +126,24 @@ def test_rejects_too_few_clusters():
         evaluate_manifest_bound_over25_clustered_brier_drift(
             earlier, predictions(earlier, 0.5), bad,
             later, predictions(later, 0.6), assignments(later),
+            bootstrap_replicates=1000,
+        )
+
+
+
+def test_rejects_nonmatching_cross_window_cluster_identities():
+    earlier, later = windows()
+    later_artifact = assignments(later)
+    remapped = {
+        fixture_id: "later-" + cluster_id
+        for fixture_id, cluster_id in later_artifact["assignments"].items()
+    }
+    later_artifact = build_cluster_assignment_artifact(
+        later_artifact["metadata"], remapped
+    )
+    with pytest.raises(ValueError, match="identical stable cluster IDs"):
+        evaluate_manifest_bound_over25_clustered_brier_drift(
+            earlier, predictions(earlier, 0.5), assignments(earlier),
+            later, predictions(later, 0.6), later_artifact,
             bootstrap_replicates=1000,
         )
