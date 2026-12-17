@@ -135,6 +135,6 @@ def test_rejects_invalid_sha256_fingerprint():
 
 def test_rejects_non_train_manifest():
     args = setup()
-    args[0] = args[1]
+    args = (args[1], args[1], args[2], args[3])
     with pytest.raises(ValueError, match="dataset_role=train"):
         run(args)
