@@ -152,33 +152,39 @@ class TransactionalOutbox:
         payload_json = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
         import hashlib
         digest = hashlib.sha256(payload_json.encode()).hexdigest()
-        existing = self._db.execute(
-            "SELECT event_type,payload_sha256,created_at_utc,available_at_utc,max_attempts "
-            "FROM outbox_events WHERE account_id=? AND event_id=?",
-            (account_id, event_id),
-        ).fetchone()
-        if existing:
-            expected = (event_type, digest, created, available, attempts_limit)
-            actual = tuple(existing[key] for key in (
-                "event_type", "payload_sha256", "created_at_utc", "available_at_utc", "max_attempts"
-            ))
-            if actual != expected:
-                raise ValueError("conflicting reuse of outbox event identifier")
-            return {"status": "existing_event_reused", "event_id": event_id}
-        self._db.execute(
-            """INSERT INTO outbox_events
-            (account_id,event_id,event_type,payload_json,payload_sha256,created_at_utc,
-             available_at_utc,attempts,max_attempts,status)
-            VALUES (?,?,?,?,?,?,?,0,?,'pending')""",
-            (account_id, event_id, event_type, payload_json, digest, created,
-             available, attempts_limit),
-        )
-        self._db.execute(
-            "INSERT INTO outbox_delivery_audit(account_id,event_id,action,occurred_at_utc,attempt) "
-            "VALUES(?,?,?,?,0)",
-            (account_id, event_id, "enqueued", created),
-        )
-        self._db.commit()
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            existing = self._db.execute(
+                "SELECT event_type,payload_sha256,created_at_utc,available_at_utc,max_attempts "
+                "FROM outbox_events WHERE account_id=? AND event_id=?",
+                (account_id, event_id),
+            ).fetchone()
+            if existing:
+                expected = (event_type, digest, created, available, attempts_limit)
+                actual = tuple(existing[key] for key in (
+                    "event_type", "payload_sha256", "created_at_utc", "available_at_utc", "max_attempts"
+                ))
+                if actual != expected:
+                    raise ValueError("conflicting reuse of outbox event identifier")
+                self._db.commit()
+                return {"status": "existing_event_reused", "event_id": event_id}
+            self._db.execute(
+                """INSERT INTO outbox_events
+                (account_id,event_id,event_type,payload_json,payload_sha256,created_at_utc,
+                 available_at_utc,attempts,max_attempts,status)
+                VALUES (?,?,?,?,?,?,?,0,?,'pending')""",
+                (account_id, event_id, event_type, payload_json, digest, created,
+                 available, attempts_limit),
+            )
+            self._db.execute(
+                "INSERT INTO outbox_delivery_audit(account_id,event_id,action,occurred_at_utc,attempt) "
+                "VALUES(?,?,?,?,0)",
+                (account_id, event_id, "enqueued", created),
+            )
+            self._db.commit()
+        except Exception:
+            self._db.rollback()
+            raise
         return {"status": "event_enqueued", "event_id": event_id}
 
     def _dead_letter_expired(self, now_text: str) -> None:
@@ -301,11 +307,13 @@ class TransactionalOutbox:
         self._db.execute("BEGIN IMMEDIATE")
         try:
             row = self._db.execute(
-                "SELECT attempts,status,lease_token FROM outbox_events WHERE account_id=? AND event_id=?",
+                "SELECT attempts,status,lease_token,lease_expires_at_utc FROM outbox_events WHERE account_id=? AND event_id=?",
                 (account_id, event_id),
             ).fetchone()
             if not row or row["status"] != "inflight" or row["lease_token"] != lease_token:
                 raise PermissionError("delivery acknowledgement has no current matching lease")
+            if delivered > row["lease_expires_at_utc"]:
+                raise PermissionError("delivery acknowledgement arrived after its lease expired")
             self._db.execute(
                 """UPDATE outbox_events SET status='delivered',lease_token=NULL,
                 lease_expires_at_utc=NULL,delivered_at_utc=? WHERE account_id=? AND event_id=?""",
@@ -339,12 +347,14 @@ class TransactionalOutbox:
         self._db.execute("BEGIN IMMEDIATE")
         try:
             row = self._db.execute(
-                "SELECT attempts,max_attempts,status,lease_token FROM outbox_events "
+                "SELECT attempts,max_attempts,status,lease_token,lease_expires_at_utc FROM outbox_events "
                 "WHERE account_id=? AND event_id=?",
                 (account_id, event_id),
             ).fetchone()
             if not row or row["status"] != "inflight" or row["lease_token"] != lease_token:
                 raise PermissionError("delivery failure has no current matching lease")
+            if failed_at > row["lease_expires_at_utc"]:
+                raise PermissionError("delivery failure arrived after its lease expired")
             attempts = row["attempts"]
             if attempts >= row["max_attempts"]:
                 self._db.execute(
