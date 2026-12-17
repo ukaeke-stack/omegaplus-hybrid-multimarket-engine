@@ -50,3 +50,19 @@ degrees-of-freedom approximation, wild cluster bootstrap, or validated
 multiway small-sample method here. The interval is asymptotic and should be
 treated as exploratory, especially with unbalanced clusters or few effective
 independent units. It is not a model-comparison or forecasting authorization.
+
+
+## Crossed-cluster coverage stress diagnostics
+
+The module `multiway_cluster_stress.py` adds a reproducible synthetic
+coverage experiment for a balanced two-way additive random-effects DGP:
+one random effect per cluster in each of two dimensions, plus independent
+cell noise. It reports empirical interval coverage, Monte Carlo standard
+error, a Wilson interval for the coverage rate, average interval width, and
+the number of unavailable intervals.
+
+This is a diagnostic for the exact simulated design only. It does not
+validate the procedure under unbalanced clusters, sparse intersections,
+three-way dependence, shared-team graph components, serial dependence,
+non-Gaussian effects, or real football fixtures. Monte Carlo uncertainty
+must be considered when interpreting apparent coverage.
