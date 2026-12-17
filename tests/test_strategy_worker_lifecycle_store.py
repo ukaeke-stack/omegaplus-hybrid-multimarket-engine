@@ -80,3 +80,61 @@ def test_lifecycle_store_validates_records_and_limits():
     with pytest.raises(ValueError, match="limit"):
         store.list_events(limit=0)
     store.close()
+
+
+def test_run_lease_blocks_concurrent_supervisor_and_recovers_expired_run(tmp_path):
+    import time
+
+    path = str(tmp_path / "runs.sqlite")
+    first = SQLiteWorkerLifecycleStore(path)
+    acquired = first.acquire_run(
+        run_id="recoverable", owner_token="owner-a", max_restarts=2,
+        lease_seconds=0.02,
+    )
+    assert acquired == {"run_id": "recoverable", "attempts": 0, "restarts": 0}
+    with pytest.raises(RuntimeError, match="already leased"):
+        first.acquire_run(
+            run_id="recoverable", owner_token="owner-b", max_restarts=2,
+            lease_seconds=1,
+        )
+    first.transition_run(
+        run_id="recoverable", owner_token="owner-a", state="running",
+        attempts=1, restarts=1, lease_seconds=0.02,
+    )
+    time.sleep(0.03)
+    recovered = first.acquire_run(
+        run_id="recoverable", owner_token="owner-b", max_restarts=2,
+        lease_seconds=1,
+    )
+    assert recovered == {"run_id": "recoverable", "attempts": 1, "restarts": 1}
+    with pytest.raises(RuntimeError, match="lease was lost"):
+        first.transition_run(
+            run_id="recoverable", owner_token="owner-a", state="stopped",
+            attempts=1, restarts=1,
+        )
+    first.transition_run(
+        run_id="recoverable", owner_token="owner-b", state="stopped",
+        attempts=2, restarts=1,
+    )
+    with pytest.raises(RuntimeError, match="already stopped"):
+        first.acquire_run(
+            run_id="recoverable", owner_token="owner-c", max_restarts=2,
+        )
+    first.close()
+
+
+def test_supervisor_persists_restart_budget_and_requires_new_run_id_after_stop(tmp_path):
+    path = str(tmp_path / "runs.sqlite")
+    store = SQLiteWorkerLifecycleStore(path)
+    result = WorkerSupervisor(
+        worker_factory=SuccessfulWorker, sleep=lambda _delay: None,
+        lifecycle_store=store,
+    ).run(run_id="completed-run")
+    assert result["state"] == "stopped"
+    assert store.run_state("completed-run")["state"] == "stopped"
+    with pytest.raises(RuntimeError, match="already stopped"):
+        WorkerSupervisor(
+            worker_factory=SuccessfulWorker, sleep=lambda _delay: None,
+            lifecycle_store=store,
+        ).run(run_id="completed-run")
+    store.close()
