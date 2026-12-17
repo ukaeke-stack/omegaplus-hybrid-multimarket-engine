@@ -185,3 +185,23 @@ def test_expired_lease_cannot_be_failed_by_stale_worker():
             failed_at_utc="2026-12-17T12:00:06Z",
         )
     outbox.close()
+
+
+def test_outbox_event_identity_and_audit_records_are_append_only():
+    outbox = TransactionalOutbox()
+    enqueue(outbox, max_attempts=1)
+    claimed = outbox.claim(worker_id="worker-a", now=NOW)[0]
+    outbox.fail(
+        account_id="acct-a", event_id="event-1", lease_token=claimed.lease_token,
+        error="terminal failure", failed_at_utc=NOW_TEXT,
+    )
+    with pytest.raises(Exception, match="identity is immutable"):
+        outbox._db.execute(
+            "UPDATE outbox_events SET event_type='tampered' "
+            "WHERE account_id='acct-a' AND event_id='event-1'"
+        )
+    with pytest.raises(Exception, match="append-only"):
+        outbox._db.execute("DELETE FROM outbox_delivery_audit")
+    with pytest.raises(Exception, match="append-only"):
+        outbox._db.execute("DELETE FROM outbox_dead_letters")
+    outbox.close()
