@@ -12,7 +12,7 @@ from typing import Any
 
 from omegaplus_engine.models.expected_goals import ExpectedGoalsModel, RateStats
 
-SCHEMA = "omegaplus-expected-goals-v1"
+SCHEMA = "omegaplus-expected-goals-v2"
 
 
 def _finite_positive(value: Any, field: str) -> float:
@@ -46,6 +46,7 @@ def model_to_dict(model: ExpectedGoalsModel) -> dict[str, Any]:
         "team_home": rates(model.team_home),
         "team_away": rates(model.team_away),
         "training_rows": model.training_rows,
+        "training_fingerprint": model.training_fingerprint,
     }
 
 
@@ -53,7 +54,7 @@ def model_from_dict(payload: Any) -> ExpectedGoalsModel:
     """Validate and reconstruct a model from untrusted JSON-compatible data."""
     required = {"schema", "fit_cutoff_utc", "prior_strength", "global_home_goals",
                 "global_away_goals", "competition_rates", "team_home", "team_away",
-                "training_rows"}
+                "training_rows", "training_fingerprint"}
     if not isinstance(payload, dict) or set(payload) != required:
         raise ValueError("model payload has missing or unexpected fields")
     if payload["schema"] != SCHEMA:
@@ -107,6 +108,10 @@ def model_from_dict(payload: Any) -> ExpectedGoalsModel:
             output[key] = RateStats(*values)
         return output
 
+    fingerprint = payload["training_fingerprint"]
+    if not isinstance(fingerprint, str) or len(fingerprint) != 64 or any(ch not in "0123456789abcdef" for ch in fingerprint):
+        raise ValueError("training_fingerprint must be a lowercase SHA-256 hex digest")
+
     return ExpectedGoalsModel(
         fit_cutoff_utc=cutoff,
         prior_strength=prior,
@@ -116,6 +121,7 @@ def model_from_dict(payload: Any) -> ExpectedGoalsModel:
         team_home=parse_team_rates(payload["team_home"]),
         team_away=parse_team_rates(payload["team_away"]),
         training_rows=rows,
+        training_fingerprint=fingerprint,
     )
 
 
