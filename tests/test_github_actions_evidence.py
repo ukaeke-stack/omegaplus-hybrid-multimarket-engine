@@ -1,0 +1,117 @@
+from copy import deepcopy
+
+import pytest
+
+from omegaplus_engine.learning.github_actions_evidence import build_github_actions_evidence
+
+
+def fixtures():
+    attestation = {
+        "source_commit_sha": "a" * 40,
+        "model_artifact_fingerprint": "b" * 64,
+        "attestation_fingerprint": "c" * 64,
+    }
+    run = {
+        "id": 5001,
+        "repository": {"full_name": "owner/repo"},
+        "head_sha": "a" * 40,
+        "status": "completed",
+        "conclusion": "success",
+        "path": ".github/workflows/train.yml",
+        "run_started_at": "2026-01-01T10:00:00Z",
+        "updated_at": "2026-01-01T10:05:00Z",
+        "html_url": "https://github.com/owner/repo/actions/runs/5001",
+    }
+    jobs = {"jobs": [
+        {"id": 61, "name": "train", "status": "completed", "conclusion": "success"},
+        {"id": 62, "name": "package", "status": "completed", "conclusion": "success"},
+    ]}
+    artifacts = {"artifacts": [{
+        "id": 71, "name": "trained-model", "expired": False,
+        "digest": "sha256:" + "b" * 64,
+        "archive_download_url": "https://api.github.com/repos/owner/repo/actions/artifacts/71/zip",
+    }]}
+    return run, jobs, artifacts, attestation
+
+
+def build(run, jobs, artifacts, attestation):
+    return build_github_actions_evidence(
+        run, jobs, artifacts, expected_repository="owner/repo",
+        expected_commit_sha="a" * 40, artifact_name="trained-model",
+        training_attestation=attestation, recorded_at_utc="2026-01-01T10:06:00Z",
+    )
+
+
+def test_builds_deterministic_github_provider_evidence():
+    run, jobs, artifacts, attestation = fixtures()
+    first = build(run, jobs, artifacts, attestation)
+    second = build(run, jobs, artifacts, attestation)
+    assert first == second
+    assert first["provider"] == "github-actions"
+    assert first["provider_snapshot_shape_validated"] is True
+    assert first["provider_response_authenticated"] is False
+    assert first["artifact_bytes_fetched_or_hashed_here"] is False
+    assert first["github_artifact_id"] == 71
+
+
+@pytest.mark.parametrize("field,value", [
+    ("head_sha", "d" * 40),
+    ("status", "in_progress"),
+    ("conclusion", "failure"),
+])
+def test_rejects_run_mismatch_or_failure(field, value):
+    run, jobs, artifacts, attestation = fixtures()
+    run[field] = value
+    with pytest.raises(ValueError):
+        build(run, jobs, artifacts, attestation)
+
+
+def test_rejects_repository_mismatch():
+    run, jobs, artifacts, attestation = fixtures()
+    run["repository"]["full_name"] = "other/repo"
+    with pytest.raises(ValueError, match="repository mismatch"):
+        build(run, jobs, artifacts, attestation)
+
+
+def test_rejects_failed_or_incomplete_job():
+    run, jobs, artifacts, attestation = fixtures()
+    jobs["jobs"][0]["conclusion"] = "failure"
+    with pytest.raises(ValueError, match="did not complete"):
+        build(run, jobs, artifacts, attestation)
+
+
+def test_rejects_duplicate_job_ids():
+    run, jobs, artifacts, attestation = fixtures()
+    jobs["jobs"][1]["id"] = jobs["jobs"][0]["id"]
+    with pytest.raises(ValueError, match="duplicate"):
+        build(run, jobs, artifacts, attestation)
+
+
+def test_requires_exactly_one_named_nonexpired_artifact():
+    run, jobs, artifacts, attestation = fixtures()
+    artifacts["artifacts"].append(deepcopy(artifacts["artifacts"][0]))
+    with pytest.raises(ValueError, match="exactly one"):
+        build(run, jobs, artifacts, attestation)
+    artifacts["artifacts"].pop()
+    artifacts["artifacts"][0]["expired"] = True
+    with pytest.raises(ValueError, match="expired"):
+        build(run, jobs, artifacts, attestation)
+
+
+def test_rejects_missing_or_mismatched_artifact_digest():
+    run, jobs, artifacts, attestation = fixtures()
+    del artifacts["artifacts"][0]["digest"]
+    with pytest.raises(ValueError, match="digest"):
+        build(run, jobs, artifacts, attestation)
+    artifacts["artifacts"][0]["digest"] = "sha256:" + "d" * 64
+    with pytest.raises(ValueError, match="does not match"):
+        build(run, jobs, artifacts, attestation)
+
+
+def test_rejects_invalid_response_shapes_and_timestamps():
+    run, jobs, artifacts, attestation = fixtures()
+    with pytest.raises(ValueError, match="jobs array"):
+        build(run, {"jobs": "not-an-array"}, artifacts, attestation)
+    run["updated_at"] = "2025-12-31T09:00:00Z"
+    with pytest.raises(ValueError, match="timestamps"):
+        build(run, jobs, artifacts, attestation)
