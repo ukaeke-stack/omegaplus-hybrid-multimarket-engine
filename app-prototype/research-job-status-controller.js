@@ -16,11 +16,11 @@
   function snapshot(){return Object.freeze({...state});}
   function publish(next){state=Object.freeze(next);try{onChange(snapshot());}catch(_){}return snapshot();}
   async function retrieve(identity,signal){
+   const current=++sequence;
    const requestId=isRecord(identity)&&typeof identity.request_id==="string"?identity.request_id.trim():"";
    const jobId=isRecord(identity)&&typeof identity.job_id==="string"?identity.job_id.trim():"";
    if(!requestId||!jobId)return publish({phase:"blocked",status:"invalid_identity",data:null,error:{code:"invalid_identity"}});
    if(!client||typeof client.getStatus!=="function")return publish({phase:"blocked",status:"provider_adapter_unconfigured",data:null,error:null});
-   const current=++sequence;
    const identityKey=requestId+"::"+jobId;
    if(previousIdentity!==identityKey)previous=null;
    publish({phase:"loading",status:"retrieving",data:previous,error:null});
