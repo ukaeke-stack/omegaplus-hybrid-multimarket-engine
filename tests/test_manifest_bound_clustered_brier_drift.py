@@ -9,6 +9,7 @@ from omegaplus_engine.learning.cluster_assignment_provenance import (
     build_cluster_assignment_artifact,
 )
 from omegaplus_engine.learning.dataset_provenance import build_dataset_manifest
+from omegaplus_engine.learning.cross_window_cluster_identity import _canonical as identity_canonical
 from omegaplus_engine.learning.manifest_bound_clustered_brier_drift import (
     evaluate_manifest_bound_over25_clustered_brier_drift,
 )
@@ -76,6 +77,23 @@ def signed_attestation(artifact, key, issuer="trusted-league-source"):
         "scope": "cluster_assignment_artifact_v1",
         "issuer": issuer,
         "artifact_fingerprint": artifact["assignment_fingerprint"],
+        "issued_at_utc": "2026-03-10T12:00:00Z",
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                           ensure_ascii=False, allow_nan=False).encode("utf-8")
+    return {**payload, "signature": hmac.new(key, canonical, hashlib.sha256).hexdigest()}
+
+
+def signed_identity_contract(earlier_artifact, later_artifact, key):
+    payload = {
+        "scope": "omegaplus_cross_window_cluster_identity_v1",
+        "issuer": "trusted-league-source",
+        "earlier_assignment_fingerprint": earlier_artifact["assignment_fingerprint"],
+        "later_assignment_fingerprint": later_artifact["assignment_fingerprint"],
+        "identity_namespace": "league-x/season-2026/official-round",
+        "identity_contract_version": "1.0",
+        "stable_cluster_ids": sorted(earlier_artifact["assignments"].values()
+                                     and set(earlier_artifact["assignments"].values())),
         "issued_at_utc": "2026-03-10T12:00:00Z",
     }
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"),
@@ -219,5 +237,45 @@ def test_rejects_partial_external_attestation_configuration():
             later, predictions(later, 0.6), assignments(later),
             bootstrap_replicates=1000,
             earlier_attestation={"incomplete": True},
+        )
+
+
+def test_signed_identity_contract_enables_semantic_identity_report_flag():
+    earlier, later = windows()
+    earlier_artifact, later_artifact = assignments(earlier), assignments(later)
+    key = b"trusted-test-key-material-at-least-32-bytes"
+    report = evaluate_manifest_bound_over25_clustered_brier_drift(
+        earlier, predictions(earlier, 0.5), earlier_artifact,
+        later, predictions(later, 0.6), later_artifact,
+        minimum_sample_size=100, minimum_clusters=20, bootstrap_replicates=1000,
+        trusted_issuers={"trusted-league-source": key},
+        cross_window_identity_contract=signed_identity_contract(
+            earlier_artifact, later_artifact, key
+        ),
+    )
+    assert report["cross_window_cluster_semantic_identity_verified"] is True
+    assert report["cross_window_cluster_identity_contract_issuer"] == "trusted-league-source"
+    assert report["cross_window_cluster_identity_namespace"] == (
+        "league-x/season-2026/official-round"
+    )
+    assert report["cross_window_pairing_assumption"] == (
+        "issuer_signed_shared_identity_namespace_contract"
+    )
+    assert report["cross_window_cluster_dependence_accounted_for"] is False
+    assert report["cluster_independence_assumed"] is True
+
+
+def test_rejects_identity_contract_without_trusted_issuer_configuration():
+    earlier, later = windows()
+    earlier_artifact, later_artifact = assignments(earlier), assignments(later)
+    key = b"trusted-test-key-material-at-least-32-bytes"
+    with pytest.raises(ValueError, match="trusted_issuers is required"):
+        evaluate_manifest_bound_over25_clustered_brier_drift(
+            earlier, predictions(earlier, 0.5), earlier_artifact,
+            later, predictions(later, 0.6), later_artifact,
+            bootstrap_replicates=1000,
+            cross_window_identity_contract=signed_identity_contract(
+                earlier_artifact, later_artifact, key
+            ),
         )
 
