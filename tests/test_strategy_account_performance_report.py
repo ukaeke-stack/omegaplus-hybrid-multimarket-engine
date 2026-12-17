@@ -53,7 +53,7 @@ def test_daily_buckets_use_nigeria_calendar_date_and_cumulative_counts():
     # 23:30 UTC is 00:30 the following day in Nigeria (UTC+1).
     settle(ledger, "acct-a", "f-1", "s-1", 1, "2026-12-17T23:30:00Z")
     settle(ledger, "acct-a", "f-2", "s-2", 0, "2026-12-18T10:00:00Z")
-    settle(ledger, "acct-a", "f-3", "s-3", 1, "2026-12-18T22:30:00Z")
+    settle(ledger, "acct-a", "f-3", "s-3", 1, "2026-12-18T23:30:00Z")
 
     report = AccountPerformanceReportService(ledger).build("acct-a")
     assert [row["settlement_day_wat"] for row in report["daily"]] == [
