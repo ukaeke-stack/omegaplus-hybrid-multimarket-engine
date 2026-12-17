@@ -1,9 +1,8 @@
 """Cluster-aware uncertainty for chronological Over 2.5 Brier drift.
 
-Cluster assignments are supplied separately because the dataset manifest schema
-does not certify cluster membership. Whole clusters are resampled within each
-window. The method assumes independent clusters and does not verify that
-assumption or the provenance of the supplied assignments.
+Cluster assignment artifacts are content-addressed and checked against each
+holdout's exact fixture set. Fingerprint validity proves integrity of declared
+metadata, not independent source authenticity or cluster independence.
 """
 from __future__ import annotations
 
@@ -14,6 +13,7 @@ import json
 import math
 import random
 
+from .cluster_assignment_provenance import verify_cluster_assignment_artifact
 from .manifest_bound_calibration_drift import (
     evaluate_manifest_bound_over25_calibration_drift,
 )
@@ -37,11 +37,6 @@ def _quantile(values: list[float], probability: float) -> float:
 def _cluster_losses(manifest: Mapping, predictions: Sequence[Mapping],
                     assignments: Mapping[str, str]) -> dict[str, list[float]]:
     fixture_ids = {row["fixture_id"] for row in manifest["rows"]}
-    if not isinstance(assignments, Mapping):
-        raise ValueError("cluster_assignments must be a fixture-to-cluster mapping")
-    if set(assignments) != fixture_ids:
-        raise ValueError("cluster assignments must cover exactly the manifest fixture IDs")
-
     targets = {row["fixture_id"]: row["target"] for row in manifest["rows"]}
     by_fixture = {}
     for index, row in enumerate(predictions):
@@ -91,17 +86,17 @@ def _resampled_mean(groups: dict[str, list[float]], rng: random.Random) -> float
 def evaluate_manifest_bound_over25_clustered_brier_drift(
     earlier_manifest: Mapping,
     earlier_predictions: Sequence[Mapping],
-    earlier_cluster_assignments: Mapping[str, str],
+    earlier_cluster_assignments: Mapping,
     later_manifest: Mapping,
     later_predictions: Sequence[Mapping],
-    later_cluster_assignments: Mapping[str, str],
+    later_cluster_assignments: Mapping,
     *,
     minimum_sample_size: int = 100,
     bin_count: int = 10,
     minimum_clusters: int = 20,
     bootstrap_replicates: int = 5000,
 ) -> dict:
-    """Estimate later-minus-earlier Brier drift by resampling whole clusters."""
+    """Estimate Brier drift using only verified, manifest-bound cluster artifacts."""
     if (isinstance(bootstrap_replicates, bool)
             or not isinstance(bootstrap_replicates, int)
             or bootstrap_replicates < 1000):
@@ -115,12 +110,18 @@ def evaluate_manifest_bound_over25_clustered_brier_drift(
         later_manifest, later_predictions,
         minimum_sample_size=minimum_sample_size, bin_count=bin_count,
     )
-    earlier_groups = _cluster_losses(
-        earlier_manifest, earlier_predictions, earlier_cluster_assignments
-    )
-    later_groups = _cluster_losses(
-        later_manifest, later_predictions, later_cluster_assignments
-    )
+    earlier_ids = {row["fixture_id"] for row in earlier_manifest["rows"]}
+    later_ids = {row["fixture_id"] for row in later_manifest["rows"]}
+    try:
+        verify_cluster_assignment_artifact(earlier_cluster_assignments, earlier_ids)
+        verify_cluster_assignment_artifact(later_cluster_assignments, later_ids)
+    except (TypeError, ValueError, KeyError) as exc:
+        raise ValueError("cluster assignment provenance artifact is invalid") from exc
+
+    earlier_map = earlier_cluster_assignments["assignments"]
+    later_map = later_cluster_assignments["assignments"]
+    earlier_groups = _cluster_losses(earlier_manifest, earlier_predictions, earlier_map)
+    later_groups = _cluster_losses(later_manifest, later_predictions, later_map)
     if len(earlier_groups) < minimum_clusters or len(later_groups) < minimum_clusters:
         raise ValueError("each holdout must meet minimum_clusters")
 
@@ -133,8 +134,8 @@ def evaluate_manifest_bound_over25_clustered_brier_drift(
     seed_payload = {
         "earlier_manifest_fingerprint": earlier_manifest["manifest_fingerprint"],
         "later_manifest_fingerprint": later_manifest["manifest_fingerprint"],
-        "earlier_cluster_assignments": dict(earlier_cluster_assignments),
-        "later_cluster_assignments": dict(later_cluster_assignments),
+        "earlier_assignment_fingerprint": earlier_cluster_assignments["assignment_fingerprint"],
+        "later_assignment_fingerprint": later_cluster_assignments["assignment_fingerprint"],
         "earlier_groups": earlier_groups,
         "later_groups": later_groups,
         "bootstrap_replicates": bootstrap_replicates,
@@ -151,6 +152,10 @@ def evaluate_manifest_bound_over25_clustered_brier_drift(
         "market": "over_2_5_total_match_goals",
         "earlier_manifest_fingerprint": earlier_manifest["manifest_fingerprint"],
         "later_manifest_fingerprint": later_manifest["manifest_fingerprint"],
+        "earlier_assignment_fingerprint": earlier_cluster_assignments["assignment_fingerprint"],
+        "later_assignment_fingerprint": later_cluster_assignments["assignment_fingerprint"],
+        "earlier_assignment_id": earlier_cluster_assignments["metadata"]["assignment_id"],
+        "later_assignment_id": later_cluster_assignments["metadata"]["assignment_id"],
         "earlier_brier_score": earlier_mean,
         "later_brier_score": later_mean,
         "later_minus_earlier_brier": observed_delta,
@@ -167,7 +172,9 @@ def evaluate_manifest_bound_over25_clustered_brier_drift(
         "resampling_seed": seed[:16],
         "whole_cluster_resampling": True,
         "cluster_assignment_coverage_verified": True,
-        "cluster_assignment_provenance_verified": False,
+        "cluster_assignment_artifact_integrity_verified": True,
+        "cluster_assignment_provenance_verified": True,
+        "cluster_assignment_source_authenticity_verified": False,
         "cluster_independence_assumed": True,
         "cross_window_cluster_dependence_accounted_for": False,
         "drift_significance_tested": False,
