@@ -8,7 +8,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from omegaplus_engine.strategy.provider_trust_provenance import (
     SQLiteProviderTrustAudit, verify_signed_provider_trust_bundle,
 )
-from omegaplus_engine.strategy.provider_trust_store import parse_provider_trust_bundle
+from omegaplus_engine.strategy.provider_trust_store import (\n    ProviderTrustStoreManager, parse_provider_trust_bundle,\n)
 
 
 def make_bundle():
@@ -78,3 +78,86 @@ def test_trust_audit_chain_is_append_only_and_verifiable(tmp_path):
     with pytest.raises(Exception, match="append-only"):
         audit._db.execute("DELETE FROM provider_trust_audit WHERE sequence=1")
     audit.close()
+
+
+def _manager_bundle(version, provider_public, revoked=False):
+    return json.dumps({
+        "schema_version": 1, "store_id": "roots", "version": version,
+        "keys": [{
+            "key_id": "provider-key-1", "provider_id": "provider-a",
+            "public_key_b64": base64.b64encode(provider_public).decode(),
+            "revoked": revoked,
+        }],
+    }, sort_keys=True).encode()
+
+
+def test_signed_update_verifies_before_atomic_state_and_audit_commit(tmp_path):
+    provider = Ed25519PrivateKey.generate()
+    provider_public = provider.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw)
+    signer = Ed25519PrivateKey.generate()
+    root_public = signer.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw)
+    initial = parse_provider_trust_bundle(_manager_bundle(1, provider_public))
+    manager = ProviderTrustStoreManager(initial, database=str(tmp_path / "signed-update.sqlite"))
+
+    payload = _manager_bundle(2, provider_public, revoked=True)
+    raw = signed_wrapper(payload, signer)
+    manager.replace_signed(
+        raw, trusted_signing_keys={"root-1": root_public}, expected_store_id="roots")
+    assert manager.snapshot().version == 2
+    events = manager.audit_events()
+    assert len(events) == 1 and events[0][1] == "accepted"
+    assert events[0][4] == __import__("hashlib").sha256(raw).hexdigest()
+    assert manager.audit_chain_valid()
+    manager.close()
+
+
+def test_invalid_signed_update_is_audited_without_changing_trust_state(tmp_path):
+    provider = Ed25519PrivateKey.generate()
+    provider_public = provider.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw)
+    signer = Ed25519PrivateKey.generate()
+    root_public = signer.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw)
+    initial = parse_provider_trust_bundle(_manager_bundle(1, provider_public))
+    manager = ProviderTrustStoreManager(initial, database=str(tmp_path / "rejected-update.sqlite"))
+    payload = _manager_bundle(2, provider_public, revoked=True)
+    wrapper = json.loads(signed_wrapper(payload, signer))
+    wrapper["payload_b64"] = base64.b64encode(payload + b" ").decode()
+    raw = json.dumps(wrapper).encode()
+
+    with pytest.raises(ValueError, match="signature"):
+        manager.replace_signed(
+            raw, trusted_signing_keys={"root-1": root_public}, expected_store_id="roots")
+    assert manager.snapshot().version == 1
+    events = manager.audit_events()
+    assert len(events) == 1 and events[0][1] == "rejected"
+    assert events[0][3] == 1
+    assert events[0][4] == __import__("hashlib").sha256(raw).hexdigest()
+    assert manager.audit_chain_valid()
+    manager.close()
+
+
+def test_signed_update_rolls_back_state_when_audit_insert_fails(tmp_path):
+    provider = Ed25519PrivateKey.generate()
+    provider_public = provider.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw)
+    signer = Ed25519PrivateKey.generate()
+    root_public = signer.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw)
+    initial = parse_provider_trust_bundle(_manager_bundle(1, provider_public))
+    manager = ProviderTrustStoreManager(initial, database=str(tmp_path / "audit-failure.sqlite"))
+    manager._db.execute("""
+        CREATE TRIGGER fail_trust_audit_insert BEFORE INSERT ON provider_trust_audit
+        BEGIN SELECT RAISE(ABORT, 'simulated audit outage'); END
+    """)
+    manager._db.commit()
+    raw = signed_wrapper(_manager_bundle(2, provider_public, revoked=True), signer)
+
+    with pytest.raises(Exception, match="simulated audit outage"):
+        manager.replace_signed(
+            raw, trusted_signing_keys={"root-1": root_public}, expected_store_id="roots")
+    assert manager.snapshot().version == 1
+    assert manager.audit_events() == ()
+    manager.close()
