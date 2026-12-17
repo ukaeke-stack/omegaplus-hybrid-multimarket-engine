@@ -93,3 +93,63 @@ def test_rejects_prediction_coverage_mismatch():
     p, c = inputs(m)
     with pytest.raises(ValueError, match="prediction fixture coverage"):
         evaluate(m, p=p[:-1], c=c)
+
+
+def dependency_fixtures(m):
+    return [
+        {
+            "fixture_id": row["fixture_id"],
+            "home_team_id": f"home-{i}",
+            "away_team_id": f"away-{i}",
+            "competition_season_id": f"season-{i // 4}",
+            "time_block_id": f"block-{i // 4}",
+        }
+        for i, row in enumerate(m["rows"])
+    ]
+
+
+def test_integrated_dependency_components_feed_cluster_evaluator():
+    m = manifest()
+    p, _ = inputs(m)
+    report = evaluate_clustered_over25_holdout(
+        m, p, None,
+        preregistration_fingerprint="a" * 64,
+        baseline_model_fingerprint="b" * 64,
+        candidate_model_fingerprint="c" * 64,
+        bootstrap_iterations=1000, permutation_iterations=1000,
+        dependency_fixtures=dependency_fixtures(m),
+    )
+    assert report["cluster_count"] == 30
+    assert report["dependency_mode"] == "transitive_shared_team_competition_season_time_components"
+    assert len(report["dependency_components_fingerprint"]) == 64
+
+
+def test_integrated_components_reject_giant_dependency_component():
+    m = manifest()
+    p, _ = inputs(m)
+    fixtures = dependency_fixtures(m)
+    for row in fixtures:
+        row["home_team_id"] = "shared-team"
+    with pytest.raises(ValueError, match="cluster count"):
+        evaluate_clustered_over25_holdout(
+            m, p, None,
+            preregistration_fingerprint="a" * 64,
+            baseline_model_fingerprint="b" * 64,
+            candidate_model_fingerprint="c" * 64,
+            bootstrap_iterations=1000, permutation_iterations=1000,
+            dependency_fixtures=fixtures,
+        )
+
+
+def test_rejects_both_cluster_sources():
+    m = manifest()
+    p, c = inputs(m)
+    with pytest.raises(ValueError, match="not both"):
+        evaluate_clustered_over25_holdout(
+            m, p, c,
+            preregistration_fingerprint="a" * 64,
+            baseline_model_fingerprint="b" * 64,
+            candidate_model_fingerprint="c" * 64,
+            bootstrap_iterations=1000, permutation_iterations=1000,
+            dependency_fixtures=dependency_fixtures(m),
+        )
