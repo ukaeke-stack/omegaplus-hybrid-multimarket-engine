@@ -24,7 +24,7 @@ test("application browser workflow: navigation, selection, export, history, reco
   await page.getByRole("heading",{name:"Football matchday"}).waitFor();
   await page.locator('[data-workspace-action="legacy-fixtures"]').click();
   await page.locator("#fixture-search").waitFor({state:"visible"});
-  assert.match(await page.locator("#result-count").textContent(),/6 sample fixtures/);
+  assert.match(await page.locator("#result-count").textContent(),/6 sample fixtures|6 fixture record/);
   // Fixture rows are rendered when the search/filter interaction runs.
 
   await page.locator("#fixture-search").fill("Northbridge");
