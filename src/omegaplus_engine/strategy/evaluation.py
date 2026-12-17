@@ -112,6 +112,7 @@ def _candidate_probability(candidate: StrategyCandidate, training: list[MatchRec
             half_life_days=params["half_life_days"],
             prior_strength=params["prior_strength"],
             rho=params.get("rho", 0.0),
+            source_registry=source_registry,
         )
         prediction = model.predict(
             home_team=fixture.home_team,
@@ -273,6 +274,8 @@ def evaluate_rolling_origin(
     here; it must remain outside the supplied folds.
     """
     _validate_candidate(candidate, "candidate")
+    if not isinstance(source_registry, dict):
+        raise PermissionError("source_registry is required for strategy evaluation")
     if champion is not None:
         _validate_candidate(champion, "champion")
         if champion.market_id != candidate.market_id:
@@ -361,7 +364,9 @@ def evaluate_rolling_origin(
                     "match_id": fixture.match_id,
                     "fold_id": fold.fold_id,
                     "competition": fixture.competition,
-                    "probability": _candidate_probability(champion, training, fold, fixture),
+                    "probability": _candidate_probability(
+                        champion, training, fold, fixture, readiness_audit_fingerprint, source_registry
+                    ),
                     "outcome": outcome,
                 })
             fixture_competition = fixture.competition.strip().casefold()
