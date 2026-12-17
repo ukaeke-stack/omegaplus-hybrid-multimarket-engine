@@ -8,6 +8,11 @@ from __future__ import annotations
 from typing import Any, Protocol
 import hashlib
 import json
+import re
+
+
+def _is_sha256(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", value) is not None
 
 
 class AccountSettlementVerifier(Protocol):
@@ -60,7 +65,7 @@ class AccountVerifiedPerformanceReportService:
         if not isinstance(verification, dict) or verification.get("status") != "verified_audit_backed":
             raise PermissionError("account settlements are not backed by the trusted verification audit")
         audit_fingerprint = verification.get("audit_fingerprint")
-        if not isinstance(audit_fingerprint, str) or not audit_fingerprint.startswith("sha256:"):
+        if not _is_sha256(audit_fingerprint):
             raise PermissionError("trusted verifier did not provide a batch audit fingerprint")
         verified_rows = verification.get("verified_settlements")
         if not isinstance(verified_rows, list) or any(not isinstance(row, dict) for row in verified_rows):
@@ -69,14 +74,26 @@ class AccountVerifiedPerformanceReportService:
         evidence_pairs = [
             (row.get("settlement_id"), row.get("forecast_id")) for row in evidence
         ]
-        expected = set(evidence_pairs)
-        if len(expected) != len(evidence) or len({pair[0] for pair in evidence_pairs}) != len(evidence):
-            raise ValueError("account report contains duplicate settlement identities")
-        if any(not all(isinstance(value, str) and value for value in pair) for pair in expected):
+        if any(
+            not isinstance(value, str) or not value
+            for pair in evidence_pairs for value in pair
+        ):
             raise ValueError("account settlement evidence is missing stable identifiers")
+        expected = set(evidence_pairs)
+        if (
+            len(expected) != len(evidence)
+            or len({pair[0] for pair in evidence_pairs}) != len(evidence)
+            or report.get("settled_count") != len(evidence)
+        ):
+            raise ValueError("account report contains duplicate or inconsistent settlement identities")
         actual_pairs = [
             (row.get("settlement_id"), row.get("forecast_id")) for row in verified_rows
         ]
+        if any(
+            not isinstance(value, str) or not value
+            for pair in actual_pairs for value in pair
+        ):
+            raise PermissionError("trusted verifier returned incomplete settlement identities")
         if len(actual_pairs) != len(set(actual_pairs)) or set(actual_pairs) != expected:
             raise PermissionError("trusted audit evidence does not exactly cover the requested account settlements")
 
@@ -92,15 +109,22 @@ class AccountVerifiedPerformanceReportService:
                 or proof.get("candidate_id") != candidate
             ):
                 raise PermissionError("trusted audit proof scope does not match the requested account")
+            proof_scores = (proof.get("home_goals"), proof.get("away_goals"))
+            row_scores = (row.get("home_goals"), row.get("away_goals"))
             if (
-                proof.get("outcome") != row.get("outcome")
-                or proof.get("home_goals") != row.get("home_goals")
-                or proof.get("away_goals") != row.get("away_goals")
+                any(isinstance(score, bool) or not isinstance(score, int) or score < 0
+                    for score in proof_scores)
+                or any(isinstance(score, bool) or not isinstance(score, int) or score < 0
+                       for score in row_scores)
+                or isinstance(proof.get("outcome"), bool)
+                or proof.get("outcome") not in (0, 1)
+                or proof.get("outcome") != row.get("outcome")
+                or proof_scores != row_scores
             ):
                 raise PermissionError("trusted audit score or outcome does not match account settlement")
-            if proof.get("verification") != "verified" or not isinstance(
-                proof.get("audit_event_fingerprint"), str
-            ) or not proof["audit_event_fingerprint"].startswith("sha256:"):
+            if proof.get("verification") != "verified" or not _is_sha256(
+                proof.get("audit_event_fingerprint")
+            ):
                 raise PermissionError("trusted verifier returned an incomplete audit proof")
             source_ids = proof.get("verified_source_ids")
             group_ids = proof.get("independence_group_ids")
