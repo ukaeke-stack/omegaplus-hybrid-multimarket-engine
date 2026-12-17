@@ -8,7 +8,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from omegaplus_engine.strategy.provider_signing_roots import (
     ProviderSigningRootManager, SigningRootSnapshot, SigningRoot,
-    encode_signing_root_bundle, signed_root_update,
+    encode_signing_root_bundle, parse_signing_root_bundle, signed_root_update,
 )
 
 
@@ -47,7 +47,7 @@ def test_root_rotation_overlap_revocation_and_restart(tmp_path):
 
     reopened = ProviderSigningRootManager(bundle(1, [root("root-old", old_public)]), database=db)
     assert reopened.snapshot().version == 3
-    with pytest.raises(ValueError, match="revoked"):
+    with pytest.raises(ValueError, match="rejected"):
         reopened.replace_signed(signed_root_update(encode_signing_root_bundle(
             bundle(4, [root("root-old", old_public), root("root-new", new_public)])),
             old_private, "root-old"))
@@ -88,5 +88,4 @@ def test_root_bundle_rejects_naive_validity_timestamp():
     _, public = keypair()
     snapshot = bundle(1, [root("root-a", public, not_before="2030-01-01T00:00:00")])
     with pytest.raises(ValueError, match="UTC offset"):
-        encode_signing_root_bundle(snapshot)
-        # Parsing validates the timestamp.
+        parse_signing_root_bundle(encode_signing_root_bundle(snapshot))
