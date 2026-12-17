@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.source_registry import DataSource
 from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.evaluation import EvaluationFold
 from omegaplus_engine.strategy.registry import ExperimentRegistry
@@ -13,6 +14,9 @@ from omegaplus_engine.strategy.workflow import (
 
 UTC = timezone.utc
 BASE = datetime(2025, 1, 1, tzinfo=UTC)
+TEST_SOURCE = DataSource(source_id="test-source", provider_name="Synthetic workflow source",
+                         source_type="public_dataset", enabled=True, training_approved=True)
+TEST_SOURCE_REGISTRY = {TEST_SOURCE.source_id: TEST_SOURCE}
 
 
 def candidate(family="poisson_decay"):
@@ -64,6 +68,7 @@ def run(registry, *, models=None, minimum_total_samples=1):
         minimum_total_samples=minimum_total_samples,
         bootstrap_iterations=200,
         confidence_level=0.95,
+        source_registry=TEST_SOURCE_REGISTRY,
     )
 
 
@@ -120,6 +125,7 @@ def test_generated_workflow_is_deterministic_bounded_and_research_only():
         evaluated_at_utc=datetime(2027, 1, 1, tzinfo=UTC),
         strategy_families=("poisson_decay",),
         max_candidates=20, bootstrap_iterations=100,
+        source_registry=TEST_SOURCE_REGISTRY,
     )
     first_registry = ExperimentRegistry()
     first = generate_and_evaluate_registered_cohort(
