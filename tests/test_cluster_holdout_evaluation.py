@@ -205,7 +205,7 @@ def test_unequal_cluster_sizes_are_reported_and_evaluated():
     sizes = list(range(1, 41))
     for size in sizes:
         for _ in range(size):
-            row = m["rows"][cluster_index if False else len(predictions)]
+            row = m["rows"][len(predictions)]
             positive = row["target"] > 2
             predictions.append({
                 "fixture_id": row["fixture_id"],
