@@ -97,17 +97,22 @@ def run_calibration_stress_grid(
             seed=seed + index,
             **kwargs,
         )
-        rejection = report["empirical_rejection_rate"]
+        rejection = report["empirical_sign_flip_rejection_rate"]
+        joint_rejection = report["empirical_joint_rejection_rate"]
         coverage = report["empirical_interval_coverage"]
         rejection_count = round(rejection * repetitions)
+        joint_rejection_count = round(joint_rejection * repetitions)
         coverage_count = round(coverage * repetitions)
         results.append({
             "name": name,
             "scenario": dict(scenario),
             "seed": seed + index,
-            "empirical_rejection_rate": rejection,
-            "rejection_rate_mcse": math.sqrt(rejection * (1.0 - rejection) / repetitions),
-            "rejection_rate_mc_95_interval": _wilson_interval(rejection_count, repetitions),
+            "empirical_sign_flip_rejection_rate": rejection,
+            "sign_flip_rejection_rate_mcse": math.sqrt(rejection * (1.0 - rejection) / repetitions),
+            "sign_flip_rejection_rate_mc_95_interval": _wilson_interval(rejection_count, repetitions),
+            "empirical_joint_rejection_rate": joint_rejection,
+            "joint_rejection_rate_mcse": math.sqrt(joint_rejection * (1.0 - joint_rejection) / repetitions),
+            "joint_rejection_rate_mc_95_interval": _wilson_interval(joint_rejection_count, repetitions),
             "empirical_interval_coverage": coverage,
             "coverage_rate_mcse": math.sqrt(coverage * (1.0 - coverage) / repetitions),
             "coverage_rate_mc_95_interval": _wilson_interval(coverage_count, repetitions),
@@ -134,7 +139,7 @@ def run_calibration_stress_grid(
             "Monte Carlo intervals quantify simulation noise, not uncertainty about real-world validity.",
             "Every scenario inherits MODEL-32's exchangeable-cluster assumption; shock distributions are synthetic stress settings.",
             "Wilson intervals are descriptive Monte Carlo intervals and do not correct misspecified inference procedures.",
-            "The joint rejection rule is not the same estimand as the standalone permutation test's type-I error.",
+            "Standalone sign-flip rejection and the joint sign-flip-plus-bootstrap gate are reported separately.",
             "Scenario selection and parameter values must be preregistered; this tool does not enforce preregistration.",
         ],
     }
