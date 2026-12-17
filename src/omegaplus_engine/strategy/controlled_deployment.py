@@ -31,6 +31,21 @@ class DeploymentTarget(Protocol):
         """Return provider readback: market_id, release_id, artifact_digest."""
 
 
+class ProviderReadbackVerifier(Protocol):
+    """Verify provider identity and authenticity before parsing readback.
+
+    Implementations must verify a signed response or authenticated transport
+    peer, bind the verified response to expected_market_id, and reject replayed
+    or otherwise untrusted responses. A boolean in the response body is not
+    an authentication mechanism.
+    """
+
+    def verify(
+        self, readback: Mapping[str, object], *, expected_market_id: str,
+    ) -> bool:
+        """Return True only after cryptographic/transport trust verification."""
+
+
 class ControlledDeploymentAdapter:
     """Coordinate verified releases without embedding provider credentials."""
 
@@ -38,6 +53,7 @@ class ControlledDeploymentAdapter:
         self, *, registry: SQLiteArtifactRegistry, gate_policy: GatePolicy,
         verification_keys: Mapping[str, bytes], database: str = ":memory:",
         target: DeploymentTarget | None = None, enabled: bool = False,
+        readback_verifier: ProviderReadbackVerifier | None = None,
     ) -> None:
         if not isinstance(database, str) or not database.strip():
             raise ValueError("database must be a non-empty path")
@@ -48,6 +64,7 @@ class ControlledDeploymentAdapter:
         self.verification_keys = dict(verification_keys)
         self.target = target
         self.enabled = enabled
+        self.readback_verifier = readback_verifier
         self._db = sqlite3.connect(database, timeout=5.0)
         self._db.row_factory = sqlite3.Row
         if database != ":memory:":
@@ -260,6 +277,40 @@ class ControlledDeploymentAdapter:
             )
             self._db.commit()
             return {"decision": "unresolved", "reason": "target_readback_failed"}
+        if self.readback_verifier is None:
+            self._db.execute(
+                "INSERT INTO deployment_reconciliation_events "
+                "(idempotency_key,market_id,outcome,observed_at) VALUES(?,?,?,?)",
+                (idempotency_key, operation["market_id"],
+                 "readback_verifier_missing", observed_at),
+            )
+            self._db.commit()
+            return {"decision": "unresolved", "reason": "provider_readback_verifier_unconfigured"}
+        try:
+            verified = (
+                isinstance(readback, Mapping)
+                and self.readback_verifier.verify(
+                    readback, expected_market_id=operation["market_id"]
+                ) is True
+            )
+        except Exception as exc:
+            self._db.execute(
+                "INSERT INTO deployment_reconciliation_events "
+                "(idempotency_key,market_id,outcome,observed_at) VALUES(?,?,?,?)",
+                (idempotency_key, operation["market_id"],
+                 "readback_verification_error:" + type(exc).__name__, observed_at),
+            )
+            self._db.commit()
+            return {"decision": "unresolved", "reason": "provider_readback_verification_failed"}
+        if not verified:
+            self._db.execute(
+                "INSERT INTO deployment_reconciliation_events "
+                "(idempotency_key,market_id,outcome,observed_at) VALUES(?,?,?,?)",
+                (idempotency_key, operation["market_id"],
+                 "readback_authentication_failed", observed_at),
+            )
+            self._db.commit()
+            return {"decision": "unresolved", "reason": "provider_readback_authentication_failed"}
         try:
             validated = parse_provider_readback(
                 readback, expected_market_id=operation["market_id"]
