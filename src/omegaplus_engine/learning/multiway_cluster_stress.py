@@ -18,6 +18,8 @@ def _wilson_interval(successes: int, trials: int, z: float = 1.959963984540054) 
         raise ValueError("successes must be a non-negative integer")
     if isinstance(trials, bool) or not isinstance(trials, int) or trials < 1 or successes > trials:
         raise ValueError("trials must be positive and at least successes")
+    if successes == trials:
+        return (1.0 - z * z / (trials + z * z), 1.0)
     rate = successes / trials
     denominator = 1.0 + z * z / trials
     center = (rate + z * z / (2.0 * trials)) / denominator
