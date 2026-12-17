@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+
 from omegaplus_engine.strategy.account_forecast_ledger import AccountScopedForecastLedger
 from omegaplus_engine.strategy.account_performance_report import AccountPerformanceReportService
 
@@ -11,12 +13,14 @@ def publish(ledger, account, forecast_id, published_at="2026-12-17T10:00:00Z"):
 
 def settle(ledger, account, forecast_id, settlement_id, outcome, settled_at):
     goals = (2, 1) if outcome else (1, 1)
+    settled = datetime.fromisoformat(settled_at.replace("Z", "+00:00"))
+    retrieved = (settled + timedelta(minutes=5)).isoformat().replace("+00:00", "Z")
     return ledger.record_verified_settlement(
         account, forecast_id, settlement_id,
         home_goals=goals[0], away_goals=goals[1],
         source_provenance="upstream-adapter-reference",
         settled_at_utc=settled_at,
-        retrieved_at_utc="2026-12-18T00:30:00Z",
+        retrieved_at_utc=retrieved,
     )
 
 
@@ -42,23 +46,25 @@ def test_report_is_account_scoped_and_excludes_pending_from_accuracy():
 
 def test_daily_buckets_use_nigeria_calendar_date_and_cumulative_counts():
     ledger = AccountScopedForecastLedger()
-    publish(ledger, "acct-a", "f-1")
-    publish(ledger, "acct-a", "f-2")
-    publish(ledger, "acct-a", "f-3")
+    for forecast_id in ("f-1", "f-2", "f-3"):
+        publish(ledger, "acct-a", forecast_id)
     # 23:30 UTC is 00:30 the following day in Nigeria (UTC+1).
     settle(ledger, "acct-a", "f-1", "s-1", 1, "2026-12-17T23:30:00Z")
     settle(ledger, "acct-a", "f-2", "s-2", 0, "2026-12-18T10:00:00Z")
-    settle(ledger, "acct-a", "f-3", "s-3", 1, "2026-12-18T11:00:00Z")
+    settle(ledger, "acct-a", "f-3", "s-3", 1, "2026-12-18T22:30:00Z")
 
     report = AccountPerformanceReportService(ledger).build("acct-a")
     assert [row["settlement_day_wat"] for row in report["daily"]] == [
-        "2026-12-18", "2026-12-18"
-    ] if False else ["2026-12-18"]
-    day = report["daily"][0]
-    assert day["wins"] == 2
-    assert day["losses"] == 1
-    assert day["cumulative"]["settled_count"] == 3
-    assert day["cumulative"]["accuracy"] == 2 / 3
+        "2026-12-18", "2026-12-19"
+    ]
+    first, second = report["daily"]
+    assert first["wins"] == 1
+    assert first["losses"] == 1
+    assert first["cumulative"]["settled_count"] == 2
+    assert first["cumulative"]["accuracy"] == 0.5
+    assert second["wins"] == 1
+    assert second["cumulative"]["settled_count"] == 3
+    assert second["cumulative"]["accuracy"] == 2 / 3
 
 
 def test_report_rejects_non_over_2_5_market():
