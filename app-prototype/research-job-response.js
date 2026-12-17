@@ -42,6 +42,7 @@
   function validateTransition(previous, next) {
     if (!validateResponse(previous).valid || !validateResponse(next).valid) return { valid: false, errors: ["invalid_observation"] };
     if (previous.request_id !== next.request_id || previous.job_id !== next.job_id) return { valid: false, errors: ["job_identity_changed"] };
+    if (previous.created_at !== next.created_at) return { valid: false, errors: ["job_creation_time_changed"] };
     if (!canTransition(previous.status, next.status)) return { valid: false, errors: ["invalid_status_transition"] };
     if (Date.parse(next.updated_at) < Date.parse(previous.updated_at)) return { valid: false, errors: ["updated_at_regressed"] };
     if (TERMINAL.has(previous.status) && previous.status === next.status) {
