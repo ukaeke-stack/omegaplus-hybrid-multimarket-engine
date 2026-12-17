@@ -98,7 +98,7 @@ def evaluate_clustered_over25_holdout(
     targets = {}
     for row in holdout_manifest["rows"]:
         goals = row["target"]
-        if isinstance(goals, bool) or not isinstance(goals, (int, float)) or not math.isfinite(float(goals)) or goals < 0:
+        if isinstance(goals, bool) or not isinstance(goals, (int, float)) or not math.isfinite(float(goals)) or goals < 0 or not float(goals).is_integer():
             raise ValueError(f"fixture {row['fixture_id']} target must be finite non-negative total goals")
         targets[row["fixture_id"]] = int(goals > 2)
 
