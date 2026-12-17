@@ -24,6 +24,7 @@ test("application browser workflow: navigation, selection, export, history, reco
   await page.getByRole("heading",{name:"Football matchday"}).waitFor();
   // Exercise the legacy shell's exported canonical navigator directly.
   // Full-workspace action wiring is covered by workspace contract tests.
+  await page.waitForFunction(() => typeof window.OmegaLegacyFixtureView?.showFixtures === "function", null, {timeout:5000}).catch(() => { throw new Error("Legacy fixture bridge was not initialized. Browser errors: " + pageErrors.join(" | ")); });
   await page.evaluate(() => window.OmegaLegacyFixtureView.showFixtures());
   await page.locator("#view-fixtures.active #fixture-search").waitFor({state:"visible"});
   await page.locator("#all-fixtures [data-detail='fx-101']").waitFor({state:"visible"});
