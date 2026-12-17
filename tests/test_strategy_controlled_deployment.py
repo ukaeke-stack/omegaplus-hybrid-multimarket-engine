@@ -351,3 +351,65 @@ def test_reconciliation_fails_closed_when_trust_verifier_raises():
         "decision": "unresolved", "reason": "provider_readback_verification_failed"
     }
     assert adapter.current_release("over_2_5") is None
+
+
+def test_controlled_reconciliation_uses_real_ed25519_readback_verifier():
+    import base64
+    import json
+    from dataclasses import replace
+    from datetime import timedelta
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from omegaplus_engine.strategy.provider_replay_protection import ReplayProtectionStore
+    from omegaplus_engine.strategy.provider_response_signature import (
+        Ed25519ProviderResponseAuthenticator, TrustedProviderKey)
+    from omegaplus_engine.strategy.provider_response_trust import ProviderResponseEnvelope
+    from omegaplus_engine.strategy.provider_signed_readback import Ed25519ProviderReadbackVerifier
+
+    private = Ed25519PrivateKey.generate()
+    public = private.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw)
+    expected_request, expected_nonce = "readback-request", "readback-nonce"
+
+    class SignedTarget(FakeTarget):
+        def read_release(self, *, market_id):
+            claims = dict(self.current[market_id])
+            claims["authenticated"] = True
+            claims["consistency"] = "strong"
+            claims["revision"] = "signed-provider-revision"
+            body = json.dumps(claims, sort_keys=True, separators=(",", ":")).encode("ascii")
+            issued = datetime.now(timezone.utc) - timedelta(seconds=1)
+            expires = datetime.now(timezone.utc) + timedelta(seconds=45)
+            unsigned = ProviderResponseEnvelope(
+                body, b"pending", "provider-key", expected_request, expected_nonce,
+                market_id, "provider-a", issued, expires)
+            signed = replace(unsigned, signature=private.sign(
+                __import__(
+                    "omegaplus_engine.strategy.provider_response_signature",
+                    fromlist=["canonical_provider_response"]
+                ).canonical_provider_response(unsigned)))
+            claims["signed_envelope"] = {
+                "response_body_b64": base64.b64encode(body).decode("ascii"),
+                "signature_b64": base64.b64encode(signed.signature).decode("ascii"),
+                "key_id": signed.key_id, "request_id": signed.request_id,
+                "nonce": signed.nonce, "market_id": signed.market_id,
+                "provider_id": signed.provider_id,
+                "issued_at": issued.isoformat(), "expires_at": expires.isoformat(),
+            }
+            return claims
+
+    target = SignedTarget(fail=True)
+    verifier = Ed25519ProviderReadbackVerifier(
+        authenticator=Ed25519ProviderResponseAuthenticator([
+            TrustedProviderKey("provider-key", "provider-a", public)]),
+        replay_store=ReplayProtectionStore(), provider_id="provider-a",
+        challenge_lookup=lambda market: (expected_request, expected_nonce))
+    adapter, candidate, _ = setup(target=target, verifier=verifier)
+    result = adapter.deploy(
+        policy_evidence=candidate, release_id="release-2",
+        expected_current_release_id=None, idempotency_key="signed-reconcile", now=NOW)
+    assert result["decision"] == "outcome_unknown_requires_reconciliation"
+    reconciled = adapter.reconcile("signed-reconcile")
+    assert reconciled["decision"] == "reconciled_applied"
+    assert adapter.current_release("over_2_5")["current_release_id"] == "release-2"
+    assert len(target.calls) == 1
