@@ -17,7 +17,7 @@ def setup_verifier(private, expected=("request-1", "nonce-1")):
         authenticator=Ed25519ProviderResponseAuthenticator([
             TrustedProviderKey("key-1", "provider-a", public)]),
         replay_store=ReplayProtectionStore(), provider_id="provider-a",
-        challenge_lookup=lambda market: expected)
+        challenge_lookup=lambda market, request_id: expected)
 
 def make_readback(private, request_id="request-1", nonce="nonce-1"):
     now = datetime.now(timezone.utc)
