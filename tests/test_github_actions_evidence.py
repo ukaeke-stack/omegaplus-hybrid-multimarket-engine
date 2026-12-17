@@ -1,4 +1,7 @@
 from copy import deepcopy
+import hashlib
+import io
+import zipfile
 
 import pytest
 
@@ -26,12 +29,18 @@ def fixtures():
         {"id": 61, "name": "train", "status": "completed", "conclusion": "success", "completed_at": "2026-01-01T10:04:00Z"},
         {"id": 62, "name": "package", "status": "completed", "conclusion": "success", "completed_at": "2026-01-01T10:05:00Z"},
     ]}
+    model_bytes = b"trained model fixture bytes"
+    archive_buffer = io.BytesIO()
+    with zipfile.ZipFile(archive_buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("model/model.bin", model_bytes)
+    archive_bytes = archive_buffer.getvalue()
+    attestation["model_artifact_fingerprint"] = hashlib.sha256(model_bytes).hexdigest()
     artifacts = {"artifacts": [{
         "id": 71, "name": "trained-model", "expired": False,
-        "digest": "sha256:" + "b" * 64,
+        "digest": "sha256:" + hashlib.sha256(archive_bytes).hexdigest(),
         "archive_download_url": "https://api.github.com/repos/owner/repo/actions/artifacts/71/zip",
     }]}
-    return run, jobs, artifacts, attestation
+    return run, jobs, artifacts, attestation, archive_bytes
 
 
 def build(run, jobs, artifacts, attestation):
@@ -39,18 +48,21 @@ def build(run, jobs, artifacts, attestation):
         run, jobs, artifacts, expected_repository="owner/repo",
         expected_commit_sha="a" * 40, artifact_name="trained-model",
         training_attestation=attestation, recorded_at_utc="2026-01-01T10:06:00Z",
+        artifact_archive_bytes=archive_bytes, artifact_member_path="model/model.bin",
     )
 
 
 def test_builds_deterministic_github_provider_evidence():
-    run, jobs, artifacts, attestation = fixtures()
+    run, jobs, artifacts, attestation, archive_bytes = fixtures()
     first = build(run, jobs, artifacts, attestation)
     second = build(run, jobs, artifacts, attestation)
     assert first == second
     assert first["provider"] == "github-actions"
     assert first["provider_snapshot_shape_validated"] is True
     assert first["provider_response_authenticated"] is False
-    assert first["artifact_bytes_fetched_or_hashed_here"] is False
+    assert first["artifact_bytes_fetched_or_hashed_here"] is True
+    assert first["github_archive_sha256_verified"] is True
+    assert first["model_member_sha256_verified"] is True
     assert first["github_artifact_id"] == 71
 
 
@@ -60,7 +72,7 @@ def test_builds_deterministic_github_provider_evidence():
     ("conclusion", "failure"),
 ])
 def test_rejects_run_mismatch_or_failure(field, value):
-    run, jobs, artifacts, attestation = fixtures()
+    run, jobs, artifacts, attestation, archive_bytes = fixtures()
     run[field] = value
     with pytest.raises(ValueError):
         build(run, jobs, artifacts, attestation)
