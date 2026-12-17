@@ -43,11 +43,11 @@ class AccountBoundResultConsensusWriter:
             "verification_method": "hmac-sha256",
         }
         settlement_id = "settle-" + hashlib.sha256(f"{account_id}:{forecast_id}:{consensus.consensus_fingerprint}".encode()).hexdigest()[:24]
-        self.ledger.record_verified_settlement(
+        stored = self.ledger.record_verified_settlement(
             account_id=account_id, settlement_id=settlement_id, forecast_id=forecast_id,
             market_id=market, candidate_id=forecast["candidate_id"],
             canonical_match_id=record.match_id, home_goals=record.home_goals,
             away_goals=record.away_goals, outcome=outcome, settled_at_utc=settled_at_utc,
             source_provenance=provenance,
         )
-        return {"status":"settlement_recorded","settlement_id":settlement_id,"outcome":outcome}
+        return {"status":stored["status"],"settlement_id":settlement_id,"outcome":outcome}
