@@ -77,6 +77,8 @@ def test_account_report_is_only_published_after_exact_scoped_audit_verification(
     assert result["settlement_verification"] == "verified_audit_backed"
     assert result["settlement_evidence"][0]["verification"] == "verified_audit_match"
     assert result["settlement_evidence"][0]["independence_group_ids"] == ["group-a", "group-b"]
+    assert result["verification_audit_fingerprint"] == "sha256:batch"
+    assert result["report_id"] == result["report_fingerprint"]
 
 
 def test_unverified_status_is_fail_closed():
@@ -123,4 +125,20 @@ def test_independence_groups_must_be_distinct():
     proof["verified_settlements"][0]["independence_group_ids"] = ["same", "same"]
     service = AccountVerifiedPerformanceReportService(ReportBuilder(_report()), Verifier(proof))
     with pytest.raises(PermissionError, match="independent source"):
+        service.build_for_account("acct-a", "over_2_5", "champion")
+
+
+def test_verified_score_mismatch_is_rejected():
+    proof = _proof()
+    proof["verified_settlements"][0]["home_goals"] = 0
+    service = AccountVerifiedPerformanceReportService(ReportBuilder(_report()), Verifier(proof))
+    with pytest.raises(PermissionError, match="score or outcome"):
+        service.build_for_account("acct-a", "over_2_5", "champion")
+
+
+def test_missing_batch_audit_fingerprint_is_rejected():
+    proof = _proof()
+    proof.pop("audit_fingerprint")
+    service = AccountVerifiedPerformanceReportService(ReportBuilder(_report()), Verifier(proof))
+    with pytest.raises(PermissionError, match="batch audit fingerprint"):
         service.build_for_account("acct-a", "over_2_5", "champion")
