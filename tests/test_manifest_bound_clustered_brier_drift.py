@@ -77,6 +77,9 @@ def test_clustered_drift_is_deterministic_and_requires_verified_artifacts():
     assert first["paired_cluster_resampling_applied"] is True
     assert first["cross_window_cluster_dependence_accounted_for"] is False
     assert first["cross_window_cluster_semantic_identity_verified"] is False
+    assert first["cross_window_pairing_assumption"] == (
+        "declared_cluster_id_and_method_match_only"
+    )
     assert first["cluster_bootstrap_95pct_interval"]["method"] == (
         "paired_stable_cluster_whole_cluster_percentile_bootstrap"
     )
