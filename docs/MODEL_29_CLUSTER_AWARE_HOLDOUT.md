@@ -23,3 +23,10 @@ The existing MODEL-26 manifest schema has no cluster field. This module therefor
 ## Safety boundary
 
 No provider authentication, data-rights verification, label audit, preregistration timestamp proof, training, champion selection, forecasting activation, or deployment is performed. Synthetic tests validate software behavior only; they do not demonstrate predictive superiority on real football data.
+
+
+## MODEL-31 integration
+
+The evaluator now accepts MODEL-30 fixture dependency records directly through the dependency_fixtures argument. It builds transitive components from shared teams, competition-season IDs, and time blocks, requires exact holdout fixture coverage, fingerprints the component mapping into the evaluation seed and report, and rejects simultaneous use of an independent caller mapping.
+
+If this conservative grouping yields fewer than the configured minimum number of components, evaluation stops. Do not split components to force a statistical pass.
