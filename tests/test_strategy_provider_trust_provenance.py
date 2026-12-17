@@ -187,7 +187,8 @@ def test_managed_signing_root_resolves_provider_trust_update_and_audits(tmp_path
 
     raw = signed_wrapper(_manager_bundle(2, provider_public, revoked=True), signer, key_id="root-current")
     trust.replace_signed_managed(
-        raw, signing_root_manager=roots, expected_store_id="roots")
+        raw, signing_root_manager=roots, expected_store_id="roots",
+        expected_signing_root_store_id="root-authority")
     assert trust.snapshot().version == 2
     assert trust.audit_events()[0][1] == "accepted"
 
@@ -203,9 +204,35 @@ def test_managed_signing_root_resolves_provider_trust_update_and_audits(tmp_path
     rejected = signed_wrapper(_manager_bundle(3, provider_public), signer, key_id="root-current")
     with pytest.raises(ValueError, match="unknown or revoked"):
         trust.replace_signed_managed(
-            rejected, signing_root_manager=roots, expected_store_id="roots")
+            rejected, signing_root_manager=roots, expected_store_id="roots",
+            expected_signing_root_store_id="root-authority")
     assert trust.snapshot().version == 2
     assert [event[1] for event in trust.audit_events()] == ["accepted", "rejected"]
     assert trust.audit_chain_valid()
+    trust.close()
+    roots.close()
+
+
+def test_managed_signing_root_store_identity_is_pinned_and_rejection_audited(tmp_path):
+    provider = Ed25519PrivateKey.generate()
+    provider_public = provider.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw)
+    signer = Ed25519PrivateKey.generate()
+    root_public = signer.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw)
+    initial = parse_provider_trust_bundle(_manager_bundle(1, provider_public))
+    trust = ProviderTrustStoreManager(initial, database=str(tmp_path / "identity-trust.sqlite"))
+    roots = ProviderSigningRootManager(
+        SigningRootSnapshot("unexpected-root-authority", 1, (
+            SigningRoot("root-current", root_public, False, None, None),
+        )), database=str(tmp_path / "identity-roots.sqlite"))
+    raw = signed_wrapper(_manager_bundle(2, provider_public), signer, key_id="root-current")
+
+    with pytest.raises(ValueError, match="signing-root store identity mismatch"):
+        trust.replace_signed_managed(
+            raw, signing_root_manager=roots, expected_store_id="roots",
+            expected_signing_root_store_id="root-authority")
+    assert trust.snapshot().version == 1
+    assert [event[1] for event in trust.audit_events()] == ["rejected"]
     trust.close()
     roots.close()
