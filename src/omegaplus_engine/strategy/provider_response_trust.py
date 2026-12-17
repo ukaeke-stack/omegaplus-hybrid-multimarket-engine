@@ -7,7 +7,7 @@ that includes every envelope field and response bytes.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from typing import Protocol
 
 from .provider_replay_protection import ReplayProtectionStore
