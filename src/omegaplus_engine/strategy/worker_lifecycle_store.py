@@ -141,6 +141,46 @@ class SQLiteWorkerLifecycleStore:
         if cursor.rowcount != 1:
             raise RuntimeError("supervisor run lease was lost")
 
+    def transition_with_event(
+        self, *, run_id: str, owner_token: str, snapshot: dict[str, Any],
+        lease_seconds: float = 3600.0, now: float | None = None,
+    ) -> dict[str, int]:
+        """Atomically append the audit event and advance recoverable run state."""
+        if not isinstance(snapshot, dict):
+            raise ValueError("snapshot must be a dictionary")
+        state = snapshot.get("state")
+        attempt, restarts = snapshot.get("attempt"), snapshot.get("restarts")
+        if state not in self._STATES:
+            raise ValueError("unsupported lifecycle state")
+        if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 1:
+            raise ValueError("attempt must be a positive integer")
+        if isinstance(restarts, bool) or not isinstance(restarts, int) or restarts < 0:
+            raise ValueError("restarts must be a non-negative integer")
+        details = {key: snapshot[key] for key in ("error", "delay_seconds") if key in snapshot}
+        details_json = json.dumps(details, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        occurred = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        current = time.time() if now is None else float(now)
+        expiry = None if state in {"stopped", "terminal_failure"} else current + lease_seconds
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            cursor = self._db.execute(
+                """INSERT INTO worker_lifecycle_events
+                (occurred_at_utc,state,attempt,restarts,details_json) VALUES(?,?,?,?,?)""",
+                (occurred, state, attempt, restarts, details_json),
+            )
+            updated = self._db.execute(
+                """UPDATE worker_supervisor_runs SET state=?,attempts=?,restarts=?,
+                lease_expires_epoch=? WHERE run_id=? AND owner_token=?""",
+                (state, attempt, restarts, expiry, run_id, owner_token),
+            )
+            if updated.rowcount != 1:
+                raise RuntimeError("supervisor run lease was lost")
+            self._db.commit()
+            return {"sequence": int(cursor.lastrowid)}
+        except Exception:
+            self._db.rollback()
+            raise
+
     def run_state(self, run_id: str) -> dict[str, Any] | None:
         row = self._db.execute(
             "SELECT run_id,max_restarts,attempts,restarts,state,lease_expires_epoch "
