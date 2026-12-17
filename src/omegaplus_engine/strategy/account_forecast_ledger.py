@@ -243,14 +243,37 @@ class AccountScopedForecastLedger:
         binding = self.get_fixture_binding_for_account(account_id, forecast_id)
         if not binding or binding["canonical_match_id"] != canonical_match_id:
             raise ValueError("settlement fixture does not match reviewed account binding")
+        from datetime import datetime
+        try:
+            settled_at = datetime.fromisoformat(settled_at_utc.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError("settled_at_utc must be an ISO-8601 timestamp") from exc
+        if settled_at.tzinfo is None or settled_at.utcoffset() is None:
+            raise ValueError("settled_at_utc must be timezone-aware")
         provenance_json = json.dumps(source_provenance, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        values = (
+            account_id, settlement_id, forecast_id, market_id, candidate_id,
+            canonical_match_id, home_goals, away_goals, expected_outcome, settled_at_utc,
+            provenance_json,
+        )
+        existing = self._db.execute(
+            "SELECT * FROM verified_settlements WHERE account_id=? AND settlement_id=?",
+            (account_id, settlement_id),
+        ).fetchone()
+        if existing is not None:
+            existing_values = tuple(existing[key] for key in (
+                "account_id", "settlement_id", "forecast_id", "market_id", "candidate_id",
+                "canonical_match_id", "home_goals", "away_goals", "outcome",
+                "settled_at_utc", "source_provenance",
+            ))
+            if existing_values != values:
+                raise ValueError("conflicting reuse of verified settlement identifier")
+            return {"status": "existing_settlement_reused", "settlement_id": settlement_id}
         self._db.execute(
-            "INSERT INTO verified_settlements VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            (account_id, settlement_id, forecast_id, market_id, candidate_id,
-             canonical_match_id, home_goals, away_goals, expected_outcome, settled_at_utc,
-             provenance_json),
+            "INSERT INTO verified_settlements VALUES (?,?,?,?,?,?,?,?,?,?,?)", values
         )
         self._db.commit()
+        return {"status": "settlement_recorded", "settlement_id": settlement_id}
 
     def list_verified_settlements_for_account(self, account_id: str, market_id: str, candidate_id: str):
         rows = self._db.execute(
