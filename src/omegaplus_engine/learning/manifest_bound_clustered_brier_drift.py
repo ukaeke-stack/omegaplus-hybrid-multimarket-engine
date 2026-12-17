@@ -15,6 +15,7 @@ import random
 
 from .cluster_assignment_provenance import verify_cluster_assignment_artifact
 from .cluster_assignment_attestation import verify_cluster_assignment_attestation
+from .cross_window_cluster_identity import verify_cross_window_cluster_identity_contract
 from .manifest_bound_calibration_drift import (
     evaluate_manifest_bound_over25_calibration_drift,
 )
@@ -108,6 +109,7 @@ def evaluate_manifest_bound_over25_clustered_brier_drift(
     earlier_attestation: Mapping | None = None,
     later_attestation: Mapping | None = None,
     trusted_issuers: Mapping[str, bytes] | None = None,
+    cross_window_identity_contract: Mapping | None = None,
 ) -> dict:
     """Estimate Brier drift using only verified, manifest-bound cluster artifacts."""
     if (isinstance(bootstrap_replicates, bool)
@@ -150,6 +152,27 @@ def evaluate_manifest_bound_over25_clustered_brier_drift(
     else:
         earlier_attestation_issuer = None
         later_attestation_issuer = None
+
+    identity_contract_issuer = None
+    identity_namespace = None
+    identity_contract_version = None
+    if cross_window_identity_contract is not None:
+        if trusted_issuers is None:
+            raise ValueError(
+                "trusted_issuers is required to verify cross-window identity contract"
+            )
+        try:
+            identity_result = verify_cross_window_cluster_identity_contract(
+                cross_window_identity_contract,
+                earlier_cluster_assignments,
+                later_cluster_assignments,
+                trusted_issuers,
+            )
+        except (TypeError, ValueError, KeyError, AttributeError) as exc:
+            raise ValueError("cross-window cluster identity contract is invalid") from exc
+        identity_contract_issuer = identity_result["issuer"]
+        identity_namespace = identity_result["identity_namespace"]
+        identity_contract_version = identity_result["identity_contract_version"]
 
     earlier_metadata = earlier_cluster_assignments["metadata"]
     later_metadata = later_cluster_assignments["metadata"]
@@ -231,8 +254,15 @@ def evaluate_manifest_bound_over25_clustered_brier_drift(
         "paired_cluster_resampling_applied": True,
         "cross_window_cluster_dependence_accounted_for": False,
         "cross_window_cluster_identity_matching": "exact_cluster_id_set",
-        "cross_window_pairing_assumption": "declared_cluster_id_and_method_match_only",
-        "cross_window_cluster_semantic_identity_verified": False,
+        "cross_window_pairing_assumption": (
+            "issuer_signed_shared_identity_namespace_contract"
+            if identity_contract_issuer is not None
+            else "declared_cluster_id_and_method_match_only"
+        ),
+        "cross_window_cluster_semantic_identity_verified": identity_contract_issuer is not None,
+        "cross_window_cluster_identity_contract_issuer": identity_contract_issuer,
+        "cross_window_cluster_identity_namespace": identity_namespace,
+        "cross_window_cluster_identity_contract_version": identity_contract_version,
         "drift_significance_tested": False,
         "holdout_custody_verified": False,
         "source_authenticity_verified": False,
