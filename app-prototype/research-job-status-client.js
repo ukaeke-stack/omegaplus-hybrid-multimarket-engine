@@ -16,7 +16,7 @@
   if(typeof validateResponse!=="function")throw new Error("A research-job response validator is required.");
   if(typeof validateTransition!=="function")throw new Error("A research-job transition validator is required.");
   const generations=new Map();
-  const keyFor=(requestId,jobId)=>requestId+"::"+jobId;
+  const keyFor=(requestId,jobId)=>JSON.stringify([requestId,jobId]);
   function invalidate(identity){
    if(!isRecord(identity)||typeof identity.request_id!=="string"||identity.request_id.trim().length===0||typeof identity.job_id!=="string"||identity.job_id.trim().length===0)return {ok:false,status:"invalid_identity"};
    const key=keyFor(identity.request_id,identity.job_id);
