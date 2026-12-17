@@ -8,7 +8,7 @@ import json
 import sqlite3
 import threading
 from dataclasses import dataclass
-from typing import Mapping
+from typing import Mapping\nfrom datetime import datetime
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -28,7 +28,8 @@ def _b64(value: object, field: str) -> bytes:
 
 
 def verify_signed_provider_trust_bundle(
-    raw: bytes, *, trusted_signing_keys: Mapping[str, bytes]
+    raw: bytes, *, trusted_signing_keys: Mapping[str, bytes] | None = None,
+    signing_root_manager=None, now: datetime | None = None,
 ) -> ProviderTrustStoreSnapshot:
     """Verify an Ed25519-signed wrapper before parsing its embedded public-key bundle."""
     if not isinstance(raw, bytes) or not raw or len(raw) > 1_500_000:
@@ -46,7 +47,15 @@ def verify_signed_provider_trust_bundle(
     key_id = wrapper["signing_key_id"]
     if not isinstance(key_id, str) or not key_id.strip():
         raise ValueError("signing_key_id must be non-empty")
-    public_bytes = trusted_signing_keys.get(key_id)
+    if (trusted_signing_keys is None) == (signing_root_manager is None):
+        raise ValueError("provide exactly one trusted key mapping or managed signing-root manager")
+    if signing_root_manager is not None:
+        resolver = getattr(signing_root_manager, "resolve", None)
+        if not callable(resolver):
+            raise TypeError("signing_root_manager must implement resolve()")
+        public_bytes = resolver(key_id, now=now)
+    else:
+        public_bytes = trusted_signing_keys.get(key_id)
     if not isinstance(public_bytes, bytes) or len(public_bytes) != 32:
         raise ValueError("unknown or invalid trust-bundle signing key")
     payload = _b64(wrapper["payload_b64"], "payload_b64")
