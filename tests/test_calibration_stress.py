@@ -17,6 +17,8 @@ def test_stress_grid_is_deterministic_and_reports_mc_uncertainty():
     scenarios = [
         {"name": "null-small-clusters", "cluster_count": 12, "true_improvement": 0.0},
         {"name": "positive-effect", "cluster_count": 18, "true_improvement": 0.03},
+        {"name": "asymmetric-shock", "cluster_count": 16, "cluster_shock_distribution": "centered_exponential"},
+        {"name": "heavy-tail-shock", "cluster_count": 16, "cluster_shock_distribution": "student_t", "student_t_degrees_freedom": 3.5},
     ]
     kwargs = dict(
         repetitions=20,
@@ -27,7 +29,7 @@ def test_stress_grid_is_deterministic_and_reports_mc_uncertainty():
     first = run_calibration_stress_grid(scenarios, **kwargs)
     second = run_calibration_stress_grid(scenarios, **kwargs)
     assert first == second
-    assert first["scenario_count"] == 2
+    assert first["scenario_count"] == 4
     for row in first["results"]:
         assert 0 <= row["rejection_rate_mc_95_interval"][0]
         assert row["rejection_rate_mc_95_interval"][1] <= 1
