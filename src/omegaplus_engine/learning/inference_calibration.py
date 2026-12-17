@@ -82,6 +82,7 @@ def simulate_cluster_inference_calibration(
 
     rng = random.Random(seed)
     rejected = 0
+    sign_flip_rejected = 0
     covered = 0
     interval_widths = []
     observed_effects = []
@@ -123,6 +124,7 @@ def simulate_cluster_inference_calibration(
             permuted = math.fsum(value if rng.getrandbits(1) else -value for value in sums) / total_n
             extreme += int(permuted >= estimate - 1e-15)
         p_value = (extreme + 1) / (permutation_iterations + 1)
+        sign_flip_rejected += int(p_value <= 0.05)
         rejected += int(p_value <= 0.05 and lower > 0)
 
     result = {
@@ -141,6 +143,8 @@ def simulate_cluster_inference_calibration(
         "bootstrap_iterations": bootstrap_iterations,
         "permutation_iterations": permutation_iterations,
         "seed": seed,
+        "empirical_sign_flip_rejection_rate": sign_flip_rejected / repetitions,
+        "empirical_joint_rejection_rate": rejected / repetitions,
         "empirical_rejection_rate": rejected / repetitions,
         "empirical_interval_coverage": covered / repetitions,
         "mean_interval_width": math.fsum(interval_widths) / repetitions,
@@ -154,7 +158,8 @@ def simulate_cluster_inference_calibration(
             "The simulator assumes exchangeable clusters; the selected shared-shock distribution is synthetic and may not match football dependence.",
             "Centered-exponential shocks are asymmetric, so cluster sign-flip exchangeability is not justified under that scenario.",
             "The sign-flip test requires symmetric cluster-level null contributions; this is not guaranteed by pairing.",
-            "The reported rejection rate combines the one-sided sign-flip test and a positive lower bootstrap bound.",
+            "empirical_sign_flip_rejection_rate is the standalone one-sided sign-flip rejection frequency.",
+            "empirical_joint_rejection_rate additionally requires a positive bootstrap lower bound and is a different estimand.",
             "A single parameter configuration is not a comprehensive calibration study."
         ],
     }
