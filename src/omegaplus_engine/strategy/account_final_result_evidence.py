@@ -1,0 +1,28 @@
+"""Account settlement input carrying a cryptographically verified provider envelope."""
+from dataclasses import dataclass
+from datetime import datetime
+from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.result_evidence import VerifiedResultPayload
+
+@dataclass(frozen=True, slots=True)
+class AccountAuthenticatedFinalResult:
+    canonical_match_id: str
+    competition: str
+    home_team: str
+    away_team: str
+    kickoff_utc: datetime
+    final_status: str
+    match_record: MatchRecord
+    provider_payload: VerifiedResultPayload
+
+    def __post_init__(self):
+        if not isinstance(self.provider_payload, VerifiedResultPayload):
+            raise PermissionError("provider payload must be cryptographically verified")
+        if self.final_status != "FT":
+            raise PermissionError("only full-time results may be settled")
+        if self.match_record.source != self.provider_payload.source_id:
+            raise PermissionError("result source does not match verified provider identity")
+        if self.match_record.match_id != self.canonical_match_id:
+            raise PermissionError("result fixture identity mismatch")
+        if (self.match_record.competition, self.match_record.home_team, self.match_record.away_team, self.match_record.kickoff_utc) != (self.competition, self.home_team, self.away_team, self.kickoff_utc):
+            raise PermissionError("result fixture metadata mismatch")
