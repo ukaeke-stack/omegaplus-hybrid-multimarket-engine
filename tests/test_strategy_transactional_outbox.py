@@ -290,3 +290,38 @@ def test_dead_letter_redrive_rejects_non_dead_or_reused_identity():
             redriven_at_utc=NOW_TEXT,
         )
     outbox.close()
+
+
+def test_backup_creates_consistent_verified_snapshot_and_restores_state(tmp_path):
+    database = tmp_path / "source.sqlite"
+    backup = tmp_path / "backup" / "outbox-backup.sqlite"
+    original = TransactionalOutbox(str(database))
+    enqueue(original)
+    original.claim(worker_id="worker-a", now=NOW)
+    result = original.backup_to(str(backup))
+    assert result["status"] == "backup_verified"
+    assert result["integrity"] == "ok"
+    assert result["foreign_key_errors"] == 0
+    assert TransactionalOutbox.verify_database(str(backup))["status"] == "verified"
+
+    restored = TransactionalOutbox(str(backup))
+    event = restored.get_event(account_id="acct-a", event_id="event-1")
+    assert event["status"] == "inflight"
+    assert len(restored.list_audit(account_id="acct-a", event_id="event-1")) == 2
+    restored.close()
+    original.close()
+
+
+def test_backup_rejects_empty_and_same_database_destination(tmp_path):
+    database = tmp_path / "source.sqlite"
+    outbox = TransactionalOutbox(str(database))
+    with pytest.raises(ValueError, match="non-empty"):
+        outbox.backup_to(" ")
+    with pytest.raises(ValueError, match="differ"):
+        outbox.backup_to(str(database))
+    outbox.close()
+
+
+def test_verify_database_rejects_missing_file(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        TransactionalOutbox.verify_database(str(tmp_path / "missing.sqlite"))
