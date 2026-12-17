@@ -123,6 +123,8 @@ def _prepare_window(manifest: Mapping, predictions: Sequence[Mapping],
     if len(grouped) < minimum_clusters:
         raise ValueError("cluster count is below minimum_clusters")
     normalized.sort(key=lambda row: (row["cluster_id"], row["fixture_id"]))
+    for cluster_rows in grouped.values():
+        cluster_rows.sort(key=lambda row: row["fixture_id"])
     cluster_ids = sorted(grouped)
     return {
         "dataset_id": metadata["dataset_id"],
