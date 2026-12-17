@@ -23,11 +23,13 @@ exchangeable clusters and Gaussian shared-shock assumptions. They do not
 cover heavy-tailed or asymmetric cluster effects, multiway dependence, or
 cross-cluster team/time dependence.
 
-The reported rejection frequency is the joint rule requiring both a
-one-sided sign-flip p-value at or below 0.05 and a positive lower bootstrap
-bound. It must not be described as the standalone permutation test's type-I
-error. A future study should report the standalone test and interval coverage
-separately under a wider set of justified data-generating processes.
+The standalone sign-flip rejection frequency and the joint gate frequency
+are distinct estimands. Only the former is the empirical rejection frequency
+of the sign-flip test; the latter additionally requires a positive bootstrap
+lower bound. Under centered-exponential shocks, sign symmetry is violated, so
+the sign-flip rejection frequency is a stress diagnostic rather than a valid
+nominal type-I error estimate. The bootstrap coverage result is reported
+separately.
 
 ## Safety boundary
 
