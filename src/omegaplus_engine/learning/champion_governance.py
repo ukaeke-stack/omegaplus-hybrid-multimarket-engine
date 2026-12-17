@@ -141,8 +141,41 @@ class ChampionGovernanceRegistry:
 
     def record(self, event: Mapping) -> str:
         data = dict(event)
-        rebuilt = build_governance_event({k: v for k, v in data.items() if k != "event_fingerprint"})
-        if data.get("event_fingerprint") != rebuilt["event_fingerprint"] or data != rebuilt:
+        common = {
+            "schema", "event_id", "action", "model_fingerprint",
+            "occurred_at_utc", "approver_id", "reason",
+            "explicit_authorization_attested", "authorization_scope",
+            "evidence_fingerprint",
+        }
+        if data.get("action") == "approve_champion":
+            expected = common | {"validation_report_fingerprint", "event_fingerprint"}
+            if data.get("authorization_scope") != "champion_selection_only":
+                raise ValueError("champion approval scope must be champion_selection_only")
+            _fingerprint(data.get("validation_report_fingerprint"), "validation_report_fingerprint")
+        elif data.get("action") == "approve_rollback":
+            expected = common | {"current_champion_fingerprint", "rollback_target_fingerprint", "event_fingerprint"}
+            _fingerprint(data.get("current_champion_fingerprint"), "current_champion_fingerprint")
+            _fingerprint(data.get("rollback_target_fingerprint"), "rollback_target_fingerprint")
+            if data.get("authorization_scope") != "rollback_only":
+                raise ValueError("rollback approval scope must be rollback_only")
+            if data.get("model_fingerprint") != data.get("rollback_target_fingerprint") or data.get("current_champion_fingerprint") == data.get("rollback_target_fingerprint"):
+                raise ValueError("rollback target binding is invalid")
+        else:
+            raise ValueError("action must be approve_champion or approve_rollback")
+        if set(data) != expected or data.get("schema") != _SCHEMA:
+            raise ValueError("stored governance event does not match the exact schema")
+        for field in ("event_id", "approver_id", "reason"):
+            if not isinstance(data.get(field), str) or not data[field].strip():
+                raise ValueError(f"{field} must be non-empty")
+        if data.get("explicit_authorization_attested") is not True:
+            raise ValueError("explicit operator authorization must be attested")
+        _fingerprint(data.get("model_fingerprint"), "model_fingerprint")
+        _fingerprint(data.get("evidence_fingerprint"), "evidence_fingerprint")
+        occurred = _timestamp(data.get("occurred_at_utc"))
+        normalized = {**data, "occurred_at_utc": occurred.isoformat().replace("+00:00", "Z")}
+        payload = {k: v for k, v in normalized.items() if k != "event_fingerprint"}
+        actual = hashlib.sha256(_canonical(payload).encode()).hexdigest()
+        if data.get("event_fingerprint") != actual:
             raise ValueError("governance event fingerprint mismatch")
         encoded = _canonical(data)
         self._db.execute("BEGIN IMMEDIATE")
