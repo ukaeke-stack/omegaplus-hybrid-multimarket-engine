@@ -9,7 +9,6 @@ from omegaplus_engine.learning.cluster_assignment_provenance import (
     build_cluster_assignment_artifact,
 )
 from omegaplus_engine.learning.dataset_provenance import build_dataset_manifest
-from omegaplus_engine.learning.cross_window_cluster_identity import _canonical as identity_canonical
 from omegaplus_engine.learning.manifest_bound_clustered_brier_drift import (
     evaluate_manifest_bound_over25_clustered_brier_drift,
 )
@@ -92,8 +91,7 @@ def signed_identity_contract(earlier_artifact, later_artifact, key):
         "later_assignment_fingerprint": later_artifact["assignment_fingerprint"],
         "identity_namespace": "league-x/season-2026/official-round",
         "identity_contract_version": "1.0",
-        "stable_cluster_ids": sorted(earlier_artifact["assignments"].values()
-                                     and set(earlier_artifact["assignments"].values())),
+        "stable_cluster_ids": sorted(set(earlier_artifact["assignments"].values())),
         "issued_at_utc": "2026-03-10T12:00:00Z",
     }
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"),
