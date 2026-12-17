@@ -68,6 +68,12 @@ Not included in this authorization:
 - Bypassing market contracts, data-source rights, quality gates, or deployment safeguards.
 - Inventing release thresholds or treating a successful CI run as predictive evidence.
 
+## Durable delivery and recovery substrate
+
+The repository now includes a SQLite-backed transactional outbox component with account-scoped event identifiers, immutable event identity, append-only delivery audit and dead-letter records, atomic worker claims, expiring leases, bounded exponential retries, stale-worker rejection, and restart persistence. The delivery contract is at-least-once: downstream consumers must deduplicate using the stable event ID because a worker can complete an external side effect and crash before acknowledging it.
+
+The outbox is a persistence and coordination primitive, not yet a running worker service. Production integration still requires a supervised dispatcher, durable database provisioning/backup, operational dead-letter review and redrive controls, metrics/alerts, and end-to-end tests against the actual downstream consumers. Until those are integrated and verified, this component does not establish production delivery reliability by itself.
+
 ## Current implementation status
 
 The repository currently contains research evaluation and a champion registry, but the registry's documented result is `champion_registered_not_deployed`. The serving runtime, lifecycle orchestrator, deployment adapter, live health monitor, and automatic rollback trigger are not yet fully integrated. The owner's authorization is recorded, but it must not be represented as an active production deployment until the implementation and actual infrastructure have been verified.
