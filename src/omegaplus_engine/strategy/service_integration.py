@@ -103,6 +103,11 @@ class SystemdServiceSpec:
         return "\n".join(lines)
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class LoopbackHTTPHealthProbe:
     """Bounded HTTP readiness check restricted to loopback addresses."""
 
@@ -124,7 +129,7 @@ class LoopbackHTTPHealthProbe:
             self.url, headers={"Accept": "application/json", "User-Agent": "omegaplus-health-probe"}
         )
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
+            with urllib.request.build_opener(_NoRedirectHandler).open(\n                request, timeout=self.timeout_seconds\n            ) as response:
                 return 200 <= response.status < 300
         except (urllib.error.URLError, TimeoutError, OSError, ValueError):
             return False
