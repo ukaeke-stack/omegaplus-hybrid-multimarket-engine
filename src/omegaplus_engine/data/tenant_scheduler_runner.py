@@ -4,10 +4,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Protocol, Sequence
+from time import monotonic_ns
 
 from .tenant_jobs import TenantJobQueueRouter, _utc
 from .tenant_scheduler import TenantScheduleRouter
 from .scheduler_cycle_lock import SchedulerCycleLock, SchedulerLeaseBusy
+from .scheduler_observability import SchedulerHealthStore
 
 
 class TrustedAccountDirectory(Protocol):
@@ -42,7 +44,9 @@ class TenantSchedulerRunner:
                  queue_router: TenantJobQueueRouter, *,
                  max_accounts_per_cycle: int = 500,
                  max_occurrences_per_account: int = 100,
-                 max_dispatch_per_account: int = 100,\n                 cycle_lock: SchedulerCycleLock | None = None) -> None:
+                 max_dispatch_per_account: int = 100,
+                 cycle_lock: SchedulerCycleLock | None = None,
+                 health_store: SchedulerHealthStore | None = None) -> None:
         for name, value, upper in (
             ("max_accounts_per_cycle", max_accounts_per_cycle, 10000),
             ("max_occurrences_per_account", max_occurrences_per_account, 1000),
@@ -55,7 +59,9 @@ class TenantSchedulerRunner:
         self.queue_router = queue_router
         self.max_accounts_per_cycle = max_accounts_per_cycle
         self.max_occurrences_per_account = max_occurrences_per_account
-        self.max_dispatch_per_account = max_dispatch_per_account\n        self.cycle_lock = cycle_lock
+        self.max_dispatch_per_account = max_dispatch_per_account
+        self.cycle_lock = cycle_lock
+        self.health_store = health_store
 
     @staticmethod
     def _validate_accounts(values: Sequence[str], limit: int) -> tuple[str, ...]:
@@ -77,13 +83,30 @@ class TenantSchedulerRunner:
         return tuple(accounts)
 
     def run_once(self, *, now: datetime | None = None) -> SchedulerCycleReport:
+        started = monotonic_ns()
         acquired = False
         if self.cycle_lock is not None:
             acquired = self.cycle_lock.try_acquire()
             if not acquired:
+                if self.health_store is not None:
+                    self.health_store.record_lock_contention(occurred_at=now)
                 raise SchedulerLeaseBusy("another scheduler cycle is already running")
         try:
-            return self._run_cycle(now=now)
+            report = self._run_cycle(now=now)
+            if self.health_store is not None:
+                self.health_store.record_cycle(
+                    report, finished_at=now,
+                    duration_ms=max(0, (monotonic_ns() - started) // 1_000_000),
+                )
+            return report
+        except Exception as exc:
+            if self.health_store is not None:
+                self.health_store.record_cycle_failure(
+                    type(exc).__name__.lower()[:80] or "scheduler_error",
+                    occurred_at=now,
+                    duration_ms=max(0, (monotonic_ns() - started) // 1_000_000),
+                )
+            raise
         finally:
             if acquired:
                 self.cycle_lock.release()
