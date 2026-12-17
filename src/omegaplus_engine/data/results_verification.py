@@ -87,6 +87,7 @@ class VerifiedResultConsensus:
     source_ids: tuple[str, ...]
     consensus_fingerprint: str
     policy_version: str
+    source_independence_groups: tuple[tuple[str, str], ...] = ()
 
 
 def reconcile_result_sources(
@@ -201,4 +202,7 @@ def reconcile_result_sources(
         source_ids=source_ids,
         consensus_fingerprint=fingerprint,
         policy_version=policy.policy_version,
+        source_independence_groups=tuple(
+            sorted((source, policy.independence_group_for(source)) for source in source_ids)
+        ),
     )
