@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+import sqlite3
 
 import pytest
 
@@ -195,12 +196,12 @@ def test_outbox_event_identity_and_audit_records_are_append_only():
         account_id="acct-a", event_id="event-1", lease_token=claimed.lease_token,
         error="terminal failure", failed_at_utc=NOW_TEXT,
     )
-    with pytest.raises(Exception, match="identity is immutable"):
+    with pytest.raises(sqlite3.IntegrityError, match="identity is immutable"):
         outbox._db.execute(
             "UPDATE outbox_events SET event_type='tampered' "
             "WHERE account_id='acct-a' AND event_id='event-1'"
         )
-    with pytest.raises(Exception, match="append-only"):
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
         outbox._db.execute("DELETE FROM outbox_delivery_audit")
     with pytest.raises(Exception, match="append-only"):
         outbox._db.execute("DELETE FROM outbox_dead_letters")
