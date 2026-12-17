@@ -14,6 +14,7 @@ import math
 import random
 
 from .cluster_assignment_provenance import verify_cluster_assignment_artifact
+from .cluster_assignment_attestation import verify_cluster_assignment_attestation
 from .manifest_bound_calibration_drift import (
     evaluate_manifest_bound_over25_calibration_drift,
 )
@@ -104,6 +105,9 @@ def evaluate_manifest_bound_over25_clustered_brier_drift(
     bin_count: int = 10,
     minimum_clusters: int = 20,
     bootstrap_replicates: int = 5000,
+    earlier_attestation: Mapping | None = None,
+    later_attestation: Mapping | None = None,
+    trusted_issuers: Mapping[str, bytes] | None = None,
 ) -> dict:
     """Estimate Brier drift using only verified, manifest-bound cluster artifacts."""
     if (isinstance(bootstrap_replicates, bool)
@@ -126,6 +130,26 @@ def evaluate_manifest_bound_over25_clustered_brier_drift(
         verify_cluster_assignment_artifact(later_cluster_assignments, later_ids)
     except (TypeError, ValueError, KeyError) as exc:
         raise ValueError("cluster assignment provenance artifact is invalid") from exc
+
+    attestation_args = (earlier_attestation, later_attestation, trusted_issuers)
+    if any(value is not None for value in attestation_args):
+        if (earlier_attestation is None or later_attestation is None
+                or trusted_issuers is None):
+            raise ValueError(
+                "both holdout attestations and trusted_issuers are required together"
+            )
+        try:
+            earlier_attestation_issuer = verify_cluster_assignment_attestation(
+                earlier_attestation, earlier_cluster_assignments, trusted_issuers
+            )
+            later_attestation_issuer = verify_cluster_assignment_attestation(
+                later_attestation, later_cluster_assignments, trusted_issuers
+            )
+        except (TypeError, ValueError, KeyError) as exc:
+            raise ValueError("cluster assignment external attestation is invalid") from exc
+    else:
+        earlier_attestation_issuer = None
+        later_attestation_issuer = None
 
     earlier_metadata = earlier_cluster_assignments["metadata"]
     later_metadata = later_cluster_assignments["metadata"]
@@ -199,6 +223,9 @@ def evaluate_manifest_bound_over25_clustered_brier_drift(
         "cluster_assignment_provenance_verified": True,
         "cluster_assignment_provenance_declaration_verified": True,
         "cluster_assignment_provenance_independently_verified": False,
+        "cluster_assignment_external_attestation_verified": earlier_attestation_issuer is not None,
+        "earlier_cluster_assignment_attestation_issuer": earlier_attestation_issuer,
+        "later_cluster_assignment_attestation_issuer": later_attestation_issuer,
         "cluster_assignment_source_authenticity_verified": False,
         "cluster_independence_assumed": True,
         "paired_cluster_resampling_applied": True,

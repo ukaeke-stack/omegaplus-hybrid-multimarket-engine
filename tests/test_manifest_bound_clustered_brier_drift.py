@@ -1,4 +1,7 @@
 import copy
+import hashlib
+import hmac
+import json
 
 import pytest
 
@@ -66,6 +69,18 @@ def windows():
                       "2026-03-01T00:00:00Z", "02-15"),
     )
 
+
+
+def signed_attestation(artifact, key, issuer="trusted-league-source"):
+    payload = {
+        "scope": "cluster_assignment_artifact_v1",
+        "issuer": issuer,
+        "artifact_fingerprint": artifact["assignment_fingerprint"],
+        "issued_at_utc": "2026-03-10T12:00:00Z",
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                           ensure_ascii=False, allow_nan=False).encode("utf-8")
+    return {**payload, "signature": hmac.new(key, canonical, hashlib.sha256).hexdigest()}
 
 def test_clustered_drift_is_deterministic_and_requires_verified_artifacts():
     earlier, later = windows()
@@ -177,3 +192,32 @@ def test_rejects_inconsistent_cross_window_assignment_method(field, value):
             later, predictions(later, 0.6), later_artifact,
             bootstrap_replicates=1000,
         )
+
+def test_external_attestations_are_verified_against_out_of_band_trust_keys():
+    earlier, later = windows()
+    earlier_artifact, later_artifact = assignments(earlier), assignments(later)
+    key = b"trusted-test-key-material-at-least-32-bytes"
+    report = evaluate_manifest_bound_over25_clustered_brier_drift(
+        earlier, predictions(earlier, 0.5), earlier_artifact,
+        later, predictions(later, 0.6), later_artifact,
+        minimum_sample_size=100, minimum_clusters=20, bootstrap_replicates=1000,
+        earlier_attestation=signed_attestation(earlier_artifact, key),
+        later_attestation=signed_attestation(later_artifact, key),
+        trusted_issuers={"trusted-league-source": key},
+    )
+    assert report["cluster_assignment_external_attestation_verified"] is True
+    assert report["earlier_cluster_assignment_attestation_issuer"] == "trusted-league-source"
+    assert report["later_cluster_assignment_attestation_issuer"] == "trusted-league-source"
+    assert report["cross_window_cluster_semantic_identity_verified"] is False
+
+
+def test_rejects_partial_external_attestation_configuration():
+    earlier, later = windows()
+    with pytest.raises(ValueError, match="both holdout attestations"):
+        evaluate_manifest_bound_over25_clustered_brier_drift(
+            earlier, predictions(earlier, 0.5), assignments(earlier),
+            later, predictions(later, 0.6), assignments(later),
+            bootstrap_replicates=1000,
+            earlier_attestation={"incomplete": True},
+        )
+
