@@ -21,7 +21,7 @@
    const jobId=isRecord(identity)&&typeof identity.job_id==="string"?identity.job_id.trim():"";
    if(!requestId||!jobId)return publish({phase:"blocked",status:"invalid_identity",data:null,error:{code:"invalid_identity"}});
    if(!client||typeof client.getStatus!=="function")return publish({phase:"blocked",status:"provider_adapter_unconfigured",data:null,error:null});
-   const identityKey=requestId+"::"+jobId;
+   const identityKey=JSON.stringify([requestId,jobId]);
    if(previousIdentity!==identityKey)previous=null;
    publish({phase:"loading",status:"retrieving",data:previous,error:null});
    let result;
