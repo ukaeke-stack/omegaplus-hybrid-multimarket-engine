@@ -3,6 +3,8 @@
 This worker provides cooperative stop, bounded polling, and cycle-level error
 isolation. It cannot interrupt a blocking handler or renew that handler's lease
 while the handler is running; those require a separate lease-keeper integration.
+Telemetry callback failures are isolated from delivery so observability outages
+do not silently terminate the polling loop.
 """
 from __future__ import annotations
 
@@ -53,6 +55,7 @@ class OutboxWorker:
         delivered = 0
         failed = 0
         worker_errors = 0
+        callback_errors = 0
         stop_reason = "stop_requested"
 
         while not self.stop_requested():
@@ -64,20 +67,26 @@ class OutboxWorker:
                 result = self.dispatcher.dispatch_once()
             except Exception as exc:
                 worker_errors += 1
-                if self.on_error is not None:
-                    self.on_error(exc)
                 result = {
                     "worker_id": self.dispatcher.worker_id,
                     "claimed": 0,
                     "outcomes": [],
                     "cycle_error": f"{type(exc).__name__}: {exc}",
                 }
+                if self.on_error is not None:
+                    try:
+                        self.on_error(exc)
+                    except Exception:
+                        callback_errors += 1
             claimed += int(result.get("claimed", 0))
             outcomes = result.get("outcomes", [])
             delivered += sum(1 for item in outcomes if item.get("status") == "delivered")
             failed += sum(1 for item in outcomes if item.get("status") != "delivered")
             if self.on_cycle is not None:
-                self.on_cycle(result)
+                try:
+                    self.on_cycle(result)
+                except Exception:
+                    callback_errors += 1
             if int(result.get("claimed", 0)) == 0:
                 self.wait(self.poll_interval_seconds)
 
@@ -88,5 +97,6 @@ class OutboxWorker:
             "delivered": delivered,
             "failed": failed,
             "worker_errors": worker_errors,
+            "callback_errors": callback_errors,
             "stop_reason": stop_reason,
         }
