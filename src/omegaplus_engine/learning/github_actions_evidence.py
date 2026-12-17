@@ -8,7 +8,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
+import hashlib
+import io
 import re
+import stat
+import zipfile
 
 from .execution_evidence import validate_execution_evidence
 
@@ -43,6 +47,8 @@ def build_github_actions_evidence(
     artifact_name: str,
     training_attestation: Mapping,
     recorded_at_utc: str,
+    artifact_archive_bytes: bytes,
+    artifact_member_path: str,
 ) -> dict:
     """Build MODEL-37 evidence from GitHub Actions run/jobs/artifact API payloads.
 
@@ -60,6 +66,12 @@ def build_github_actions_evidence(
         raise ValueError("expected_commit_sha must be a lowercase 40-character Git SHA")
     if not isinstance(artifact_name, str) or not artifact_name.strip():
         raise ValueError("artifact_name must be non-empty")
+    if not isinstance(artifact_archive_bytes, bytes) or not artifact_archive_bytes:
+        raise ValueError("downloaded artifact archive bytes are required")
+    if len(artifact_archive_bytes) > 268435456:
+        raise ValueError("artifact archive exceeds 256 MiB safety limit")
+    if not isinstance(artifact_member_path, str) or not artifact_member_path.strip() or artifact_member_path.startswith("/") or chr(92) in artifact_member_path or ".." in artifact_member_path.split("/"):
+        raise ValueError("artifact_member_path must be a safe relative ZIP member path")
 
     run_id = run.get("id")
     if not isinstance(run_id, int) or isinstance(run_id, bool) or run_id <= 0:
@@ -122,9 +134,27 @@ def build_github_actions_evidence(
     digest_match = _SHA256.fullmatch(_required_text(artifact, "digest"))
     if digest_match is None:
         raise ValueError("GitHub Actions artifact digest must be a SHA-256 digest")
-    artifact_digest = digest_match.group(1)
+    archive_digest = digest_match.group(1)
+    observed_archive_digest = hashlib.sha256(artifact_archive_bytes).hexdigest()
+    if observed_archive_digest != archive_digest:
+        raise ValueError("downloaded artifact archive bytes do not match GitHub artifact digest")
+    try:
+        with zipfile.ZipFile(io.BytesIO(artifact_archive_bytes)) as archive:
+            matching = [item for item in archive.infolist() if item.filename == artifact_member_path]
+            if len(matching) != 1:
+                raise ValueError("exactly one requested model file must exist in artifact archive")
+            member = matching[0]
+            mode = member.external_attr >> 16
+            if stat.S_ISLNK(mode) or member.is_dir() or member.flag_bits & 0x1:
+                raise ValueError("requested artifact member must be a regular, unencrypted file")
+            if member.file_size > 268435456:
+                raise ValueError("model artifact member exceeds 256 MiB safety limit")
+            model_bytes = archive.read(member)
+    except (zipfile.BadZipFile, OSError, RuntimeError) as exc:
+        raise ValueError("downloaded GitHub artifact is not a readable ZIP archive") from exc
+    artifact_digest = hashlib.sha256(model_bytes).hexdigest()
     if artifact_digest != training_attestation.get("model_artifact_fingerprint"):
-        raise ValueError("GitHub artifact digest does not match MODEL-36 artifact fingerprint")
+        raise ValueError("extracted model bytes do not match MODEL-36 artifact fingerprint")
 
     archive_url = _required_text(artifact, "archive_download_url")
     run_url = _required_text(run, "html_url")
@@ -156,10 +186,13 @@ def build_github_actions_evidence(
     report["github_run_id"] = run_id
     report["github_artifact_id"] = artifact_id
     report["provider_response_authenticated"] = False
-    report["artifact_bytes_fetched_or_hashed_here"] = False
+    report["artifact_bytes_fetched_or_hashed_here"] = True
+    report["github_archive_sha256_verified"] = True
+    report["model_member_sha256_verified"] = True
+    report["artifact_member_path"] = artifact_member_path
     report["limitations"] = [
         "The adapter validates supplied GitHub REST JSON shapes; it does not itself make or authenticate the HTTP requests.",
-        "GitHub artifact metadata digest is compared to the training attestation, but the artifact archive is not downloaded or independently re-hashed.",
+        "The supplied archive bytes are hashed and the selected model member is extracted and hashed; callers must still obtain those bytes from the intended GitHub download endpoint.",
         "GitHub Actions job success does not prove the workflow executed the declared training code or avoided holdout data.",
         "The adapter does not verify workflow file contents, action pinning, runner integrity, or artifact retention immutability.",
     ]
