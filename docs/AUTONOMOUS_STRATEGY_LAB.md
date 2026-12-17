@@ -81,3 +81,10 @@ The repository currently contains research evaluation and a champion registry, b
 ## Definition of done
 
 The autonomous lifecycle is operational only when it can reproduce each experiment from its manifest, demonstrate leakage-safe out-of-sample comparison, preserve immutable results, reject underpowered or unstable candidates, complete a prospective shadow cycle, deploy an immutable qualified artifact, verify production health, and automatically roll back a failed release.
+
+
+## WP43.8 implementation addendum
+
+A cooperative `OutboxWorker` now provides polling, graceful stop checks, bounded execution for controlled runs, cycle-level exception isolation, and injectable cycle/error callbacks. The dispatcher also supports an optional lease-aware handler contract: the handler receives a heartbeat callback and can renew its own active lease during long-running work. Each renewal is persisted in the append-only delivery audit; stale or expired leases remain rejected.
+
+This is cooperative heartbeat, not an independent heartbeat thread. The handler must call the callback often enough to stay within its lease, and a handler blocked in an operation that cannot yield cannot be protected by this mechanism. Production use still needs process supervision, durable database operations and backup, alert delivery/metrics sinks, downstream idempotency tests, and failure drills. The worker and heartbeat additions are not production activation.
