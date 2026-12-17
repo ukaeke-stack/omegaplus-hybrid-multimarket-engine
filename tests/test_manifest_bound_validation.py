@@ -89,6 +89,7 @@ def test_manifest_bound_report_passes_and_is_fingerprint_stable():
     report = validate()
     assert report["validation_passed"] is True
     assert report["dataset_manifests_verified"] is True
+    assert report["training_holdout_fixture_overlap"] is False
     assert report["dataset_manifest_fingerprints"]["holdout"] == HOLDOUT["manifest_fingerprint"]
     assert report["report_id"] == "retrainval_" + report["report_fingerprint"][:24]
 
@@ -134,3 +135,22 @@ def test_rejects_tampered_manifest():
     tampered["rows"][0]["target"] = 4
     with pytest.raises(ValueError, match="fingerprint mismatch"):
         validate(holdout=tampered)
+
+
+def test_rejects_evaluation_before_holdout_settlement_cutoff():
+    data = evidence()
+    data["evaluated_at_utc"] = "2025-03-01T12:00:00Z"
+    with pytest.raises(ValueError, match="settlement cutoff"):
+        validate(data)
+
+
+def test_rejects_fixture_leakage_between_training_and_holdout():
+    leaking_holdout = manifest(
+        "leaking-holdout", "holdout", "2025-02-01T00:00:00Z",
+        "2025-03-01T00:00:00Z", "2025-03-02T00:00:00Z",
+        "2025-03-03T00:00:00Z", "fixture-baseline",
+    )
+    data = evidence()
+    data["holdout_dataset_fingerprint"] = leaking_holdout["manifest_fingerprint"]
+    with pytest.raises(ValueError, match="overlap training manifests"):
+        validate(data, holdout=leaking_holdout)
