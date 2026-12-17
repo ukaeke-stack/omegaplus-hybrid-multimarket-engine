@@ -27,8 +27,12 @@ def evaluate_manifest_bound_over25_calibration(
     bin_count: int = 10,
 ) -> dict:
     """Evaluate probabilities only when every prediction binds to holdout rows."""
-    if not isinstance(holdout_manifest, Mapping) or not verify_dataset_manifest(holdout_manifest):
+    if not isinstance(holdout_manifest, Mapping):
         raise ValueError("holdout dataset manifest is invalid")
+    try:
+        verify_dataset_manifest(holdout_manifest)
+    except (TypeError, ValueError, KeyError) as exc:
+        raise ValueError("holdout dataset manifest is invalid") from exc
     metadata = holdout_manifest["metadata"]
     if metadata.get("dataset_role") != "holdout":
         raise ValueError("calibration evaluation requires a holdout dataset manifest")
