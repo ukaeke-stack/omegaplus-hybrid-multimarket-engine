@@ -320,6 +320,55 @@ class TransactionalOutbox:
             raise
         return claimed
 
+    def extend_lease(
+        self,
+        *,
+        account_id: str,
+        event_id: str,
+        lease_token: str,
+        renewed_at_utc: str,
+        lease_seconds: int,
+    ) -> dict[str, str]:
+        """Extend a live worker lease before expiry; stale workers cannot revive it."""
+        account_id = self._required(account_id, "account_id")
+        event_id = self._required(event_id, "event_id")
+        lease_token = self._required(lease_token, "lease_token")
+        renewed_at = self._timestamp(renewed_at_utc, "renewed_at_utc")
+        if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or lease_seconds <= 0:
+            raise ValueError("lease_seconds must be a positive integer")
+        renewal_instant = datetime.fromisoformat(renewed_at.replace("Z", "+00:00"))
+        new_expiry = (
+            renewal_instant + timedelta(seconds=lease_seconds)
+        ).isoformat().replace("+00:00", "Z")
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            row = self._db.execute(
+                "SELECT attempts,status,lease_token,lease_expires_at_utc FROM outbox_events "
+                "WHERE account_id=? AND event_id=?",
+                (account_id, event_id),
+            ).fetchone()
+            if not row or row["status"] != "inflight" or row["lease_token"] != lease_token:
+                raise PermissionError("lease renewal has no current matching lease")
+            if renewed_at > row["lease_expires_at_utc"]:
+                raise PermissionError("expired lease cannot be renewed")
+            if new_expiry <= row["lease_expires_at_utc"]:
+                raise ValueError("renewed lease must extend the existing expiry")
+            self._db.execute(
+                "UPDATE outbox_events SET lease_expires_at_utc=? "
+                "WHERE account_id=? AND event_id=? AND lease_token=?",
+                (new_expiry, account_id, event_id, lease_token),
+            )
+            self._db.execute(
+                "INSERT INTO outbox_delivery_audit(account_id,event_id,action,occurred_at_utc,attempt,detail) "
+                "VALUES(?,?,?,?,?,?)",
+                (account_id, event_id, "lease_extended", renewed_at, row["attempts"], new_expiry),
+            )
+            self._db.commit()
+        except Exception:
+            self._db.rollback()
+            raise
+        return {"status": "lease_extended", "event_id": event_id, "lease_expires_at_utc": new_expiry}
+
     def acknowledge(self, *, account_id: str, event_id: str, lease_token: str, delivered_at_utc: str) -> None:
         account_id = self._required(account_id, "account_id")
         event_id = self._required(event_id, "event_id")
