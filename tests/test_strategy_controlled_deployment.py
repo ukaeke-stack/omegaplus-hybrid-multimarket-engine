@@ -158,12 +158,17 @@ def test_rollback_requires_authorization_and_verified_market_artifact():
 
 def test_verified_rollback_uses_compare_and_swap_and_target_confirmation():
     target = FakeTarget()
-    adapter, _, manifest = setup(target=target)
+    adapter, candidate, manifest = setup(target=target)
+    deployed = adapter.deploy(
+        policy_evidence=candidate, release_id="release-current",
+        expected_current_release_id=None, idempotency_key="deploy-current", now=NOW,
+    )
+    assert deployed["decision"] == "applied"
     result = adapter.rollback(
         target_digest=manifest.artifact_digest, market_id="over_2_5",
         release_id="release-previous", expected_current_release_id="release-current",
         idempotency_key="rollback-1", authorized=True,
     )
     assert result["decision"] == "applied"
-    assert target.calls[0]["operation"] == "rollback"
+    assert target.calls[1]["operation"] == "rollback"
     assert adapter.current_release("over_2_5")["current_release_id"] == "release-previous"
