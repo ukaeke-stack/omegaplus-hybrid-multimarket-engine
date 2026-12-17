@@ -123,7 +123,9 @@ def test_idempotency_key_cannot_be_reused_for_different_release():
     with pytest.raises(ValueError, match="already bound"):
         adapter.deploy(
             policy_evidence=candidate, release_id="release-3",
-            expected_current_release_id="release-2", idempotency_key="same-key", now=NOW,
+            expected_current_release_id="release-2",
+            expected_current_digest=candidate.artifact_digest,
+            idempotency_key="same-key", now=NOW,
         )
 
 
@@ -150,7 +152,9 @@ def test_compare_and_swap_rejects_stale_expected_current_release():
     with pytest.raises(RuntimeError, match="compare-and-swap"):
         adapter.deploy(
             policy_evidence=candidate, release_id="release-2",
-            expected_current_release_id="release-old", idempotency_key="deploy-2", now=NOW,
+            expected_current_release_id="release-old",
+            expected_current_digest=candidate.artifact_digest,
+            idempotency_key="deploy-2", now=NOW,
         )
     assert target.calls == []
 
