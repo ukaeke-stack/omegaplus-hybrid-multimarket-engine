@@ -198,11 +198,10 @@ class ProviderTrustStoreManager:
         }, sort_keys=True, separators=(",", ":")).encode("utf-8")
         return hashlib.sha256(b"OMEGAPLUS-TRUST-AUDIT-V1\\x00" + canonical).hexdigest()
 
-    def _append_audit_in_transaction(self, event_type: str,
-                                     snapshot: ProviderTrustStoreSnapshot) -> None:
+    def _append_audit_payload_in_transaction(self, event_type: str, store_id: str,
+                                             version: int, payload: bytes) -> None:
         if self._db is None:
             return
-        payload = self._encode(snapshot)
         digest = hashlib.sha256(payload).hexdigest()
         row = self._db.execute(
             "SELECT sequence,event_hash FROM provider_trust_audit ORDER BY sequence DESC LIMIT 1"
@@ -210,15 +209,59 @@ class ProviderTrustStoreManager:
         previous = row[1] if row else "0" * 64
         sequence = row[0] + 1 if row else 1
         event_hash = self._audit_hash(
-            sequence, event_type, snapshot.store_id, snapshot.version, digest, previous
+            sequence, event_type, store_id, version, digest, previous
         )
         self._db.execute(
             """INSERT INTO provider_trust_audit
             (sequence,event_type,store_id,version,payload_digest,previous_hash,event_hash)
             VALUES(?,?,?,?,?,?,?)""",
-            (sequence, event_type, snapshot.store_id, snapshot.version,
-             digest, previous, event_hash),
+            (sequence, event_type, store_id, version, digest, previous, event_hash),
         )
+
+    def _append_audit_in_transaction(self, event_type: str,
+                                     snapshot: ProviderTrustStoreSnapshot,
+                                     payload: bytes | None = None) -> None:
+        self._append_audit_payload_in_transaction(
+            event_type, snapshot.store_id, snapshot.version,
+            payload if payload is not None else self._encode(snapshot),
+        )
+
+    def _record_rejected_signed_payload(self, raw: bytes, expected_store_id: str) -> None:
+        if self._db is None:
+            raise RuntimeError("signed trust updates require durable SQLite audit")
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                current = self._read_persisted()
+                self._append_audit_payload_in_transaction(
+                    "rejected", expected_store_id, current.version, raw
+                )
+                self._db.commit()
+            except Exception:
+                if self._db.in_transaction:
+                    self._db.rollback()
+                raise
+
+    def replace_signed(self, raw: bytes, *, trusted_signing_keys: dict[str, bytes],
+                       expected_store_id: str) -> None:
+        """Verify signed provenance, then atomically update trust state and audit exact wrapper bytes."""
+        if not isinstance(raw, bytes) or not raw:
+            raise ValueError("signed trust bundle must be non-empty bytes")
+        if not isinstance(expected_store_id, str) or not expected_store_id.strip():
+            raise ValueError("expected_store_id is required")
+        if self._db is None:
+            raise RuntimeError("signed trust updates require durable SQLite audit")
+        from .provider_trust_provenance import verify_signed_provider_trust_bundle
+        try:
+            candidate = verify_signed_provider_trust_bundle(
+                raw, trusted_signing_keys=trusted_signing_keys
+            )
+            if candidate.store_id != expected_store_id:
+                raise ValueError("signed trust bundle store identity mismatch")
+        except Exception:
+            self._record_rejected_signed_payload(raw, expected_store_id)
+            raise
+        self._replace(candidate, audit_payload=raw)
 
     def audit_chain_valid(self) -> bool:
         if self._db is None:
@@ -248,7 +291,11 @@ class ProviderTrustStoreManager:
             ).fetchall())
 
     def replace(self, candidate: ProviderTrustStoreSnapshot) -> None:
-        """Atomically persist trust state and its audit event; revocation is sticky."""
+        """Atomically persist a caller-verified snapshot and its audit event."""
+        self._replace(candidate)
+
+    def _replace(self, candidate: ProviderTrustStoreSnapshot,
+                 *, audit_payload: bytes | None = None) -> None:
         if not isinstance(candidate, ProviderTrustStoreSnapshot):
             raise TypeError("candidate snapshot is required")
         self._validate(candidate)
@@ -260,14 +307,14 @@ class ProviderTrustStoreManager:
                     try:
                         self._validate_transition(current, candidate)
                     except Exception:
-                        self._append_audit_in_transaction("rejected", candidate)
+                        self._append_audit_in_transaction("rejected", candidate, audit_payload)
                         self._db.commit()
                         raise
                     self._db.execute(
                         "UPDATE provider_trust_state SET store_id=?, version=?, bundle=? WHERE singleton=1",
                         (candidate.store_id, candidate.version, self._encode(candidate)),
                     )
-                    self._append_audit_in_transaction("accepted", candidate)
+                    self._append_audit_in_transaction("accepted", candidate, audit_payload)
                     self._db.commit()
                 except Exception:
                     if self._db.in_transaction:
