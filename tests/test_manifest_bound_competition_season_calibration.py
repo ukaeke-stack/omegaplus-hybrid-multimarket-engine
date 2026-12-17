@@ -64,7 +64,7 @@ def test_reports_competition_season_calibration_and_uncertainty():
 def test_keeps_small_groups_visible_as_not_evaluable():
     manifest = make_manifest()
     predictions, assignments = inputs(manifest)
-    for fixture_id in list(assignments)[:70]:
+    for fixture_id in list(assignments)[:10]:
         assignments[fixture_id] = "small-group"
     report = evaluate(manifest, predictions, assignments)
     small = next(group for group in report["groups"] if group["competition_season_id"] == "small-group")
@@ -74,11 +74,6 @@ def test_keeps_small_groups_visible_as_not_evaluable():
 
 def test_keeps_single_class_groups_not_evaluable():
     manifest = make_manifest()
-    predictions, assignments = inputs(manifest)
-    for row in manifest["rows"][:80]:
-        row_id = row["fixture_id"]
-        # Reassign all first-group targets to a separate class-pure group is not possible
-        # with immutable manifest labels, so use the all-positive half below.
     # Build a valid manifest whose first competition-season group is all positive.
     rows = [dict(row) for row in manifest["rows"]]
     for row in rows[:80]:
