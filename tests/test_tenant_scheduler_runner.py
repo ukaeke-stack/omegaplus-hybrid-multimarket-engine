@@ -104,3 +104,75 @@ def test_runner_does_not_replay_future_schedule_early(tmp_path):
     assert report.jobs_dispatched == 0
     schedules.close()
     queues.close()
+
+
+def test_runner_uses_cycle_lock_and_releases_it_after_cycle(tmp_path):
+    from omegaplus_engine.data.scheduler_cycle_lock import (
+        SchedulerCycleLock,
+        SchedulerLeaseBusy,
+    )
+
+    lock_path = tmp_path / "runner-lock.sqlite3"
+    runner_lock = SchedulerCycleLock(lock_path)
+    competing_lock = SchedulerCycleLock(lock_path)
+    schedules = TenantScheduleRouter(tmp_path / "schedules")
+    queues = TenantJobQueueRouter(tmp_path / "queues")
+    runner = TenantSchedulerRunner(
+        Directory([]), schedules, queues, cycle_lock=runner_lock
+    )
+    assert runner.run_once(now=STAMP).accounts_seen == 0
+    assert runner_lock.is_held is False
+    assert competing_lock.try_acquire() is True
+    competing_lock.release()
+
+    assert runner_lock.try_acquire() is True
+    with pytest.raises(SchedulerLeaseBusy):
+        runner.run_once(now=STAMP)
+    runner_lock.release()
+    schedules.close()
+    queues.close()
+
+
+def test_runner_records_aggregate_health_and_lock_contention(tmp_path):
+    from omegaplus_engine.data.scheduler_cycle_lock import SchedulerCycleLock
+    from omegaplus_engine.data.scheduler_observability import SchedulerHealthStore
+
+    schedules = TenantScheduleRouter(tmp_path / "schedules")
+    queues = TenantJobQueueRouter(tmp_path / "queues")
+    health = SchedulerHealthStore(tmp_path / "health.sqlite3")
+    lock = SchedulerCycleLock(tmp_path / "cycle-lock.sqlite3")
+    runner = TenantSchedulerRunner(
+        Directory([]), schedules, queues, cycle_lock=lock, health_store=health
+    )
+    report = runner.run_once(now=STAMP)
+    assert report.accounts_seen == 0
+    assert health.health_snapshot(now=STAMP).status == "healthy"
+
+    other = SchedulerCycleLock(tmp_path / "cycle-lock.sqlite3")
+    assert other.try_acquire()
+    from omegaplus_engine.data.scheduler_cycle_lock import SchedulerLeaseBusy
+    with pytest.raises(SchedulerLeaseBusy):
+        runner.run_once(now=STAMP + timedelta(minutes=1))
+    snapshot = health.health_snapshot(now=STAMP + timedelta(minutes=2))
+    assert snapshot.lock_contentions_in_window == 1
+    assert snapshot.cycles_in_window == 1
+    other.release()
+    health.close()
+    schedules.close()
+    queues.close()
+
+
+def test_runner_records_fatal_cycle_failure_without_exception_text(tmp_path):
+    from omegaplus_engine.data.scheduler_observability import SchedulerHealthStore
+
+    health = SchedulerHealthStore(tmp_path / "health.sqlite3")
+    runner = TenantSchedulerRunner(
+        Directory("invalid"), TenantScheduleRouter(tmp_path / "s"),
+        TenantJobQueueRouter(tmp_path / "q"), health_store=health,
+    )
+    with pytest.raises(ValueError):
+        runner.run_once(now=STAMP)
+    snapshot = health.health_snapshot(now=STAMP + timedelta(seconds=1))
+    assert snapshot.status == "degraded"
+    assert snapshot.failed_cycles_in_window == 1
+    health.close()
