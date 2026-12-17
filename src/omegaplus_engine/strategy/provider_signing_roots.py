@@ -141,6 +141,16 @@ class ProviderSigningRootManager:
         self._db.execute("""CREATE TABLE IF NOT EXISTS provider_signing_root_audit (
             sequence INTEGER PRIMARY KEY AUTOINCREMENT, version INTEGER NOT NULL,
             digest TEXT NOT NULL, previous_hash TEXT NOT NULL, event_hash TEXT NOT NULL UNIQUE)""")
+        self._db.executescript("""
+            CREATE TRIGGER IF NOT EXISTS provider_signing_root_audit_no_update
+            BEFORE UPDATE ON provider_signing_root_audit BEGIN
+                SELECT RAISE(ABORT, 'signing-root audit is append-only');
+            END;
+            CREATE TRIGGER IF NOT EXISTS provider_signing_root_audit_no_delete
+            BEFORE DELETE ON provider_signing_root_audit BEGIN
+                SELECT RAISE(ABORT, 'signing-root audit is append-only');
+            END;
+        """)
         self._db.commit()
         row = self._db.execute("SELECT store_id,version,bundle FROM provider_signing_roots WHERE singleton=1").fetchone()
         if row is None:
@@ -186,6 +196,12 @@ class ProviderSigningRootManager:
         return root.public_key
 
     def replace_signed(self, raw: bytes, *, now: datetime | None = None) -> None:
+        # Hold the lock through signer resolution, verification, and commit so
+        # concurrent revocation cannot race a previously resolved root key.
+        with self._lock:
+            self._replace_signed_locked(raw, now=now)
+
+    def _replace_signed_locked(self, raw: bytes, *, now: datetime | None = None) -> None:
         if not isinstance(raw, bytes) or not raw or len(raw) > 400_000:
             raise ValueError("signed root update must be non-empty bytes")
         try:
