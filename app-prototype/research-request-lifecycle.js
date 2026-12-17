@@ -88,15 +88,16 @@
   if(!repository||typeof repository.save!=="function"||typeof repository.get!=="function"||typeof repository.list!=="function")throw new Error("A compatible request repository is required.");
   if(typeof accountScopeId!=="string"||!accountScopeId.trim())throw new Error("An authenticated account scope is required.");
   const scope=accountScopeId.trim();
-  function belongs(record){return record&&record.account_scope_id===scope;}
+  const storageId=id=>JSON.stringify([scope,id]);
+  function restore(record){if(!record||record.account_scope_id!==scope)return null;const copy=clone(record);copy.request_id=copy.original_request_id;delete copy.original_request_id;return copy;}
   return Object.freeze({
    save(record){
-    if(!record||typeof record!=="object"||Array.isArray(record))throw new Error("A valid request record is required.");
+    if(!record||typeof record!=="object"||Array.isArray(record)||typeof record.request_id!=="string"||!record.request_id)throw new Error("A valid request record is required.");
     if(record.account_scope_id!==undefined&&record.account_scope_id!==scope)throw new Error("Request record belongs to a different account scope.");
-    repository.save({...clone(record),account_scope_id:scope});
+    repository.save({...clone(record),request_id:storageId(record.request_id),original_request_id:record.request_id,account_scope_id:scope});
    },
-   get(id){const record=repository.get(id);return belongs(record)?record:null;},
-   list(){return repository.list().filter(belongs);}
+   get(id){return restore(repository.get(storageId(id)));},
+   list(){return repository.list().map(restore).filter(Boolean);}
   });
  }
  function createMemoryRepository(){
