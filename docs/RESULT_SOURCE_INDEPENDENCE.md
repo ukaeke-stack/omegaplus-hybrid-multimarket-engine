@@ -9,8 +9,8 @@ confidence in a reconciled score.
 
 ## Policy
 
-`ResultSourceTrustPolicy` accepts an optional
-`source_independence_groups` mapping. When supplied, it must map every
+`ResultSourceTrustPolicy` requires a
+`source_independence_groups` mapping. It must map every
 trusted source ID to a non-empty operator-reviewed publisher-group ID.
 
 A reconciliation is accepted only when the selected records contain at least
@@ -31,10 +31,9 @@ operator's independence classification therefore changes the evidence digest.
   separate gates.
 - Use the same group mapping when reproducing or auditing a consensus.
 
-For backward compatibility, omitting the mapping treats each trusted source ID
-as its own group. This preserves existing callers but does **not** establish
-real-world publisher independence. Before using consensus for training
-eligibility, operators should provide an explicit reviewed mapping.
+The mapping is mandatory. Omitting it rejects policy construction: feed IDs alone
+do not establish real-world publisher independence. The operator must provide
+an explicit reviewed mapping before consensus can be constructed.
 
 ## Limits
 
