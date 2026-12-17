@@ -83,6 +83,8 @@ class TenantSchedulerRunner:
         )
         results: list[AccountScheduleCycle] = []
         for account_id in accounts:
+            materialized = 0
+            dispatched = 0
             try:
                 store = self.schedule_router.open_account(account_id)
                 materialized = store.materialize_due(
@@ -93,10 +95,10 @@ class TenantSchedulerRunner:
                 )
                 results.append(AccountScheduleCycle(account_id, materialized, dispatched))
             except Exception as exc:
-                # Keep the cycle moving for other tenants; expose only a stable error class,
-                # never exception text that could contain credentials or payload data.
+                # Continue other tenants; do not expose exception text that may contain data.
                 results.append(AccountScheduleCycle(
-                    account_id, 0, 0, type(exc).__name__.lower()[:80] or "scheduler_error"
+                    account_id, materialized, dispatched,
+                    type(exc).__name__.lower()[:80] or "scheduler_error"
                 ))
         succeeded = sum(item.error_code is None for item in results)
         return SchedulerCycleReport(
