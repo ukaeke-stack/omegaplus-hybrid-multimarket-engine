@@ -64,6 +64,7 @@ class DecayedGoalRateModel:
             "over_2_5_probability": distribution["markets"]["total_goals"]["2.5"]["over"],
             "fit_cutoff_utc": self.fit_cutoff_utc.isoformat().replace("+00:00", "Z"),
             "training_rows": self.training_rows,
+            "training_fingerprint": self.training_fingerprint,
             "half_life_days": self.half_life_days,
             "prior_strength": self.prior_strength,
             "dixon_coles_rho": self.rho,
