@@ -182,12 +182,12 @@ def evaluate_manifest_bound_over25_calibration_drift_uncertainty(
         "earlier_predictions": [
             {"fixture_id": row["fixture_id"], "cluster_id": row["cluster_id"],
              "target": row["target"], "probability": row["probability"]}
-            for group in earlier_groups.values() for row in group
+            for cluster_id in sorted(earlier_groups) for row in earlier_groups[cluster_id]
         ],
         "later_predictions": [
             {"fixture_id": row["fixture_id"], "cluster_id": row["cluster_id"],
              "target": row["target"], "probability": row["probability"]}
-            for group in later_groups.values() for row in group
+            for cluster_id in sorted(later_groups) for row in later_groups[cluster_id]
         ],
         "minimum_clusters": minimum_clusters,
         "bootstrap_replicates": bootstrap_replicates,
