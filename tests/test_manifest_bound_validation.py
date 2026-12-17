@@ -123,8 +123,10 @@ def test_rejects_training_manifest_after_training_cutoff():
         "2025-01-01T00:00:00Z", "2025-01-03T00:00:00Z",
         "2025-01-04T00:00:00Z", "fixture-late",
     )
+    data = evidence()
+    data["baseline_training_data_fingerprint"] = late["manifest_fingerprint"]
     with pytest.raises(ValueError, match="beyond the declared training cutoff"):
-        validate(baseline=late)
+        validate(data, baseline=late)
 
 
 def test_rejects_tampered_manifest():
