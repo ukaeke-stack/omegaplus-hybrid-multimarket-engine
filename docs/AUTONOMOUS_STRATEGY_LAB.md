@@ -112,3 +112,11 @@ This provides atomic deduplication only for effects in the consumer's same SQLit
 Added a deterministic lifecycle controller that creates a fresh cooperative worker after a failed run, applies capped exponential backoff, records running/failed/backoff/stopped/terminal-failure transitions, and stops after the configured restart budget. Tests cover recovery after a transient failure, restart exhaustion, backoff capping, and telemetry callback failure isolation.
 
 This remains an in-process controller around a worker factory. It does not spawn or supervise operating-system processes, terminate blocked handlers, isolate memory, or guarantee recovery after host/process termination. Production still needs an external process/container supervisor (or managed job runtime), durable lifecycle state, health probes, and deployment-level restart policy. A clean worker return is treated as a stopped lifecycle, not automatically restarted.
+
+
+
+## WP43.12 — Durable worker lifecycle journal
+
+Added `SQLiteWorkerLifecycleStore`, an append-only event journal for worker running, failed, backoff, stopped, and terminal-failure transitions. The supervisor can write each transition to this journal before notifying its optional telemetry callback. Journal write failures propagate and stop the controller rather than silently losing required lifecycle evidence. The journal stores bounded diagnostic fields and excludes arbitrary worker result payloads.
+
+The journal survives reopening the SQLite file and supports ordered event inspection. It is an audit record only: it does not yet restore restart budgets, resume a worker, or prove whether a process is alive after host failure. The database still needs protected production storage, backup/retention policy, and an external supervisor. SQLite file access and filesystem permissions remain deployment responsibilities.
