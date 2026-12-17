@@ -18,7 +18,7 @@
   const generations=new Map();
   const keyFor=(requestId,jobId)=>requestId+"::"+jobId;
   function invalidate(identity){
-   if(!isRecord(identity)||typeof identity.request_id!=="string"||!identity.request_id.trim()||typeof identity.job_id!=="string"||!identity.job_id.trim())return {ok:false,status:"invalid_identity"};
+   if(!isRecord(identity)||typeof identity.request_id!=="string"||identity.request_id.trim().length===0||typeof identity.job_id!=="string"||identity.job_id.trim().length===0)return {ok:false,status:"invalid_identity"};
    const key=keyFor(identity.request_id,identity.job_id);
    generations.set(key,(generations.get(key)||0)+1);
    return {ok:true};
