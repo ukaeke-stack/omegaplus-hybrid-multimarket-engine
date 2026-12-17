@@ -70,7 +70,8 @@ test("application browser workflow: navigation, selection, export, history, reco
   await page.locator("#request-history-list [data-request-cancel]").click();
   await page.locator("#request-history-feedback").getByText("Request cancelled locally.").waitFor();
   await page.reload();
-  await page.locator('[data-view="history"]').click();
+  await page.locator('[data-workspace-view="history"]').click();
+  await page.getByRole("button",{name:"Open request history"}).click();
   await page.locator(".history-card").waitFor();
   assert.equal(await page.locator("#request-history-count").textContent(),"1");
   await page.locator("#request-history-search").fill("Northbridge");
