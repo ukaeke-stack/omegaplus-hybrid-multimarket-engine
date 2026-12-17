@@ -189,3 +189,37 @@ def test_supervisor_journals_each_state_in_same_transaction_as_budget(tmp_path):
     assert [event["state"] for event in store.list_events()] == ["running", "stopped"]
     assert store.run_state("atomic-supervisor")["state"] == "stopped"
     store.close()
+
+
+def test_lease_renewal_extends_live_lease_but_never_revives_expired_lease():
+    store = SQLiteWorkerLifecycleStore()
+    store.acquire_run(run_id="heartbeat", owner_token="owner", max_restarts=1,
+                      lease_seconds=10, now=100)
+    assert store.renew_lease(run_id="heartbeat", owner_token="owner",
+                             lease_seconds=20, now=105) == 125
+    assert store.run_state("heartbeat")["lease_expires_epoch"] == 125
+    with pytest.raises(RuntimeError, match="lost or expired"):
+        store.renew_lease(run_id="heartbeat", owner_token="owner",
+                          lease_seconds=20, now=126)
+    with pytest.raises(RuntimeError, match="lost or expired"):
+        store.renew_lease(run_id="heartbeat", owner_token="stale-owner",
+                          lease_seconds=20, now=110)
+    store.close()
+
+
+def test_atomic_transition_rejects_counter_regression():
+    store = SQLiteWorkerLifecycleStore()
+    store.acquire_run(run_id="monotonic", owner_token="owner", max_restarts=2)
+    store.transition_with_event(
+        run_id="monotonic", owner_token="owner",
+        snapshot={"state": "running", "attempt": 2, "restarts": 1},
+    )
+    before = len(store.list_events())
+    with pytest.raises(ValueError, match="cannot decrease"):
+        store.transition_with_event(
+            run_id="monotonic", owner_token="owner",
+            snapshot={"state": "running", "attempt": 1, "restarts": 0},
+        )
+    assert len(store.list_events()) == before
+    assert store.run_state("monotonic")["attempts"] == 2
+    store.close()
