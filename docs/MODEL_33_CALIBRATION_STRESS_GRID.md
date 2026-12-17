@@ -1,0 +1,37 @@
+# MODEL-33 — Calibration stress grid
+
+## Purpose
+
+MODEL-33 adds a reproducible named-scenario runner around MODEL-32. It is
+intended to make sensitivity analysis across cluster counts, cluster-size
+imbalance, within-cluster noise, shared-cluster noise, and null/non-null
+effects easier to run and compare.
+
+Each scenario returns MODEL-32's empirical joint rejection frequency and
+bootstrap interval coverage, plus Monte Carlo standard errors and two-sided
+95% Wilson intervals for those proportions. Scenario seeds are deterministic
+and distinct by position. The aggregate report fingerprints the scenario
+outputs and their underlying MODEL-32 report fingerprints.
+
+## Interpretation
+
+Monte Carlo intervals describe finite simulation-run variability. They do
+not quantify uncertainty about whether the assumed data-generating process
+resembles football fixtures. In particular, all scenarios inherit MODEL-32's
+exchangeable clusters and Gaussian shared-shock assumptions. They do not
+cover heavy-tailed or asymmetric cluster effects, multiway dependence, or
+cross-cluster team/time dependence.
+
+The reported rejection frequency is the joint rule requiring both a
+one-sided sign-flip p-value at or below 0.05 and a positive lower bootstrap
+bound. It must not be described as the standalone permutation test's type-I
+error. A future study should report the standalone test and interval coverage
+separately under a wider set of justified data-generating processes.
+
+## Safety boundary
+
+The grid is synthetic methodology research only. It does not consume
+historical football data, validate source rights or labels, access a protected
+holdout, train a model, select a champion, activate forecasting, or authorize
+deployment. Scenario design and parameter values require independent
+preregistration for any formal methodological study.
