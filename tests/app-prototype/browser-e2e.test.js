@@ -34,6 +34,17 @@ test("application browser workflow: navigation, selection, export, history, reco
   assert.equal(await page.getByRole("tab",{name:"Lineups"}).getAttribute("aria-selected"),"true");
   await page.getByRole("tab",{name:"Lineups"}).press("ArrowLeft");
   assert.equal(await page.getByRole("tab",{name:"Projections"}).getAttribute("aria-selected"),"true");
+  await page.getByRole("tab",{name:"Projections"}).press("ArrowRight");
+  assert.equal(await page.getByRole("tab",{name:"Lineups"}).getAttribute("aria-selected"),"true");
+  await page.getByRole("tab",{name:"Lineups"}).press("ArrowRight");
+  const overviewTab=page.getByRole("tab",{name:"Overview"});
+  assert.equal(await overviewTab.getAttribute("aria-selected"),"true");
+  assert.equal(await page.locator("[role='tab'][tabindex='0']").count(),1);
+  assert.equal(await page.locator("[role='tab'][aria-selected='true']").count(),1);
+  await overviewTab.press("End");
+  assert.equal(await page.getByRole("tab",{name:"Lineups"}).getAttribute("aria-selected"),"true");
+  await page.getByRole("tab",{name:"Lineups"}).press("Home");
+  assert.equal(await overviewTab.getAttribute("aria-selected"),"true");
   await page.getByRole("tab",{name:"Overview"}).click();
   await page.locator("#fixture-detail").getByRole("button",{name:/Add to research set/}).click();
   await page.locator('[data-view="builder"]').click();
