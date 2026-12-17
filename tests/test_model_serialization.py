@@ -4,14 +4,18 @@ import json
 
 import pytest
 
-from omegaplus_engine.data.ingest import MatchRecord\nfrom omegaplus_engine.data.source_registry import DataSource
+from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.source_registry import DataSource
 from omegaplus_engine.models.expected_goals import fit_expected_goals_model
 from omegaplus_engine.models.serialization import (
     load_model, model_from_dict, model_to_dict, save_model,
 )
 
 
-def _registry():\n    return {"test": DataSource("test", "Synthetic test provider", "manual", enabled=True, training_approved=True)}\n\ndef _history():
+def _registry():
+    return {"test": DataSource("test", "Synthetic test provider", "manual", enabled=True, training_approved=True)}
+
+def _history():
     rows = []
     values = [("A", "B", 2, 1), ("B", "A", 0, 2), ("A", "C", 3, 0),
               ("C", "B", 1, 2), ("B", "C", 1, 1)]
@@ -26,7 +30,7 @@ def _registry():\n    return {"test": DataSource("test", "Synthetic test provide
 
 def _model():
     return fit_expected_goals_model(
-        _history(), fit_cutoff_utc=datetime(2025, 8, 10, tzinfo=timezone.utc)
+        _history(), fit_cutoff_utc=datetime(2025, 8, 10, tzinfo=timezone.utc), source_registry=_registry()
     )
 
 
