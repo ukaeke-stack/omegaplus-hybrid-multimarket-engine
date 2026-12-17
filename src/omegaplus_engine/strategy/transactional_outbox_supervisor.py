@@ -32,7 +32,7 @@ class WorkerSupervisor:
         if on_state is not None and not callable(on_state):
             raise ValueError("on_state must be callable")
         if lifecycle_store is not None and not all(callable(getattr(lifecycle_store, name, None))
-                for name in ("record", "acquire_run", "transition_run")):
+                for name in ("record", "acquire_run", "transition_with_event")):
             raise ValueError("lifecycle_store must support durable run acquisition and transitions")
         self.worker_factory, self.sleep = worker_factory, sleep
         self.max_restarts = max_restarts
@@ -63,10 +63,9 @@ class WorkerSupervisor:
             if self.lifecycle_store is not None:
                 # Journal first, then update the recoverable budget under the lease.
                 journal_snapshot = {k: v for k, v in snapshot.items() if k != "run_id"}
-                self.lifecycle_store.record(journal_snapshot)
-                self.lifecycle_store.transition_run(
-                    run_id=run_id, owner_token=owner_token, state=next_state,
-                    attempts=attempts, restarts=restarts, lease_seconds=lease_seconds,
+                self.lifecycle_store.transition_with_event(
+                    run_id=run_id, owner_token=owner_token,
+                    snapshot=journal_snapshot, lease_seconds=lease_seconds,
                 )
             if self.on_state is not None:
                 try:
