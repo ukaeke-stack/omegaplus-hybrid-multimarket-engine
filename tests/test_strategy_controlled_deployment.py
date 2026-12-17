@@ -127,6 +127,23 @@ def test_idempotency_key_cannot_be_reused_for_different_release():
         )
 
 
+
+def test_idempotency_key_is_bound_to_expected_prior_artifact_digest():
+    target = FakeTarget()
+    adapter, candidate, _ = setup(target=target)
+    args = {
+        "policy_evidence": candidate, "release_id": "release-2",
+        "expected_current_release_id": None, "expected_current_digest": None,
+        "idempotency_key": "stable-key", "now": NOW,
+    }
+    assert adapter.deploy(**args)["decision"] == "applied"
+    changed = dict(args)
+    changed["expected_current_release_id"] = "release-2"
+    changed["expected_current_digest"] = "0" * 64
+    with pytest.raises(ValueError, match="already bound"):
+        adapter.deploy(**changed)
+    assert len(target.calls) == 1
+
 def test_compare_and_swap_rejects_stale_expected_current_release():
     target = FakeTarget()
     adapter, candidate, _ = setup(target=target)
