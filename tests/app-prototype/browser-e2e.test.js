@@ -24,7 +24,8 @@ test("application browser workflow: navigation, selection, export, history, reco
   await page.getByRole("heading",{name:"Football matchday"}).waitFor();
   await page.locator('[data-workspace-action="legacy-fixtures"]').click();
   await page.locator("#fixture-search").waitFor({state:"visible"});
-  assert.match(await page.locator("#result-count").textContent(),/6 sample fixtures|6 fixture record/);
+  await page.waitForFunction(()=>{const node=document.querySelector("#result-count");return Boolean(node&&/6 fixture record\(s\)/.test(node.textContent));});
+  assert.match(await page.locator("#result-count").textContent(),/6 fixture record\(s\)/);
   await page.locator("#fixture-search").fill("Northbridge");
   await page.locator("#all-fixtures [data-detail='fx-101']").waitFor({state:"visible"});
   await page.locator("#all-fixtures [data-detail='fx-101']").click();
