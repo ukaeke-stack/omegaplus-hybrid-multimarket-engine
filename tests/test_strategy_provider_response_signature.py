@@ -71,3 +71,20 @@ def test_algorithm_is_pinned_in_canonical_signed_representation():
     private, public = keypair()
     assert b'"algorithm":"Ed25519"' in canonical_provider_response(signed(private))
     assert verifier(public).verify(signed(private), expected_provider_id="provider-a")
+
+
+def test_real_verifier_integrates_with_trust_boundary_and_replay_store():
+    from omegaplus_engine.strategy.provider_replay_protection import ReplayProtectionStore
+    from omegaplus_engine.strategy.provider_response_trust import ProviderResponseTrustBoundary
+
+    private, public = keypair()
+    envelope = signed(private)
+    boundary = ProviderResponseTrustBoundary(
+        authenticator=verifier(public), replay_store=ReplayProtectionStore())
+    expected = {
+        "expected_request_id": "req-1", "expected_nonce": "nonce-1",
+        "expected_market_id": "over_2_5", "expected_provider_id": "provider-a",
+        "now": NOW,
+    }
+    assert boundary.accept(envelope, **expected) is True
+    assert boundary.accept(envelope, **expected) is False
