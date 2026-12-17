@@ -10,6 +10,8 @@
  function createResearchJobStatusController(options){
   const config=options||{};
   const client=config.client||null;
+  // Inject this opaque scope from the authenticated session; never from a form field.
+  const accountScopeId=typeof config.accountScopeId==="string"&&config.accountScopeId.trim()?config.accountScopeId.trim():"default";
   const onChange=typeof config.onChange==="function"?config.onChange:()=>{};
   let sequence=0,previous=null,previousIdentity=null;
   let state=Object.freeze({phase:client?"idle":"unconfigured",status:client?"idle":"provider_adapter_unconfigured",data:null,error:null});
@@ -21,11 +23,11 @@
    const jobId=isRecord(identity)&&typeof identity.job_id==="string"?identity.job_id.trim():"";
    if(!requestId||!jobId)return publish({phase:"blocked",status:"invalid_identity",data:null,error:{code:"invalid_identity"}});
    if(!client||typeof client.getStatus!=="function")return publish({phase:"blocked",status:"provider_adapter_unconfigured",data:null,error:null});
-   const identityKey=JSON.stringify([requestId,jobId]);
+   const identityKey=JSON.stringify([accountScopeId,requestId,jobId]);
    if(previousIdentity!==identityKey)previous=null;
    publish({phase:"loading",status:"retrieving",data:previous,error:null});
    let result;
-   try{result=await client.getStatus({request_id:requestId,job_id:jobId,previous,signal});}
+   try{result=await client.getStatus({request_id:requestId,job_id:jobId,account_scope_id:accountScopeId,previous,signal});}
    catch(_){result={ok:false,status:"network_error",error:{code:"network_error"}};}
    if(current!==sequence)return {phase:"stale",status:"stale_response",data:null,error:{code:"stale_response"}};
    if(!isRecord(result)||result.ok!==true||!isRecord(result.data)){
@@ -38,7 +40,7 @@
   }
   function invalidate(identity){
    sequence++;
-   if(client&&typeof client.invalidate==="function")client.invalidate(identity);
+   if(client&&typeof client.invalidate==="function")client.invalidate({...identity,account_scope_id:accountScopeId});
    previous=null;previousIdentity=null;
    return publish({phase:"cancelled",status:"cancelled",data:null,error:null});
   }
