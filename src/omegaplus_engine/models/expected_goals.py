@@ -1,14 +1,17 @@
-"""Train-only, shrinkage-based expected-goals estimator."""
+"""Train-only, source-governed shrinkage-based expected-goals estimator."""
 
 from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import hashlib
+import json
 import math
 from typing import Iterable
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.source_registry import DataSource, require_source_permission
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +31,7 @@ class ExpectedGoalsModel:
     team_home: dict[tuple[str, str], RateStats]
     team_away: dict[tuple[str, str], RateStats]
     training_rows: int
+    training_fingerprint: str
 
     def predict(self, *, home_team: str, away_team: str, competition: str) -> dict:
         """Estimate fixture goal rates using fitted league priors and team splits."""
@@ -52,6 +56,7 @@ class ExpectedGoalsModel:
             "away_expected_goals": round(away_rate, 6),
             "fit_cutoff_utc": self.fit_cutoff_utc.isoformat().replace("+00:00", "Z"),
             "training_rows": self.training_rows,
+            "training_fingerprint": self.training_fingerprint,
             "competition_prior": "competition" if comp_key in self.competition_rates else "global_fallback",
             "method": "venue_split_poisson_rates_with_shrinkage",
         }
@@ -68,13 +73,15 @@ def _smoothed_rate(stats: RateStats | None, prior: float, strength: float, field
     return (observed + strength * prior) / (stats.matches + strength)
 
 
-def fit_expected_goals_model(history: Iterable[MatchRecord], *, fit_cutoff_utc: datetime, prior_strength: float = 8.0) -> ExpectedGoalsModel:
-    """Fit venue-specific team rates using only fixtures before the supplied cutoff.
-
-    Prior strength is the number of pseudo-matches represented by the league average.
-    """
+def fit_expected_goals_model(
+    history: Iterable[MatchRecord], *, fit_cutoff_utc: datetime,
+    source_registry: dict[str, DataSource], prior_strength: float = 8.0,
+) -> ExpectedGoalsModel:
+    """Fit only pre-cutoff rows whose registered sources are approved for model training."""
     if fit_cutoff_utc.tzinfo is None or fit_cutoff_utc.utcoffset() is None:
         raise ValueError("fit_cutoff_utc must be timezone-aware")
+    if not isinstance(source_registry, dict) or not source_registry:
+        raise ValueError("source_registry must be a non-empty source registry")
     if isinstance(prior_strength, bool):
         raise ValueError("prior_strength must be finite and positive")
     try:
@@ -87,6 +94,44 @@ def fit_expected_goals_model(history: Iterable[MatchRecord], *, fit_cutoff_utc: 
     rows = [r for r in history if r.kickoff_utc < cutoff]
     if not rows:
         raise ValueError("no historical fixtures exist before fit_cutoff_utc")
+
+    seen_ids: set[str] = set()
+    provenance = []
+    for row in rows:
+        if not isinstance(row.match_id, str) or not row.match_id.strip() or row.match_id in seen_ids:
+            raise ValueError("training rows must have unique non-empty match IDs")
+        seen_ids.add(row.match_id)
+        source_id = row.source.strip() if isinstance(row.source, str) else ""
+        if not source_id or source_id not in source_registry:
+            raise ValueError(f"training row {row.match_id!r} has an unregistered source")
+        source = source_registry[source_id]
+        if not isinstance(source, DataSource) or source.source_id != source_id:
+            raise ValueError(f"training row {row.match_id!r} source registry identity mismatch")
+        require_source_permission(source, "model_training")
+        if row.retrieved_at_utc.tzinfo is None or row.retrieved_at_utc.utcoffset() is None:
+            raise ValueError("training row retrieval timestamps must be timezone-aware")
+        if row.retrieved_at_utc < row.kickoff_utc:
+            raise ValueError("training row retrieval timestamp precedes kickoff")
+        provenance.append({
+            "match_id": row.match_id,
+            "kickoff_utc": row.kickoff_utc.astimezone(timezone.utc).isoformat(),
+            "retrieved_at_utc": row.retrieved_at_utc.astimezone(timezone.utc).isoformat(),
+            "source_id": source_id,
+            "competition": row.competition,
+            "home_team": row.home_team,
+            "away_team": row.away_team,
+            "home_goals": row.home_goals,
+            "away_goals": row.away_goals,
+        })
+    fingerprint_payload = {
+        "fit_cutoff_utc": cutoff.isoformat(),
+        "prior_strength": strength,
+        "training_rows": provenance,
+    }
+    fingerprint = hashlib.sha256(
+        json.dumps(fingerprint_payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+
     global_home = sum(r.home_goals for r in rows) / len(rows)
     global_away = sum(r.away_goals for r in rows) / len(rows)
     if global_home <= 0 or global_away <= 0:
@@ -109,5 +154,5 @@ def fit_expected_goals_model(history: Iterable[MatchRecord], *, fit_cutoff_utc: 
         competition_rates=comp_rates,
         team_home={k: RateStats(v[2], v[0], v[1]) for k, v in home_stats.items()},
         team_away={k: RateStats(v[2], v[0], v[1]) for k, v in away_stats.items()},
-        training_rows=len(rows),
+        training_rows=len(rows), training_fingerprint=fingerprint,
     )
