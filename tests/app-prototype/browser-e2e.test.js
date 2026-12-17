@@ -29,7 +29,7 @@ test("application browser workflow: navigation, selection, export, history, reco
   await page.locator("#view-fixtures.active #fixture-search").waitFor({state:"visible"});
   await page.locator("#all-fixtures [data-detail='fx-101']").waitFor({state:"visible"});
   await page.locator("#fixture-search").fill("Northbridge");
-  await page.waitForFunction(()=>{const node=document.querySelector("#result-count");return Boolean(node&&/1 fixture record\\(s\\)/.test(node.textContent));});
+  await page.waitForFunction(()=>{const node=document.querySelector("#result-count");return Boolean(node&&/1 fixture record\(s\)/.test(node.textContent));});
   assert.match(await page.locator("#result-count").textContent(),/1 fixture record\(s\)/);
   await page.locator("#all-fixtures [data-detail='fx-101']").waitFor({state:"visible"});
   await page.locator("#all-fixtures [data-detail='fx-101']").click();
