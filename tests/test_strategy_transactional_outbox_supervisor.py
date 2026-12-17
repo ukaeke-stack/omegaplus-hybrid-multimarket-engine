@@ -68,3 +68,24 @@ def test_supervisor_rejects_invalid_restart_policy():
             worker_factory=lambda: FakeWorker("ok"), sleep=lambda _delay: None,
             initial_backoff_seconds=3, max_backoff_seconds=2,
         )
+
+
+def test_supervisor_supplies_cooperative_heartbeat_to_compatible_worker(tmp_path):
+    from omegaplus_engine.strategy.worker_lifecycle_store import SQLiteWorkerLifecycleStore
+
+    heartbeats = []
+
+    class HeartbeatWorker:
+        def run(self, *, max_cycles=None, heartbeat=None):
+            assert callable(heartbeat)
+            heartbeats.append(heartbeat())
+
+    store = SQLiteWorkerLifecycleStore(str(tmp_path / "heartbeat.sqlite"))
+    result = WorkerSupervisor(
+        worker_factory=HeartbeatWorker, sleep=lambda _delay: None,
+        lifecycle_store=store,
+    ).run(run_id="heartbeat-enabled", lease_seconds=30)
+    assert result["state"] == "stopped"
+    assert len(heartbeats) == 1
+    assert store.run_state("heartbeat-enabled")["state"] == "stopped"
+    store.close()
