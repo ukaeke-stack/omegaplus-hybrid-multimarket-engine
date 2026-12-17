@@ -1,21 +1,23 @@
-# Autonomous Strategy Research Lab
+# Autonomous Strategy Research and Production Lifecycle
 
 ## Purpose
 
-The Strategy Lab searches for, tests, and ranks candidate forecasting strategies using reproducible historical experiments and prospective shadow forecasts. It is a research system, not an unrestricted self-modifying production model.
+The Strategy Lab searches for, tests, and ranks candidate forecasting strategies using reproducible historical experiments and prospective shadow forecasts. Under the repository owner's explicit authorization recorded in [Production Autonomy Authorization](PRODUCTION_AUTONOMY_AUTHORIZATION.md), the intended lifecycle extends from research through automatic production deployment when every versioned market release gate passes.
 
-The Lab may propose new feature sets, model families, ensemble weights, market-specific thresholds, calibration methods, and routing policies. It must never promote a strategy merely because it wins on one backtest or a small sample.
+This authorization does not make an unqualified candidate production-ready. The Lab must never promote a strategy merely because it wins on one backtest or a small sample.
 
 ## Learning cycle
 
 1. **Observe:** ingest versioned, provenance-backed match, feature, odds, prediction, and settlement records. Preserve the information-availability timestamp for every input.
-2. **Generate candidates:** create candidates from a versioned strategy grammar. Examples include alternative time-decay windows, home/away strength formulations, Dixon-Coles versus independent Poisson variants, feature subsets, calibration methods, and ensemble weights. Every candidate records its parent, parameters, code version, market contract, and hypothesis.
-3. **Pre-register:** freeze the candidate definition, target market, data fingerprint, temporal folds, benchmark set, metrics, and promotion rule before evaluation.
-4. **Evaluate chronologically:** use rolling-origin folds with strict prediction-time feature cutoffs. Keep the final holdout sealed. Compare against simple prevalence/league baselines, the current champion, and a valid market-implied benchmark when timestamped odds exist.
-5. **Stress-test:** measure performance by competition, season, home/away cohort, odds band, and data-coverage cohort. Report sample sizes and uncertainty; flag sparse or unstable segments.
-6. **Shadow:** run eligible candidates alongside the champion on genuinely future fixtures. Predictions are immutable and timestamped before kickoff.
-7. **Promote or reject:** promotion requires all pre-registered gates to pass. Rejected candidates remain in the experiment ledger with reasons and reproducible artefacts.
-8. **Monitor and roll back:** monitor calibration, log loss/Brier score, coverage, drift, and (only with reliable odds and settlement) net returns. A failed live gate disables the candidate and restores the last approved champion.
+2. **Discover:** detect newly registered market contracts and verify that the settlement definition, source rights, and required data schema are available.
+3. **Generate candidates:** create independent candidates from a versioned strategy grammar for each market. Every candidate records its parent, parameters, code version, market contract, and hypothesis.
+4. **Pre-register:** freeze the candidate definition, target market, data fingerprint, temporal folds, benchmark set, metrics, and promotion rule before evaluation.
+5. **Evaluate chronologically:** use rolling-origin folds with strict prediction-time feature cutoffs. Keep the final holdout sealed. Compare against simple prevalence/league baselines, the current champion, and a valid market-implied benchmark when timestamped odds exist.
+6. **Stress-test:** measure performance by competition, season, home/away cohort, odds band, and data-coverage cohort. Report sample sizes and uncertainty; flag sparse or unstable segments.
+7. **Shadow:** run eligible candidates alongside the champion on genuinely future fixtures. Predictions are immutable and timestamped before kickoff.
+8. **Promote and deploy:** automatically promote and deploy only when the trusted release controller verifies every pre-registered market gate and deployment prerequisite. Failed or incomplete evidence remains ineligible.
+9. **Monitor and recover:** monitor calibration, log loss/Brier score, coverage, drift, service health, and (only with reliable odds and settlement) net returns. Disable unhealthy releases and restore the last known-good version using compare-and-swap safeguards.
+10. **Retrain:** schedule or trigger bounded retraining on new settled evidence or detected drift. Retraining creates a new candidate and repeats the complete validation lifecycle; it never silently overwrites the deployed artifact.
 
 ## Required experiment record
 
@@ -29,11 +31,12 @@ Each experiment must persist:
 - Baselines and champion version.
 - Per-fold and aggregate metrics, sample sizes, confidence intervals, calibration diagnostics, and segment results.
 - Shadow forecast count, timestamp integrity, settlement completeness, and monitoring status.
-- Decision state (proposed, evaluated, shadow, approved, rejected, retired) plus decision reason and approver/policy version.
+- Decision state (proposed, evaluated, shadow, qualified, deployed, rejected, retired) plus decision reason and policy version.
+- Immutable model artifact digest, deployment release ID, health-check result, and rollback lineage when applicable.
 
 Experiment records and forecast outcomes are append-only. Corrections create new versions; they do not rewrite prior evidence.
 
-## Promotion gates
+## Production release gates
 
 A candidate is ineligible if any of the following is true:
 
@@ -45,36 +48,30 @@ A candidate is ineligible if any of the following is true:
 - Calibration deteriorates beyond the market-specific tolerance.
 - Performance improvement does not survive multiple-comparison control or a pre-registered minimum-effect threshold.
 - Prospective shadow evidence is absent when the market's release policy requires it.
+- The immutable artifact, production credentials, protected environment, audit sink, health check, or rollback target is unavailable.
 
-Exact minimum sample sizes, confidence levels, non-inferiority margins, and market-specific thresholds must be configured and versioned before experiments run. They must not be chosen after seeing results.
+Exact minimum sample sizes, confidence levels, non-inferiority margins, calibration tolerances, and market-specific thresholds must be configured and versioned before experiments run. They must not be chosen after seeing results. Missing policy values block release.
 
 ## Autonomy boundaries
 
-Allowed without human approval:
+Authorized for unattended execution once implemented:
+- Discover registered markets and create bounded, independent training pipelines.
 - Generate candidate configurations inside an approved strategy grammar.
 - Run reproducible offline experiments within compute and data budgets.
 - Rank candidates, write experiment reports, and reject weak candidates.
 - Start shadow evaluation after data-integrity and leakage checks pass.
+- Promote and deploy candidates only after trusted automated release gates pass.
+- Monitor, disable, roll back, and retrain under immutable audit controls.
 
-Requires explicit release approval:
-- Change a market's research/live status.
-- Replace the champion used for user-facing predictions.
-- Change settlement definitions, data-source permissions, risk limits, or promotion policy.
-- Publish performance claims or enable automated wagering.
+Not included in this authorization:
+- Autonomous wagering, bookmaker account access, or movement of funds.
+- Bypassing market contracts, data-source rights, quality gates, or deployment safeguards.
+- Inventing release thresholds or treating a successful CI run as predictive evidence.
 
-The Lab does not place bets, alter bookmaker accounts, fabricate missing data, or claim profitability from backtests.
+## Current implementation status
 
-## Build sequence
-
-1. Implement typed strategy, experiment, fold-result, and promotion-decision contracts.
-2. Add an append-only experiment registry with deterministic IDs and idempotent writes.
-3. Implement candidate generation from a bounded, versioned strategy grammar.
-4. Connect the registry to the leakage-safe rolling-origin evaluator and market-specific baselines.
-5. Add statistical comparison, calibration and segment stress tests.
-6. Add shadow forecasting and settlement reconciliation.
-7. Add champion registry, approval workflow, monitoring, and rollback.
-8. Expose experiment history and evidence through the API and Performance Centre.
+The repository currently contains research evaluation and a champion registry, but the registry's documented result is `champion_registered_not_deployed`. The serving runtime, lifecycle orchestrator, deployment adapter, live health monitor, and automatic rollback trigger are not yet fully integrated. The owner's authorization is recorded, but it must not be represented as an active production deployment until the implementation and actual infrastructure have been verified.
 
 ## Definition of done
 
-The Strategy Lab is not considered operational until it can reproduce a candidate experiment from its stored manifest, demonstrate leakage-safe out-of-sample comparison, preserve immutable results, reject underpowered or unstable candidates, and run a prospective shadow cycle. A self-described learning loop without these controls is not acceptable.
+The autonomous lifecycle is operational only when it can reproduce each experiment from its manifest, demonstrate leakage-safe out-of-sample comparison, preserve immutable results, reject underpowered or unstable candidates, complete a prospective shadow cycle, deploy an immutable qualified artifact, verify production health, and automatically roll back a failed release.
