@@ -57,7 +57,9 @@ class ResultSourceTrustPolicy:
                 raise ValueError("source independence group IDs must be non-empty strings")
             if len(set(normalized_groups.values())) < self.minimum_independent_sources:
                 raise ValueError("source_independence_groups contains too few distinct groups")
-            object.__setattr__(self, "source_independence_groups", MappingProxyType(normalized_groups))
+            object.__setattr__(
+                self, "source_independence_groups", MappingProxyType(normalized_groups)
+            )
         object.__setattr__(self, "trusted_source_ids", sources)
 
     def independence_group_for(self, source_id: str) -> str:
