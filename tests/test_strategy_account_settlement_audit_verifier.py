@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import sqlite3
 import hashlib
 import hmac
 import json
@@ -229,7 +230,7 @@ def test_failed_settlement_write_leaves_no_partial_record_and_can_retry():
         BEFORE INSERT ON verified_settlements
         BEGIN SELECT RAISE(ABORT, 'injected persistence failure'); END
     """)
-    with pytest.raises(Exception, match="injected persistence failure"):
+    with pytest.raises(sqlite3.IntegrityError, match="injected persistence failure"):
         writer.settle_forecast(
             account_id="acct-a", forecast_id="f-atomic",
             results=[result("provider-a"), result("provider-b")],
