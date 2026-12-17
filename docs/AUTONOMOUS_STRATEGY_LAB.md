@@ -287,3 +287,14 @@ Added a SQLite-backed challenge registry that issues independent opaque request 
 The signed-readback verifier now resolves the registered challenge using both the expected market and the request ID carried inside the signed envelope. It then compares the resolved request ID and nonce against the signed envelope before durable replay consumption. This removes the prior market-only lookup ambiguity when multiple requests for one market are outstanding.
 
 The registry is a local persistence primitive. It is not yet wired into a real provider request client or the DeploymentTarget.read_release transport; the integration must issue the challenge before sending the request and include its request ID/nonce in the provider signed response. No live provider credentials, signing key, or provider-side implementation are configured. Trusted public-key configuration and operational rotation/revocation also remain external. Production deployment remains disabled.
+
+
+## WP43.30 — Managed provider trust-root configuration and key lifecycle
+
+Added a strict versioned JSON trust-bundle parser and injected configuration-source contract. Bundles contain only Ed25519 public keys, provider bindings, key IDs, explicit revocation flags, a stable store identity, and a monotonically increasing version. Unknown/missing fields, unsupported schema versions, empty bundles, duplicate IDs, malformed base64, invalid key lengths, and invalid types fail closed. The loader does not fetch network resources, inspect ambient environment variables, or accept private keys.
+
+Added an atomic in-process trust snapshot manager. Updates require the same store identity and a strictly higher version; a key ID cannot be rebound to another provider, and once revoked it cannot be re-enabled under the same ID. A new key ID is required for a replacement key. `ManagedProviderResponseAuthenticator` resolves the current snapshot for each verification, so accepted rotation/revocation takes effect without rebuilding the readback verifier.
+
+This is configuration parsing and in-process lifecycle enforcement, not a managed secrets service. A production deployment must supply an authenticated, integrity-protected configuration source with access controls, audit history, rollback protection across process restarts/hosts, staged rotation, emergency revocation, and provenance for provider public keys. The repository contains no real provider key material or private keys. The provider request transport and deployment target remain unconfigured; production stays disabled.
+
+WP43.29 CI exposed a stale test callback signature in the controlled-deployment integration fixture after the verifier moved to request-scoped lookup. The fixture was corrected to accept both market ID and request ID; no verifier checks were weakened. CI for the correction and WP43.30 changes is pending.
