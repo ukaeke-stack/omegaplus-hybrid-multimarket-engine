@@ -30,6 +30,9 @@ class AccountSettlementAuditVerifier:
             if None in expected_groups or sorted(groups) != expected_groups or len(set(groups)) < self.policy.minimum_independent_sources:
                 raise PermissionError("settlement independence provenance is invalid")
             report = next(x for x in evidence if x["settlement_id"] == row["settlement_id"])
+            expected_outcome = int(row["home_goals"] + row["away_goals"] >= 3)
+            if row["outcome"] != expected_outcome:
+                raise PermissionError("ledger settlement outcome does not match Over 2.5 score")
             for key in ("forecast_id", "home_goals", "away_goals", "outcome"):
                 if report.get(key) != row[key]:
                     raise PermissionError("report evidence does not match verified ledger settlement")
