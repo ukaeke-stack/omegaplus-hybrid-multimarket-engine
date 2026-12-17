@@ -131,3 +131,16 @@ def test_verifier_rejects_noncanonical_row_order():
     manifest["rows"].reverse()
     with pytest.raises(ValueError):
         verify_dataset_manifest(manifest)
+
+
+
+def test_rejects_non_string_dataset_role():
+    with pytest.raises(ValueError, match="dataset_role"):
+        build_dataset_manifest({**META, "dataset_role": ["train"]}, ROWS)
+
+
+def test_verifier_rejects_boolean_row_count():
+    manifest = build_dataset_manifest(META, ROWS)
+    manifest["row_count"] = True
+    with pytest.raises(ValueError, match="row_count mismatch"):
+        verify_dataset_manifest(manifest)
