@@ -185,7 +185,7 @@ def test_managed_signing_root_resolves_provider_trust_update_and_audits(tmp_path
             SigningRoot("root-current", root_public, False, None, None),
         )), database=str(tmp_path / "signing-roots.sqlite"))
 
-    raw = signed_wrapper(_manager_bundle(2, provider_public, revoked=True), signer)
+    raw = signed_wrapper(_manager_bundle(2, provider_public, revoked=True), signer, key_id="root-current")
     trust.replace_signed_managed(
         raw, signing_root_manager=roots, expected_store_id="roots")
     assert trust.snapshot().version == 2
