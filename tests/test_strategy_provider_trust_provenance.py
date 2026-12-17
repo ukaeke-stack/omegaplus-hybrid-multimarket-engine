@@ -160,7 +160,7 @@ def test_signed_update_rolls_back_state_when_audit_insert_fails(tmp_path):
         BEGIN SELECT RAISE(ABORT, 'simulated audit outage'); END
     """)
     manager._db.commit()
-    raw = signed_wrapper(_manager_bundle(2, provider_public, revoked=True), signer)
+    raw = signed_wrapper(_manager_bundle(2, provider_public, revoked=True), signer, key_id="root-current")
 
     with pytest.raises(Exception, match="simulated audit outage"):
         manager.replace_signed(
@@ -200,7 +200,7 @@ def test_managed_signing_root_resolves_provider_trust_update_and_audits(tmp_path
     ))
     roots.replace_signed(signed_root_update(
         encode_signing_root_bundle(next_roots), signer, "root-current"))
-    rejected = signed_wrapper(_manager_bundle(3, provider_public), signer)
+    rejected = signed_wrapper(_manager_bundle(3, provider_public), signer, key_id="root-current")
     with pytest.raises(ValueError, match="unknown or revoked"):
         trust.replace_signed_managed(
             rejected, signing_root_manager=roots, expected_store_id="roots")
