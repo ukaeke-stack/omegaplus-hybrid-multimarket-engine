@@ -249,3 +249,22 @@ def test_cluster_inference_refuses_below_minimum_independent_units():
             bootstrap_iterations=1000,
             permutation_iterations=1000,
         )
+
+
+def test_rejects_non_integer_full_time_goal_labels():
+    from omegaplus_engine.learning.dataset_provenance import build_dataset_manifest
+
+    m = manifest()
+    rows = [dict(row) for row in m["rows"]]
+    rows[0]["target"] = 2.5
+    invalid_manifest = build_dataset_manifest(m["metadata"], rows)
+    predictions, clusters = inputs(m)
+    with pytest.raises(ValueError, match="finite non-negative total goals"):
+        evaluate_clustered_over25_holdout(
+            invalid_manifest, predictions, clusters,
+            preregistration_fingerprint="d" * 64,
+            baseline_model_fingerprint="e" * 64,
+            candidate_model_fingerprint="f" * 64,
+            bootstrap_iterations=1000,
+            permutation_iterations=1000,
+        )
