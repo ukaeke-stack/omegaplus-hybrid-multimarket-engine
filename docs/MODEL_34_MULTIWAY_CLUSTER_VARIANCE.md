@@ -66,3 +66,19 @@ validate the procedure under unbalanced clusters, sparse intersections,
 three-way dependence, shared-team graph components, serial dependence,
 non-Gaussian effects, or real football fixtures. Monte Carlo uncertainty
 must be considered when interpreting apparent coverage.
+
+
+## Unbalanced and temporal stress design
+
+A second synthetic experiment now generates three dependence dimensions:
+unbalanced team labels, unbalanced competition labels, and contiguous time
+blocks. Observation-level innovations follow a configurable AR(1) process.
+Every cluster is represented, and the design requires at least 30 time
+blocks so the inference gate can be exercised.
+
+This broadens the diagnostic beyond the balanced crossed design, but it is
+not a universal dependence simulation. It still uses one cluster label per
+observation in each dimension, additive random effects, and a simple AR(1)
+process. It does not represent fixtures that simultaneously belong to
+multiple overlapping team entities, arbitrary dependency graphs, season
+regime changes, or authentic match-level data.
