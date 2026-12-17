@@ -38,6 +38,28 @@ def _fingerprint(value, field):
     return value
 
 
+def _verify_validation_report(report, model_fingerprint, evidence_fingerprint):
+    if not isinstance(report, Mapping):
+        raise ValueError("validation_report must be a report mapping")
+    data = dict(report)
+    report_fingerprint = _fingerprint(data.get("report_fingerprint"), "validation_report.report_fingerprint")
+    payload = {k: v for k, v in data.items() if k not in {"report_id", "report_fingerprint"}}
+    actual = hashlib.sha256(_canonical(payload).encode()).hexdigest()
+    if actual != report_fingerprint:
+        raise ValueError("validation report fingerprint mismatch")
+    if data.get("report_id") != "retrainval_" + report_fingerprint[:24]:
+        raise ValueError("validation report ID mismatch")
+    if data.get("report_schema") != "omegaplus-retraining-validation-report-v1":
+        raise ValueError("validation report schema is unsupported")
+    if data.get("validation_passed") is not True:
+        raise ValueError("champion approval requires a passing validation report")
+    if data.get("candidate_model_fingerprint") != model_fingerprint:
+        raise ValueError("approved model does not match validated candidate model")
+    if data.get("evidence_fingerprint") != evidence_fingerprint:
+        raise ValueError("approval evidence does not match validation report evidence")
+    return report_fingerprint
+
+
 def build_governance_event(event: Mapping) -> dict:
     """Validate and fingerprint a human-attested governance decision.
 
@@ -54,7 +76,7 @@ def build_governance_event(event: Mapping) -> dict:
         "evidence_fingerprint",
     }
     if data.get("action") == "approve_champion":
-        required = common | {"validation_report_fingerprint", "validation_passed"}
+        required = common | {"validation_report"}
     elif data.get("action") == "approve_rollback":
         required = common | {"current_champion_fingerprint", "rollback_target_fingerprint"}
     else:
@@ -72,9 +94,11 @@ def build_governance_event(event: Mapping) -> dict:
     _fingerprint(data["evidence_fingerprint"], "evidence_fingerprint")
     occurred = _timestamp(data["occurred_at_utc"])
     if data["action"] == "approve_champion":
-        _fingerprint(data["validation_report_fingerprint"], "validation_report_fingerprint")
-        if data["validation_passed"] is not True:
-            raise ValueError("champion approval requires a passing validation report")
+        report_fingerprint = _verify_validation_report(
+            data["validation_report"], data["model_fingerprint"], data["evidence_fingerprint"]
+        )
+        data.pop("validation_report")
+        data["validation_report_fingerprint"] = report_fingerprint
         if data["authorization_scope"] != "champion_selection_only":
             raise ValueError("champion approval scope must be champion_selection_only")
     else:
@@ -117,7 +141,6 @@ class ChampionGovernanceRegistry:
 
     def record(self, event: Mapping) -> str:
         data = dict(event)
-        # Rebuild to reject malformed or tampered event objects.
         rebuilt = build_governance_event({k: v for k, v in data.items() if k != "event_fingerprint"})
         if data.get("event_fingerprint") != rebuilt["event_fingerprint"] or data != rebuilt:
             raise ValueError("governance event fingerprint mismatch")
@@ -159,8 +182,11 @@ class ChampionGovernanceRegistry:
             if row["previous_event_fingerprint"] != previous:
                 raise ValueError("governance event chain is broken")
             event = json.loads(row["event_json"])
-            rebuilt = build_governance_event({k: v for k, v in event.items() if k != "event_fingerprint"})
-            if rebuilt["event_fingerprint"] != row["event_fingerprint"]:
+            # Recompute the event hash directly: champion reports are represented
+            # by their verified fingerprint in the stored governance event.
+            payload = {k: v for k, v in event.items() if k != "event_fingerprint"}
+            actual = hashlib.sha256(_canonical(payload).encode()).hexdigest()
+            if actual != row["event_fingerprint"]:
                 raise ValueError("stored governance event fingerprint mismatch")
             result.append(event)
             previous = row["event_fingerprint"]
