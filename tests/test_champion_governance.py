@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 import hashlib
+import json
 import sqlite3
 
 import pytest
@@ -15,6 +16,39 @@ def sha(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+def validation_report():
+    payload = {
+        "report_schema": "omegaplus-retraining-validation-report-v1",
+        "evaluation_id": "eval-001",
+        "evaluated_at_utc": NOW,
+        "evidence_fingerprint": sha("evidence-package"),
+        "holdout_dataset_fingerprint": sha("holdout"),
+        "baseline_model_fingerprint": sha("baseline-model"),
+        "candidate_model_fingerprint": sha("candidate-model"),
+        "paired_sample_size": 500,
+        "observed_improvement": 0.06,
+        "paired_confidence_interval_lower_bound": 0.01,
+        "paired_test_p_value": 0.02,
+        "checks": {"minimum_sample_size_met": True},
+        "validation_passed": True,
+        "research_only": True,
+        "model_fit_executed": False,
+        "holdout_rows_accessed": False,
+        "champion_selection_authorized": False,
+        "forecasting_authorized": False,
+        "production_authorized": False,
+        "limitations": ["Caller-attested evidence."],
+    }
+    fingerprint = hashlib.sha256(json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    ).encode()).hexdigest()
+    return {
+        **payload,
+        "report_id": "retrainval_" + fingerprint[:24],
+        "report_fingerprint": fingerprint,
+    }
+
+
 def approval():
     return {
         "schema": "omegaplus-champion-governance-event-v1",
@@ -27,8 +61,7 @@ def approval():
         "explicit_authorization_attested": True,
         "authorization_scope": "champion_selection_only",
         "evidence_fingerprint": sha("evidence-package"),
-        "validation_report_fingerprint": sha("validation-report"),
-        "validation_passed": True,
+        "validation_report": validation_report(),
     }
 
 
@@ -49,12 +82,34 @@ def rollback():
     }
 
 
-def test_champion_approval_is_scoped_and_non_executing():
+def test_champion_approval_binds_report_model_and_evidence():
     event = build_governance_event(approval())
     assert event["action"] == "approve_champion"
     assert event["authorization_scope"] == "champion_selection_only"
+    assert event["validation_report_fingerprint"] == validation_report()["report_fingerprint"]
     assert "forecasting_authorized" not in event
     assert "production_authorized" not in event
+
+
+def test_approval_rejects_report_for_a_different_model():
+    data = approval()
+    data["model_fingerprint"] = sha("unrelated-model")
+    with pytest.raises(ValueError, match="does not match validated candidate"):
+        build_governance_event(data)
+
+
+def test_approval_rejects_report_for_different_evidence():
+    data = approval()
+    data["evidence_fingerprint"] = sha("other-evidence")
+    with pytest.raises(ValueError, match="does not match validation report evidence"):
+        build_governance_event(data)
+
+
+def test_approval_rejects_tampered_validation_report():
+    data = approval()
+    data["validation_report"]["validation_passed"] = False
+    with pytest.raises(ValueError, match="fingerprint mismatch"):
+        build_governance_event(data)
 
 
 def test_rollback_requires_distinct_target_and_scoped_authorization():
@@ -65,7 +120,14 @@ def test_rollback_requires_distinct_target_and_scoped_authorization():
 
 def test_champion_approval_rejects_failed_validation():
     data = approval()
-    data["validation_passed"] = False
+    report = data["validation_report"]
+    report["validation_passed"] = False
+    payload = {k: v for k, v in report.items() if k not in {"report_id", "report_fingerprint"}}
+    fingerprint = hashlib.sha256(json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    ).encode()).hexdigest()
+    report["report_fingerprint"] = fingerprint
+    report["report_id"] = "retrainval_" + fingerprint[:24]
     with pytest.raises(ValueError, match="passing validation"):
         build_governance_event(data)
 
