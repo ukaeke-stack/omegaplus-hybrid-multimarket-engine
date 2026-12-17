@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.source_registry import DataSource
 from omegaplus_engine.strategy.contracts import ExperimentManifest, StrategyCandidate
 from omegaplus_engine.strategy.evaluation import EvaluationFold
 from omegaplus_engine.strategy.experiment import evaluate_registered_cohort, evaluate_registered_experiment
@@ -10,6 +11,9 @@ from omegaplus_engine.strategy.registry import ExperimentRegistry
 
 UTC = timezone.utc
 BASE = datetime(2025, 1, 1, tzinfo=UTC)
+TEST_SOURCE = DataSource(source_id="test-source", provider_name="Synthetic experiment source",
+                         source_type="public_dataset", enabled=True, training_approved=True)
+TEST_SOURCE_REGISTRY = {TEST_SOURCE.source_id: TEST_SOURCE}
 
 
 def candidate(family="poisson_decay"):
@@ -77,6 +81,7 @@ def test_registered_evaluation_persists_complete_evidence_and_retries():
         benchmark_id_map=benchmark_map(),
         evaluated_at_utc=BASE + timedelta(days=24), champion=candidate("dixon_coles_decay"),
         bootstrap_iterations=200,
+        source_registry=TEST_SOURCE_REGISTRY,
     )
     first = evaluate_registered_experiment(registry, item, records(), folds(), **args)
     stored = registry.get(item.experiment_id)
@@ -129,6 +134,7 @@ def test_registered_evaluation_rejects_unregistered_fold_fit_cutoff():
             evaluated_at_utc=BASE + timedelta(days=24),
             champion=candidate("dixon_coles_decay"),
             bootstrap_iterations=200,
+            source_registry=TEST_SOURCE_REGISTRY,
         )
     assert registry.list_experiments() == []
     registry.close()
@@ -154,6 +160,7 @@ def test_registered_cohort_applies_familywise_adjustment_and_persists_each_candi
         evaluated_at_utc=evaluated_at,
         champion=candidate("dixon_coles_decay"),
         bootstrap_iterations=200, confidence_level=0.95,
+        source_registry=TEST_SOURCE_REGISTRY,
     )
     assert result["comparison_count"] == 8
     assert result["familywise_adjusted_confidence_level"] == 0.99375
