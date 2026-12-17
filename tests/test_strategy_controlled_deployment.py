@@ -75,7 +75,7 @@ def setup(*, enabled=True, target=None, database=":memory:", verifier=True):
     adapter = ControlledDeploymentAdapter(
         registry=registry, gate_policy=policy, verification_keys={"signer-1": KEY},
         target=target, enabled=enabled, database=database,
-        readback_verifier=(FakeReadbackVerifier() if verifier is True else verifier),
+        readback_verifier=(FakeReadbackVerifier() if verifier is True else (None if verifier is False else verifier)),
     )
     candidate = ReleaseEvidence(
         artifact_digest=manifest.artifact_digest, market_id="over_2_5",
