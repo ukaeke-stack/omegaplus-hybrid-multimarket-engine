@@ -117,3 +117,65 @@ def test_key_cannot_be_rebound_to_another_provider():
     rebound = parse_provider_trust_bundle(bundle(2, [("key-a", "provider-b", public, False)]))
     with pytest.raises(ValueError, match="rebound"):
         manager.replace(rebound)
+
+
+def test_durable_trust_store_version_and_revocation_survive_restart(tmp_path):
+    _, public = keypair()
+    path = str(tmp_path / "trust-state.sqlite")
+    first_snapshot = parse_provider_trust_bundle(
+        bundle(1, [("key-a", "provider-a", public, False)]))
+    manager = ProviderTrustStoreManager(first_snapshot, database=path)
+    revoked = parse_provider_trust_bundle(
+        bundle(2, [("key-a", "provider-a", public, True)]))
+    manager.replace(revoked)
+    manager.close()
+
+    restarted = ProviderTrustStoreManager(first_snapshot, database=path)
+    assert restarted.snapshot().version == 2
+    assert restarted.snapshot().keys[0].revoked is True
+    with pytest.raises(ValueError, match="older than durable"):
+        ProviderTrustStoreManager(first_snapshot, database=path)
+    restarted.close()
+
+
+def test_two_managers_cannot_overwrite_newer_durable_trust_snapshot(tmp_path):
+    _, public_a = keypair()
+    _, public_b = keypair()
+    path = str(tmp_path / "shared-trust.sqlite")
+    initial = parse_provider_trust_bundle(
+        bundle(1, [("key-a", "provider-a", public_a, False)]))
+    manager_a = ProviderTrustStoreManager(initial, database=path)
+    manager_b = ProviderTrustStoreManager(initial, database=path)
+
+    update_a = parse_provider_trust_bundle(bundle(2, [
+        ("key-a", "provider-a", public_a, True),
+        ("key-b", "provider-a", public_b, False)]))
+    update_b = parse_provider_trust_bundle(bundle(2, [
+        ("key-a", "provider-a", public_a, False),
+        ("key-c", "provider-a", public_b, False)]))
+    manager_a.replace(update_a)
+    with pytest.raises(ValueError, match="increase"):
+        manager_b.replace(update_b)
+    assert manager_b.snapshot().version == 2
+    assert manager_b.snapshot().keys[0].revoked is True
+    manager_a.close()
+    manager_b.close()
+
+
+def test_durable_trust_state_rejects_revocation_undo_after_new_manager(tmp_path):
+    _, public = keypair()
+    path = str(tmp_path / "trust-state.sqlite")
+    initial = parse_provider_trust_bundle(
+        bundle(1, [("key-a", "provider-a", public, False)]))
+    first = ProviderTrustStoreManager(initial, database=path)
+    revoked = parse_provider_trust_bundle(
+        bundle(2, [("key-a", "provider-a", public, True)]))
+    first.replace(revoked)
+    first.close()
+
+    restarted = ProviderTrustStoreManager(revoked, database=path)
+    attempted_undo = parse_provider_trust_bundle(
+        bundle(3, [("key-a", "provider-a", public, False)]))
+    with pytest.raises(ValueError, match="re-enabled"):
+        restarted.replace(attempted_undo)
+    restarted.close()
