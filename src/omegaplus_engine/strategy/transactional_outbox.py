@@ -101,6 +101,27 @@ class TransactionalOutbox:
             attempt INTEGER NOT NULL,
             detail TEXT
         );
+        CREATE TRIGGER IF NOT EXISTS outbox_event_identity_immutable
+        BEFORE UPDATE OF account_id,event_id,event_type,payload_json,payload_sha256,
+                         created_at_utc,max_attempts ON outbox_events BEGIN
+            SELECT RAISE(ABORT, 'outbox event identity is immutable');
+        END;
+        CREATE TRIGGER IF NOT EXISTS outbox_audit_no_update
+        BEFORE UPDATE ON outbox_delivery_audit BEGIN
+            SELECT RAISE(ABORT, 'outbox delivery audit is append-only');
+        END;
+        CREATE TRIGGER IF NOT EXISTS outbox_audit_no_delete
+        BEFORE DELETE ON outbox_delivery_audit BEGIN
+            SELECT RAISE(ABORT, 'outbox delivery audit is append-only');
+        END;
+        CREATE TRIGGER IF NOT EXISTS outbox_dead_letters_no_update
+        BEFORE UPDATE ON outbox_dead_letters BEGIN
+            SELECT RAISE(ABORT, 'dead-letter records are append-only');
+        END;
+        CREATE TRIGGER IF NOT EXISTS outbox_dead_letters_no_delete
+        BEFORE DELETE ON outbox_dead_letters BEGIN
+            SELECT RAISE(ABORT, 'dead-letter records are append-only');
+        END;
         """)
         self._db.commit()
 
