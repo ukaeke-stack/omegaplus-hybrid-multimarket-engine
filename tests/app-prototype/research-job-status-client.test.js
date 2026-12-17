@@ -84,3 +84,14 @@ test("module has no assumed endpoint, direct network call or polling timer",()=>
  const fs=require("node:fs"),source=fs.readFileSync(require.resolve("../../app-prototype/research-job-status-client.js"),"utf8");
  assert.doesNotMatch(source,/fetch\s*\(|XMLHttpRequest|setTimeout|setInterval|\/v1\//);
 });
+
+
+test("keeps delimiter-containing request and job identities isolated",async()=>{
+ let releaseFirst,calls=0;
+ const client=setup(()=>{calls++;if(calls===1)return new Promise(resolve=>{releaseFirst=resolve;});return Promise.resolve({ok:true,data:{...accepted,request_id:"a",job_id:"b::c"}});});
+ const first=client.getStatus({request_id:"a::b",job_id:"c"});
+ const second=await client.getStatus({request_id:"a",job_id:"b::c"});
+ assert.equal(second.ok,true);
+ releaseFirst({ok:true,data:{...accepted,request_id:"a::b",job_id:"c"}});
+ assert.equal((await first).ok,true);
+});
