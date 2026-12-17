@@ -2,20 +2,20 @@
 
 ## Scope
 
-Adds a strict adapter that converts GitHub Actions workflow-run, jobs, and artifact REST response objects into the MODEL-37 execution-evidence contract.
+Converts GitHub Actions workflow-run, jobs, and artifact REST response objects into the MODEL-37 execution-evidence contract, and verifies the downloaded ZIP bytes and selected model file bytes.
 
 ## Checks
 
-- Exact repository and source commit binding to the expected values and MODEL-36 attestation.
-- Workflow run must be completed with a successful conclusion.
-- Every returned job must be completed successfully and have a unique positive ID.
-- Exactly one artifact with the configured name must exist and must not be expired.
-- Artifact metadata must include a SHA-256 digest matching the MODEL-36 model artifact fingerprint.
-- Workflow timestamps must be timezone-aware and ordered.
-- Result is passed through MODEL-37 validation and receives a deterministic evidence fingerprint.
+- Exact repository and source commit binding to MODEL-36.
+- Workflow run and every returned job must be completed successfully; job IDs must be unique.
+- Exactly one non-expired artifact with the configured name.
+- SHA-256 of the supplied ZIP bytes must match GitHub's artifact metadata digest.
+- The selected regular, unencrypted ZIP member must be unique, and its SHA-256 must match the MODEL-36 model artifact fingerprint.
+- ZIP and selected member are each limited to 256 MiB; unsafe relative member paths are rejected.
+- Evidence is passed through MODEL-37 validation.
 
 ## Important limitations
 
-The adapter consumes supplied JSON objects; it does not itself make HTTP requests or authenticate their origin. The caller must retrieve the run, jobs, and artifacts from the intended GitHub API over a trusted connection. The artifact archive is not downloaded or independently re-hashed. The adapter therefore does not prove that the artifact bytes match GitHub's metadata digest, that the workflow executed the declared training pipeline, or that the pipeline avoided validation/holdout data. Successful CI test workflows are not training evidence. The repository's current MODEL-37 CI run had no uploaded artifacts, so it cannot serve as a model-training artifact example.
+The caller supplies the run/jobs/artifact JSON and downloaded archive bytes. This adapter verifies their internal consistency and hashes the bytes it receives, but does not itself authenticate the HTTP/API origin or download the artifact. The caller must retrieve these inputs from the intended GitHub API and artifact download endpoint over a trusted connection. Successful GitHub jobs do not prove that the workflow executed the declared training pipeline, that workflow actions/runners were trustworthy, or that validation/holdout data were excluded.
 
 No training, statistical evaluation, champion selection, forecasting activation, or production deployment is performed. Research-only.
