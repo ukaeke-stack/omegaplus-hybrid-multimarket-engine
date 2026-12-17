@@ -88,3 +88,45 @@ def test_malformed_cursor_is_rejected():
         ledger.list_forecasts_page_for_account(
             "acct-a", "over_2_5", "champion", cursor="not-a-valid-cursor"
         )
+
+
+def test_reviewed_fixture_bindings_are_append_only():
+    ledger = AccountScopedForecastLedger()
+    ledger.record_published_forecast(
+        "acct-a", "over_2_5", "champion", "f-1",
+        "2026-12-17T08:00:00Z", {"match_id": "match-1"},
+    )
+    ledger.record_fixture_binding(
+        "acct-a", "f-1", canonical_match_id="match-1",
+        competition="League One", home_team="Alpha", away_team="Beta",
+        kickoff_utc="2026-12-17T09:00:00Z", mapping_provenance="reviewed",
+        reviewed_by="reviewer", bound_at_utc="2026-12-17T08:01:00Z",
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        ledger._db.execute(
+            "UPDATE fixture_bindings SET canonical_match_id='tampered' WHERE account_id='acct-a'"
+        )
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        ledger._db.execute("DELETE FROM fixture_bindings WHERE account_id='acct-a'")
+    ledger.close()
+
+
+def test_fixture_binding_rejects_naive_timestamps_and_cross_account_forecast():
+    ledger = AccountScopedForecastLedger()
+    ledger.record_published_forecast(
+        "acct-a", "over_2_5", "champion", "f-1",
+        "2026-12-17T08:00:00Z", {"match_id": "match-1"},
+    )
+    args = dict(
+        canonical_match_id="match-1", competition="League One",
+        home_team="Alpha", away_team="Beta", kickoff_utc="2026-12-17T09:00:00",
+        mapping_provenance="reviewed", reviewed_by="reviewer",
+        bound_at_utc="2026-12-17T08:01:00Z",
+    )
+    with pytest.raises(ValueError, match="timezone-aware"):
+        ledger.record_fixture_binding("acct-a", "f-1", **args)
+    with pytest.raises(ValueError, match="does not belong"):
+        ledger.record_fixture_binding(
+            "acct-b", "f-1", **{**args, "kickoff_utc": "2026-12-17T09:00:00Z"}
+        )
+    ledger.close()
