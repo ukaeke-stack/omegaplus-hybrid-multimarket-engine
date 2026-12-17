@@ -15,7 +15,7 @@ from typing import Any
 from omegaplus_engine.data.results_verification import ResultSourceTrustPolicy
 
 
-_SHA256 = re.compile(r"sha256:[0-9a-f]{64}\\Z")
+_SHA256 = re.compile(r"sha256:[0-9a-f]{64}\Z")
 
 
 def _timestamp(value: object, field: str) -> datetime:
@@ -145,7 +145,7 @@ class AccountSettlementAuditVerifier:
                 raise PermissionError("provider payload hashes are missing, invalid, or duplicated")
 
             expected_settlement_id = "acctset-" + hashlib.sha256(
-                f"{account}\\0{forecast_id}\\0{consensus}".encode("utf-8")
+                f"{account}\0{forecast_id}\0{consensus}".encode("utf-8")
             ).hexdigest()
             if settlement_id != expected_settlement_id:
                 raise PermissionError("settlement ID does not match its account consensus fingerprint")
