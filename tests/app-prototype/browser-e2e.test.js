@@ -24,10 +24,11 @@ test("application browser workflow: navigation, selection, export, history, reco
   await page.getByRole("heading",{name:"Football matchday"}).waitFor();
   await page.locator('[data-workspace-action="legacy-fixtures"]').click();
   await page.locator("#fixture-search").waitFor({state:"visible"});
-  assert.match(await page.locator("#result-count").textContent(),/6 sample fixtures|6 fixture record/);
-  // Fixture rows are rendered when the search/filter interaction runs.
-
+  // Trigger rendering through the visible search control before asserting the
+  // result count; the legacy handoff may expose the view before its first render.
   await page.locator("#fixture-search").fill("Northbridge");
+  await page.waitForFunction(()=>{const node=document.querySelector("#result-count");return Boolean(node&&/1 fixture record\(s\)/.test(node.textContent));});
+  assert.match(await page.locator("#result-count").textContent(),/1 fixture record\(s\)/);
   await page.locator("#all-fixtures [data-detail='fx-101']").waitFor({state:"visible"});
   await page.locator("#all-fixtures [data-detail='fx-101']").click();
   const statsTab=page.getByRole("tab",{name:"Statistics"});
