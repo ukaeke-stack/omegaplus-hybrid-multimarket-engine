@@ -34,11 +34,16 @@ def test_health_snapshot_tracks_fatal_failure_and_recovers(tmp_path):
     store = SchedulerHealthStore(tmp_path / "health.sqlite3")
     store.record_cycle_failure("directory_unavailable", occurred_at=NOW)
     assert store.health_snapshot(now=NOW + timedelta(seconds=1)).status == "degraded"
-    store.record_cycle(Report(), finished_at=NOW + timedelta(minutes=1))
+    class CleanReport:
+        accounts_seen = 3
+        accounts_failed = 0
+        jobs_dispatched = 8
+
+    store.record_cycle(CleanReport(), finished_at=NOW + timedelta(minutes=1))
     recovered = store.health_snapshot(now=NOW + timedelta(minutes=2))
-    assert recovered.status == "degraded"  # latest cycle still has an account-level failure
+    assert recovered.status == "healthy"
     assert recovered.failed_cycles_in_window == 1
-    assert recovered.consecutive_failed_cycles == 1
+    assert recovered.consecutive_failed_cycles == 0
     store.close()
 
 
