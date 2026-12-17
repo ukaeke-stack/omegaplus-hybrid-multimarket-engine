@@ -84,6 +84,11 @@ def test_trust_policy_requires_at_least_two_sources():
         ResultSourceTrustPolicy(frozenset({"provider-a"}), minimum_independent_sources=1)
 
 
+def test_trust_policy_requires_explicit_publisher_independence_mapping():
+    with pytest.raises(ValueError, match="source_independence_groups is required"):
+        ResultSourceTrustPolicy(frozenset({"provider-a", "provider-b"}))
+
+
 
 def test_reconcile_rejects_two_feed_ids_from_the_same_publisher_group():
     grouped_policy = ResultSourceTrustPolicy(
