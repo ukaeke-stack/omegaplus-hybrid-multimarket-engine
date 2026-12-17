@@ -203,8 +203,9 @@
         document.querySelectorAll(".content > .view").forEach((el) => el.classList.toggle("active", el.id === "view-" + view));
         document.querySelectorAll(".sidebar .nav-item").forEach((el) => el.classList.toggle("active", el.dataset.view === view));
         if (view === "fixtures") {
-          const search = $("fixture-search");
-          if (search) search.dispatchEvent(new Event("input", {bubbles:true}));
+          // Refresh after activating the legacy view; dispatching an input event
+          // before the view is visible is not a reliable render handoff.
+          window.OmegaLegacyFixtureView?.refresh();
         }
         $("page-name").textContent = view === "fixtures" ? "Fixtures" : "Multi-Match Builder";
         window.scrollTo({top:0,behavior:"auto"});
