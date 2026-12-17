@@ -74,8 +74,8 @@ def build_github_actions_evidence(
         raise ValueError("GitHub workflow run is not completed successfully")
     workflow_path = _required_text(run, "path")
     started = _required_text(run, "run_started_at")
-    completed = _required_text(run, "updated_at")
-    if _utc(completed, "run.updated_at") < _utc(started, "run_started_at"):
+    run_updated = _required_text(run, "updated_at")
+    if _utc(run_updated, "run.updated_at") < _utc(started, "run_started_at"):
         raise ValueError("GitHub workflow run timestamps are out of order")
 
     jobs = jobs_response.get("jobs")
@@ -92,11 +92,18 @@ def build_github_actions_evidence(
         seen.add(job_id)
         if _required_text(job, "status") != "completed" or _required_text(job, "conclusion") != "success":
             raise ValueError(f"GitHub job {job_id} did not complete successfully")
+        job_completed = _required_text(job, "completed_at")
+        if _utc(job_completed, f"jobs[{index}].completed_at") < _utc(started, "run_started_at"):
+            raise ValueError(f"GitHub job {job_id} completed before the workflow started")
         normalized_jobs.append({
             "job_id": job_id,
             "name": _required_text(job, "name"),
             "conclusion": "success",
         })
+
+    completed = max((job["completed_at"] for job in normalized_jobs), key=lambda value: _utc(value, "job.completed_at"))
+    if _utc(run_updated, "run.updated_at") < _utc(completed, "job.completed_at"):
+        raise ValueError("GitHub workflow update timestamp precedes job completion")
 
     artifacts = artifacts_response.get("artifacts")
     if not isinstance(artifacts, Sequence) or isinstance(artifacts, (str, bytes)):
