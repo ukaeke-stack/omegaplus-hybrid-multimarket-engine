@@ -21,6 +21,7 @@ class WorkerSupervisor:
         initial_backoff_seconds: float = 1.0,
         max_backoff_seconds: float = 30.0,
         on_state: Callable[[dict[str, object]], None] | None = None,
+        lifecycle_store: object | None = None,
     ) -> None:
         if not callable(worker_factory):
             raise ValueError("worker_factory must be callable")
@@ -38,12 +39,15 @@ class WorkerSupervisor:
             raise ValueError("initial_backoff_seconds cannot exceed max_backoff_seconds")
         if on_state is not None and not callable(on_state):
             raise ValueError("on_state must be callable")
+        if lifecycle_store is not None and not callable(getattr(lifecycle_store, "record", None)):
+            raise ValueError("lifecycle_store must provide a callable record method")
         self.worker_factory = worker_factory
         self.sleep = sleep
         self.max_restarts = max_restarts
         self.initial_backoff_seconds = float(initial_backoff_seconds)
         self.max_backoff_seconds = float(max_backoff_seconds)
         self.on_state = on_state
+        self.lifecycle_store = lifecycle_store
 
     def run(self, *, max_cycles_per_attempt: int | None = None) -> dict[str, object]:
         attempts = 0
@@ -56,6 +60,9 @@ class WorkerSupervisor:
             state = next_state
             snapshot = {"state": state, "attempt": attempts, "restarts": restarts, **details}
             history.append(snapshot)
+            if self.lifecycle_store is not None:
+                # Durable journal failures fail closed rather than silently losing lifecycle state.
+                self.lifecycle_store.record(snapshot)
             if self.on_state is not None:
                 try:
                     self.on_state(snapshot)
