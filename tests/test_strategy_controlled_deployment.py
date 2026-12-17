@@ -12,13 +12,16 @@ KEY = b"z" * 32
 
 
 class FakeTarget:
-    def __init__(self, *, fail=False):
+    def __init__(self, *, fail=False, fail_before_apply=False):
         self.calls = []
         self.fail = fail
+        self.fail_before_apply = fail_before_apply
         self.current = {}
 
     def apply_release(self, **kwargs):
         self.calls.append(kwargs)
+        if self.fail_before_apply:
+            raise TimeoutError("request rejected before application")
         self.current[kwargs["market_id"]] = {
             "market_id": kwargs["market_id"],
             "release_id": kwargs["release_id"],
@@ -186,21 +189,15 @@ def test_ambiguous_deployment_is_reconciled_from_provider_readback_without_retry
 
 
 def test_reconciliation_records_not_applied_and_does_not_advance_state():
-    target = FakeTarget()
+    target = FakeTarget(fail_before_apply=True)
     adapter, candidate, _ = setup(target=target)
-    adapter.deploy(
+    result = adapter.deploy(
         policy_evidence=candidate, release_id="release-2",
         expected_current_release_id=None, idempotency_key="deploy-not-applied", now=NOW,
     )
-    # Simulate an uncertain request whose provider confirms the old empty state.
-    adapter._db.execute(
-        "UPDATE deployment_operations SET status='outcome_unknown' "
-        "WHERE idempotency_key='deploy-not-applied'"
-    )
-    adapter._db.commit()
-    target.current.pop("over_2_5")
-    result = adapter.reconcile("deploy-not-applied")
-    assert result["decision"] == "reconciled_not_applied"
+    assert result["decision"] == "outcome_unknown_requires_reconciliation"
+    reconciled = adapter.reconcile("deploy-not-applied")
+    assert reconciled["decision"] == "reconciled_not_applied"
     assert adapter.current_release("over_2_5") is None
     assert len(target.calls) == 1
 
