@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "authorization_id": "owner-grant-2026-12-17",
+  "authorization_status": "granted",
+  "granted_at_utc": "2026-12-17T00:00:00Z",
+  "grant_record": "docs/PRODUCTION_AUTONOMY_AUTHORIZATION.md",
+  "scope": {
+    "markets": "all_registered_and_future_market_specific_models",
+    "lifecycle": [
+      "market_discovery",
+      "model_creation",
+      "data_preparation_with_valid_source_rights",
+      "training",
+      "tuning",
+      "chronological_evaluation",
+      "independent_holdout_validation",
+      "prospective_shadow_evaluation",
+      "automatic_promotion_after_all_release_gates",
+      "production_deployment_after_all_release_gates",
+      "production_monitoring",
+      "automatic_disable_and_rollback",
+      "controlled_retraining"
+    ]
+  },
+  "restrictions": {
+    "autonomous_wagering": false,
+    "bookmaker_account_access": false,
+    "funds_movement": false,
+    "bypass_release_gates": false,
+    "overwrite_immutable_evidence": false,
+    "use_unlicensed_or_unauthorized_data": false
+  },
+  "release_controls": {
+    "fail_closed": true,
+    "require_versioned_market_contract": true,
+    "require_provenance_and_dataset_fingerprints": true,
+    "require_leakage_safe_chronological_evaluation": true,
+    "require_untouched_independent_holdout": true,
+    "require_pre_registered_market_specific_thresholds": true,
+    "require_prospective_shadow_when_policy_requires": true,
+    "require_immutable_artifacts": true,
+    "require_deployment_health_checks": true,
+    "require_automatic_rollback": true,
+    "require_append_only_audit": true,
+    "emergency_stop_required": true,
+    "thresholds_source": "versioned_market_release_policy",
+    "never_infer_thresholds_from_observed_results": true
+  },
+  "enforcement": {
+    "owner_authorization_granted": true,
+    "runtime_enforcement_implemented": false,
+    "production_deployment_activated": false,
+    "reason": "Serving runtime, autonomous orchestrator, deployment adapter, production credentials, protected environment, monitoring, and rollback integration must be implemented and verified first."
+  },
+  "secrets": {
+    "committed_to_repository": false,
+    "source": "deployment_secret_manager_or_protected_ci_environment",
+    "required_bindings_are_platform_specific": true
+  }
+}
