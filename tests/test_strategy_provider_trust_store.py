@@ -130,11 +130,11 @@ def test_durable_trust_store_version_and_revocation_survive_restart(tmp_path):
     manager.replace(revoked)
     manager.close()
 
-    restarted = ProviderTrustStoreManager(first_snapshot, database=path)
-    assert restarted.snapshot().version == 2
-    assert restarted.snapshot().keys[0].revoked is True
     with pytest.raises(ValueError, match="older than durable"):
         ProviderTrustStoreManager(first_snapshot, database=path)
+    restarted = ProviderTrustStoreManager(revoked, database=path)
+    assert restarted.snapshot().version == 2
+    assert restarted.snapshot().keys[0].revoked is True
     restarted.close()
 
 
