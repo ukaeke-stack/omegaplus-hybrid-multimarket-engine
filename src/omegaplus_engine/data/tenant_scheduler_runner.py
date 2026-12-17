@@ -7,6 +7,7 @@ from typing import Protocol, Sequence
 
 from .tenant_jobs import TenantJobQueueRouter, _utc
 from .tenant_scheduler import TenantScheduleRouter
+from .scheduler_cycle_lock import SchedulerCycleLock, SchedulerLeaseBusy
 
 
 class TrustedAccountDirectory(Protocol):
@@ -41,7 +42,7 @@ class TenantSchedulerRunner:
                  queue_router: TenantJobQueueRouter, *,
                  max_accounts_per_cycle: int = 500,
                  max_occurrences_per_account: int = 100,
-                 max_dispatch_per_account: int = 100) -> None:
+                 max_dispatch_per_account: int = 100,\n                 cycle_lock: SchedulerCycleLock | None = None) -> None:
         for name, value, upper in (
             ("max_accounts_per_cycle", max_accounts_per_cycle, 10000),
             ("max_occurrences_per_account", max_occurrences_per_account, 1000),
@@ -54,7 +55,7 @@ class TenantSchedulerRunner:
         self.queue_router = queue_router
         self.max_accounts_per_cycle = max_accounts_per_cycle
         self.max_occurrences_per_account = max_occurrences_per_account
-        self.max_dispatch_per_account = max_dispatch_per_account
+        self.max_dispatch_per_account = max_dispatch_per_account\n        self.cycle_lock = cycle_lock
 
     @staticmethod
     def _validate_accounts(values: Sequence[str], limit: int) -> tuple[str, ...]:
