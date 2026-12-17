@@ -158,3 +158,34 @@ def test_repeated_crash_recovery_exhausts_persisted_restart_budget(tmp_path):
         store.acquire_run(run_id="bounded", owner_token="owner-3",
                           max_restarts=1, lease_seconds=1)
     store.close()
+
+
+def test_event_and_run_state_commit_atomically_on_lease_failure(tmp_path):
+    store = SQLiteWorkerLifecycleStore(str(tmp_path / "atomic.sqlite"))
+    store.acquire_run(run_id="atomic", owner_token="owner", max_restarts=1)
+    before = len(store.list_events())
+    with pytest.raises(RuntimeError, match="lease was lost"):
+        store.transition_with_event(
+            run_id="atomic", owner_token="stale-owner",
+            snapshot={"state": "running", "attempt": 1, "restarts": 0},
+        )
+    assert len(store.list_events()) == before
+    assert store.run_state("atomic")["state"] == "running"
+    store.transition_with_event(
+        run_id="atomic", owner_token="owner",
+        snapshot={"state": "running", "attempt": 1, "restarts": 0},
+    )
+    assert store.latest()["state"] == "running"
+    store.close()
+
+
+def test_supervisor_journals_each_state_in_same_transaction_as_budget(tmp_path):
+    store = SQLiteWorkerLifecycleStore(str(tmp_path / "supervisor-atomic.sqlite"))
+    result = WorkerSupervisor(
+        worker_factory=SuccessfulWorker, sleep=lambda _delay: None,
+        lifecycle_store=store,
+    ).run(run_id="atomic-supervisor")
+    assert result["state"] == "stopped"
+    assert [event["state"] for event in store.list_events()] == ["running", "stopped"]
+    assert store.run_state("atomic-supervisor")["state"] == "stopped"
+    store.close()
