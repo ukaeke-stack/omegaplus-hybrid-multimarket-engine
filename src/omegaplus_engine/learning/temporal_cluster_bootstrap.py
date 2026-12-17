@@ -121,3 +121,17 @@ def resample_paired_temporal_cluster_deltas(
             later_n += len(late)
         samples.append(later_total / later_n - earlier_total / earlier_n)
     return samples, blocks_per_replicate
+
+
+def verify_matching_temporal_cluster_order(
+    earlier_manifest: Mapping,
+    earlier_assignments: Mapping[str, str],
+    later_manifest: Mapping,
+    later_assignments: Mapping[str, str],
+) -> list[str]:
+    """Require both windows to declare the same stable IDs in the same chronology."""
+    earlier_order = ordered_temporal_cluster_ids(earlier_manifest, earlier_assignments)
+    later_order = ordered_temporal_cluster_ids(later_manifest, later_assignments)
+    if earlier_order != later_order:
+        raise ValueError("holdout windows have different chronological cluster identity order")
+    return earlier_order
