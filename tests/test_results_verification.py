@@ -75,3 +75,53 @@ def test_reconcile_rejects_pre_kickoff_retrieval_and_malformed_scores():
 def test_trust_policy_requires_at_least_two_sources():
     with pytest.raises(ValueError, match="at least 2"):
         ResultSourceTrustPolicy(frozenset({"provider-a"}), minimum_independent_sources=1)
+
+
+
+def test_reconcile_rejects_two_feed_ids_from_the_same_publisher_group():
+    grouped_policy = ResultSourceTrustPolicy(
+        frozenset({"provider-a-feed-1", "provider-a-feed-2", "provider-b"}),
+        source_independence_groups={
+            "provider-a-feed-1": "publisher-a",
+            "provider-a-feed-2": "publisher-a",
+            "provider-b": "publisher-b",
+        },
+    )
+    with pytest.raises(ValueError, match="publisher groups"):
+        reconcile_result_sources(
+            [result("provider-a-feed-1"), result("provider-a-feed-2")],
+            grouped_policy,
+        )
+
+
+def test_reconcile_accepts_distinct_publisher_groups_and_fingerprints_them():
+    grouped_policy = ResultSourceTrustPolicy(
+        frozenset({"provider-a-feed-1", "provider-a-feed-2", "provider-b"}),
+        source_independence_groups={
+            "provider-a-feed-1": "publisher-a",
+            "provider-a-feed-2": "publisher-a",
+            "provider-b": "publisher-b",
+        },
+    )
+    consensus = reconcile_result_sources(
+        [result("provider-a-feed-1"), result("provider-b")],
+        grouped_policy,
+    )
+    assert consensus.source_ids == ("provider-a-feed-1", "provider-b")
+    assert consensus.consensus_fingerprint.startswith("sha256:")
+
+
+def test_trust_policy_requires_complete_and_sufficient_independence_groups():
+    with pytest.raises(ValueError, match="map every trusted source"):
+        ResultSourceTrustPolicy(
+            frozenset({"provider-a", "provider-b"}),
+            source_independence_groups={"provider-a": "publisher-a"},
+        )
+    with pytest.raises(ValueError, match="too few distinct groups"):
+        ResultSourceTrustPolicy(
+            frozenset({"provider-a", "provider-b"}),
+            source_independence_groups={
+                "provider-a": "same-publisher",
+                "provider-b": "same-publisher",
+            },
+        )
