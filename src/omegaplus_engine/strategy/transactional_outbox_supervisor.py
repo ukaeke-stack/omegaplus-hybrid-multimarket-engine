@@ -6,6 +6,7 @@ an OS process supervisor and cannot interrupt blocked worker code.
 from __future__ import annotations
 
 from typing import Callable
+from inspect import Parameter, signature
 from uuid import uuid4
 
 
@@ -32,7 +33,7 @@ class WorkerSupervisor:
         if on_state is not None and not callable(on_state):
             raise ValueError("on_state must be callable")
         if lifecycle_store is not None and not all(callable(getattr(lifecycle_store, name, None))
-                for name in ("record", "acquire_run", "transition_with_event")):
+                for name in ("record", "acquire_run", "transition_with_event", "renew_lease")):
             raise ValueError("lifecycle_store must support durable run acquisition and transitions")
         self.worker_factory, self.sleep = worker_factory, sleep
         self.max_restarts = max_restarts
@@ -78,7 +79,24 @@ class WorkerSupervisor:
             emit("running")
             try:
                 worker = self.worker_factory()
-                result = worker.run(max_cycles=max_cycles_per_attempt)
+                run_method = worker.run
+                if self.lifecycle_store is not None:
+                    def heartbeat() -> float:
+                        return self.lifecycle_store.renew_lease(
+                            run_id=run_id, owner_token=owner_token,
+                            lease_seconds=lease_seconds,
+                        )
+                    parameters = signature(run_method).parameters.values()
+                    supports_heartbeat = any(
+                        parameter.name == "heartbeat" or parameter.kind == Parameter.VAR_KEYWORD
+                        for parameter in parameters
+                    )
+                    if supports_heartbeat:
+                        result = run_method(max_cycles=max_cycles_per_attempt, heartbeat=heartbeat)
+                    else:
+                        result = run_method(max_cycles=max_cycles_per_attempt)
+                else:
+                    result = run_method(max_cycles=max_cycles_per_attempt)
                 emit("stopped", result=result)
                 return {"state": "stopped", "run_id": run_id, "attempts": attempts,
                         "restarts": restarts, "result": result, "history": history}
