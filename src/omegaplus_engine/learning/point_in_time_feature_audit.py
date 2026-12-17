@@ -72,9 +72,9 @@ def _validate_feature_rows(rows, expected_fixtures, feature_names, *, training_c
         _validate_value(raw["value"], f"feature row {index}.value")
         available = _timestamp(raw["source_available_at_utc"], f"feature row {index}.source_available_at_utc")
         observed = _timestamp(raw["observed_at_utc"], f"feature row {index}.observed_at_utc")
-        if available > observed:
-            raise ValueError(f"feature {fixture_id}/{feature_name} was observed before its source became available")
         if is_training:
+            if available > observed:
+                raise ValueError(f"feature {fixture_id}/{feature_name} was observed before its source became available")
             if observed > training_cutoff:
                 raise ValueError(f"training feature {fixture_id}/{feature_name} is after training cutoff")
             normalized_row = {
@@ -85,10 +85,12 @@ def _validate_feature_rows(rows, expected_fixtures, feature_names, *, training_c
             }
         else:
             generated = _timestamp(raw["forecast_generated_at_utc"], f"feature row {index}.forecast_generated_at_utc")
-            if observed > generated:
-                raise ValueError(f"feature {fixture_id}/{feature_name} was observed after forecast generation")
             if available > generated:
                 raise ValueError(f"feature {fixture_id}/{feature_name} was unavailable at forecast generation")
+            if observed > generated:
+                raise ValueError(f"feature {fixture_id}/{feature_name} was observed after forecast generation")
+            if available > observed:
+                raise ValueError(f"feature {fixture_id}/{feature_name} was observed before its source became available")
             normalized_row = {
                 "fixture_id": fixture_id, "feature_name": feature_name, "value": raw["value"],
                 "source_reference": raw["source_reference"].strip(),
