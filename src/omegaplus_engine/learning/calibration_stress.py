@@ -1,8 +1,8 @@
 """Scenario-grid stress diagnostics for clustered inference calibration.
 
-The grid wraps MODEL-32's declared Gaussian exchangeable-cluster simulator.
-It reports Monte Carlo uncertainty around empirical rejection and coverage
-rates; it does not establish validity beyond the simulated assumptions.
+The grid wraps MODEL-32's exchangeable-cluster simulator across selected
+synthetic shared-shock distributions. It reports Monte Carlo uncertainty
+around standalone and joint rejection rates and interval coverage.
 """
 from __future__ import annotations
 
