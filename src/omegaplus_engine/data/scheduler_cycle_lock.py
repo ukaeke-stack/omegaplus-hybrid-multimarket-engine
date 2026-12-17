@@ -55,7 +55,7 @@ class SchedulerCycleLock:
         with self._guard:
             if self._connection is not None:
                 return False
-            connection = sqlite3.connect(str(self.path), timeout=0, isolation_level=None)
+            connection = sqlite3.connect(str(self.path), timeout=0, isolation_level=None, check_same_thread=False)
             connection.execute("PRAGMA busy_timeout=0")
             try:
                 connection.execute("BEGIN IMMEDIATE")
