@@ -22,7 +22,7 @@ test("application browser workflow: navigation, selection, export, history, reco
   page.on("pageerror",error=>pageErrors.push(error.message));
   await page.goto("http://127.0.0.1:"+server.address().port+"/index.html");
   await page.getByRole("heading",{name:"Football matchday"}).waitFor();
-  await page.locator('[data-view="fixtures"]:visible').click();
+  await page.getByRole("button",{name:"Open fixture discovery"}).click();
   await page.locator("#fixture-search").waitFor({state:"visible"});
   await page.locator("#fixture-search").fill("Northbridge");
   await page.locator("#all-fixtures [data-detail='fx-101']").click();
@@ -48,7 +48,8 @@ test("application browser workflow: navigation, selection, export, history, reco
   assert.equal(await overviewTab.getAttribute("aria-selected"),"true");
   await page.getByRole("tab",{name:"Overview"}).click();
   await page.locator("#fixture-detail").getByRole("button",{name:/Add to research set/}).click();
-  await page.locator('[data-view="builder"]').click();
+  await page.locator('[data-workspace-view="builders"]').click();
+  await page.getByRole("button",{name:"Open research-set builder"}).click();
   await page.locator('[data-market-fixture="fx-101"]').selectOption("over_2_5");
   assert.equal(await page.locator("#builder-total").textContent(),"1");
   assert.equal(await page.locator("#market-assignment-count").textContent(),"1");
@@ -57,7 +58,8 @@ test("application browser workflow: navigation, selection, export, history, reco
   const download=await downloadPromise;
   assert.match(download.suggestedFilename(),/^omegaplus-research-set-.*\.json$/);
   assert.match(await page.locator("#export-status").textContent(),/not submitted/i);
-  await page.locator('[data-view="history"]').click();
+  await page.locator('[data-workspace-view="history"]').click();
+  await page.getByRole("button",{name:"Open request history"}).click();
   await page.locator(".history-card").waitFor();
   assert.equal(await page.locator("#request-history-count").textContent(),"1");
   await page.locator("[data-request-inspect]").click();
@@ -87,14 +89,15 @@ test("application browser workflow: navigation, selection, export, history, reco
   await page.locator("#request-history-detail .request-event-timeline").getByText(/created/).waitFor();
   await page.locator("#request-history-detail .request-event-timeline li").first().locator("time").waitFor();
   await page.locator("#command-input").count().then(async n=>{assert.equal(n,1);});
-  await page.locator('[data-view="command"]').click();
+  await page.locator('[data-workspace-view="command"]').click();
+  await page.getByRole("button",{name:"Open command interface"}).click();
   await page.locator("#command-input").fill("open request history");
   await page.locator("#run-command").click();
   await page.locator("#page-name").getByText("Request History").waitFor();
   await page.setViewportSize({width:390,height:844});
   await page.locator("#menu-toggle").click();
   assert.equal(await page.locator("#menu-toggle").getAttribute("aria-expanded"),"true");
-  await page.locator("#main-navigation [data-view='fixtures']").click();
+  await page.locator("#main-navigation [data-workspace-view='matchday']").click();
   assert.equal(await page.locator("#menu-toggle").getAttribute("aria-expanded"),"false");
   assert.deepEqual(pageErrors,[]);
   assert.equal(await page.evaluate(()=>window.escapeHTML('<img src=x onerror=alert(1)>')), '&lt;img src=x onerror=alert(1)&gt;');
@@ -106,7 +109,8 @@ test("application browser workflow: navigation, selection, export, history, reco
    sessionStorage.setItem("omegaplus.fixture-order.v1",JSON.stringify({unexpected:true}));
   });
   await corrupted.goto("http://127.0.0.1:"+server.address().port+"/index.html");
-  await corrupted.locator('[data-view="builder"]').click();
+  await corrupted.locator('[data-workspace-view="builders"]').click();
+  await corrupted.getByRole("button",{name:"Open research-set builder"}).click();
   assert.equal(await corrupted.locator("#builder-total").textContent(),"0");
   assert.deepEqual(corruptErrors,[]);
   await context.close();
