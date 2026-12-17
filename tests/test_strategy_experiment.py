@@ -198,6 +198,7 @@ def test_failed_registered_cohort_stays_proposed_without_partial_evidence():
             evaluated_at_utc=datetime.now(UTC) + timedelta(seconds=10),
             champion=candidate("dixon_coles_decay"),
             minimum_total_samples=1000, bootstrap_iterations=200,
+            source_registry=TEST_SOURCE_REGISTRY,
         )
     experiments = registry.list_experiments()
     assert len(experiments) == 2
