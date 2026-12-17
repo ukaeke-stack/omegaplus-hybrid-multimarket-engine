@@ -248,6 +248,7 @@ def test_cluster_inference_refuses_below_minimum_independent_units():
             candidate_model_fingerprint="f" * 64,
             bootstrap_iterations=1000,
             permutation_iterations=1000,
+            minimum_sample_size=1,
         )
 
 
