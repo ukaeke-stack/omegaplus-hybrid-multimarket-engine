@@ -120,6 +120,26 @@ class SQLiteWorkerLifecycleStore:
             self._db.rollback()
             raise
 
+    def renew_lease(
+        self, *, run_id: str, owner_token: str,
+        lease_seconds: float = 3600.0, now: float | None = None,
+    ) -> float:
+        """Extend a live run lease; an expired or transferred lease cannot revive."""
+        if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, (int, float)) or lease_seconds <= 0:
+            raise ValueError("lease_seconds must be positive")
+        current = time.time() if now is None else float(now)
+        expiry = current + float(lease_seconds)
+        cursor = self._db.execute(
+            """UPDATE worker_supervisor_runs SET lease_expires_epoch=?
+            WHERE run_id=? AND owner_token=? AND lease_expires_epoch>? 
+            AND state NOT IN ('stopped','terminal_failure')""",
+            (expiry, run_id, owner_token, current),
+        )
+        self._db.commit()
+        if cursor.rowcount != 1:
+            raise RuntimeError("supervisor run lease is lost or expired")
+        return expiry
+
     def transition_run(
         self, *, run_id: str, owner_token: str, state: str,
         attempts: int, restarts: int, lease_seconds: float = 3600.0,
@@ -157,12 +177,25 @@ class SQLiteWorkerLifecycleStore:
         if isinstance(restarts, bool) or not isinstance(restarts, int) or restarts < 0:
             raise ValueError("restarts must be a non-negative integer")
         details = {key: snapshot[key] for key in ("error", "delay_seconds") if key in snapshot}
+        if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, (int, float)) or lease_seconds <= 0:
+            raise ValueError("lease_seconds must be positive")
         details_json = json.dumps(details, sort_keys=True, separators=(",", ":"), allow_nan=False)
         occurred = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         current = time.time() if now is None else float(now)
         expiry = None if state in {"stopped", "terminal_failure"} else current + lease_seconds
         self._db.execute("BEGIN IMMEDIATE")
         try:
+            existing = self._db.execute(
+                "SELECT attempts,restarts,lease_expires_epoch FROM worker_supervisor_runs "
+                "WHERE run_id=? AND owner_token=?", (run_id, owner_token)
+            ).fetchone()
+            if existing is None or (existing["lease_expires_epoch"] is not None
+                                     and existing["lease_expires_epoch"] <= current):
+                raise RuntimeError("supervisor run lease was lost or expired")
+            if attempt < existing["attempts"] or restarts < existing["restarts"]:
+                raise ValueError("attempt and restart counters cannot decrease")
+            if restarts > attempt:
+                raise ValueError("restarts cannot exceed attempts")
             cursor = self._db.execute(
                 """INSERT INTO worker_lifecycle_events
                 (occurred_at_utc,state,attempt,restarts,details_json) VALUES(?,?,?,?,?)""",
