@@ -5,6 +5,7 @@ import pytest
 from omegaplus_engine.learning.temporal_cluster_bootstrap import (
     ordered_temporal_cluster_ids,
     resample_paired_temporal_cluster_deltas,
+    verify_matching_temporal_cluster_order,
 )
 
 
@@ -90,4 +91,30 @@ def test_rejects_nonfinite_cluster_losses():
         resample_paired_temporal_cluster_deltas(
             earlier, later, ids, block_length=2, replicates=10,
             rng=random.Random(1),
+        )
+
+
+
+def test_requires_same_chronological_cluster_order_in_both_windows():
+    earlier, earlier_assignments = manifest_and_assignments()
+    later, later_assignments = manifest_and_assignments()
+    assert verify_matching_temporal_cluster_order(
+        earlier, earlier_assignments, later, later_assignments
+    ) == [f"round-{i}" for i in range(5)]
+    later["rows"].reverse()
+    assert verify_matching_temporal_cluster_order(
+        earlier, earlier_assignments, later, later_assignments
+    ) == [f"round-{i}" for i in range(5)]
+
+
+def test_rejects_changed_temporal_cluster_identity_sequence():
+    earlier, earlier_assignments = manifest_and_assignments()
+    later, later_assignments = manifest_and_assignments()
+    later_assignments = {
+        fixture_id: ("changed-" + cluster_id if cluster_id == "round-2" else cluster_id)
+        for fixture_id, cluster_id in later_assignments.items()
+    }
+    with pytest.raises(ValueError, match="different chronological cluster identity order"):
+        verify_matching_temporal_cluster_order(
+            earlier, earlier_assignments, later, later_assignments
         )
