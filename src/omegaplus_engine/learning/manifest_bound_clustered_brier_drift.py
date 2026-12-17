@@ -197,6 +197,8 @@ def evaluate_manifest_bound_over25_clustered_brier_drift(
         "cluster_assignment_coverage_verified": True,
         "cluster_assignment_artifact_integrity_verified": True,
         "cluster_assignment_provenance_verified": True,
+        "cluster_assignment_provenance_declaration_verified": True,
+        "cluster_assignment_provenance_independently_verified": False,
         "cluster_assignment_source_authenticity_verified": False,
         "cluster_independence_assumed": True,
         "paired_cluster_resampling_applied": True,
