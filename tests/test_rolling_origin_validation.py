@@ -72,7 +72,7 @@ def test_rolling_origin_reports_each_period_and_positive_improvement():
     assert report["fixture_count"] == 120
     assert report["all_windows_improved"] is True
     assert report["positive_improvement_window_rate"] == 1.0
-    assert all(item["fixture_count"] == 30 for item in report["windows"])
+    assert [item["fixture_count"] for item in report["windows"]] == [31, 28, 31, 30]
     assert report["production_authorized"] is False
 
 
