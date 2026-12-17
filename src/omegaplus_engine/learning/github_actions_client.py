@@ -33,6 +33,9 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 def _valid_repo(repo: str) -> str:
     if not isinstance(repo, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
         raise ValueError("repo_full_name must be an owner/name pair")
+    owner, name = repo.split("/", 1)
+    if owner in {".", ".."} or name in {".", ".."}:
+        raise ValueError("repo owner and name cannot be dot path segments")
     return repo
 
 
