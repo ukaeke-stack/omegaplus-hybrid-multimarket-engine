@@ -39,7 +39,7 @@ def test_fit_requires_source_registry():
 
 def test_fit_rejects_unregistered_source():
     with pytest.raises(ValueError, match="unregistered source"):
-        fit_expected_goals_model(training_rows(), fit_cutoff_utc=datetime(2025,8,10,tzinfo=timezone.utc), source_registry={})
+        fit_expected_goals_model(training_rows(), fit_cutoff_utc=datetime(2025,8,10,tzinfo=timezone.utc), source_registry={"other": DataSource("other", "Other synthetic provider", "manual", enabled=True, training_approved=True)})
 
 
 @pytest.mark.parametrize("enabled,approved,exception", [
