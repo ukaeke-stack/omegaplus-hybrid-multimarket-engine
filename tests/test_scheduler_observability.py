@@ -73,3 +73,15 @@ def test_invalid_health_metrics_and_time_windows_are_rejected(tmp_path):
     with pytest.raises(ValueError):
         store.health_snapshot(now=NOW, window=timedelta(0))
     store.close()
+
+
+def test_health_snapshot_reports_stale_when_last_cycle_falls_outside_window(tmp_path):
+    store = SchedulerHealthStore(tmp_path / "health.sqlite3")
+    store.record_cycle(Report(), finished_at=NOW - timedelta(hours=2))
+    snapshot = store.health_snapshot(
+        now=NOW, window=timedelta(hours=1), stale_after=timedelta(minutes=15)
+    )
+    assert snapshot.status == "stale"
+    assert snapshot.cycles_in_window == 0
+    assert snapshot.last_cycle_at_utc is not None
+    store.close()
