@@ -14,7 +14,7 @@ def holdout_manifest(count=120, role="holdout", label_schema="full_time_goals_v1
         rows.append({
             "fixture_id": f"fixture-{index:04d}",
             "kickoff_at_utc": f"2025-01-{day:02d}T12:00:00Z",
-            "settled_at_utc": f"2025-02-02T00:00:00Z",
+            "settled_at_utc": "2025-02-02T00:00:00Z",
             "target": 3 if index % 2 else 2,
             "source_reference": f"match-source-{index:04d}",
         })
@@ -76,9 +76,8 @@ def test_result_is_deterministic_for_same_evidence():
 
 def test_rejects_missing_fixture_prediction():
     manifest = holdout_manifest()
-    rows = predictions(manifest)[:-1]
     with pytest.raises(ValueError, match="coverage mismatch"):
-        evaluate(manifest, rows)
+        evaluate(manifest, predictions(manifest)[:-1])
 
 
 def test_rejects_unexpected_fixture_prediction():
@@ -123,14 +122,13 @@ def test_rejects_tampered_manifest():
 
 
 def test_rejects_invalid_goals_target():
-    manifest = holdout_manifest()
-    manifest["rows"][0]["target"] = "3"
-    # Rebuild a valid content fingerprint around a semantically invalid goals label.
-    metadata = dict(manifest["metadata"])
-    rows = [dict(row) for row in manifest["rows"]]
-    rebuilt = build_dataset_manifest(metadata, rows)
+    valid_manifest = holdout_manifest()
+    valid_predictions = predictions(valid_manifest)
+    invalid_rows = [dict(row) for row in valid_manifest["rows"]]
+    invalid_rows[0]["target"] = "3"
+    rebuilt = build_dataset_manifest(dict(valid_manifest["metadata"]), invalid_rows)
     with pytest.raises(ValueError, match="total goals"):
-        evaluate(rebuilt)
+        evaluate(rebuilt, valid_predictions)
 
 
 def test_rejects_same_model_fingerprint():
