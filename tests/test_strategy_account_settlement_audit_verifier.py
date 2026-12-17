@@ -209,3 +209,43 @@ def test_ledger_recomputes_over_2_5_outcome_and_checks_forecast_scope():
         "acct-a", "over_2_5", "candidate-v2"
     )[0]["outcome"] == 1
     ledger.close()
+
+
+def test_failed_settlement_write_leaves_no_partial_record_and_can_retry():
+    ledger = AccountScopedForecastLedger()
+    ledger.record_published_forecast(
+        "acct-a", "over_2_5", "champion", "f-atomic",
+        "2026-12-17T08:00:00Z", {"market_id": "over_2_5"},
+    )
+    ledger.record_fixture_binding(
+        "acct-a", "f-atomic", canonical_match_id="fixture-1",
+        competition="League One", home_team="Alpha", away_team="Beta",
+        kickoff_utc=KICKOFF.isoformat(), mapping_provenance="reviewed",
+        reviewed_by="reviewer", bound_at_utc="2026-12-17T08:01:00Z",
+    )
+    writer = AccountBoundResultConsensusWriter(ledger=ledger, policy=policy())
+    ledger._db.execute("""
+        CREATE TRIGGER inject_settlement_write_failure
+        BEFORE INSERT ON verified_settlements
+        BEGIN SELECT RAISE(ABORT, 'injected persistence failure'); END
+    """)
+    with pytest.raises(Exception, match="injected persistence failure"):
+        writer.settle_forecast(
+            account_id="acct-a", forecast_id="f-atomic",
+            results=[result("provider-a"), result("provider-b")],
+            settled_at_utc=NOW.isoformat(),
+        )
+    assert ledger.list_verified_settlements_for_account(
+        "acct-a", "over_2_5", "champion"
+    ) == []
+    ledger._db.execute("DROP TRIGGER inject_settlement_write_failure")
+    retry = writer.settle_forecast(
+        account_id="acct-a", forecast_id="f-atomic",
+        results=[result("provider-a"), result("provider-b")],
+        settled_at_utc=NOW.isoformat(),
+    )
+    assert retry["status"] == "settlement_recorded"
+    assert len(ledger.list_verified_settlements_for_account(
+        "acct-a", "over_2_5", "champion"
+    )) == 1
+    ledger.close()
