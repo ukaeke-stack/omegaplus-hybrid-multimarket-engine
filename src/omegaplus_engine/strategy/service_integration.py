@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from collections.abc import Sequence
 
 
-_SERVICE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@-]{0, अक्ष}$".replace("अक्ष", "127"))
+_SERVICE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}$")
 
 
 def _systemd_quote(argument: str) -> str:
@@ -55,7 +55,7 @@ class SystemdServiceSpec:
             raise ValueError("user must be a valid non-root service account")
         if not self.working_directory.startswith("/") or "\n" in self.working_directory:
             raise ValueError("working_directory must be an absolute path")
-        if self.environment_file is not None and not self.environment_file.startswith("/"):
+        if self.environment_file is not None and not re.fullmatch(r"/[A-Za-z0-9_./-]+", self.environment_file):
             raise ValueError("environment_file must be an absolute path")
         if isinstance(self.restart_seconds, bool) or not isinstance(self.restart_seconds, (int, float)) or self.restart_seconds <= 0:
             raise ValueError("restart_seconds must be positive")
