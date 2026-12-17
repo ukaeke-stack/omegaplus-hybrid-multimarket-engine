@@ -32,7 +32,7 @@ def signed_contract(earlier, later, key):
         "later_assignment_fingerprint": later["assignment_fingerprint"],
         "identity_namespace": "league-x/season-2026/official-round",
         "identity_contract_version": "1.0",
-        "stable_cluster_ids": [f"cluster-{i}" for i in range(20)],
+        "stable_cluster_ids": sorted(f"cluster-{i}" for i in range(20)),
         "issued_at_utc": "2026-03-02T00:00:00Z",
     }
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"),
