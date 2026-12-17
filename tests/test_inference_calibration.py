@@ -50,3 +50,34 @@ def test_unequal_cluster_size_scenario_is_supported():
 def test_rejects_invalid_calibration_configuration(kwargs):
     with pytest.raises(ValueError):
         simulate_cluster_inference_calibration(**kwargs)
+
+
+@pytest.mark.parametrize("distribution", [
+    "gaussian",
+    "centered_exponential",
+    "student_t",
+])
+def test_supported_cluster_shock_distributions_are_reproducible(distribution):
+    kwargs = dict(
+        repetitions=8, cluster_count=8, mean_cluster_size=4,
+        cluster_shock_distribution=distribution,
+        bootstrap_iterations=100, permutation_iterations=100, seed=81,
+    )
+    first = simulate_cluster_inference_calibration(**kwargs)
+    second = simulate_cluster_inference_calibration(**kwargs)
+    assert first == second
+    assert first["cluster_shock_distribution"] == distribution
+    assert distribution in first["data_generating_process"]
+
+
+def test_cluster_shock_distribution_rejects_invalid_configuration():
+    with pytest.raises(ValueError):
+        simulate_cluster_inference_calibration(
+            cluster_shock_distribution="cauchy",
+            repetitions=2, bootstrap_iterations=100, permutation_iterations=100,
+        )
+    with pytest.raises(ValueError):
+        simulate_cluster_inference_calibration(
+            student_t_degrees_freedom=2,
+            repetitions=2, bootstrap_iterations=100, permutation_iterations=100,
+        )
