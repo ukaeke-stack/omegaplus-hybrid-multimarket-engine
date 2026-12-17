@@ -42,7 +42,7 @@ def test_worker_stops_cooperatively_after_stop_signal():
     assert result == {
         "worker_id": "supervised-worker", "cycles": 1, "claimed": 0,
         "delivered": 0, "failed": 0, "worker_errors": 0,
-        "stop_reason": "stop_requested",
+        "callback_errors": 0, "stop_reason": "stop_requested",
     }
     assert waits == [2.5]
     outbox.close()
@@ -64,7 +64,7 @@ def test_worker_dispatches_multiple_batches_and_respects_cycle_bound():
     assert result == {
         "worker_id": "supervised-worker", "cycles": 2, "claimed": 2,
         "delivered": 2, "failed": 0, "worker_errors": 0,
-        "stop_reason": "max_cycles",
+        "callback_errors": 0, "stop_reason": "max_cycles",
     }
     assert len(cycles) == 2
     assert waits == [1.0]
@@ -95,10 +95,59 @@ def test_worker_isolates_dispatch_cycle_errors_and_continues():
     )
     result = worker.run(max_cycles=2)
     assert result["worker_errors"] == 1
+    assert result["callback_errors"] == 0
     assert result["cycles"] == 2
     assert len(errors) == 1
     assert isinstance(errors[0], OSError)
     assert waits == [1.0, 1.0]
+    outbox.close()
+
+
+def test_worker_isolates_telemetry_callback_failures_from_delivery():
+    outbox = TransactionalOutbox()
+    enqueue(outbox, "event-telemetry")
+    reported = []
+
+    def failing_cycle_sink(_result):
+        raise RuntimeError("metrics backend unavailable")
+
+    worker = OutboxWorker(
+        dispatcher=build_dispatcher(outbox),
+        stop_requested=lambda: False,
+        wait=lambda _seconds: None,
+        on_cycle=failing_cycle_sink,
+    )
+    result = worker.run(max_cycles=1)
+    assert result["delivered"] == 1
+    assert result["callback_errors"] == 1
+    assert result["worker_errors"] == 0
+    assert outbox.get_event(account_id="acct-a", event_id="event-telemetry")["status"] == "delivered"
+    outbox.close()
+
+
+def test_worker_counts_error_sink_failures_without_losing_cycle_isolation():
+    outbox = TransactionalOutbox()
+    dispatcher = build_dispatcher(outbox)
+    calls = {"count": 0}
+
+    def broken_dispatch():
+        calls["count"] += 1
+        raise OSError("temporary database interruption")
+
+    def broken_error_sink(_error):
+        raise RuntimeError("alert backend unavailable")
+
+    dispatcher.dispatch_once = broken_dispatch
+    worker = OutboxWorker(
+        dispatcher=dispatcher,
+        stop_requested=lambda: False,
+        wait=lambda _seconds: None,
+        on_error=broken_error_sink,
+    )
+    result = worker.run(max_cycles=2)
+    assert calls["count"] == 2
+    assert result["worker_errors"] == 2
+    assert result["callback_errors"] == 2
     outbox.close()
 
 
