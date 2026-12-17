@@ -27,6 +27,10 @@ test("application browser workflow: navigation, selection, export, history, reco
   // Trigger rendering through the visible search control before asserting the
   // result count; the legacy handoff may expose the view before its first render.
   await page.locator("#fixture-search").fill("Northbridge");
+  // Explicitly dispatch the bubbling event so the delegated fixture renderer is
+  // exercised even when the browser automation environment suppresses input.
+  await page.locator("#fixture-search").dispatchEvent("input");
+  await page.locator("#all-fixtures [data-detail='fx-101']").waitFor({state:"visible"});
   await page.waitForFunction(()=>{const node=document.querySelector("#result-count");return Boolean(node&&/1 fixture record\(s\)/.test(node.textContent));});
   assert.match(await page.locator("#result-count").textContent(),/1 fixture record\(s\)/);
   await page.locator("#all-fixtures [data-detail='fx-101']").waitFor({state:"visible"});
