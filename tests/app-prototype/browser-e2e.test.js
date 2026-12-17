@@ -22,9 +22,11 @@ test("application browser workflow: navigation, selection, export, history, reco
   page.on("pageerror",error=>pageErrors.push(error.message));
   await page.goto("http://127.0.0.1:"+server.address().port+"/index.html");
   await page.getByRole("heading",{name:"Football matchday"}).waitFor();
-  await page.getByRole("button",{name:"Open fixture discovery"}).click();
+  await page.locator('#main-navigation [data-view="fixtures"]').click();
   await page.locator("#fixture-search").waitFor({state:"visible"});
+  await page.locator("#result-count").getByText(/6 fixture record/).waitFor();
   await page.locator("#fixture-search").fill("Northbridge");
+  await page.locator("#all-fixtures [data-detail='fx-101']").waitFor({state:"visible"});
   await page.locator("#all-fixtures [data-detail='fx-101']").click();
   const statsTab=page.getByRole("tab",{name:"Statistics"});
   await statsTab.click();
