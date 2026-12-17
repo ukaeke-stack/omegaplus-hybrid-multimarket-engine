@@ -10,7 +10,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import json
-from typing import Iterable
+from types import MappingProxyType
+from typing import Iterable, Mapping
 
 from omegaplus_engine.data.ingest import MatchRecord
 
@@ -28,11 +29,15 @@ class ResultSourceTrustPolicy:
     trusted_source_ids: frozenset[str]
     minimum_independent_sources: int = 2
     policy_version: str = "result-source-trust-v1"
+    source_independence_groups: Mapping[str, str] | None = None
 
     def __post_init__(self) -> None:
-        sources = frozenset(self.trusted_source_ids)
-        if not sources or any(not isinstance(item, str) or not item.strip() for item in sources):
+        raw_sources = tuple(self.trusted_source_ids)
+        if any(not isinstance(item, str) or not item.strip() for item in raw_sources):
             raise ValueError("trusted_source_ids must contain non-empty source identifiers")
+        sources = frozenset(item.strip() for item in raw_sources)
+        if not sources or len(sources) != len(raw_sources):
+            raise ValueError("trusted_source_ids must be unique after whitespace normalization")
         if isinstance(self.minimum_independent_sources, bool) or not isinstance(
             self.minimum_independent_sources, int
         ) or self.minimum_independent_sources < 2:
@@ -41,7 +46,37 @@ class ResultSourceTrustPolicy:
             raise ValueError("minimum_independent_sources exceeds the trusted source count")
         if not isinstance(self.policy_version, str) or not self.policy_version.strip():
             raise ValueError("policy_version must be non-empty")
+        groups = self.source_independence_groups
+        if groups is None:
+            raise ValueError(
+                "source_independence_groups is required; feed IDs alone do not prove publisher independence"
+            )
+        if not isinstance(groups, Mapping):
+            raise ValueError("source_independence_groups must be a mapping")
+        normalized_groups: dict[str, str] = {}
+        for source, group in groups.items():
+            if not isinstance(source, str) or not source.strip():
+                raise ValueError("source independence group source IDs must be non-empty strings")
+            if not isinstance(group, str) or not group.strip():
+                raise ValueError("source independence group IDs must be non-empty strings")
+            normalized_source = source.strip()
+            if normalized_source in normalized_groups:
+                raise ValueError("source_independence_groups contains duplicate source IDs after normalization")
+            normalized_groups[normalized_source] = group.strip()
+        if set(normalized_groups) != set(sources):
+            raise ValueError("source_independence_groups must map every trusted source exactly once")
+        if len(set(normalized_groups.values())) < self.minimum_independent_sources:
+            raise ValueError("source_independence_groups contains too few distinct groups")
+        object.__setattr__(
+            self, "source_independence_groups", MappingProxyType(normalized_groups)
+        )
         object.__setattr__(self, "trusted_source_ids", sources)
+        object.__setattr__(self, "policy_version", self.policy_version.strip())
+
+    def independence_group_for(self, source_id: str) -> str:
+        """Resolve the operator-declared publisher group for one source ID."""
+        assert self.source_independence_groups is not None
+        return self.source_independence_groups[source_id]
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +138,11 @@ def reconcile_result_sources(
 
     if len(seen_sources) < policy.minimum_independent_sources:
         raise ValueError("insufficient independent result sources")
+    independence_groups = {
+        policy.independence_group_for(source) for source in seen_sources
+    }
+    if len(independence_groups) < policy.minimum_independent_sources:
+        raise ValueError("result records do not represent enough independent publisher groups")
 
     first, first_source, first_kickoff, _ = normalized[0]
     fixture_identity = (
@@ -136,6 +176,7 @@ def reconcile_result_sources(
         "sources": [
             {
                 "source_id": source,
+                "independence_group": policy.independence_group_for(source),
                 "retrieved_at_utc": retrieved.isoformat().replace("+00:00", "Z"),
             }
             for _, source, _, retrieved in sorted(normalized, key=lambda item: item[1])
