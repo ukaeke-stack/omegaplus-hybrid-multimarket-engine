@@ -31,10 +31,13 @@ def test_stress_grid_is_deterministic_and_reports_mc_uncertainty():
     assert first == second
     assert first["scenario_count"] == 4
     for row in first["results"]:
-        assert 0 <= row["rejection_rate_mc_95_interval"][0]
+        assert 0 <= row["sign_flip_rejection_rate_mc_95_interval"][0]
         assert row["rejection_rate_mc_95_interval"][1] <= 1
-        assert row["rejection_rate_mcse"] >= 0
+        assert row["sign_flip_rejection_rate_mcse"] >= 0
         assert len(row["underlying_report_fingerprint"]) == 64
+        assert 0 <= row["empirical_joint_rejection_rate"] <= 1
+        assert 0 <= row["joint_rejection_rate_mc_95_interval"][0]
+        assert row["joint_rejection_rate_mc_95_interval"][1] <= 1
         assert row["model_performance_evidence"] is False
 
 
