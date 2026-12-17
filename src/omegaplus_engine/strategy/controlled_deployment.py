@@ -22,7 +22,7 @@ class DeploymentTarget(Protocol):
     def apply_release(
         self, *, market_id: str, artifact_digest: str, artifact: bytes,
         release_id: str, expected_current_release_id: str | None,
-        idempotency_key: str, operation: str,
+        expected_current_digest: str | None, idempotency_key: str, operation: str,
     ) -> Mapping[str, object]:
         """Apply an activation/rollback atomically or reject the compare-and-swap."""
 
@@ -66,6 +66,7 @@ class ControlledDeploymentAdapter:
             artifact_digest TEXT NOT NULL,
             operation TEXT NOT NULL CHECK(operation IN ('deploy','rollback')),
             expected_current_release_id TEXT,
+            expected_current_digest TEXT,
             status TEXT NOT NULL CHECK(status IN
                 ('pending','succeeded','failed','outcome_unknown')),
             result_json TEXT,
@@ -94,6 +95,13 @@ class ControlledDeploymentAdapter:
             SELECT RAISE(ABORT, 'reconciliation events are append-only');
         END;
         """)
+        columns = {row["name"] for row in self._db.execute(
+            "PRAGMA table_info(deployment_operations)"
+        ).fetchall()}
+        if "expected_current_digest" not in columns:
+            self._db.execute(
+                "ALTER TABLE deployment_operations ADD COLUMN expected_current_digest TEXT"
+            )
         self._db.commit()
 
     def current_release(self, market_id: str) -> dict[str, object] | None:
@@ -106,7 +114,7 @@ class ControlledDeploymentAdapter:
     def _execute(
         self, *, operation: str, market_id: str, artifact_digest: str,
         release_id: str, expected_current_release_id: str | None,
-        idempotency_key: str, artifact: bytes,
+        expected_current_digest: str | None, idempotency_key: str, artifact: bytes,
     ) -> dict[str, object]:
         if self.enabled is not True or self.target is None:
             return {"decision": "blocked", "reason": "deployment_adapter_disabled_or_target_missing"}
@@ -120,6 +128,12 @@ class ControlledDeploymentAdapter:
             not isinstance(expected_current_release_id, str) or not expected_current_release_id.strip()
         ):
             raise ValueError("expected_current_release_id must be non-empty or None")
+        if expected_current_digest is not None and (
+            not isinstance(expected_current_digest, str) or not expected_current_digest.strip()
+        ):
+            raise ValueError("expected_current_digest must be non-empty or None")
+        if (expected_current_release_id is None) != (expected_current_digest is None):
+            raise ValueError("expected current release ID and digest must both be set or both be None")
         now = datetime.now(timezone.utc).isoformat()
         self._db.execute("BEGIN IMMEDIATE")
         try:
@@ -140,19 +154,20 @@ class ControlledDeploymentAdapter:
                 return {"decision": "blocked", "reason": "prior_operation_requires_reconciliation",
                         "status": prior["status"]}
             state = self._db.execute(
-                "SELECT current_release_id FROM deployment_market_state WHERE market_id=?",
+                "SELECT current_release_id,current_digest FROM deployment_market_state WHERE market_id=?",
                 (market_id,),
             ).fetchone()
             actual_current = state["current_release_id"] if state else None
-            if actual_current != expected_current_release_id:
+            actual_digest = state["current_digest"] if state else None
+            if (actual_current, actual_digest) != (expected_current_release_id, expected_current_digest):
                 raise RuntimeError("deployment compare-and-swap conflict")
             self._db.execute(
                 """INSERT INTO deployment_operations
                 (idempotency_key,market_id,release_id,artifact_digest,operation,
-                 expected_current_release_id,status,created_at,updated_at)
-                VALUES(?,?,?,?,?,?, 'pending',?,?)""",
+                 expected_current_release_id,expected_current_digest,status,created_at,updated_at)
+                VALUES(?,?,?,?,?,?,?, 'pending',?,?)""",
                 (idempotency_key, market_id, release_id, artifact_digest, operation,
-                 expected_current_release_id, now, now),
+                 expected_current_release_id, expected_current_digest, now, now),
             )
             self._db.commit()
         except Exception:
@@ -163,6 +178,7 @@ class ControlledDeploymentAdapter:
             result = self.target.apply_release(
                 market_id=market_id, artifact_digest=artifact_digest, artifact=artifact,
                 release_id=release_id, expected_current_release_id=expected_current_release_id,
+                expected_current_digest=expected_current_digest,
                 idempotency_key=idempotency_key, operation=operation,
             )
             if not isinstance(result, Mapping) or result.get("success") is not True:
@@ -250,7 +266,8 @@ class ControlledDeploymentAdapter:
             elif (observed_release == operation["release_id"]
                   and observed_digest == operation["artifact_digest"]):
                 outcome = "applied"
-            elif observed_release == operation["expected_current_release_id"]:
+            elif (observed_release == operation["expected_current_release_id"]
+                  and observed_digest == operation["expected_current_digest"]):
                 outcome = "not_applied"
             else:
                 outcome = "state_mismatch"
@@ -296,8 +313,8 @@ class ControlledDeploymentAdapter:
 
     def deploy(
         self, *, policy_evidence: ReleaseEvidence, release_id: str,
-        expected_current_release_id: str | None, idempotency_key: str,
-        now: datetime | None = None,
+        expected_current_release_id: str | None, expected_current_digest: str | None = None,
+        idempotency_key: str, now: datetime | None = None,
     ) -> dict[str, object]:
         gate = evaluate_release(self.gate_policy, policy_evidence, now=now)
         if gate["decision"] != "eligible_for_separate_deployment_authorization":
@@ -314,13 +331,14 @@ class ControlledDeploymentAdapter:
             operation="deploy", market_id=policy_evidence.market_id,
             artifact_digest=policy_evidence.artifact_digest, release_id=release_id,
             expected_current_release_id=expected_current_release_id,
+            expected_current_digest=expected_current_digest,
             idempotency_key=idempotency_key, artifact=artifact,
         )
 
     def rollback(
         self, *, target_digest: str, market_id: str, release_id: str,
-        expected_current_release_id: str, idempotency_key: str,
-        authorized: bool,
+        expected_current_release_id: str, expected_current_digest: str | None = None,
+        idempotency_key: str, authorized: bool,
     ) -> dict[str, object]:
         if authorized is not True:
             return {"decision": "blocked", "reason": "rollback_authorization_missing"}
@@ -333,6 +351,7 @@ class ControlledDeploymentAdapter:
         return self._execute(
             operation="rollback", market_id=market_id, artifact_digest=target_digest,
             release_id=release_id, expected_current_release_id=expected_current_release_id,
+            expected_current_digest=expected_current_digest,
             idempotency_key=idempotency_key, artifact=artifact,
         )
 
