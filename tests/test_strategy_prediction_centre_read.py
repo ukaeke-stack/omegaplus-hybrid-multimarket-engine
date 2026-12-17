@@ -14,12 +14,13 @@ class Authorizer:
 
 
 class Ledger:
-    def __init__(self):
+    def __init__(self, page=None):
         self.calls = []
+        self.page = page or {"items": [{"match_id": "m1"}], "next_cursor": None, "has_more": False}
 
     def list_forecasts_page(self, market_id, candidate_id, *, limit, cursor):
         self.calls.append((market_id, candidate_id, limit, cursor))
-        return {"items": [{"match_id": "m1"}], "next_cursor": None, "has_more": False}
+        return self.page
 
 
 class ReportService:
@@ -32,8 +33,8 @@ class ReportService:
         return self.report
 
 
-def make_service(allowed=True, report=None):
-    ledger, reports, auth = Ledger(), ReportService(report), Authorizer(allowed)
+def make_service(allowed=True, report=None, page=None):
+    ledger, reports, auth = Ledger(page), ReportService(report), Authorizer(allowed)
     return PredictionCentreReadService(
         ledger=ledger, verified_report_service=reports, authorizer=auth
     ), ledger, reports, auth
@@ -84,3 +85,58 @@ def test_blank_identity_is_rejected_before_authorizer():
             market_id="over_2_5", candidate_id="champion",
         )
     assert auth.calls == []
+
+
+@pytest.mark.parametrize("limit", [0, -1, 101, True, 1.5, "10"])
+def test_invalid_page_limits_are_rejected_before_ledger_access(limit):
+    service, ledger, _, _ = make_service()
+    with pytest.raises(ValueError, match="limit"):
+        service.list_forecasts(
+            principal_id="user-1", account_id="account-1",
+            market_id="over_2_5", candidate_id="champion", limit=limit,
+        )
+    assert ledger.calls == []
+
+
+@pytest.mark.parametrize("cursor", ["", "   ", 123, "x" * 2049])
+def test_invalid_cursors_are_rejected_before_ledger_access(cursor):
+    service, ledger, _, _ = make_service()
+    with pytest.raises(ValueError, match="cursor"):
+        service.list_forecasts(
+            principal_id="user-1", account_id="account-1",
+            market_id="over_2_5", candidate_id="champion", cursor=cursor,
+        )
+    assert ledger.calls == []
+
+
+def test_page_contract_rejects_inconsistent_continuation_state():
+    service, _, _, _ = make_service(page={
+        "items": [{"match_id": "m1"}], "next_cursor": None, "has_more": True
+    })
+    with pytest.raises(RuntimeError, match="inconsistent"):
+        service.list_forecasts(
+            principal_id="user-1", account_id="account-1",
+            market_id="over_2_5", candidate_id="champion",
+        )
+
+
+def test_page_contract_rejects_non_object_items():
+    service, _, _, _ = make_service(page={
+        "items": ["not-a-record"], "next_cursor": None, "has_more": False
+    })
+    with pytest.raises(RuntimeError, match="items"):
+        service.list_forecasts(
+            principal_id="user-1", account_id="account-1",
+            market_id="over_2_5", candidate_id="champion",
+        )
+
+
+def test_valid_cursor_and_limit_are_forwarded_after_authorization():
+    service, ledger, _, auth = make_service()
+    service.list_forecasts(
+        principal_id="user-1", account_id="account-1",
+        market_id="over_2_5", candidate_id="champion",
+        limit=25, cursor="opaque-token",
+    )
+    assert auth.calls
+    assert ledger.calls == [("over_2_5", "champion", 25, "opaque-token")]
