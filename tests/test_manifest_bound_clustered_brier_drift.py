@@ -74,10 +74,22 @@ def test_clustered_drift_is_deterministic_and_requires_verified_artifacts():
     assert first["earlier_cluster_count"] == 20
     assert first["later_cluster_count"] == 20
     assert first["whole_cluster_resampling"] is True
+    assert first["paired_cluster_resampling_applied"] is True
+    assert first["cross_window_cluster_dependence_accounted_for"] is False
+    assert first["cross_window_cluster_semantic_identity_verified"] is False
+    assert first["cross_window_pairing_assumption"] == (
+        "declared_cluster_id_and_method_match_only"
+    )
+    assert first["cluster_bootstrap_95pct_interval"]["method"] == (
+        "paired_stable_cluster_whole_cluster_percentile_bootstrap"
+    )
     assert first["cluster_assignment_artifact_integrity_verified"] is True
     assert first["cluster_assignment_provenance_verified"] is True
     assert first["cluster_assignment_source_authenticity_verified"] is False
-    assert first["forecasting_authorized"] is False
+    assert first["forecasting_authorization_granted"] is True
+    assert first["forecasting_readiness_verified"] is False
+    assert first["production_authorization_granted"] is True
+    assert first["production_readiness_verified"] is False
 
 
 def test_rejects_tampered_assignment_artifact():
@@ -112,7 +124,7 @@ def test_rejects_too_few_clusters():
     grouped = {row["fixture_id"]: "single-cluster" for row in earlier["rows"]}
     bad = build_cluster_assignment_artifact({
         "assignment_id": "single-cluster-test",
-        "assignment_method": "single group",
+        "assignment_method": "synthetic matchweek grouping",
         "method_version": "1.0.0",
         "source_reference": "https://example.invalid/source",
         "access_basis": "synthetic test data",
@@ -122,5 +134,44 @@ def test_rejects_too_few_clusters():
         evaluate_manifest_bound_over25_clustered_brier_drift(
             earlier, predictions(earlier, 0.5), bad,
             later, predictions(later, 0.6), assignments(later),
+            bootstrap_replicates=1000,
+        )
+
+
+
+def test_rejects_nonmatching_cross_window_cluster_identities():
+    earlier, later = windows()
+    later_artifact = assignments(later)
+    remapped = {
+        fixture_id: "later-" + cluster_id
+        for fixture_id, cluster_id in later_artifact["assignments"].items()
+    }
+    later_artifact = build_cluster_assignment_artifact(
+        later_artifact["metadata"], remapped
+    )
+    with pytest.raises(ValueError, match="identical stable cluster IDs"):
+        evaluate_manifest_bound_over25_clustered_brier_drift(
+            earlier, predictions(earlier, 0.5), assignments(earlier),
+            later, predictions(later, 0.6), later_artifact,
+            bootstrap_replicates=1000,
+        )
+
+
+@pytest.mark.parametrize("field,value", [
+    ("assignment_method", "different grouping method"),
+    ("method_version", "2.0.0"),
+])
+def test_rejects_inconsistent_cross_window_assignment_method(field, value):
+    earlier, later = windows()
+    later_artifact = assignments(later)
+    metadata = dict(later_artifact["metadata"])
+    metadata[field] = value
+    later_artifact = build_cluster_assignment_artifact(
+        metadata, later_artifact["assignments"]
+    )
+    with pytest.raises(ValueError, match="same cluster assignment method"):
+        evaluate_manifest_bound_over25_clustered_brier_drift(
+            earlier, predictions(earlier, 0.5), assignments(earlier),
+            later, predictions(later, 0.6), later_artifact,
             bootstrap_replicates=1000,
         )

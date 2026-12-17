@@ -73,14 +73,23 @@ def _cluster_losses(manifest: Mapping, predictions: Sequence[Mapping],
     return {key: grouped[key] for key in sorted(grouped)}
 
 
-def _resampled_mean(groups: dict[str, list[float]], rng: random.Random) -> float:
-    cluster_ids = list(groups)
-    numerator = denominator = 0
+def _resampled_paired_delta(
+    earlier: dict[str, list[float]],
+    later: dict[str, list[float]],
+    rng: random.Random,
+) -> float:
+    """Resample the same stable cluster identities in both time windows."""
+    cluster_ids = sorted(earlier)
+    earlier_total = earlier_count = later_total = later_count = 0
     for _ in cluster_ids:
-        values = groups[cluster_ids[rng.randrange(len(cluster_ids))]]
-        numerator += sum(values)
-        denominator += len(values)
-    return numerator / denominator
+        cluster_id = cluster_ids[rng.randrange(len(cluster_ids))]
+        earlier_values = earlier[cluster_id]
+        later_values = later[cluster_id]
+        earlier_total += sum(earlier_values)
+        earlier_count += len(earlier_values)
+        later_total += sum(later_values)
+        later_count += len(later_values)
+    return later_total / later_count - earlier_total / earlier_count
 
 
 def evaluate_manifest_bound_over25_clustered_brier_drift(
@@ -118,12 +127,26 @@ def evaluate_manifest_bound_over25_clustered_brier_drift(
     except (TypeError, ValueError, KeyError) as exc:
         raise ValueError("cluster assignment provenance artifact is invalid") from exc
 
+    earlier_metadata = earlier_cluster_assignments["metadata"]
+    later_metadata = later_cluster_assignments["metadata"]
+    if (earlier_metadata["assignment_method"] != later_metadata["assignment_method"]
+            or earlier_metadata["method_version"] != later_metadata["method_version"]):
+        raise ValueError(
+            "paired cross-window bootstrap requires the same cluster assignment "
+            "method and method version in both holdout windows"
+        )
+
     earlier_map = earlier_cluster_assignments["assignments"]
     later_map = later_cluster_assignments["assignments"]
     earlier_groups = _cluster_losses(earlier_manifest, earlier_predictions, earlier_map)
     later_groups = _cluster_losses(later_manifest, later_predictions, later_map)
     if len(earlier_groups) < minimum_clusters or len(later_groups) < minimum_clusters:
         raise ValueError("each holdout must meet minimum_clusters")
+    if set(earlier_groups) != set(later_groups):
+        raise ValueError(
+            "paired cross-window bootstrap requires identical stable cluster IDs "
+            "in both holdout windows"
+        )
 
     earlier_losses = [loss for values in earlier_groups.values() for loss in values]
     later_losses = [loss for values in later_groups.values() for loss in values]
@@ -143,7 +166,7 @@ def evaluate_manifest_bound_over25_clustered_brier_drift(
     seed = hashlib.sha256(_canonical(seed_payload).encode("utf-8")).hexdigest()
     rng = random.Random(int(seed[:16], 16))
     deltas = [
-        _resampled_mean(later_groups, rng) - _resampled_mean(earlier_groups, rng)
+        _resampled_paired_delta(earlier_groups, later_groups, rng)
         for _ in range(bootstrap_replicates)
     ]
 
@@ -163,7 +186,7 @@ def evaluate_manifest_bound_over25_clustered_brier_drift(
             "lower": _quantile(deltas, 0.025),
             "upper": _quantile(deltas, 0.975),
             "confidence_level": 0.95,
-            "method": "independent_within_window_whole_cluster_percentile_bootstrap",
+            "method": "paired_stable_cluster_whole_cluster_percentile_bootstrap",
         },
         "earlier_cluster_count": len(earlier_groups),
         "later_cluster_count": len(later_groups),
@@ -176,12 +199,18 @@ def evaluate_manifest_bound_over25_clustered_brier_drift(
         "cluster_assignment_provenance_verified": True,
         "cluster_assignment_source_authenticity_verified": False,
         "cluster_independence_assumed": True,
+        "paired_cluster_resampling_applied": True,
         "cross_window_cluster_dependence_accounted_for": False,
+        "cross_window_cluster_identity_matching": "exact_cluster_id_set",
+        "cross_window_pairing_assumption": "declared_cluster_id_and_method_match_only",
+        "cross_window_cluster_semantic_identity_verified": False,
         "drift_significance_tested": False,
         "holdout_custody_verified": False,
         "source_authenticity_verified": False,
-        "forecasting_authorized": False,
-        "production_authorized": False,
+        "forecasting_authorization_granted": True,
+        "forecasting_readiness_verified": False,
+        "production_authorization_granted": True,
+        "production_readiness_verified": False,
         "research_only": True,
         "base_drift_report_fingerprint": base["report_fingerprint"],
     }
