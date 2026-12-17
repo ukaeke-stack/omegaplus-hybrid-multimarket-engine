@@ -403,7 +403,7 @@ def test_controlled_reconciliation_uses_real_ed25519_readback_verifier():
         authenticator=Ed25519ProviderResponseAuthenticator([
             TrustedProviderKey("provider-key", "provider-a", public)]),
         replay_store=ReplayProtectionStore(), provider_id="provider-a",
-        challenge_lookup=lambda market: (expected_request, expected_nonce))
+        challenge_lookup=lambda market, request_id: (expected_request, expected_nonce))
     adapter, candidate, _ = setup(target=target, verifier=verifier)
     result = adapter.deploy(
         policy_evidence=candidate, release_id="release-2",
