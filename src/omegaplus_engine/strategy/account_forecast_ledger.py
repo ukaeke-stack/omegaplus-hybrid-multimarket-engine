@@ -172,6 +172,20 @@ class AccountScopedForecastLedger:
         )
         self._db.commit()
 
+    def get_published_forecast_for_account(self, account_id: str, forecast_id: str):
+        """Return one forecast only within its owning account scope."""
+        account_id = self._required(account_id, "account_id")
+        forecast_id = self._required(forecast_id, "forecast_id")
+        row = self._db.execute(
+            "SELECT * FROM published_forecasts WHERE account_id=? AND forecast_id=?",
+            (account_id, forecast_id),
+        ).fetchone()
+        if row is None:
+            return None
+        item = dict(row)
+        item["payload"] = json.loads(item.pop("payload_json"))
+        return item
+
     def get_fixture_binding_for_account(self, account_id: str, forecast_id: str):
         row = self._db.execute(
             "SELECT * FROM fixture_bindings WHERE account_id=? AND forecast_id=?",
@@ -185,11 +199,37 @@ class AccountScopedForecastLedger:
         home_goals: int, away_goals: int, outcome: int, settled_at_utc: str,
         source_provenance: dict[str, Any],
     ) -> None:
+        account_id = self._required(account_id, "account_id")
+        settlement_id = self._required(settlement_id, "settlement_id")
+        forecast_id = self._required(forecast_id, "forecast_id")
+        market_id = self._required(market_id, "market_id")
+        candidate_id = self._required(candidate_id, "candidate_id")
+        canonical_match_id = self._required(canonical_match_id, "canonical_match_id")
+        settled_at_utc = self._required(settled_at_utc, "settled_at_utc")
+        if market_id != "over_2_5":
+            raise ValueError("verified settlement only supports over_2_5")
+        for name, value in (("home_goals", home_goals), ("away_goals", away_goals)):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a non-negative integer")
+        expected_outcome = int(home_goals + away_goals >= 3)
+        if isinstance(outcome, bool) or outcome != expected_outcome:
+            raise ValueError("settlement outcome does not match the Over 2.5 score")
+        if not isinstance(source_provenance, dict) or not source_provenance:
+            raise ValueError("source_provenance must be a non-empty dictionary")
+        forecast = self.get_published_forecast_for_account(account_id, forecast_id)
+        if forecast is None:
+            raise ValueError("forecast does not belong to the requested account")
+        if (forecast["market_id"], forecast["candidate_id"]) != (market_id, candidate_id):
+            raise ValueError("settlement market or candidate does not match published forecast")
+        binding = self.get_fixture_binding_for_account(account_id, forecast_id)
+        if not binding or binding["canonical_match_id"] != canonical_match_id:
+            raise ValueError("settlement fixture does not match reviewed account binding")
+        provenance_json = json.dumps(source_provenance, sort_keys=True, separators=(",", ":"), allow_nan=False)
         self._db.execute(
             "INSERT INTO verified_settlements VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (account_id, settlement_id, forecast_id, market_id, candidate_id,
-             canonical_match_id, home_goals, away_goals, outcome, settled_at_utc,
-             json.dumps(source_provenance, sort_keys=True, separators=(",", ":"))),
+             canonical_match_id, home_goals, away_goals, expected_outcome, settled_at_utc,
+             provenance_json),
         )
         self._db.commit()
 
