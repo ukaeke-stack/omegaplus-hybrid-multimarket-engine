@@ -18,8 +18,8 @@ _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 @dataclass(frozen=True)
 class ProviderReadback:
     market_id: str
-    release_id: str
-    artifact_digest: str
+    release_id: str | None
+    artifact_digest: str | None
     observed_at: datetime
     authenticated: bool
     consistency: str
@@ -46,9 +46,11 @@ def parse_provider_readback(
         raise ValueError("provider market_id must be non-empty")
     if market_id != expected_market_id:
         raise ValueError("provider readback market mismatch")
-    if not isinstance(release_id, str) or not release_id.strip():
+    if (release_id is None) != (digest is None):
+        raise ValueError("provider release_id and digest must both be null or both be set")
+    if release_id is not None and (not isinstance(release_id, str) or not release_id.strip()):
         raise ValueError("provider release_id must be non-empty")
-    if not isinstance(digest, str) or not _SHA256.fullmatch(digest):
+    if digest is not None and (not isinstance(digest, str) or not _SHA256.fullmatch(digest)):
         raise ValueError("provider artifact_digest must be lowercase SHA-256")
     if value["authenticated"] is not True:
         raise ValueError("provider readback is not authenticated")
