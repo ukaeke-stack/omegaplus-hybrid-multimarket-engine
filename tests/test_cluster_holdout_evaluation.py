@@ -153,3 +153,99 @@ def test_rejects_both_cluster_sources():
             bootstrap_iterations=1000, permutation_iterations=1000,
             dependency_fixtures=dependency_fixtures(m),
         )
+
+
+def test_cluster_sign_flip_null_simulation_controls_false_positive_rate():
+    import random
+
+    rng = random.Random(32032)
+    false_positives = 0
+    repetitions = 80
+    for trial in range(repetitions):
+        m = manifest(160)
+        predictions = []
+        clusters = {}
+        for i, row in enumerate(m["rows"]):
+            cluster_index = i // 4
+            if i % 4 == 0:
+                cluster_sign = rng.choice((-1, 1))
+            outcome_positive = row["target"] > 2
+            baseline = 0.5
+            candidate = (
+                0.6 if outcome_positive else 0.4
+            ) if cluster_sign > 0 else (
+                0.4 if outcome_positive else 0.6
+            )
+            predictions.append({
+                "fixture_id": row["fixture_id"],
+                "baseline_probability": baseline,
+                "candidate_probability": candidate,
+            })
+            clusters[row["fixture_id"]] = f"null-cluster-{cluster_index}"
+        report = evaluate_clustered_over25_holdout(
+            m, predictions, clusters,
+            preregistration_fingerprint="d" * 64,
+            baseline_model_fingerprint="e" * 64,
+            candidate_model_fingerprint="f" * 64,
+            bootstrap_iterations=1000,
+            permutation_iterations=1000,
+        )
+        false_positives += int(report["validation_passed"])
+    # Broad Monte Carlo tolerance avoids treating a finite simulation as
+    # proof of exact nominal calibration. Large inflation still fails.
+    assert false_positives / repetitions <= 0.15
+
+
+def test_unequal_cluster_sizes_are_reported_and_evaluated():
+    m = manifest(820)
+    predictions = []
+    clusters = {}
+    cluster_index = 0
+    remaining = len(m["rows"])
+    sizes = list(range(1, 41))
+    for size in sizes:
+        for _ in range(size):
+            row = m["rows"][cluster_index if False else len(predictions)]
+            positive = row["target"] > 2
+            predictions.append({
+                "fixture_id": row["fixture_id"],
+                "baseline_probability": 0.5,
+                "candidate_probability": 0.8 if positive else 0.2,
+            })
+            clusters[row["fixture_id"]] = f"unequal-{cluster_index}"
+        cluster_index += 1
+    report = evaluate_clustered_over25_holdout(
+        m, predictions, clusters,
+        preregistration_fingerprint="d" * 64,
+        baseline_model_fingerprint="e" * 64,
+        candidate_model_fingerprint="f" * 64,
+        bootstrap_iterations=1000,
+        permutation_iterations=1000,
+    )
+    assert report["cluster_count"] == 40
+    assert report["cluster_size_min"] == 1
+    assert report["cluster_size_max"] == 40
+    assert report["paired_sample_size"] == 820
+
+
+def test_cluster_inference_refuses_below_minimum_independent_units():
+    m = manifest(76)
+    predictions = []
+    clusters = {}
+    for i, row in enumerate(m["rows"]):
+        positive = row["target"] > 2
+        predictions.append({
+            "fixture_id": row["fixture_id"],
+            "baseline_probability": 0.5,
+            "candidate_probability": 0.8 if positive else 0.2,
+        })
+        clusters[row["fixture_id"]] = f"small-{i // 4}"
+    with pytest.raises(ValueError, match="cluster count"):
+        evaluate_clustered_over25_holdout(
+            m, predictions, clusters,
+            preregistration_fingerprint="d" * 64,
+            baseline_model_fingerprint="e" * 64,
+            candidate_model_fingerprint="f" * 64,
+            bootstrap_iterations=1000,
+            permutation_iterations=1000,
+        )
