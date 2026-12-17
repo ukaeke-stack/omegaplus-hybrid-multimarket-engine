@@ -57,6 +57,7 @@ class TenantJob:
     updated_at_utc: str
     next_attempt_at_utc: str
     lease_expires_at_utc: str | None
+    lease_token: str | None
     failure_code: str | None
     payload_fingerprint: str
     payload: dict
@@ -94,6 +95,7 @@ class TenantJobQueue:
                 updated_at_utc TEXT NOT NULL,
                 next_attempt_at_utc TEXT NOT NULL,
                 lease_expires_at_utc TEXT,
+                lease_token TEXT,
                 failure_code TEXT,
                 UNIQUE(account_id, idempotency_key)
             );
@@ -125,6 +127,7 @@ class TenantJobQueue:
             created_at_utc=row["created_at_utc"], updated_at_utc=row["updated_at_utc"],
             next_attempt_at_utc=row["next_attempt_at_utc"],
             lease_expires_at_utc=row["lease_expires_at_utc"],
+            lease_token=row["lease_token"],
             failure_code=row["failure_code"], payload_fingerprint=row["payload_fingerprint"],
             payload=json.loads(row["payload_json"]),
         )
@@ -178,6 +181,7 @@ class TenantJobQueue:
         moment = _utc(now or datetime.now(timezone.utc))
         stamp = _stamp(moment)
         expiry = _stamp(moment + timedelta(seconds=lease_seconds))
+        token = uuid.uuid4().hex
         with self._lock:
             self._db.execute("BEGIN IMMEDIATE")
             try:
@@ -189,7 +193,7 @@ class TenantJobQueue:
                 for item in expired:
                     state = "failed" if item["attempts"] >= item["max_attempts"] else "queued"
                     self._db.execute(
-                        """UPDATE tenant_jobs SET state=?, lease_expires_at_utc=NULL,
+                        """UPDATE tenant_jobs SET state=?, lease_expires_at_utc=NULL, lease_token=NULL,
                            failure_code=CASE WHEN ?='failed' THEN 'lease_expired_max_attempts' ELSE 'lease_expired' END,
                            updated_at_utc=?, next_attempt_at_utc=?
                            WHERE account_id=? AND job_id=? AND state='running'""",
@@ -205,9 +209,9 @@ class TenantJobQueue:
                     return None
                 changed = self._db.execute(
                     """UPDATE tenant_jobs SET state='running',attempts=attempts+1,
-                       lease_expires_at_utc=?,updated_at_utc=?,failure_code=NULL
+                       lease_expires_at_utc=?,lease_token=?,updated_at_utc=?,failure_code=NULL
                        WHERE account_id=? AND job_id=? AND state='queued'""",
-                    (expiry, stamp, self.account_id, row["job_id"]),
+                    (expiry, token, stamp, self.account_id, row["job_id"]),
                 ).rowcount
                 if changed != 1:
                     raise RuntimeError("job claim lost despite transactional lock")
@@ -221,10 +225,10 @@ class TenantJobQueue:
                 self._db.execute("ROLLBACK")
                 raise
 
-    def complete(self, job_id: str, *, now: datetime | None = None) -> TenantJob:
-        return self._transition(job_id, "succeeded", now=now)
+    def complete(self, job_id: str, *, lease_token: str, now: datetime | None = None) -> TenantJob:
+        return self._transition(job_id, "succeeded", lease_token=lease_token, now=now)
 
-    def fail(self, job_id: str, failure_code: str, *, retry_base_seconds: int = 10,
+    def fail(self, job_id: str, failure_code: str, *, lease_token: str, retry_base_seconds: int = 10,
              now: datetime | None = None) -> TenantJob:
         if not isinstance(failure_code, str) or not failure_code.strip() or len(failure_code) > 100:
             raise ValueError("failure_code must be a non-empty bounded string")
@@ -241,14 +245,14 @@ class TenantJobQueue:
                 ).fetchone()
                 if row is None:
                     raise LookupError("job not found for this account")
-                if row["state"] != "running":
-                    raise ValueError("only a running job can fail")
+                if row["state"] != "running" or not lease_token or row["lease_token"] != lease_token:
+                    raise ValueError("job lease is not owned by this worker")
                 terminal = row["attempts"] >= row["max_attempts"]
                 delay = min(retry_base_seconds * (2 ** max(0, row["attempts"] - 1)), 3600)
                 next_at = _stamp(moment + timedelta(seconds=delay if not terminal else 0))
                 state = "failed" if terminal else "queued"
                 self._db.execute(
-                    """UPDATE tenant_jobs SET state=?,failure_code=?,lease_expires_at_utc=NULL,
+                    """UPDATE tenant_jobs SET state=?,failure_code=?,lease_expires_at_utc=NULL,lease_token=NULL,
                        updated_at_utc=?,next_attempt_at_utc=? WHERE account_id=? AND job_id=?""",
                     (state, failure_code.strip(), stamp, next_at, self.account_id, job_id),
                 )
@@ -262,15 +266,15 @@ class TenantJobQueue:
                 self._db.execute("ROLLBACK")
                 raise
 
-    def _transition(self, job_id: str, state: str, *, now: datetime | None = None) -> TenantJob:
+    def _transition(self, job_id: str, state: str, *, lease_token: str, now: datetime | None = None) -> TenantJob:
         stamp = _stamp(now or datetime.now(timezone.utc))
         with self._lock:
             self._db.execute("BEGIN IMMEDIATE")
             try:
                 changed = self._db.execute(
-                    """UPDATE tenant_jobs SET state=?,updated_at_utc=?,lease_expires_at_utc=NULL
-                       WHERE account_id=? AND job_id=? AND state='running'""",
-                    (state, stamp, self.account_id, job_id),
+                    """UPDATE tenant_jobs SET state=?,updated_at_utc=?,lease_expires_at_utc=NULL,lease_token=NULL
+                       WHERE account_id=? AND job_id=? AND state='running' AND lease_token=?""",
+                    (state, stamp, self.account_id, job_id, lease_token),
                 ).rowcount
                 if changed != 1:
                     raise LookupError("running job not found for this account")
@@ -290,7 +294,7 @@ class TenantJobQueue:
             self._db.execute("BEGIN IMMEDIATE")
             try:
                 changed = self._db.execute(
-                    """UPDATE tenant_jobs SET state='cancelled',updated_at_utc=?,lease_expires_at_utc=NULL
+                    """UPDATE tenant_jobs SET state='cancelled',updated_at_utc=?,lease_expires_at_utc=NULL,lease_token=NULL
                        WHERE account_id=? AND job_id=? AND state='queued'""",
                     (stamp, self.account_id, job_id),
                 ).rowcount
@@ -368,7 +372,7 @@ class TenantJobWorker:
             return None
         handler = self.handlers.get(job.job_type)
         if handler is None:
-            return queue.fail(job.job_id, "unsupported_job_type", now=now)
+            return queue.fail(job.job_id, "unsupported_job_type", lease_token=job.lease_token, now=now)
         try:
             account_storage = self.storage_router.open_account(job.account_id)
             handler(account_storage, job.payload)
@@ -376,5 +380,5 @@ class TenantJobWorker:
             code = getattr(exc, "failure_code", None)
             if not isinstance(code, str) or not code:
                 code = type(exc).__name__.lower()[:100] or "job_failed"
-            return queue.fail(job.job_id, code, now=now)
-        return queue.complete(job.job_id, now=now)
+            return queue.fail(job.job_id, code, lease_token=job.lease_token, now=now)
+        return queue.complete(job.job_id, lease_token=job.lease_token, now=now)
