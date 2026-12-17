@@ -49,6 +49,14 @@ class AccountScopedForecastLedger:
             FOREIGN KEY (account_id, forecast_id)
                 REFERENCES published_forecasts(account_id, forecast_id)
         );
+        CREATE TRIGGER IF NOT EXISTS fixture_bindings_no_update
+        BEFORE UPDATE ON fixture_bindings BEGIN
+            SELECT RAISE(ABORT, 'reviewed fixture binding is immutable');
+        END;
+        CREATE TRIGGER IF NOT EXISTS fixture_bindings_no_delete
+        BEFORE DELETE ON fixture_bindings BEGIN
+            SELECT RAISE(ABORT, 'reviewed fixture binding is immutable');
+        END;
         CREATE TABLE IF NOT EXISTS verified_settlements (
             account_id TEXT NOT NULL,
             settlement_id TEXT NOT NULL,
@@ -167,6 +175,17 @@ class AccountScopedForecastLedger:
             (home_team,"home_team"),(away_team,"away_team"),(kickoff_utc,"kickoff_utc"),
             (mapping_provenance,"mapping_provenance"),(reviewed_by,"reviewed_by"),
             (bound_at_utc,"bound_at_utc"))]
+        from datetime import datetime
+        for name, value in (("kickoff_utc", values[6]), ("bound_at_utc", values[9])):
+            try:
+                parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError as exc:
+                raise ValueError(f"{name} must be an ISO-8601 timestamp") from exc
+            if parsed.tzinfo is None or parsed.utcoffset() is None:
+                raise ValueError(f"{name} must be timezone-aware")
+        forecast = self.get_published_forecast_for_account(values[0], values[1])
+        if forecast is None:
+            raise ValueError("fixture binding forecast does not belong to this account")
         self._db.execute(
             "INSERT INTO fixture_bindings VALUES (?,?,?,?,?,?,?,?,?,?)", values
         )
@@ -212,7 +231,7 @@ class AccountScopedForecastLedger:
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(f"{name} must be a non-negative integer")
         expected_outcome = int(home_goals + away_goals >= 3)
-        if isinstance(outcome, bool) or outcome != expected_outcome:
+        if isinstance(outcome, bool) or not isinstance(outcome, int) or outcome != expected_outcome:
             raise ValueError("settlement outcome does not match the Over 2.5 score")
         if not isinstance(source_provenance, dict) or not source_provenance:
             raise ValueError("source_provenance must be a non-empty dictionary")
