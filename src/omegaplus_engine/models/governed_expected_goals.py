@@ -168,7 +168,7 @@ def fit_governed_expected_goals(
         previous = kickoff
 
     model = fit_expected_goals_model(
-        rows, fit_cutoff_utc=cutoff, prior_strength=prior_strength
+        rows, fit_cutoff_utc=cutoff, source_registry=dict(inputs.source_registry), prior_strength=prior_strength
     )
     return GovernedExpectedGoalsCandidate(
         model=model,
