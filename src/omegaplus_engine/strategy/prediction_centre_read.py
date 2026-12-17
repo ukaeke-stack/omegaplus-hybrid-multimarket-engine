@@ -114,6 +114,18 @@ class PredictionCentreReadService:
         )
         if not isinstance(report, dict):
             raise RuntimeError("performance report service returned an invalid report")
+        if (report.get("account_id"), report.get("market_id"), report.get("candidate_id")) != (
+            account, market, candidate
+        ):
+            raise PermissionError("performance report identity does not match authorized request")
         if report.get("settlement_verification") != "verified_audit_backed":
             raise PermissionError("performance report is not backed by verified settlement audit")
+        evidence = report.get("settlement_evidence")
+        if not isinstance(evidence, list) or any(
+            not isinstance(row, dict) or row.get("verification") != "verified_audit_match"
+            for row in evidence
+        ):
+            raise PermissionError("performance report contains unverified settlement evidence")
+        if report.get("settled_count") != len(evidence):
+            raise PermissionError("performance report settlement count does not match verified evidence")
         return report
