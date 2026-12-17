@@ -70,13 +70,13 @@ class AccountScopedForecastLedger:
         self._lock = threading.RLock()
         self._db.executescript("""
             CREATE TABLE IF NOT EXISTS published_forecasts (
-                forecast_id TEXT PRIMARY KEY,
+                forecast_id TEXT NOT NULL,
                 account_id TEXT NOT NULL,
                 market_id TEXT NOT NULL,
                 candidate_id TEXT NOT NULL,
                 published_at_utc TEXT NOT NULL,
                 payload_json TEXT NOT NULL,
-                UNIQUE(account_id, forecast_id)
+                PRIMARY KEY(account_id, forecast_id)
             );
             CREATE INDEX IF NOT EXISTS idx_published_forecasts_account_page
                 ON published_forecasts(
