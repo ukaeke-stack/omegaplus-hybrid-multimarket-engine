@@ -43,7 +43,26 @@ class FakeTarget:
         })
 
 
-def setup(*, enabled=True, target=None, database=":memory:"):
+class FakeReadbackVerifier:
+    """Test double only; it is not cryptographic authentication."""
+
+    def __init__(self, *, accept=True):
+        self.accept = accept
+        self.calls = []
+
+    def verify(self, readback, *, expected_market_id):
+        self.calls.append(expected_market_id)
+        return self.accept and readback.get("authenticated") is True and (
+            readback.get("market_id") == expected_market_id
+        )
+
+
+class RaisingReadbackVerifier:
+    def verify(self, readback, *, expected_market_id):
+        raise RuntimeError("trust store unavailable")
+
+
+def setup(*, enabled=True, target=None, database=":memory:", verifier=True):
     registry = SQLiteArtifactRegistry()
     manifest = registry.register(
         b"model-binary-v1", market_id="over_2_5", model_version="2.0",
@@ -56,6 +75,7 @@ def setup(*, enabled=True, target=None, database=":memory:"):
     adapter = ControlledDeploymentAdapter(
         registry=registry, gate_policy=policy, verification_keys={"signer-1": KEY},
         target=target, enabled=enabled, database=database,
+        readback_verifier=(FakeReadbackVerifier() if verifier is True else verifier),
     )
     candidate = ReleaseEvidence(
         artifact_digest=manifest.artifact_digest, market_id="over_2_5",
@@ -241,7 +261,7 @@ def test_reconciliation_survives_adapter_restart(tmp_path):
     reopened = ControlledDeploymentAdapter(
         registry=adapter.registry, gate_policy=adapter.gate_policy,
         verification_keys={"signer-1": KEY}, database=database,
-        target=target, enabled=True,
+        target=target, enabled=True, readback_verifier=FakeReadbackVerifier(),
     )
     assert reopened.reconcile("deploy-restart")["decision"] == "reconciled_applied"
     assert reopened.current_release("over_2_5")["current_release_id"] == "release-2"
@@ -285,3 +305,49 @@ def test_verified_rollback_uses_compare_and_swap_and_target_confirmation():
     assert result["decision"] == "applied"
     assert target.calls[1]["operation"] == "rollback"
     assert adapter.current_release("over_2_5")["current_release_id"] == "release-previous"
+
+
+
+def test_reconciliation_fails_closed_when_no_trusted_readback_verifier_is_configured():
+    target = FakeTarget(fail=True)
+    adapter, candidate, _ = setup(target=target, verifier=False)
+    result = adapter.deploy(
+        policy_evidence=candidate, release_id="release-untrusted",
+        expected_current_release_id=None, idempotency_key="untrusted-no-verifier", now=NOW,
+    )
+    assert result["decision"] == "outcome_unknown_requires_reconciliation"
+    reconciled = adapter.reconcile("untrusted-no-verifier")
+    assert reconciled == {
+        "decision": "unresolved", "reason": "provider_readback_verifier_unconfigured"
+    }
+    assert adapter.current_release("over_2_5") is None
+
+
+def test_reconciliation_rejects_readback_when_trust_verifier_returns_false():
+    target = FakeTarget(fail=True)
+    adapter, candidate, _ = setup(
+        target=target, verifier=FakeReadbackVerifier(accept=False)
+    )
+    adapter.deploy(
+        policy_evidence=candidate, release_id="release-untrusted",
+        expected_current_release_id=None, idempotency_key="untrusted-false", now=NOW,
+    )
+    reconciled = adapter.reconcile("untrusted-false")
+    assert reconciled == {
+        "decision": "unresolved", "reason": "provider_readback_authentication_failed"
+    }
+    assert adapter.current_release("over_2_5") is None
+
+
+def test_reconciliation_fails_closed_when_trust_verifier_raises():
+    target = FakeTarget(fail=True)
+    adapter, candidate, _ = setup(target=target, verifier=RaisingReadbackVerifier())
+    adapter.deploy(
+        policy_evidence=candidate, release_id="release-untrusted",
+        expected_current_release_id=None, idempotency_key="untrusted-error", now=NOW,
+    )
+    reconciled = adapter.reconcile("untrusted-error")
+    assert reconciled == {
+        "decision": "unresolved", "reason": "provider_readback_verification_failed"
+    }
+    assert adapter.current_release("over_2_5") is None
