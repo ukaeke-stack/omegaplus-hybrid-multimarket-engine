@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import json
 import sqlite3
+import time
 from typing import Any
 
 
@@ -47,7 +48,93 @@ class SQLiteWorkerLifecycleStore:
             SELECT RAISE(ABORT, 'worker lifecycle journal is append-only');
         END;
         """)
+        self._db.executescript("""
+        CREATE TABLE IF NOT EXISTS worker_supervisor_runs (
+            run_id TEXT PRIMARY KEY,
+            owner_token TEXT NOT NULL,
+            lease_expires_epoch REAL,
+            max_restarts INTEGER NOT NULL CHECK(max_restarts >= 0),
+            attempts INTEGER NOT NULL CHECK(attempts >= 0),
+            restarts INTEGER NOT NULL CHECK(restarts >= 0),
+            state TEXT NOT NULL CHECK(state IN
+                ('running','failed','backoff','stopped','terminal_failure'))
+        );
+        """)
         self._db.commit()
+
+    def acquire_run(
+        self, *, run_id: str, owner_token: str, max_restarts: int,
+        lease_seconds: float = 3600.0, now: float | None = None,
+    ) -> dict[str, Any]:
+        """Acquire or recover one run without resetting its restart budget."""
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise ValueError("run_id must be non-empty")
+        if not isinstance(owner_token, str) or not owner_token.strip():
+            raise ValueError("owner_token must be non-empty")
+        if isinstance(max_restarts, bool) or not isinstance(max_restarts, int) or max_restarts < 0:
+            raise ValueError("max_restarts must be a non-negative integer")
+        if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, (int, float)) or lease_seconds <= 0:
+            raise ValueError("lease_seconds must be positive")
+        current = time.time() if now is None else float(now)
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            row = self._db.execute(
+                "SELECT * FROM worker_supervisor_runs WHERE run_id=?", (run_id,)
+            ).fetchone()
+            if row is None:
+                self._db.execute(
+                    """INSERT INTO worker_supervisor_runs
+                    (run_id,owner_token,lease_expires_epoch,max_restarts,attempts,restarts,state)
+                    VALUES(?,?,?,?,0,0,'running')""",
+                    (run_id, owner_token, current + lease_seconds, max_restarts),
+                )
+                attempts, restarts = 0, 0
+            else:
+                if row["max_restarts"] != max_restarts:
+                    raise ValueError("restart policy cannot change during a run")
+                if row["state"] in {"stopped", "terminal_failure"}:
+                    raise RuntimeError(f"run is already {row['state']}; create a new run_id")
+                if row["lease_expires_epoch"] is not None and row["lease_expires_epoch"] > current:
+                    raise RuntimeError("run is already leased by another supervisor")
+                attempts, restarts = row["attempts"], row["restarts"]
+                self._db.execute(
+                    """UPDATE worker_supervisor_runs SET owner_token=?,
+                    lease_expires_epoch=? WHERE run_id=?""",
+                    (owner_token, current + lease_seconds, run_id),
+                )
+            self._db.commit()
+            return {"run_id": run_id, "attempts": attempts, "restarts": restarts}
+        except Exception:
+            self._db.rollback()
+            raise
+
+    def transition_run(
+        self, *, run_id: str, owner_token: str, state: str,
+        attempts: int, restarts: int, lease_seconds: float = 3600.0,
+        now: float | None = None,
+    ) -> None:
+        """Persist budget and lifecycle state with owner-token compare-and-swap."""
+        if state not in self._STATES:
+            raise ValueError("unsupported lifecycle state")
+        if attempts < 0 or restarts < 0 or restarts > attempts:
+            raise ValueError("invalid attempt or restart counters")
+        current = time.time() if now is None else float(now)
+        expiry = None if state in {"stopped", "terminal_failure"} else current + lease_seconds
+        cursor = self._db.execute(
+            """UPDATE worker_supervisor_runs SET state=?,attempts=?,restarts=?,
+            lease_expires_epoch=? WHERE run_id=? AND owner_token=?""",
+            (state, attempts, restarts, expiry, run_id, owner_token),
+        )
+        self._db.commit()
+        if cursor.rowcount != 1:
+            raise RuntimeError("supervisor run lease was lost")
+
+    def run_state(self, run_id: str) -> dict[str, Any] | None:
+        row = self._db.execute(
+            "SELECT run_id,max_restarts,attempts,restarts,state,lease_expires_epoch "
+            "FROM worker_supervisor_runs WHERE run_id=?", (run_id,)
+        ).fetchone()
+        return dict(row) if row is not None else None
 
     def record(self, snapshot: dict[str, Any]) -> dict[str, int]:
         if not isinstance(snapshot, dict):
