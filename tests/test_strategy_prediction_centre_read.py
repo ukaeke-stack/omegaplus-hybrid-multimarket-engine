@@ -31,6 +31,7 @@ class ReportService:
             "market_id": "over_2_5",
             "candidate_id": "champion",
             "settlement_verification": "verified_audit_backed",
+            "verification_audit_fingerprint": "sha256:batch",
             "settled_count": 0,
             "settlement_evidence": [],
         }
@@ -196,6 +197,7 @@ def test_performance_report_rejects_missing_or_unverified_evidence_rows():
         "market_id": "over_2_5",
         "candidate_id": "champion",
         "settlement_verification": "verified_audit_backed",
+        "verification_audit_fingerprint": "sha256:batch",
         "settled_count": 1,
         "settlement_evidence": [{
             "settlement_id": "s1", "forecast_id": "f1",
@@ -215,6 +217,7 @@ def test_performance_report_requires_exact_verified_evidence_count():
         "market_id": "over_2_5",
         "candidate_id": "champion",
         "settlement_verification": "verified_audit_backed",
+        "verification_audit_fingerprint": "sha256:batch",
         "settled_count": 2,
         "settlement_evidence": [{
             "settlement_id": "s1", "forecast_id": "f1",
