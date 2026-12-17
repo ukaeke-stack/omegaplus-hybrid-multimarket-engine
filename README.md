@@ -51,4 +51,4 @@ Timestamps must be ISO-8601 and include a timezone. Scores must be non-negative 
 - Do not silently fill missing results, odds, lineups, or team identities.
 - Store credentials in deployment secrets, never in Git.
 
-See [the architecture and validation plan](docs/ENGINE_ARCHITECTURE.md), the [multimarket catalogue and release gates](docs/MULTIMARKET_CATALOG_AND_GATES.md), and the [market definitions in code](src/omegaplus_engine/markets/catalog.py).
+See [the architecture and validation plan](docs/ENGINE_ARCHITECTURE.md), the [multimarket catalogue and release gates](docs/MULTIMARKET_CATALOG_AND_GATES.md), the [owner's autonomous production authorization](docs/PRODUCTION_AUTONOMY_AUTHORIZATION.md), and the [market definitions in code](src/omegaplus_engine/markets/catalog.py).
