@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import sqlite3
 import threading
 from dataclasses import dataclass
 from typing import Protocol
@@ -86,42 +87,131 @@ def load_provider_trust_bundle(source: ProviderTrustConfigSource) -> ProviderTru
 class ProviderTrustStoreManager:
     """Atomic in-process snapshot replacement with monotonic versions and sticky revocation."""
 
-    def __init__(self, initial: ProviderTrustStoreSnapshot) -> None:
+    def __init__(
+        self, initial: ProviderTrustStoreSnapshot, *, database: str | None = None
+    ) -> None:
         if not isinstance(initial, ProviderTrustStoreSnapshot):
             raise TypeError("initial snapshot is required")
         self._validate(initial)
-        self._snapshot = initial
+        if database is not None and (not isinstance(database, str) or not database.strip()):
+            raise ValueError("database must be a non-empty path")
         self._lock = threading.RLock()
+        self._db = None
+        self._snapshot = initial
+        if database is not None:
+            self._db = sqlite3.connect(database, timeout=10.0, check_same_thread=False)
+            if database != ":memory:":
+                self._db.execute("PRAGMA journal_mode=WAL")
+                self._db.execute("PRAGMA synchronous=FULL")
+            self._db.execute("""
+                CREATE TABLE IF NOT EXISTS provider_trust_state (
+                    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+                    store_id TEXT NOT NULL,
+                    version INTEGER NOT NULL,
+                    bundle BLOB NOT NULL
+                )
+            """)
+            self._db.commit()
+            row = self._db.execute(
+                "SELECT store_id, version, bundle FROM provider_trust_state WHERE singleton=1"
+            ).fetchone()
+            if row is None:
+                self._db.execute(
+                    "INSERT INTO provider_trust_state(singleton,store_id,version,bundle) VALUES(1,?,?,?)",
+                    (initial.store_id, initial.version, self._encode(initial)),
+                )
+                self._db.commit()
+            else:
+                persisted = parse_provider_trust_bundle(row[2])
+                if persisted.store_id != initial.store_id:
+                    raise ValueError("persisted trust store identity mismatch")
+                if initial.version < persisted.version:
+                    raise ValueError("initial trust store version is older than durable state")
+                if initial.version > persisted.version:
+                    self.replace(initial)
+                self._snapshot = self._read_persisted()
 
     @staticmethod
     def _validate(snapshot: ProviderTrustStoreSnapshot) -> None:
-        if not snapshot.store_id.strip() or snapshot.version < 1 or not snapshot.keys:
+        if not isinstance(snapshot.store_id, str) or not snapshot.store_id.strip():
+            raise ValueError("incomplete trust store identity")
+        if type(snapshot.version) is not int or snapshot.version < 1 or not snapshot.keys:
             raise ValueError("incomplete trust store snapshot")
         ids = [key.key_id for key in snapshot.keys]
         if len(ids) != len(set(ids)):
             raise ValueError("duplicate trusted key id")
 
+    @staticmethod
+    def _encode(snapshot: ProviderTrustStoreSnapshot) -> bytes:
+        document = {
+            "schema_version": 1, "store_id": snapshot.store_id,
+            "version": snapshot.version,
+            "keys": [{
+                "key_id": key.key_id, "provider_id": key.provider_id,
+                "public_key_b64": base64.b64encode(key.public_key).decode("ascii"),
+                "revoked": key.revoked,
+            } for key in snapshot.keys],
+        }
+        return json.dumps(document, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+    def _read_persisted(self) -> ProviderTrustStoreSnapshot:
+        if self._db is None:
+            return self._snapshot
+        row = self._db.execute(
+            "SELECT bundle FROM provider_trust_state WHERE singleton=1"
+        ).fetchone()
+        if row is None:
+            raise RuntimeError("durable trust state is missing")
+        snapshot = parse_provider_trust_bundle(row[0])
+        self._validate(snapshot)
+        return snapshot
+
     def snapshot(self) -> ProviderTrustStoreSnapshot:
         with self._lock:
-            return self._snapshot
+            return self._read_persisted()
 
     def replace(self, candidate: ProviderTrustStoreSnapshot) -> None:
-        """Accept only a newer snapshot; a revoked key ID can never be re-enabled."""
+        """Persist only a newer snapshot; a revoked key ID can never be re-enabled."""
         if not isinstance(candidate, ProviderTrustStoreSnapshot):
             raise TypeError("candidate snapshot is required")
         self._validate(candidate)
         with self._lock:
-            current = self._snapshot
-            if candidate.store_id != current.store_id:
-                raise ValueError("trust store identity cannot change")
-            if candidate.version <= current.version:
-                raise ValueError("trust store version must increase")
-            old = {key.key_id: key for key in current.keys}
-            new = {key.key_id: key for key in candidate.keys}
-            for key_id, previous in old.items():
-                replacement = new.get(key_id)
-                if previous.revoked and replacement is not None and not replacement.revoked:
-                    raise ValueError("revoked key IDs cannot be re-enabled")
-                if replacement is not None and replacement.provider_id != previous.provider_id:
-                    raise ValueError("key identity cannot be rebound to another provider")
+            if self._db is not None:
+                self._db.execute("BEGIN IMMEDIATE")
+                try:
+                    current = self._read_persisted()
+                    self._validate_transition(current, candidate)
+                    self._db.execute(
+                        "UPDATE provider_trust_state SET store_id=?, version=?, bundle=? WHERE singleton=1",
+                        (candidate.store_id, candidate.version, self._encode(candidate)),
+                    )
+                    self._db.commit()
+                except Exception:
+                    self._db.rollback()
+                    raise
+                self._snapshot = candidate
+                return
+            self._validate_transition(self._snapshot, candidate)
             self._snapshot = candidate
+
+    @staticmethod
+    def _validate_transition(current: ProviderTrustStoreSnapshot,
+                             candidate: ProviderTrustStoreSnapshot) -> None:
+        if candidate.store_id != current.store_id:
+            raise ValueError("trust store identity cannot change")
+        if candidate.version <= current.version:
+            raise ValueError("trust store version must increase")
+        old = {key.key_id: key for key in current.keys}
+        new = {key.key_id: key for key in candidate.keys}
+        for key_id, previous in old.items():
+            replacement = new.get(key_id)
+            if previous.revoked and replacement is not None and not replacement.revoked:
+                raise ValueError("revoked key IDs cannot be re-enabled")
+            if replacement is not None and replacement.provider_id != previous.provider_id:
+                raise ValueError("key identity cannot be rebound to another provider")
+
+    def close(self) -> None:
+        with self._lock:
+            if self._db is not None:
+                self._db.close()
+                self._db = None
