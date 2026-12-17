@@ -66,7 +66,7 @@ def build_dataset_manifest(metadata: Mapping, rows: Sequence[Mapping]) -> dict:
     meta = dict(metadata)
     for field in ("dataset_id", "source_name", "source_reference", "access_basis", "label_schema"):
         meta[field] = _nonempty(meta[field], field)
-    if meta["dataset_role"] not in {"train", "holdout", "validation"}:
+    if not isinstance(meta["dataset_role"], str) or meta["dataset_role"] not in {"train", "holdout", "validation"}:
         raise ValueError("dataset_role must be train, validation, or holdout")
 
     window_start = _timestamp(meta["window_start_utc"], "window_start_utc")
@@ -134,7 +134,7 @@ def verify_dataset_manifest(manifest: Mapping) -> bool:
     if data.get("schema") != _SCHEMA:
         raise ValueError("unsupported manifest schema")
     rebuilt = build_dataset_manifest(data.get("metadata"), data.get("rows"))
-    if data.get("row_count") != rebuilt["row_count"]:
+    if type(data.get("row_count")) is not int or data.get("row_count") != rebuilt["row_count"]:
         raise ValueError("manifest row_count mismatch")
     if data.get("manifest_fingerprint") != rebuilt["manifest_fingerprint"]:
         raise ValueError("manifest fingerprint mismatch")
