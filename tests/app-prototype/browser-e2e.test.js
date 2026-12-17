@@ -61,6 +61,8 @@ test("application browser workflow: navigation, selection, export, history, reco
   assert.equal(await page.locator("#request-history-count").textContent(),"1");
   await page.locator("#request-history-search").fill("Northbridge");
   assert.equal(await page.locator("#request-history-count").textContent(),"1");
+  await page.locator("#request-history-search").fill("created");
+  assert.equal(await page.locator("#request-history-count").textContent(),"1");
   await page.locator("#request-history-search").fill("no matching fixture");
   assert.equal(await page.locator("#request-history-count").textContent(),"0");
   await page.locator("#request-history-list").getByText(/No request records match/).waitFor();
