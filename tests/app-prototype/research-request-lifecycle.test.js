@@ -20,3 +20,35 @@ test("storage repository reports malformed stored data rather than silently rese
 
 test("history listing returns isolated snapshots ordered by repository insertion",()=>{const {manager}=setup(),first=manager.create(request()),secondRequest=request();secondRequest.fixtures[0].fixture_id="fx-102";const second=manager.create(secondRequest);const history=manager.list();assert.equal(history.length,2);assert.equal(history[0].request_id,first.record.request_id);history[0].request.fixtures[0].home_team="mutated";assert.equal(manager.get(first.record.request_id).request.fixtures[0].home_team,"Northbridge FC");assert.equal(manager.list().find(x=>x.request_id===first.record.request_id).request.fixtures[0].home_team,"Northbridge FC");});
 test("history remains available after manager recreation with session storage repository",()=>{const values=new Map(),storage={getItem:key=>values.get(key)||null,setItem:(key,value)=>values.set(key,value)},repo=require("../../app-prototype/research-request-lifecycle.js").createStorageRepository(storage,"history"),opts={validator:validateResearchRequest,serializer:serializeResearchRequest,repository:repo,idFactory:(()=>{let n=0;return ()=>"history-"+(++n);})(),clock:()=>"2026-12-14T12:00:00.000Z"},one=createResearchRequestLifecycle(opts),created=one.create(request());one.prepare(created.record.request_id);const two=createResearchRequestLifecycle(opts);assert.equal(two.list().length,1);assert.equal(two.list()[0].status,"prepared");});
+
+test("account-scoped history isolates reads and listings over a shared repository",()=>{
+ const {createAccountScopedRepository}=require("../../app-prototype/research-request-lifecycle.js");
+ const shared=createMemoryRepository(),a=createAccountScopedRepository(shared,"account-a"),b=createAccountScopedRepository(shared,"account-b");
+ a.save({request_id:"same-id",status:"prepared",request:{owner:"A"}});
+ b.save({request_id:"same-id",status:"draft",request:{owner:"B"}});
+ assert.equal(a.get("same-id").request.owner,"A");
+ assert.equal(b.get("same-id").request.owner,"B");
+ assert.deepEqual(a.list().map(x=>x.request_id),["same-id"]);
+ assert.deepEqual(b.list().map(x=>x.request_id),["same-id"]);
+ assert.equal(a.get("missing"),null);
+});
+
+test("account-scoped history namespaces colliding IDs in persistent storage",()=>{
+ const {createAccountScopedRepository,createStorageRepository}=require("../../app-prototype/research-request-lifecycle.js");
+ const values=new Map(),storage={getItem:key=>values.get(key)||null,setItem:(key,value)=>values.set(key,value)};
+ const shared=createStorageRepository(storage,"shared-history");
+ const a=createAccountScopedRepository(shared,"account-a"),b=createAccountScopedRepository(shared,"account-b");
+ a.save({request_id:"req-1",status:"prepared",request:{owner:"A"}});
+ b.save({request_id:"req-1",status:"prepared",request:{owner:"B"}});
+ assert.equal(a.get("req-1").request.owner,"A");
+ assert.equal(b.get("req-1").request.owner,"B");
+ assert.equal(shared.list().length,2);
+});
+
+test("account-scoped repository requires an explicit scope and rejects cross-scope writes",()=>{
+ const {createAccountScopedRepository}=require("../../app-prototype/research-request-lifecycle.js");
+ const shared=createMemoryRepository();
+ assert.throws(()=>createAccountScopedRepository(shared," "),/account scope/);
+ const a=createAccountScopedRepository(shared,"account-a");
+ assert.throws(()=>a.save({request_id:"req-1",account_scope_id:"account-b"}),/different account scope/);
+});
