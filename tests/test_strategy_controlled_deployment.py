@@ -15,15 +15,26 @@ class FakeTarget:
     def __init__(self, *, fail=False):
         self.calls = []
         self.fail = fail
+        self.current = {}
 
     def apply_release(self, **kwargs):
         self.calls.append(kwargs)
+        self.current[kwargs["market_id"]] = {
+            "market_id": kwargs["market_id"],
+            "release_id": kwargs["release_id"],
+            "artifact_digest": kwargs["artifact_digest"],
+        }
         if self.fail:
             raise TimeoutError("target response lost")
         return {"success": True, "provider_release": kwargs["release_id"]}
 
+    def read_release(self, *, market_id):
+        return self.current.get(market_id, {
+            "market_id": market_id, "release_id": None, "artifact_digest": None,
+        })
 
-def setup(*, enabled=True, target=None):
+
+def setup(*, enabled=True, target=None, database=":memory:"):
     registry = SQLiteArtifactRegistry()
     manifest = registry.register(
         b"model-binary-v1", market_id="over_2_5", model_version="2.0",
@@ -35,7 +46,7 @@ def setup(*, enabled=True, target=None):
     policy = GatePolicy(required_evidence=("holdout", "shadow", "data_rights"))
     adapter = ControlledDeploymentAdapter(
         registry=registry, gate_policy=policy, verification_keys={"signer-1": KEY},
-        target=target, enabled=enabled,
+        target=target, enabled=enabled, database=database,
     )
     candidate = ReleaseEvidence(
         artifact_digest=manifest.artifact_digest, market_id="over_2_5",
@@ -155,6 +166,62 @@ def test_rollback_requires_authorization_and_verified_market_artifact():
     assert result["decision"] == "blocked"
     assert target.calls == []
 
+
+
+def test_ambiguous_deployment_is_reconciled_from_provider_readback_without_retry():
+    target = FakeTarget(fail=True)
+    adapter, candidate, _ = setup(target=target)
+    result = adapter.deploy(
+        policy_evidence=candidate, release_id="release-2",
+        expected_current_release_id=None, idempotency_key="deploy-ambiguous", now=NOW,
+    )
+    assert result["decision"] == "outcome_unknown_requires_reconciliation"
+    reconciled = adapter.reconcile("deploy-ambiguous")
+    assert reconciled == {"decision": "reconciled_applied", "release_id": "release-2"}
+    assert adapter.current_release("over_2_5")["current_release_id"] == "release-2"
+    assert len(target.calls) == 1
+    assert adapter.reconcile("deploy-ambiguous") == {
+        "decision": "already_reconciled", "status": "succeeded"
+    }
+
+
+def test_reconciliation_records_not_applied_and_does_not_advance_state():
+    target = FakeTarget()
+    adapter, candidate, _ = setup(target=target)
+    adapter.deploy(
+        policy_evidence=candidate, release_id="release-2",
+        expected_current_release_id=None, idempotency_key="deploy-not-applied", now=NOW,
+    )
+    # Simulate an uncertain request whose provider confirms the old empty state.
+    adapter._db.execute(
+        "UPDATE deployment_operations SET status='outcome_unknown' "
+        "WHERE idempotency_key='deploy-not-applied'"
+    )
+    adapter._db.commit()
+    target.current.pop("over_2_5")
+    result = adapter.reconcile("deploy-not-applied")
+    assert result["decision"] == "reconciled_not_applied"
+    assert adapter.current_release("over_2_5") is None
+    assert len(target.calls) == 1
+
+
+def test_reconciliation_survives_adapter_restart(tmp_path):
+    database = str(tmp_path / "deployment.sqlite")
+    target = FakeTarget(fail=True)
+    adapter, candidate, _ = setup(target=target, database=database)
+    adapter.deploy(
+        policy_evidence=candidate, release_id="release-2",
+        expected_current_release_id=None, idempotency_key="deploy-restart", now=NOW,
+    )
+    adapter.close()
+    reopened = ControlledDeploymentAdapter(
+        registry=adapter.registry, gate_policy=adapter.gate_policy,
+        verification_keys={"signer-1": KEY}, database=database,
+        target=target, enabled=True,
+    )
+    assert reopened.reconcile("deploy-restart")["decision"] == "reconciled_applied"
+    assert reopened.current_release("over_2_5")["current_release_id"] == "release-2"
+    assert len(target.calls) == 1
 
 def test_verified_rollback_uses_compare_and_swap_and_target_confirmation():
     target = FakeTarget()
