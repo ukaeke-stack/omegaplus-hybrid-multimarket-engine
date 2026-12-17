@@ -85,6 +85,8 @@ def test_clustered_drift_is_deterministic_and_requires_verified_artifacts():
     )
     assert first["cluster_assignment_artifact_integrity_verified"] is True
     assert first["cluster_assignment_provenance_verified"] is True
+    assert first["cluster_assignment_provenance_declaration_verified"] is True
+    assert first["cluster_assignment_provenance_independently_verified"] is False
     assert first["cluster_assignment_source_authenticity_verified"] is False
     assert first["forecasting_authorization_granted"] is True
     assert first["forecasting_readiness_verified"] is False
