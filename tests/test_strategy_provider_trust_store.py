@@ -179,3 +179,52 @@ def test_durable_trust_state_rejects_revocation_undo_after_new_manager(tmp_path)
     with pytest.raises(ValueError, match="re-enabled"):
         restarted.replace(attempted_undo)
     restarted.close()
+
+
+def test_durable_trust_update_and_audit_commit_atomically(tmp_path):
+    _, public = keypair()
+    path = str(tmp_path / "atomic-trust-audit.sqlite")
+    initial = parse_provider_trust_bundle(
+        bundle(1, [("key-a", "provider-a", public, False)]))
+    manager = ProviderTrustStoreManager(initial, database=path)
+
+    accepted = parse_provider_trust_bundle(
+        bundle(2, [("key-a", "provider-a", public, True)]))
+    manager.replace(accepted)
+    assert manager.snapshot().version == 2
+    assert manager.audit_chain_valid()
+    accepted_events = manager.audit_events()
+    assert len(accepted_events) == 1
+    assert accepted_events[0][1] == "accepted"
+    assert accepted_events[0][3] == 2
+
+    rejected = parse_provider_trust_bundle(
+        bundle(3, [("key-a", "provider-a", public, False)]))
+    with pytest.raises(ValueError, match="re-enabled"):
+        manager.replace(rejected)
+    assert manager.snapshot().version == 2
+    assert manager.audit_chain_valid()
+    events = manager.audit_events()
+    assert len(events) == 2
+    assert events[-1][1] == "rejected"
+    assert events[-1][3] == 3
+    manager.close()
+
+
+def test_durable_trust_audit_chain_detects_tampered_row(tmp_path):
+    _, public = keypair()
+    path = str(tmp_path / "tamper-trust-audit.sqlite")
+    initial = parse_provider_trust_bundle(
+        bundle(1, [("key-a", "provider-a", public, False)]))
+    manager = ProviderTrustStoreManager(initial, database=path)
+    update = parse_provider_trust_bundle(
+        bundle(2, [("key-a", "provider-a", public, True)]))
+    manager.replace(update)
+    assert manager.audit_chain_valid()
+    manager._db.execute("DROP TRIGGER provider_trust_audit_no_update")
+    manager._db.execute(
+        "UPDATE provider_trust_audit SET payload_digest=? WHERE sequence=1",
+        ("0" * 64,))
+    manager._db.commit()
+    assert manager.audit_chain_valid() is False
+    manager.close()
