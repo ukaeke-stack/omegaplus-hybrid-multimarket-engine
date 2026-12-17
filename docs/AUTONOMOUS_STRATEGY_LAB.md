@@ -104,3 +104,11 @@ Added a SQLite transactional inbox consumer keyed by `(account_id, event_id)`. I
 A failure-injection test applies the local effect and then simulates a worker crash before the outbox acknowledgement. After lease expiry and redelivery, the consumer recognizes the duplicate and does not apply the effect twice.
 
 This provides atomic deduplication only for effects in the consumer's same SQLite database transaction. It does not guarantee exactly-once behavior for external HTTP calls, messages, or other systems. Those integrations must use the downstream provider's idempotency key or a transactional integration/outbox of their own.
+
+
+
+## WP43.11 — Bounded worker restart controller
+
+Added a deterministic lifecycle controller that creates a fresh cooperative worker after a failed run, applies capped exponential backoff, records running/failed/backoff/stopped/terminal-failure transitions, and stops after the configured restart budget. Tests cover recovery after a transient failure, restart exhaustion, backoff capping, and telemetry callback failure isolation.
+
+This remains an in-process controller around a worker factory. It does not spawn or supervise operating-system processes, terminate blocked handlers, isolate memory, or guarantee recovery after host/process termination. Production still needs an external process/container supervisor (or managed job runtime), durable lifecycle state, health probes, and deployment-level restart policy. A clean worker return is treated as a stopped lifecycle, not automatically restarted.
