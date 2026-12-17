@@ -2,7 +2,6 @@
   "schema_version": 1,
   "authorization_id": "owner-grant-2026-12-17",
   "authorization_status": "granted",
-  "granted_at_utc": "2026-12-17T00:00:00Z",
   "grant_record": "docs/PRODUCTION_AUTONOMY_AUTHORIZATION.md",
   "scope": {
     "markets": "all_registered_and_future_market_specific_models",
@@ -56,5 +55,6 @@
     "committed_to_repository": false,
     "source": "deployment_secret_manager_or_protected_ci_environment",
     "required_bindings_are_platform_specific": true
-  }
+  },
+  "granted_on_utc_date": "2026-12-17"
 }
