@@ -6,6 +6,7 @@ Never populate principal_id from an untrusted request parameter.
 from __future__ import annotations
 
 from typing import Any, Protocol
+import re
 
 
 class ReadAuthorizer(Protocol):
@@ -121,7 +122,7 @@ class PredictionCentreReadService:
         if report.get("settlement_verification") != "verified_audit_backed":
             raise PermissionError("performance report is not backed by verified settlement audit")
         audit_fingerprint = report.get("verification_audit_fingerprint")
-        if not isinstance(audit_fingerprint, str) or not audit_fingerprint.startswith("sha256:"):
+        if not isinstance(audit_fingerprint, str) or re.fullmatch(r"sha256:[0-9a-f]{64}", audit_fingerprint) is None:
             raise PermissionError("performance report is missing its verification audit fingerprint")
         evidence = report.get("settlement_evidence")
         if not isinstance(evidence, list) or any(
