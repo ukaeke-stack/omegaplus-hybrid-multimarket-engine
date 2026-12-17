@@ -1,6 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-import sqlite3
 
 import pytest
 
@@ -158,5 +157,31 @@ def test_invalid_naive_clock_and_invalid_limits_are_rejected():
         outbox.acknowledge(
             account_id="acct-a", event_id="event-1", lease_token="token",
             delivered_at_utc="2026-12-17T12:00:00",
+        )
+    outbox.close()
+
+
+def test_expired_lease_cannot_be_acknowledged_even_before_reclaim():
+    outbox = TransactionalOutbox()
+    enqueue(outbox)
+    claimed = outbox.claim(worker_id="worker-a", now=NOW, lease_seconds=5)[0]
+    expired_time = "2026-12-17T12:00:06Z"
+    with pytest.raises(PermissionError, match="after its lease expired"):
+        outbox.acknowledge(
+            account_id="acct-a", event_id="event-1",
+            lease_token=claimed.lease_token, delivered_at_utc=expired_time,
+        )
+    outbox.close()
+
+
+def test_expired_lease_cannot_be_failed_by_stale_worker():
+    outbox = TransactionalOutbox()
+    enqueue(outbox)
+    claimed = outbox.claim(worker_id="worker-a", now=NOW, lease_seconds=5)[0]
+    with pytest.raises(PermissionError, match="after its lease expired"):
+        outbox.fail(
+            account_id="acct-a", event_id="event-1",
+            lease_token=claimed.lease_token, error="late worker",
+            failed_at_utc="2026-12-17T12:00:06Z",
         )
     outbox.close()
