@@ -1,9 +1,10 @@
 """Cluster-bootstrap uncertainty for chronological Over 2.5 calibration drift.
 
 Each window is resampled independently by whole, caller-defined clusters.
-The method assumes clusters are independent within each window and that the
-cluster definition was fixed independently of outcomes. Neither assumption,
-holdout custody, nor source authenticity is verified by this module.
+Inference assumes independent clusters within each window and independent
+sampling errors between windows. Chronological separation and disjoint fixture
+IDs do not prove those assumptions. Cluster definitions, holdout custody, and
+source authenticity are not verified by this module.
 """
 from __future__ import annotations
 
@@ -228,7 +229,8 @@ def evaluate_manifest_bound_over25_calibration_drift_uncertainty(
         "bin_count": bin_count,
         "cluster_independence_assumed_within_each_window": True,
         "cluster_definition_verified": False,
-        "windows_independent_by_design": True,
+        "between_window_independence_assumed": True,
+        "windows_independent_by_design": False,
         "drift_significance_tested": False,
         "intervals_are_not_a_formal_hypothesis_test": True,
         "holdout_custody_verified": False,
