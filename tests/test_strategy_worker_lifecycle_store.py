@@ -99,7 +99,7 @@ def test_run_lease_blocks_concurrent_supervisor_and_recovers_expired_run(tmp_pat
         )
     first.transition_run(
         run_id="recoverable", owner_token="owner-a", state="running",
-        attempts=1, restarts=1, lease_seconds=0.02,
+        attempts=1, restarts=0, lease_seconds=0.02,
     )
     time.sleep(0.03)
     recovered = first.acquire_run(
@@ -137,4 +137,24 @@ def test_supervisor_persists_restart_budget_and_requires_new_run_id_after_stop(t
             worker_factory=SuccessfulWorker, sleep=lambda _delay: None,
             lifecycle_store=store,
         ).run(run_id="completed-run")
+    store.close()
+
+
+def test_repeated_crash_recovery_exhausts_persisted_restart_budget(tmp_path):
+    import time
+
+    store = SQLiteWorkerLifecycleStore(str(tmp_path / "budget.sqlite"))
+    store.acquire_run(run_id="bounded", owner_token="owner-1",
+                      max_restarts=1, lease_seconds=0.01)
+    store.transition_run(run_id="bounded", owner_token="owner-1",
+                         state="running", attempts=1, restarts=1,
+                         lease_seconds=0.01)
+    time.sleep(0.02)
+    with pytest.raises(RuntimeError, match="exhausted its restart budget"):
+        store.acquire_run(run_id="bounded", owner_token="owner-2",
+                          max_restarts=1, lease_seconds=1)
+    assert store.run_state("bounded")["state"] == "terminal_failure"
+    with pytest.raises(RuntimeError, match="already terminal_failure"):
+        store.acquire_run(run_id="bounded", owner_token="owner-3",
+                          max_restarts=1, lease_seconds=1)
     store.close()
