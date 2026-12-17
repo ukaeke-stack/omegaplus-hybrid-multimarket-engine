@@ -95,3 +95,33 @@ test("keeps delimiter-containing request and job identities isolated",async()=>{
  releaseFirst({ok:true,data:{...accepted,request_id:"a::b",job_id:"c"}});
  assert.equal((await first).ok,true);
 });
+
+ 
+test("isolates identical request and job IDs across authenticated account scopes",async()=>{
+ let releaseA;
+ const calls=[];
+ const client=setup(input=>{
+  calls.push(input.account_scope_id);
+  if(input.account_scope_id==="account-a")return new Promise(resolve=>{releaseA=resolve;});
+  return Promise.resolve({ok:true,data:accepted});
+ });
+ const a=client.getStatus({request_id:"same-request",job_id:"same-job",account_scope_id:"account-a"});
+ const b=await client.getStatus({request_id:"same-request",job_id:"same-job",account_scope_id:"account-b"});
+ releaseA({ok:true,data:accepted});
+ assert.equal(b.ok,true);
+ assert.equal((await a).ok,true);
+ assert.deepEqual(calls,["account-a","account-b"]);
+});
+
+test("invalidating one account scope does not invalidate another scope",async()=>{
+ let releaseA;
+ const client=setup(input=>input.account_scope_id==="account-a"
+  ?new Promise(resolve=>{releaseA=resolve;})
+  :Promise.resolve({ok:true,data:accepted}));
+ const a=client.getStatus({request_id:"same-request",job_id:"same-job",account_scope_id:"account-a"});
+ const b=await client.getStatus({request_id:"same-request",job_id:"same-job",account_scope_id:"account-b"});
+ client.invalidate({request_id:"same-request",job_id:"same-job",account_scope_id:"account-a"});
+ releaseA({ok:true,data:accepted});
+ assert.equal((await a).status,"stale_response");
+ assert.equal(b.ok,true);
+});
