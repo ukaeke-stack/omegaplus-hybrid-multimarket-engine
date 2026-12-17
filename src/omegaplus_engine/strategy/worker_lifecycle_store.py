@@ -97,10 +97,22 @@ class SQLiteWorkerLifecycleStore:
                 if row["lease_expires_epoch"] is not None and row["lease_expires_epoch"] > current:
                     raise RuntimeError("run is already leased by another supervisor")
                 attempts, restarts = row["attempts"], row["restarts"]
+                # Reclaiming a run last observed in running/failed state means
+                # its prior process died before completing the transition.
+                if row["state"] in {"running", "failed"}:
+                    restarts += 1
+                if restarts > max_restarts:
+                    self._db.execute(
+                        """UPDATE worker_supervisor_runs SET state='terminal_failure',
+                        restarts=?,lease_expires_epoch=NULL WHERE run_id=?""",
+                        (restarts, run_id),
+                    )
+                    self._db.commit()
+                    raise RuntimeError("recovered run exhausted its restart budget")
                 self._db.execute(
                     """UPDATE worker_supervisor_runs SET owner_token=?,
-                    lease_expires_epoch=? WHERE run_id=?""",
-                    (owner_token, current + lease_seconds, run_id),
+                    lease_expires_epoch=?,restarts=? WHERE run_id=?""",
+                    (owner_token, current + lease_seconds, restarts, run_id),
                 )
             self._db.commit()
             return {"run_id": run_id, "attempts": attempts, "restarts": restarts}
