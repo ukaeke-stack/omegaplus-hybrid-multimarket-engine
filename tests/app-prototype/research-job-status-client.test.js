@@ -102,12 +102,13 @@ test("isolates identical request and job IDs across authenticated account scopes
  const calls=[];
  const client=setup(input=>{
   calls.push(input.account_scope_id);
+  const scopedData={...accepted,request_id:input.request_id,job_id:input.job_id};
   if(input.account_scope_id==="account-a")return new Promise(resolve=>{releaseA=resolve;});
-  return Promise.resolve({ok:true,data:{...accepted,request_id:"same-request",job_id:"same-job"}});
+  return Promise.resolve({ok:true,data:scopedData});
  });
  const a=client.getStatus({request_id:"same-request",job_id:"same-job",account_scope_id:"account-a"});
  const b=await client.getStatus({request_id:"same-request",job_id:"same-job",account_scope_id:"account-b"});
- releaseA({ok:true,data:accepted});
+ releaseA({ok:true,data:{...accepted,request_id:"same-request",job_id:"same-job"}});
  assert.equal(b.ok,true);
  assert.equal((await a).ok,true);
  assert.deepEqual(calls,["account-a","account-b"]);
