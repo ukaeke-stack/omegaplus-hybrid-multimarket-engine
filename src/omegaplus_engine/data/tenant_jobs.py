@@ -245,8 +245,10 @@ class TenantJobQueue:
                 ).fetchone()
                 if row is None:
                     raise LookupError("job not found for this account")
-                if row["state"] != "running" or not lease_token or row["lease_token"] != lease_token:
-                    raise ValueError("job lease is not owned by this worker")
+                if (row["state"] != "running" or not lease_token or
+                        row["lease_token"] != lease_token or
+                        row["lease_expires_at_utc"] is None or row["lease_expires_at_utc"] <= stamp):
+                    raise ValueError("job lease is not owned by this worker or has expired")
                 terminal = row["attempts"] >= row["max_attempts"]
                 delay = min(retry_base_seconds * (2 ** max(0, row["attempts"] - 1)), 3600)
                 next_at = _stamp(moment + timedelta(seconds=delay if not terminal else 0))
@@ -273,8 +275,9 @@ class TenantJobQueue:
             try:
                 changed = self._db.execute(
                     """UPDATE tenant_jobs SET state=?,updated_at_utc=?,lease_expires_at_utc=NULL,lease_token=NULL
-                       WHERE account_id=? AND job_id=? AND state='running' AND lease_token=?""",
-                    (state, stamp, self.account_id, job_id, lease_token),
+                       WHERE account_id=? AND job_id=? AND state='running' AND lease_token=?
+                       AND lease_expires_at_utc>?""",
+                    (state, stamp, self.account_id, job_id, lease_token, stamp),
                 ).rowcount
                 if changed != 1:
                     raise LookupError("running job not found for this account")
