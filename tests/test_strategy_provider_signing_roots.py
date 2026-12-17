@@ -61,10 +61,10 @@ def test_root_key_id_rebinding_and_rollback_are_rejected(tmp_path):
     manager = ProviderSigningRootManager(bundle(1, [root("root-a", public)]),
                                          database=str(tmp_path / "roots.sqlite"))
     rebound = bundle(2, [root("root-a", other_public)])
-    with pytest.raises(ValueError, match="rejected"):
+    with pytest.raises(ValueError, match="rebound"):
         manager.replace_signed(signed_root_update(encode_signing_root_bundle(rebound), signer, "root-a"))
     rollback = bundle(1, [root("root-a", public)])
-    with pytest.raises(ValueError, match="rejected"):
+    with pytest.raises(ValueError, match="version must increase"):
         manager.replace_signed(signed_root_update(encode_signing_root_bundle(rollback), signer, "root-a"))
     assert manager.snapshot().version == 1
     manager.close()
