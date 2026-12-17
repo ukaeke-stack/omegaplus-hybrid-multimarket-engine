@@ -278,3 +278,12 @@ implementation, authenticated network transport, and actual deployment target re
 external. The verifier must be explicitly injected into `ControlledDeploymentAdapter`;
 it does not enable deployment. Production remains disabled pending live provider
 conformance and infrastructure validation.
+
+
+## WP43.29 — Durable request-scoped provider challenge issuance
+
+Added a SQLite-backed challenge registry that issues independent opaque request IDs and nonces for each outbound provider request, even when several requests target the same market concurrently. Each record binds market, provider, issue time, and expiry. Lookup requires the exact request ID, market, and provider; expired or mismatched challenges fail closed. Persistent databases use WAL and synchronous FULL, and challenge records survive process restart.
+
+The signed-readback verifier now resolves the registered challenge using both the expected market and the request ID carried inside the signed envelope. It then compares the resolved request ID and nonce against the signed envelope before durable replay consumption. This removes the prior market-only lookup ambiguity when multiple requests for one market are outstanding.
+
+The registry is a local persistence primitive. It is not yet wired into a real provider request client or the DeploymentTarget.read_release transport; the integration must issue the challenge before sending the request and include its request ID/nonce in the provider signed response. No live provider credentials, signing key, or provider-side implementation are configured. Trusted public-key configuration and operational rotation/revocation also remain external. Production deployment remains disabled.
