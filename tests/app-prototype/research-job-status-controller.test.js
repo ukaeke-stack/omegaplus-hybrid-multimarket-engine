@@ -59,7 +59,7 @@ test("invalidating a request cancels its pending presentation update",async()=>{
  const pending=controller.retrieve({request_id:"req-1",job_id:"job-1"});
  controller.invalidate({request_id:"req-1",job_id:"job-1"});
  release({ok:true,status:"retrieved",data:accepted});
- assert.deepEqual(invalidated,{request_id:"req-1",job_id:"job-1"});
+ assert.deepEqual(invalidated,{request_id:"req-1",job_id:"job-1",account_scope_id:"default"});
  assert.equal((await pending).status,"stale_response");
  assert.equal(controller.getState().phase,"cancelled");
 });
