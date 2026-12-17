@@ -8,7 +8,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from omegaplus_engine.strategy.provider_trust_provenance import (
     SQLiteProviderTrustAudit, verify_signed_provider_trust_bundle,
 )
-from omegaplus_engine.strategy.provider_trust_store import (\n    ProviderTrustStoreManager, parse_provider_trust_bundle,\n)
+from omegaplus_engine.strategy.provider_trust_store import (
+    ProviderTrustStoreManager, parse_provider_trust_bundle,
+)
 
 
 def make_bundle():
