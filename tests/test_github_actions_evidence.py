@@ -23,8 +23,8 @@ def fixtures():
         "html_url": "https://github.com/owner/repo/actions/runs/5001",
     }
     jobs = {"jobs": [
-        {"id": 61, "name": "train", "status": "completed", "conclusion": "success"},
-        {"id": 62, "name": "package", "status": "completed", "conclusion": "success"},
+        {"id": 61, "name": "train", "status": "completed", "conclusion": "success", "completed_at": "2026-01-01T10:04:00Z"},
+        {"id": 62, "name": "package", "status": "completed", "conclusion": "success", "completed_at": "2026-01-01T10:05:00Z"},
     ]}
     artifacts = {"artifacts": [{
         "id": 71, "name": "trained-model", "expired": False,
