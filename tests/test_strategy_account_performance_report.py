@@ -41,6 +41,8 @@ def test_report_is_account_scoped_and_excludes_pending_from_accuracy():
     assert report["overall"]["accuracy"] == 1.0
     assert report["daily"][0]["settlement_day_wat"] == "2026-12-17"
     assert report["probability_metrics"] is None
+    assert report["settlement_evidence"][0]["settlement_id"] == "settle-a"
+    assert report["settlement_evidence"][0]["forecast_id"] == "same-id"
     assert report["report_id"] == report["report_fingerprint"]
 
 
