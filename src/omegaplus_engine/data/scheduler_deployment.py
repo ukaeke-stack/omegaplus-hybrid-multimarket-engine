@@ -75,7 +75,7 @@ class SchedulerDeploymentPreflight:
         if lock == health:
             raise RuntimeError("scheduler lock and health databases must use separate files")
         for database in (lock, health):
-            if database.exists() and (database.is_symlink() or not database.is_file()):
+            if database.is_symlink() or (database.exists() and not database.is_file()):
                 raise RuntimeError("scheduler database path must be a regular non-symlink file")
 
         usage = shutil.disk_usage(root)
