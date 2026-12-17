@@ -95,3 +95,12 @@ This is cooperative heartbeat, not an independent heartbeat thread. The handler 
 The transactional outbox now exposes a consistent SQLite online-backup operation. It verifies the resulting snapshot with SQLite integrity and foreign-key checks before reporting success. A read-only verification helper can independently check an existing backup, and tests reopen the backup as a separate database to confirm event state and append-only audit history survive restoration.
 
 This is a local snapshot/recovery primitive, not a complete production backup service. Production still requires durable off-host storage, encryption and access controls, retention policy, backup scheduling, restore drills, recovery-point/recovery-time objectives, and monitoring. SQLite remains a single-node persistence choice; it is not being represented as a multi-node production database.
+
+
+## WP43.10 — At-least-once delivery and idempotent consumer boundary
+
+Added a SQLite transactional inbox consumer keyed by `(account_id, event_id)`. It stores a content digest and applies consumer-local database effects in the same SQLite transaction as the inbox receipt. Repeated delivery with the same identity and content is ignored; reuse of the identity with different content is rejected. If the local effect raises, both the receipt and local writes roll back so a retry can safely process the event.
+
+A failure-injection test applies the local effect and then simulates a worker crash before the outbox acknowledgement. After lease expiry and redelivery, the consumer recognizes the duplicate and does not apply the effect twice.
+
+This provides atomic deduplication only for effects in the consumer's same SQLite database transaction. It does not guarantee exactly-once behavior for external HTTP calls, messages, or other systems. Those integrations must use the downstream provider's idempotency key or a transactional integration/outbox of their own.
