@@ -119,9 +119,9 @@ class ApiFootballClient:
                     self._sleep(min(2 ** attempt, 8))
                     continue
                 raise ApiFootballError(f"API-Football request failed with HTTP {code}.") from None
-            except (URLError, TimeoutError):
-                # urlopen may raise socket.timeout/TimeoutError directly rather than
-                # wrapping it in URLError. Treat both as transient network failures.
+            except (URLError, OSError):
+                # urlopen may raise socket.timeout, ConnectionResetError, or other
+                # OSError subclasses directly rather than wrapping them in URLError.
                 if attempt < self._max_retries:
                     self._sleep(min(2 ** attempt, 8))
                     continue

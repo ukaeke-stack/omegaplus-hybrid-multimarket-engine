@@ -143,6 +143,41 @@ def test_exhausted_direct_timeouts_are_sanitized():
     assert "private-test-key" not in str(error.value)
 
 
+
+def test_retries_connection_reset_then_succeeds():
+    calls = []
+    sleeps = []
+
+    def opener(request, timeout):
+        calls.append(request)
+        if len(calls) == 1:
+            raise ConnectionResetError("private connection reset detail")
+        return FakeResponse({"errors": [], "response": [], "paging": {"total": 1}})
+
+    client = ApiFootballClient(
+        "test-key", opener=opener, sleep=sleeps.append, max_retries=1
+    )
+    assert client.fetch_completed_fixtures("2026-12-18") == []
+    assert len(calls) == 2
+    assert sleeps == [1]
+
+
+def test_exhausted_connection_errors_are_sanitized():
+    calls = []
+
+    def opener(request, timeout):
+        calls.append(request)
+        raise ConnectionResetError("private connection reset detail")
+
+    client = ApiFootballClient(
+        "private-test-key", opener=opener, sleep=lambda _: None, max_retries=1
+    )
+    with pytest.raises(ApiFootballError, match="Could not reach API-Football") as error:
+        client.fetch_completed_fixtures("2026-12-18")
+    assert len(calls) == 2
+    assert "private connection reset detail" not in str(error.value)
+    assert "private-test-key" not in str(error.value)
+
 def test_auth_failure_is_sanitized():
     def opener(request, timeout):
         raise HTTPError(request.full_url, 401, "Unauthorized", {}, BytesIO(b"secret"))
