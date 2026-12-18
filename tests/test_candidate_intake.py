@@ -210,3 +210,23 @@ def test_sighting_history_cannot_be_updated_or_deleted(tmp_path):
             db.execute(
                 "DELETE FROM provider_discovery_sightings WHERE provider_id='provider-a'"
             )
+
+
+def test_candidate_and_sighting_writes_roll_back_together(tmp_path):
+    from types import SimpleNamespace
+    import sqlite3
+
+    registry = ProviderCandidateRegistry(tmp_path / "providers.sqlite")
+    with pytest.raises(sqlite3.IntegrityError):
+        registry.record_discoveries(
+            (candidate(),),
+            discovered_at_utc=NOW,
+            observations=(SimpleNamespace(
+                provider_id="missing-provider",
+                adapter_id="directory-a",
+                query="football API",
+            ),),
+            candidate_fingerprints={"missing-provider": "fingerprint"},
+        )
+    assert registry.get_candidate("provider-a") is None
+    assert registry.discovery_history("missing-provider") == ()
