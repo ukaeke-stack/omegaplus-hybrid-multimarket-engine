@@ -22,7 +22,7 @@ Common football data and feature infrastructure may be shared. Target definition
 
 ## Per-user wagering authorization
 
-Automated betting is an optional feature for every eligible user, not an administrator-only facility. Each user must explicitly opt in; it is disabled by default. Every user has an isolated profile, bookmaker connection, personal limits, market/competition filters, confidence threshold, pause control, and private betting history.
+Automated betting is an optional feature for every eligible user, not an administrator-only facility. The authorization covers placing approved wagers from a user's explicitly connected bookmaker account after every gate passes; it does not authorize deposits, withdrawals, or unrelated transfers. Each user must explicitly opt in; it is disabled by default. Every user has an isolated profile, bookmaker connection, personal limits, market/competition filters, confidence threshold, pause control, and private betting history.
 
 The administrator controls platform-wide hard ceilings and approved integration/jurisdiction policies. A user may set stricter limits but cannot override platform ceilings. Every wager must pass independent platform-level and user-level authorization.
 
@@ -58,6 +58,7 @@ Thresholds must be specified in a versioned policy before evaluation. They must 
 This document records the owner's authorization. It does **not** claim that autonomous market discovery, production model deployment, or live wagering is fully operational.
 
 Implemented in this change:
+- Persistent discovery registry and retryable, idempotent-at-the-contract-ID training-dispatch queue; only admin-allowlisted providers can make a market eligible.
 - Deterministic market-contract normalization, provider-offer deduplication, eligibility checks, and ranking primitives.
 - User-scoped betting settings with disabled-by-default opt-in and local SQLite persistence.
 - Platform/user policy evaluation with fail-closed checks for account verification, bookmaker, jurisdiction, market, confidence, stake, exposure, loss, duplicate detection, and pre-live test evidence.
