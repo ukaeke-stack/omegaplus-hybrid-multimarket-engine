@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import base64
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
@@ -9,7 +8,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from omegaplus_engine.data.evidence_checkpoint import (
-    SignedAuditCheckpoint, sign_audit_checkpoint, verify_audit_checkpoint,
+    sign_audit_checkpoint, verify_audit_checkpoint,
 )
 from omegaplus_engine.data.evidence_store import SQLiteEvidenceStore
 
@@ -50,14 +49,13 @@ def test_checkpoint_rejects_tampering_and_wrong_signer_key(tmp_path):
         store, signer_id="offline-audit-key", private_key_raw=private,
         created_at_utc=NOW,
     )
-    altered = replace(checkpoint, signer_id="attacker")
-    assert not verify_audit_checkpoint(altered, public_key_raw=public)
+    assert not verify_audit_checkpoint(replace(checkpoint, signer_id="attacker"), public_key_raw=public)
     assert not verify_audit_checkpoint(checkpoint, public_key_raw=other_public)
 
 
-def test_checkpoint_progression_is_monotonic_and_same_head_is_idempotent():
+def test_checkpoint_progression_is_monotonic_and_same_head_is_idempotent(tmp_path):
     private, public = key_pair()
-    store = SQLiteEvidenceStore(":memory:")
+    store = SQLiteEvidenceStore(tmp_path / "audit.sqlite")
     first = sign_audit_checkpoint(
         store, signer_id="offline-audit-key", private_key_raw=private,
         created_at_utc=NOW,
@@ -67,16 +65,12 @@ def test_checkpoint_progression_is_monotonic_and_same_head_is_idempotent():
         created_at_utc=NOW + timedelta(seconds=1),
     )
     assert verify_audit_checkpoint(same, public_key_raw=public, previous_checkpoint=first)
-    stale = replace(first, created_at_utc=(NOW - timedelta(seconds=1)).isoformat())
-    assert not verify_audit_checkpoint(stale, public_key_raw=public, minimum_sequence=1)
+    assert not verify_audit_checkpoint(first, public_key_raw=public, minimum_sequence=1)
 
 
 def test_checkpoint_refuses_invalid_audit_chain(tmp_path):
     private, _ = key_pair()
     store = SQLiteEvidenceStore(tmp_path / "audit.sqlite")
-    with store._connect() as db:
-        db.execute("DROP TRIGGER IF EXISTS audit_no_update")
-    # An empty chain is valid; add a deliberately malformed row to simulate tampering.
     with store._connect() as db:
         db.execute(
             "INSERT INTO verification_audit(evidence_id,provider_id,payload_sha256,key_id,"
