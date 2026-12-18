@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import io
-import json
 from urllib.error import HTTPError, URLError
 
 import pytest
@@ -45,6 +44,26 @@ def test_https_json_passes_finite_timeout_and_returns_json(monkeypatch):
     assert result == {"offers": []}
     assert opener.timeout == 4.5
     assert opener.request.full_url.startswith("https://")
+
+
+def test_response_envelope_preserves_exact_bytes_status_and_safe_headers(monkeypatch):
+    raw = b'{ "offers" : [] }'
+    opener = FakeOpener(FakeResponse(raw, {
+        "Content-Type": "application/json",
+        "Set-Cookie": "private-cookie",
+        "X-Revision": "r7",
+    }))
+    monkeypatch.setattr(http_transport, "build_opener", lambda *args: opener)
+    result = http_transport.fetch_https_json(
+        "https://feed.example.test/markets", timeout_seconds=4,
+        return_response=True,
+    )
+    assert isinstance(result, http_transport.ProviderJSONResponse)
+    assert result.payload == {"offers": []}
+    assert result.raw_body == raw
+    assert result.status_code == 200
+    assert ("X-Revision", "r7") in result.headers
+    assert all(key.lower() != "set-cookie" for key, _ in result.headers)
 
 
 @pytest.mark.parametrize("url", [
