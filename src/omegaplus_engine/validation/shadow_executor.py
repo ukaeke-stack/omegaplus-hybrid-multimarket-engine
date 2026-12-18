@@ -20,7 +20,7 @@ from omegaplus_engine.strategy.runner import DecayedGoalRateModel, _WeightedStat
 from omegaplus_engine.validation.fixture_run_ledger import FixtureRunLedger, _fixture_fingerprint
 from omegaplus_engine.validation.fixture_run_planner import ELIGIBLE_STATUSES
 from omegaplus_engine.validation.shadow_ledger import Over25ShadowLedger
-from omegaplus_engine.validation.shadow_operations import ShadowOperationsJournal, issue_shadow_forecast
+from omegaplus_engine.validation.shadow_operations import ShadowOperationsJournal
 
 
 def _aware(value: datetime, name: str) -> datetime:
@@ -155,8 +155,32 @@ def execute_claimed_shadow_run(
     claimed_kickoff = _parse_utc(claim.get("kickoff_utc"), "claim kickoff")
     if _aware(fixture.kickoff_utc, "fixture kickoff") != claimed_kickoff:
         raise ValueError("fixture kickoff does not match the durable claim")
-    if _fixture_fingerprint(fixture) != claim.get("fixture_fingerprint"):
+    fixture_fingerprint = _fixture_fingerprint(fixture)
+    if fixture_fingerprint != claim.get("fixture_fingerprint"):
         raise ValueError("fixture fingerprint changed after the claim")
+
+    # Recovery path: forecast and receipt commit together in the shadow ledger.
+    # If journaling was interrupted, replay only the missing idempotent event.
+    try:
+        receipt = shadow_ledger.get_execution_receipt(claim_id)
+    except KeyError:
+        receipt = None
+    if receipt is not None:
+        if (receipt.get("fixture_fingerprint") != fixture_fingerprint
+                or receipt.get("fixture_id") != fixture.match_id
+                or receipt.get("source_id") != fixture.source):
+            raise ValueError("execution receipt does not match the current claimed fixture")
+        operations_journal.record_once(
+            event_key="shadow-execution:" + claim_id,
+            occurred_at_utc=_parse_utc(receipt["issued_at_utc"], "receipt issued_at_utc"),
+            run_id=receipt["run_id"], event_type="forecast_recorded",
+            status="success", attempt=1,
+            details={"forecast_id": receipt["forecast_id"], "fixture_id": fixture.match_id,
+                     "source_id": receipt["source_id"], "market": "over_2_5_goals",
+                     "claim_id": claim_id, "recovered": True},
+        )
+        return {**receipt, "status": "shadow_forecast_recorded", "recovered": True}
+
     if fixture.date_precision != "timestamp" or fixture.kickoff_utc is None:
         raise ValueError("timestamp-precision kickoff is required")
     kickoff = _aware(fixture.kickoff_utc, "fixture kickoff")
@@ -216,18 +240,32 @@ def execute_claimed_shadow_run(
     if isinstance(probability, bool) or not isinstance(probability, (int, float)) or not math.isfinite(float(probability)) or not 0 <= float(probability) <= 1:
         raise ValueError("model did not produce a valid Over 2.5 probability")
 
-    forecast_id = issue_shadow_forecast(
-        shadow_ledger, operations_journal, run_id=run_id, source=source,
-        fixture_id=fixture.match_id, competition_id=fixture.competition_id,
-        kickoff_utc=kickoff, issued_at_utc=now, data_observed_at_utc=observed,
-        maximum_data_age=maximum_feed_age, over25_probability=float(probability),
-        model_sha256=model_sha, dataset_sha256=snapshot.content_sha256,
-        model_lifecycle="research_only", model_artifact_verified=True,
-        dataset_snapshot_verified=True, attempt=attempt,
-    )
-    return {
-        "forecast_id": forecast_id, "claim_id": claim_id, "fixture_id": fixture.match_id,
-        "market": "over_2_5_goals", "probability": float(probability),
-        "model_sha256": model_sha, "dataset_sha256": snapshot.content_sha256,
-        "lifecycle_status": "research_only", "status": "shadow_forecast_recorded",
+    # Bind the exact verified inputs and output into a deterministic receipt.
+    execution_payload = {
+        "claim_id": claim_id, "fixture_fingerprint": fixture_fingerprint,
+        "fixture_id": fixture.match_id, "competition_id": fixture.competition_id,
+        "source_id": source.source_id, "kickoff_utc": kickoff.isoformat(),
+        "issued_at_utc": now.isoformat(), "model_sha256": model_sha,
+        "dataset_sha256": snapshot.content_sha256,
+        "over25_probability": float(probability), "market": "over_2_5_goals",
     }
+    execution_fingerprint = hashlib.sha256(
+        json.dumps(execution_payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    ).hexdigest()
+    receipt = shadow_ledger.record_forecast_with_execution_receipt(
+        claim_id=claim_id, execution_fingerprint=execution_fingerprint,
+        fixture_fingerprint=fixture_fingerprint, run_id=run_id, source_id=source.source_id,
+        fixture_id=fixture.match_id, competition_id=fixture.competition_id,
+        kickoff_utc=kickoff, issued_at_utc=now,
+        over25_probability=float(probability), model_sha256=model_sha,
+        dataset_sha256=snapshot.content_sha256,
+    )
+    operations_journal.record_once(
+        event_key="shadow-execution:" + claim_id,
+        occurred_at_utc=now, run_id=run_id, event_type="forecast_recorded",
+        status="success", attempt=attempt,
+        details={"forecast_id": receipt["forecast_id"], "fixture_id": fixture.match_id,
+                 "source_id": source.source_id, "market": "over_2_5_goals",
+                 "claim_id": claim_id, "recovered": False},
+    )
+    return {**receipt, "status": "shadow_forecast_recorded", "recovered": False}
