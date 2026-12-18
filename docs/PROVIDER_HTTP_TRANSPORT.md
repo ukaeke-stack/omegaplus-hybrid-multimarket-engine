@@ -6,7 +6,7 @@
 
 ## Endpoint security
 
-- A mandatory `ProviderEndpointPolicy` binds each source ID to an explicit set of exact hostnames.
+- A registered `DataSource` is mandatory and its acquisition permission is checked before transport construction. A mandatory `ProviderEndpointPolicy` binds each source ID to an explicit set of exact hostnames.
 - HTTPS is required; credentials in URLs, fragments, non-default ports, IP-literal hosts and wildcard allowlists are rejected.
 - Host matching is exact. A source cannot use another source's host allowlist.
 - Automatic redirects are disabled. A 3xx response fails closed; a redirect destination must be separately reviewed and explicitly configured before use.
@@ -18,8 +18,14 @@ Example:
 policy = ProviderEndpointPolicy({
     "approved-source": frozenset({"api.provider.example"})
 })
-client = RetryingProviderHttpClient(
+source = DataSource(
     source_id="approved-source",
+    provider_name="Approved provider",
+    source_type="official_api",
+    enabled=True,
+)
+client = RetryingProviderHttpClient(
+    source=source,
     endpoint_policy=policy,
 )
 ```
