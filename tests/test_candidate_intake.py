@@ -142,3 +142,11 @@ def test_batch_conflict_with_existing_identity_rolls_back_all_new_candidates(tmp
 
     assert registry.get_candidate("provider-a") is None
     assert registry.get_candidate("provider-z")["display_name"] == "Provider A"
+
+
+def test_registry_batch_rejects_duplicate_provider_identity(tmp_path):
+    registry = ProviderCandidateRegistry(tmp_path / "providers.sqlite")
+    repeated = candidate()
+    with pytest.raises(ValueError, match="duplicate provider identity"):
+        registry.record_discoveries((repeated, repeated), discovered_at_utc=NOW)
+    assert registry.get_candidate("provider-a") is None
