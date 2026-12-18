@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import os
 import sqlite3
 import pytest
 from omegaplus_engine.strategy.market_eligibility import MarketEligibilityRegistry
