@@ -18,10 +18,10 @@ This is a control-plane ledger, not an evidence verifier. A fingerprint binds th
 
 The shadow forecast runtime adapters require this registry and reject unknown, blocked, pending, rejected, or suspended markets before executing a strategy. Champion promotion also requires the registry, checks the candidate market identity against the independently assessed market, and requires the approval fingerprint to match the exact promotion-assessment fingerprint. This prevents approval for one market or one evidence package from being reused for another candidate.
 
-The eligibility and champion ledgers currently use separate SQLite connections. Promotion rechecks eligibility immediately before updating the champion pointer, but the cross-ledger operation is not a single atomic transaction; a concurrent state change across separate database processes remains a release-hardening item. This is control-plane gating, not production-serving authorization or deployment. It does not authorize betting.
+The eligibility and champion ledgers use separate SQLite connections and are not a single distributed transaction. Champion promotion holds a write reservation on the eligibility ledger through the champion update. All three shadow forecast adapters now hold the same kind of eligibility reservation across validation, forecast computation, and ledger recording. Concurrent suspension/rejection therefore waits until the in-flight operation commits or rolls back, including across SQLite connections/processes. This is serialized ordering, not distributed atomic commit. This is control-plane gating, not production-serving authorization or deployment. It does not authorize betting.
 
 
-## Promotion/suspension concurrency
+## Promotion and forecast/suspension concurrency
 
 Champion promotion now acquires a write-reserving SQLite transaction on the
 eligibility ledger before opening the champion-ledger transaction. The
@@ -31,4 +31,4 @@ connection/process must wait until the champion update commits or rolls back.
 This prevents a market from being suspended between the eligibility check and
 the champion pointer update. The two ledgers are still separate transactions,
 so this is serialized cross-ledger ordering, not a distributed atomic commit.
-SQLite lock timeout or database errors fail the promotion closed.
+SQLite lock timeout or database errors fail the guarded operation closed. The forecast guard does not authorize production serving and does not change a shadow forecast's non-production status.
