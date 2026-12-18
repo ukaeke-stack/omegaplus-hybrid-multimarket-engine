@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import StrEnum
+from collections.abc import Iterable
+from typing import Protocol
 from urllib.parse import urlparse
 
 
@@ -34,6 +36,8 @@ class ProviderSourceCandidate:
     official_api_documentation: str
     terms_reference: str
     rights_status: RightsStatus = RightsStatus.UNREVIEWED
+    api_access_verified: bool = False
+    commercial_use_rights_confirmed: bool = False
     stable_record_ids: bool = False
     timezone_aware_kickoff: bool = False
     result_publication_timestamps: bool = False
@@ -64,6 +68,10 @@ class ProviderSourceCandidate:
         reasons: list[str] = []
         if self.rights_status is not RightsStatus.APPROVED:
             reasons.append("provider_rights_not_approved")
+        if not self.api_access_verified:
+            reasons.append("api_access_not_verified")
+        if not self.commercial_use_rights_confirmed:
+            reasons.append("commercial_use_rights_unconfirmed")
         if not self.retention_rights_confirmed:
             reasons.append("data_retention_rights_unconfirmed")
         if not self.stable_record_ids:
@@ -155,3 +163,42 @@ def classify_provider_failure(error: BaseException) -> ProviderFailureDecision:
     return ProviderFailureDecision(
         FailureDisposition.RETRY, type(error).__name__[:80], True
     )
+
+
+
+class ProviderCandidateSearchAdapter(Protocol):
+    """Injected adapter for an approved public provider-directory/search source."""
+
+    adapter_id: str
+
+    def search_candidates(self, query: str) -> Iterable[ProviderSourceCandidate]: ...
+
+
+def discover_provider_candidates(
+    adapters: Iterable[ProviderCandidateSearchAdapter],
+    *,
+    queries: tuple[str, ...],
+) -> tuple[ProviderSourceCandidate, ...]:
+    """Collect untrusted leads from injected search adapters; never approve them.
+
+    The deployment supplies the actual search connector. Returned candidates
+    remain unreviewed and cannot enter feed polling until separately approved.
+    """
+    if not queries or any(not isinstance(query, str) or not query.strip() for query in queries):
+        raise ValueError("provider discovery requires non-empty search queries")
+    discovered: dict[tuple[str, str], ProviderSourceCandidate] = {}
+    seen_adapters: set[str] = set()
+    for adapter in adapters:
+        adapter_id = getattr(adapter, "adapter_id", None)
+        if not isinstance(adapter_id, str) or not adapter_id.strip():
+            raise ValueError("provider search adapter must declare adapter_id")
+        if adapter_id in seen_adapters:
+            raise ValueError("duplicate provider search adapter")
+        seen_adapters.add(adapter_id)
+        for query in queries:
+            for candidate in adapter.search_candidates(query):
+                if not isinstance(candidate, ProviderSourceCandidate):
+                    raise TypeError("provider search adapter returned an invalid candidate")
+                key = (candidate.provider_id, candidate.official_api_documentation)
+                discovered.setdefault(key, candidate)
+    return tuple(discovered[key] for key in sorted(discovered))
