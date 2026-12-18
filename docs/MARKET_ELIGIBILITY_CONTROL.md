@@ -29,3 +29,26 @@ The shadow forecast runtime adapters require this registry and reject unknown, b
 Incident IDs are deterministic from the complete failure record, making exact retries idempotent. The journal preserves append-only opening and operator-resolution events, exposes unresolved incidents through `list_unresolved()`, and supports inspection with `get_incident()`. An operator resolution is an audit acknowledgement, not proof that the requested safety state was applied. The operator must separately verify or reapply the eligibility change before resolving the incident. If the independent journal itself cannot persist the record, the caller must surface that persistence failure through an external operational alert; no in-process component can guarantee durable recording when all configured storage is unavailable.
 
 The incident journal is a fallback audit path, not an autonomous worker queue. It does not replace the primary outbox's lease/retry/commit workflow and does not authorize production serving or betting.
+
+
+## Independent unconfirmed-safety incident journal
+
+The registry's bounded retry wrapper can optionally receive a
+`SafetyIncidentJournal`. When a suspension/rejection write exhausts retries
+or fails with a SQLite operational error, the original exception still
+propagates and the market remains unconfirmed. The wrapper attempts to record
+the request, source database, error class/message, attempt count, actor, and
+timestamp in a separate durable SQLite file. This separate store is
+intentional: it can preserve an incident when the eligibility database is
+locked or unavailable. If the incident journal also fails, the original
+database exception is preserved and receives an exception note identifying
+the journal failure; neither store is falsely reported as successful.
+
+The incident journal is an append-only audit record with explicit
+`unconfirmed` and operator-resolution history. It is not the execution queue
+and does not itself suspend a market. Operators must resolve an incident only
+after independently confirming the requested safety state or documenting an
+alternative disposition. The outbox and incident journal are complementary:
+the outbox retries durable queued operations when the eligibility database is
+available; the separate incident journal records failed/unconfirmed attempts
+when it is not.
