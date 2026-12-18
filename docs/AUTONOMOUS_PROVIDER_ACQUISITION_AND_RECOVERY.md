@@ -185,3 +185,36 @@ authorizations are skipped before network access. The capture boundary checks
 the same authorization again at the actual observation instant, so an
 authorization that expires while a request is in flight cannot authorize a
 later capture. A skipped provider produces no observation or discovery input.
+
+
+## Captured-observation reconciliation and crash recovery
+
+Every newly appended provider observation is inserted into a durable pending-processing
+journal in the same SQLite transaction as its raw evidence. Identical capture retries
+do not create duplicate pending entries. The journal uses an expiring lease and opaque
+lease token so two workers cannot both own the same pending observation. Expired leases
+can be reclaimed after a worker or host restart; a worker with a superseded or expired
+token cannot acknowledge the observation.
+
+`process_pending_observations` is the recovery-worker boundary. Its processor callback
+must:
+1. Parse only the exact captured payload and verify source identity against the captured
+   record ID and provider provenance.
+2. Rebuild the canonical market contract using the normal discovery/validation rules.
+3. Persist the contract and any idempotent downstream enqueue in the market registry.
+4. Return the stable canonical contract ID only after that durable write succeeds.
+
+The worker then acknowledges the observation in the observation-ledger database.
+These are deliberately separate database transactions; there is no claim of atomic
+cross-database commit. If the process stops after the market-registry write but before
+the ledger acknowledgement, the observation is replayed after lease expiry. The
+processor must therefore use deterministic contract IDs and idempotent registry writes.
+If processing fails, the observation remains pending; only a later worker can reclaim
+it after lease expiry. Provider payloads and exception messages are not copied into
+recovery error records.
+
+The worker provides the lease/retry boundary, not a provider-specific parser. No
+provider parser is considered connected until its source identity checks, payload
+schema validation, canonical contract persistence, and replay/idempotency behavior
+have their own tests. This mechanism does not retroactively establish historical
+publication timestamps or make bulk archives eligible for MODEL-12 backtesting.
