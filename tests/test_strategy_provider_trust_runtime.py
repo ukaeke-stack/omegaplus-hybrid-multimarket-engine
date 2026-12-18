@@ -8,7 +8,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from omegaplus_engine.strategy.provider_signing_roots import SigningRoot, SigningRootSnapshot
 from omegaplus_engine.strategy.provider_trust_runtime import ManagedProviderTrustRuntime
 from omegaplus_engine.strategy.provider_trust_store import parse_provider_trust_bundle
-from omegaplus_engine.strategy.provider_trust_provenance import _SIGNATURE_DOMAIN
+from omegaplus_engine.strategy.provider_trust_provenance import _DOMAIN
 
 
 def _public(private):
@@ -38,7 +38,7 @@ def _signed_update(payload, signer, key_id="root-1"):
         "schema_version": 1,
         "signing_key_id": key_id,
         "payload_b64": base64.b64encode(payload).decode("ascii"),
-        "signature_b64": base64.b64encode(signer.sign(_SIGNATURE_DOMAIN + payload)).decode("ascii"),
+        "signature_b64": base64.b64encode(signer.sign(_DOMAIN + payload)).decode("ascii"),
     }
     return json.dumps(wrapper, sort_keys=True).encode()
 
