@@ -304,3 +304,5 @@ def test_queue_health_retains_repeated_worker_failures_after_later_claim(tmp_pat
     assert retried_item["worker_error_count"] == 2
     assert retried_item["repeated_worker_failure"] is True
     assert health["counts"]["repeated_failures"] == 1
+    assert health["counts"]["worker_errors"] == 2
+    assert health["counts"]["latest_worker_error_leases"] == 0
