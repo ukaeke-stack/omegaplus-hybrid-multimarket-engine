@@ -29,3 +29,16 @@ wagering. Acknowledgement is not a compliance or provider approval decision.
 Tests cover idempotent observations, severity updates, resolution and recurrence,
 human-only acknowledgement, acknowledgement not resolving alerts, redaction,
 duplicate identity rejection, and append-only audit enforcement.
+
+
+## WP62 — Human recovery review ledger
+
+An append-only recovery-review table records a human reviewer, one of three
+decisions (recovered, still active, insufficient evidence), a reason, an
+evidence reference, the review timestamp, and the exact active alert event
+being reviewed. UPDATE and DELETE are blocked by SQLite triggers.
+
+A "recovered" review is an assessment, not an automatic closure. The alert
+remains active until a subsequent alert evaluation no longer reports it.
+Reviews against resolved alerts are rejected. This prevents a stale review
+from closing a later recurrence that shares the same alert identity.
