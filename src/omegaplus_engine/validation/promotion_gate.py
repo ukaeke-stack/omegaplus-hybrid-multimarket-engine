@@ -81,7 +81,7 @@ def evaluate_over25_promotion_gate(
         if not isinstance(window, Mapping):
             raise ValueError("window evidence must be an object")
         start, end = _window_bounds(window)
-        if previous_end is not None and start < previous_end:
+        if previous_end is not None and start <= previous_end:
             raise ValueError("validation windows overlap or are out of order")
         previous_end = end
         if window.get("status") != "scored":
