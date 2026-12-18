@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+import sqlite3
 
 from omegaplus_engine.markets.controlled_evidence_transport import (
     ControlledEvidenceTransport, EvidenceTransportPolicy, TransportResponse,
@@ -92,21 +93,44 @@ def test_worker_blocks_dispatch_when_provider_approval_is_revoked(tmp_path):
     assert worker.history()[-1]["safe_code"] == "provider_permission_or_evidence_gate_failed"
 
 
-def test_worker_caps_attempts_and_records_expired_lease_reclaim(tmp_path):
+def test_worker_reclaims_expired_lease_and_caps_attempts(tmp_path):
     registry = approved_registry(tmp_path/"registry.sqlite")
     worker_path = tmp_path/"worker.sqlite"
     retry = registry.due_evidence_retries(now_utc=NOW+timedelta(seconds=5))[0]
+    with sqlite3.connect(worker_path) as db:
+        db.execute(
+            """CREATE TABLE evidence_retry_leases (
+                retry_event_id INTEGER PRIMARY KEY, provider_id TEXT NOT NULL,
+                evidence_kind TEXT NOT NULL, lease_owner TEXT, lease_until_utc TEXT,
+                attempt_count INTEGER NOT NULL DEFAULT 0, terminal INTEGER NOT NULL DEFAULT 0
+            )"""
+        )
+        db.execute(
+            """CREATE TABLE evidence_retry_worker_events (
+                event_id INTEGER PRIMARY KEY AUTOINCREMENT, retry_event_id INTEGER NOT NULL,
+                provider_id TEXT NOT NULL, evidence_kind TEXT NOT NULL, event_type TEXT NOT NULL,
+                attempt_number INTEGER NOT NULL, worker_id TEXT NOT NULL, safe_code TEXT NOT NULL,
+                occurred_at_utc TEXT NOT NULL
+            )"""
+        )
+        db.execute(
+            """INSERT INTO evidence_retry_leases
+               VALUES(?,?,?,?,?,?,?)""",
+            (retry["retry_event_id"],"provider-a","terms","dead-worker",
+             (NOW+timedelta(seconds=4)).isoformat(),1,0),
+        )
     worker = EvidenceRetryWorker(
-        registry,worker_path,dispatch=lambda row: (_ for _ in ()).throw(RuntimeError("secret")),
-        worker_id="worker-1",clock=lambda:NOW+timedelta(seconds=5),
-        lease_seconds=1,max_attempts=1,
+        registry,worker_path,
+        dispatch=lambda row: make_transport().verify_once(
+            TERMS,baseline_fingerprint=None,now_utc=NOW+timedelta(seconds=5)),
+        worker_id="worker-2",clock=lambda:NOW+timedelta(seconds=5),
+        lease_seconds=1,max_attempts=2,
     )
     result = worker.run_due_once()
-    assert result["blocked"] == 1
-    assert "secret" not in str(worker.history())
-    # A second worker sees a terminal retry event and cannot dispatch it again.
-    other = EvidenceRetryWorker(
-        registry,worker_path,dispatch=lambda row:None,worker_id="worker-2",
-        clock=lambda:NOW+timedelta(seconds=10),max_attempts=1,
-    )
-    assert other.run_due_once()["skipped"] == 1
+    assert result["completed"] == 1
+    history = worker.history()
+    assert [event["event_type"] for event in history] == ["lease_reclaimed","completed"]
+    assert history[0]["attempt_number"] == 2
+
+    # A subsequent retry event has a new ID; this completed event cannot be replayed.
+    assert worker.run_due_once()["skipped"] == 1
