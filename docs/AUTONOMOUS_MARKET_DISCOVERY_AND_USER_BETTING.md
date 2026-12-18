@@ -36,3 +36,7 @@ No bookmaker credentials or accounts are connected and no live wagers are execut
 Training queue entries are delivery records, not standing authorization. On every retry, the current discovery cycle must rediscover the same canonical contract and independently mark it eligible under the current provider allowlist and evidence thresholds. If the contract is absent or newly rejected, the pending entry is retained but not dispatched. A later eligible rediscovery may resume the idempotent handoff. This prevents an old queued approval from bypassing current provider authorization or current data-quality policy.
 
 An authorized provider adapter and configured allowlist are still required. No provider is implicitly trusted, and this queue does not activate bookmaker wagering or model deployment.
+
+## Provider polling identity enforcement
+
+The discovery cycle now checks each adapter's declared provider ID against the configured administrator allowlist before calling its feed method. An unallowlisted adapter is not contacted. Every returned offer must carry the same provider ID as the adapter; a mismatch aborts the cycle before any discovery records or training jobs are written. This prevents an adapter from borrowing another provider's allowlist entry. It does not establish that a listed provider has granted API rights: that still requires contractual authorization and deployment-side credential configuration.
