@@ -90,6 +90,7 @@ class ManagedProviderTrustService:
             authenticator = Ed25519ProviderResponseAuthenticator(snapshot.keys)
             boundary = ProviderResponseTrustBoundary(
                 authenticator=authenticator, replay_store=self._replay_store,
+                challenge_consumer=self._challenge_registry.consume,
             )
             accepted = boundary.accept(
                 envelope,
