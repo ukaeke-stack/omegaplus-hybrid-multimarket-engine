@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import pytest
 
 from omegaplus_engine.data.provider_endpoint_policy import ProviderEndpointPolicy
+from omegaplus_engine.data.source_registry import DataSource
 from omegaplus_engine.data.provider_http import (
     HttpResult,
     ProviderHttpConfig,
@@ -28,7 +29,7 @@ def client(outcomes, delays, *, attempts=3):
     transport = FakeTransport(outcomes)
     policy = ProviderEndpointPolicy({"approved-demo": frozenset({"provider.example"})})
     instance = RetryingProviderHttpClient(
-        source_id="approved-demo",
+        source=DataSource(source_id="approved-demo", provider_name="Approved Demo", source_type="official_api", enabled=True),
         endpoint_policy=policy,
         transport=transport,
         config=ProviderHttpConfig(
@@ -152,3 +153,13 @@ def test_endpoint_policy_rejects_wildcard_and_ip_allowlists():
         ProviderEndpointPolicy({"approved-demo": frozenset({"*.example"})})
     with pytest.raises(ValueError):
         ProviderEndpointPolicy({"approved-demo": frozenset({"127.0.0.1"})})
+
+
+def test_disabled_registry_source_cannot_use_http_transport():
+    policy = ProviderEndpointPolicy({"disabled-demo": frozenset({"provider.example"})})
+    with pytest.raises(PermissionError, match="disabled"):
+        RetryingProviderHttpClient(
+            source=DataSource(source_id="disabled-demo", provider_name="Disabled Demo", source_type="official_api"),
+            endpoint_policy=policy,
+            transport=FakeTransport([HttpResult(200, b"not fetched", {})]),
+        )
