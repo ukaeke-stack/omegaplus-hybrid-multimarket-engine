@@ -10,6 +10,7 @@ from .polling import ProviderPollingRegistry
 from .provider_candidate_registry import ProviderCandidateRegistry
 from .registry import MarketDiscoveryRegistry
 from .service import ScheduledDiscoveryResult, run_scheduled_discovery_cycle
+from .supervisor import ScheduledDiscoverySupervisor
 from .capture import CaptureAuthorization
 from omegaplus_engine.data.observation_ledger import ObservationLedger
 
@@ -89,4 +90,30 @@ class ProductionProviderDiscoveryRuntime:
             observation_ledger=self._ledger,
             capture_authorizations=self._authorizations,
             provider_candidate_registry=self._candidate_registry,
+        )
+
+    def create_supervisor(
+        self,
+        *,
+        interval_seconds: float,
+        maximum_error_backoff_seconds: float = 900.0,
+        on_failure: Callable[[object], None] | None = None,
+    ) -> ScheduledDiscoverySupervisor:
+        """Create a supervisor whose every tick re-enters this runtime's gates.
+
+        The closure obtains a fresh timestamp from the configured clock and
+        delegates to run_tick; callers cannot replace the provider registry,
+        capture authorizations, or production policy through supervisor kwargs.
+        """
+        def gated_tick() -> ScheduledDiscoveryResult:
+            now = self._clock()
+            if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+                raise ValueError("production clock must return timezone-aware datetimes")
+            return self.run_tick(now=now)
+
+        return ScheduledDiscoverySupervisor(
+            gated_tick,
+            interval_seconds=interval_seconds,
+            maximum_error_backoff_seconds=maximum_error_backoff_seconds,
+            on_failure=on_failure,
         )
