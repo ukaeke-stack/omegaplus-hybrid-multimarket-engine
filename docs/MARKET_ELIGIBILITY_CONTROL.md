@@ -58,3 +58,28 @@ retry queue or guarantee that a caller will retry after a timeout. A suspension
 request is only confirmed once `set_state` returns its committed event. The
 caller remains responsible for surfacing an unconfirmed safety action and
 escalating it rather than silently dropping it.
+
+
+## Durable safety-operation outbox
+
+`SafetyOperationOutbox` stores suspension/rejection requests in the same SQLite
+database and connection as the eligibility event ledger. Enqueueing is
+idempotent for an identical request and commits the request plus its audit
+event together. Requests are not reported as completed when merely enqueued.
+
+Workers claim requests under `BEGIN IMMEDIATE` using a unique lease token and
+expiry. A crashed worker's lease can be reclaimed after expiry; an expired
+worker cannot complete or fail the operation, even if no replacement worker
+has claimed it yet. Retryable failures enter a bounded exponential-backoff
+schedule. Non-retryable failures and exhausted attempts enter
+`dead_letter`. Every lifecycle transition is recorded in an append-only
+audit event table, and `get()` exposes the current status, attempt count,
+lease/error metadata, and event history for operator inspection.
+
+Most importantly, applying the market's `suspended`/`rejected` eligibility
+event and changing the outbox row to `committed` occur in one SQLite
+transaction. A failure during either write rolls both back. A suspension is
+confirmed only when that transaction commits and the committed event is
+returned. The outbox does not yet deploy or schedule a worker process; an
+operator-managed worker must poll, claim, process, and surface dead letters.
+It does not authorize production serving or wagering.
