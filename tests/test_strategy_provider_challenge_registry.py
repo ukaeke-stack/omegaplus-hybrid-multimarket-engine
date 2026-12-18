@@ -130,3 +130,60 @@ def test_atomic_consumption_has_one_winner_across_independent_connections(tmp_pa
             )
     finally:
         issuer.close()
+
+
+def _consume_challenge_in_process(database, args, barrier, results):
+    registry = SQLiteProviderChallengeRegistry(database)
+    try:
+        barrier.wait(timeout=10)
+        results.put(registry.consume(**args))
+    finally:
+        registry.close()
+
+
+def test_atomic_consumption_has_one_winner_across_processes(tmp_path):
+    import multiprocessing
+
+    context = multiprocessing.get_context("spawn")
+    path = str(tmp_path / "process-shared-challenges.sqlite")
+    issuer = SQLiteProviderChallengeRegistry(path)
+    item = issuer.issue(market_id="draw", provider_id="provider-a", now=NOW)
+    args = {
+        "request_id": item.request_id, "nonce": item.nonce,
+        "market_id": item.market_id, "provider_id": item.provider_id,
+        "issued_at": item.issued_at, "expires_at": item.expires_at,
+        "now": NOW + timedelta(seconds=1),
+    }
+    barrier = context.Barrier(2)
+    results = context.Queue()
+    workers = [
+        context.Process(
+            target=_consume_challenge_in_process,
+            args=(path, args, barrier, results),
+        )
+        for _ in range(2)
+    ]
+    try:
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(timeout=20)
+        for worker in workers:
+            if worker.is_alive():
+                worker.terminate()
+                worker.join(timeout=5)
+        assert [worker.exitcode for worker in workers] == [0, 0]
+        outcomes = [results.get(timeout=5), results.get(timeout=5)]
+        assert sorted(outcomes) == [False, True]
+        with pytest.raises(ValueError, match="already been consumed"):
+            issuer.resolve(
+                market_id="draw", request_id=item.request_id,
+                provider_id="provider-a", now=NOW + timedelta(seconds=2),
+            )
+    finally:
+        for worker in workers:
+            if worker.is_alive():
+                worker.terminate()
+                worker.join(timeout=5)
+        results.close()
+        issuer.close()
