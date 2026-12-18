@@ -148,10 +148,12 @@ class ApiFootballClient:
             current = payload["response"]
             fixtures.extend(current)
             paging = payload.get("paging") or {}
-            try:
-                total_pages = int(paging.get("total", page))
-            except (TypeError, ValueError) as exc:
-                raise ApiFootballError("API-Football returned invalid pagination metadata.") from exc
+            raw_total_pages = paging.get("total", page)
+            if isinstance(raw_total_pages, bool) or not isinstance(raw_total_pages, int):
+                raise ApiFootballError("API-Football returned invalid pagination metadata.")
+            total_pages = raw_total_pages
+            if total_pages < 1:
+                raise ApiFootballError("API-Football returned invalid pagination metadata.")
             if total_pages < page:
                 raise ApiFootballError("API-Football pagination metadata is inconsistent.")
             if page >= total_pages:
