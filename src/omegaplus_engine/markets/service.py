@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol
 
 from .discovery import (
@@ -11,6 +13,7 @@ from .discovery import (
     discover_markets,
 )
 from .registry import MarketDiscoveryRegistry
+from .polling import ProviderPollingRegistry
 
 
 class MarketFeedAdapter(Protocol):
@@ -71,3 +74,107 @@ def run_discovery_cycle(
             else:
                 registry.mark_training_dispatched(contract_id)
     return discoveries
+
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderPollFailure:
+    provider_id: str
+    error_code: str
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduledDiscoveryResult:
+    discoveries: tuple[DiscoveredMarket, ...]
+    polled_providers: tuple[str, ...]
+    skipped_providers: tuple[str, ...]
+    failures: tuple[ProviderPollFailure, ...]
+
+
+def run_scheduled_discovery_cycle(
+    adapters: Iterable[MarketFeedAdapter],
+    registry: MarketDiscoveryRegistry,
+    polling_registry: ProviderPollingRegistry,
+    *,
+    now: datetime,
+    intervals_seconds: dict[str, int],
+    policy: DiscoveryPolicy = DiscoveryPolicy(),
+    training_dispatch: Callable[[DiscoveredMarket], None] | None = None,
+) -> ScheduledDiscoveryResult:
+    """Poll only due, allowlisted adapters, then process only this cycle's offers.
+
+    Failed feeds are recorded and excluded from the current discovery evidence.
+    This function is a callable scheduler tick; an external supervised runner
+    must invoke it. It does not create a background process or provider client.
+    """
+    offers: list[ProviderMarketOffer] = []
+    polled: list[str] = []
+    skipped: list[str] = []
+    failures: list[ProviderPollFailure] = []
+    seen: set[str] = set()
+
+    for adapter in adapters:
+        provider_id = getattr(adapter, "provider_id", None)
+        if not isinstance(provider_id, str) or not provider_id.strip():
+            raise ValueError("market adapter must declare a non-empty provider_id")
+        if provider_id in seen:
+            raise ValueError("duplicate provider adapter in scheduled cycle")
+        seen.add(provider_id)
+        if provider_id not in policy.authorized_providers:
+            skipped.append(provider_id)
+            continue
+        interval = intervals_seconds.get(provider_id)
+        if interval is None:
+            skipped.append(provider_id)
+            continue
+        polling_registry.register(
+            provider_id, interval, authorized_providers=policy.authorized_providers,
+            now=now,
+        )
+        lease_token = polling_registry.claim_due(
+            provider_id, authorized_providers=policy.authorized_providers, now=now,
+        )
+        if lease_token is None:
+            skipped.append(provider_id)
+            continue
+        try:
+            provider_offers = tuple(adapter.fetch_market_offers())
+            if any(offer.provider != provider_id for offer in provider_offers):
+                raise ValueError("market adapter returned an offer for a different provider")
+            if any(not offer.source_authorized for offer in provider_offers):
+                raise PermissionError("provider returned an offer not marked authorized")
+        except Exception as exc:
+            code = type(exc).__name__
+            polling_registry.finish(
+                provider_id, lease_token=lease_token, success=False, now=now,
+                error_code=code,
+            )
+            failures.append(ProviderPollFailure(provider_id, code))
+            continue
+        polling_registry.finish(
+            provider_id, lease_token=lease_token, success=True, now=now,
+        )
+        polled.append(provider_id)
+        offers.extend(provider_offers)
+
+    discoveries = discover_markets(offers, policy=policy)
+    registry.record(discoveries)
+    registry.enqueue_training(
+        tuple(market.contract_id for market in discoveries if market.eligible)
+    )
+    if training_dispatch is not None:
+        by_id = {market.contract_id: market for market in discoveries}
+        for contract_id in registry.pending_training():
+            market = by_id.get(contract_id)
+            if market is None or not market.eligible:
+                continue
+            try:
+                training_dispatch(market)
+            except Exception as exc:
+                registry.record_training_dispatch_failure(contract_id, type(exc).__name__)
+                raise
+            else:
+                registry.mark_training_dispatched(contract_id)
+    return ScheduledDiscoveryResult(
+        tuple(discoveries), tuple(polled), tuple(skipped), tuple(failures)
+    )
