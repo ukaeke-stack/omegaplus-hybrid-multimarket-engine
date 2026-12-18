@@ -1,7 +1,19 @@
 """Read-only quality audit for persisted completed-match observations."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
+
+
+def _canonical_kickoff(value: object) -> str:
+    """Normalize valid timestamps; retain invalid values for audit reporting."""
+    raw = str(value)
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            return "invalid:" + raw
+        return parsed.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    except (TypeError, ValueError):
+        return "invalid:" + raw
 
 
 def audit_result_observations(
@@ -62,7 +74,7 @@ def audit_result_observations(
         identities = {
             (
                 " ".join(str(row.get("competition", "")).casefold().split()),
-                str(row.get("kickoff_utc", "")),
+                _canonical_kickoff(row.get("kickoff_utc", "")),
                 " ".join(str(row.get("home_team", "")).casefold().split()),
                 " ".join(str(row.get("away_team", "")).casefold().split()),
             )
@@ -80,7 +92,7 @@ def audit_result_observations(
     for row in observations:
         identity = (
             " ".join(str(row.get("competition", "")).casefold().split()),
-            str(row.get("kickoff_utc", "")),
+            _canonical_kickoff(row.get("kickoff_utc", "")),
             " ".join(str(row.get("home_team", "")).casefold().split()),
             " ".join(str(row.get("away_team", "")).casefold().split()),
         )

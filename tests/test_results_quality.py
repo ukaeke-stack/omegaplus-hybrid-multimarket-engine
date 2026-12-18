@@ -76,3 +76,29 @@ def test_does_not_flag_cross_provider_fixture_when_scores_agree():
         observation(match_id="provider-b:99", source="provider-b"),
     ])
     assert "cross_provider_fixture_score_conflict" not in report["finding_codes"]
+
+
+
+def test_equivalent_offset_kickoffs_share_canonical_fixture_identity():
+    report = audit_result_observations([
+        observation(match_id="provider-a:12", source="provider-a"),
+        observation(
+            match_id="provider-b:99",
+            source="provider-b",
+            kickoff_utc="2026-12-18T16:00:00+01:00",
+            home_goals=3,
+            observation_fingerprint="sha256:offset",
+        ),
+    ])
+    assert "cross_provider_fixture_score_conflict" in report["finding_codes"]
+
+
+def test_equivalent_offset_kickoffs_do_not_create_false_match_identity_conflict():
+    report = audit_result_observations([
+        observation(),
+        observation(
+            kickoff_utc="2026-12-18T16:00:00+01:00",
+            observation_fingerprint="sha256:offset",
+        ),
+    ])
+    assert "conflicting_match_identity" not in report["finding_codes"]
