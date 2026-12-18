@@ -8,8 +8,9 @@ WP43.42 validated that a response carried the issued request ID and nonce, while
 
 - Added a full challenge resolver that returns persisted request ID, nonce, market/provider identity, issue time, and expiry.
 - Kept the existing tuple lookup API as a compatibility wrapper.
-- The controlled connector now requires every response identity field and both timestamps to match the persisted challenge exactly before invoking signature verification and replay consumption.
-- Added a regression test using a correctly re-signed response with a provider-selected later expiry; the connector must reject it.
+- The immutable outbound provider request now carries the challenge's issue and expiry timestamps, allowing a provider adapter to echo the exact lifetime in its signed response.
+- The controlled connector requires every response identity field and both timestamps to match the persisted challenge exactly before invoking signature verification and replay consumption.
+- Regression coverage signs a response with the exact issued timestamps and confirms acceptance, then separately signs a response with a provider-selected later expiry and confirms rejection.
 
 ## Scope
 
