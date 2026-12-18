@@ -1,0 +1,117 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from omegaplus_engine.data.observation_ledger import ObservationLedger
+from omegaplus_engine.markets.capture import (
+    CaptureAuthorization,
+    ProviderObservationBatch,
+    ProviderObservationRecord,
+    capture_provider_observation_batch,
+)
+
+
+NOW = datetime.now(timezone.utc).replace(microsecond=0)
+AUTH = CaptureAuthorization(
+    provider_id="approved-feed",
+    approval_reference="approval:2026-01",
+    rights_review_reference="rights:2026-01",
+    valid_from_utc=NOW - timedelta(days=1),
+    valid_until_utc=NOW + timedelta(days=1),
+)
+
+
+def batch(**changes):
+    values = dict(
+        provider_id="approved-feed",
+        source_endpoint="https://api.example.test/v1/matches",
+        observed_at_utc=NOW,
+        raw_payload=b'{"matches":[{"id":"m-1","status":"FT"}]}',
+        records=(ProviderObservationRecord("m-1", "FT"),),
+        collector_version="collector-1",
+        response_status=200,
+        response_headers={"content-type": "application/json", "authorization": "must-not-persist"},
+        provider_revision="rev-42",
+    )
+    values.update(changes)
+    return ProviderObservationBatch(**values)
+
+
+def test_capture_persists_exact_payload_and_local_observation_time(tmp_path):
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    ids = capture_provider_observation_batch(
+        batch(), ledger, authorization=AUTH,
+        authorized_providers=frozenset({"approved-feed"}), captured_at_utc=NOW,
+    )
+    row = ledger.observations_as_of(NOW)[0]
+    assert ids == (row["observation_id"],)
+    assert row["raw_payload"] == b'{"matches":[{"id":"m-1","status":"FT"}]}'
+    assert row["provider_revision"] == "rev-42"
+    assert row["observed_at_utc"] == NOW.isoformat()
+    assert "authorization" not in row["response_headers_json"]
+    assert row["approval_reference"] == AUTH.approval_reference
+
+
+def test_capture_rejects_provider_not_allowlisted(tmp_path):
+    with pytest.raises(PermissionError):
+        capture_provider_observation_batch(
+            batch(), ObservationLedger(tmp_path / "o.sqlite"),
+            authorization=AUTH, authorized_providers=frozenset(),
+            captured_at_utc=NOW,
+        )
+
+
+def test_capture_rejects_wrong_provider_identity(tmp_path):
+    with pytest.raises(PermissionError):
+        capture_provider_observation_batch(
+            batch(provider_id="other-feed"), ObservationLedger(tmp_path / "o.sqlite"),
+            authorization=AUTH, authorized_providers=frozenset({"other-feed"}),
+            captured_at_utc=NOW,
+        )
+
+
+def test_capture_rejects_expired_rights(tmp_path):
+    expired = CaptureAuthorization(
+        "approved-feed", "approval:x", "rights:x",
+        NOW - timedelta(days=2), NOW - timedelta(days=1),
+    )
+    with pytest.raises(PermissionError):
+        capture_provider_observation_batch(
+            batch(), ObservationLedger(tmp_path / "o.sqlite"),
+            authorization=expired, authorized_providers=frozenset({"approved-feed"}),
+            captured_at_utc=NOW,
+        )
+
+
+def test_capture_requires_exact_local_observation_instant(tmp_path):
+    with pytest.raises(ValueError):
+        capture_provider_observation_batch(
+            batch(observed_at_utc=NOW - timedelta(seconds=2)),
+            ObservationLedger(tmp_path / "o.sqlite"), authorization=AUTH,
+            authorized_providers=frozenset({"approved-feed"}), captured_at_utc=NOW,
+        )
+
+
+def test_capture_rejects_failed_http_response(tmp_path):
+    with pytest.raises(ValueError):
+        batch(response_status=503)
+
+
+def test_capture_rejects_duplicate_record_ids(tmp_path):
+    with pytest.raises(ValueError):
+        batch(records=(ProviderObservationRecord("m-1"), ProviderObservationRecord("m-1")))
+
+
+def test_capture_keeps_multiple_record_ids_tied_to_same_response(tmp_path):
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    rows = batch(records=(
+        ProviderObservationRecord("m-1", "FT"),
+        ProviderObservationRecord("m-2", "NS"),
+    ))
+    capture_provider_observation_batch(
+        rows, ledger, authorization=AUTH,
+        authorized_providers=frozenset({"approved-feed"}), captured_at_utc=NOW,
+    )
+    observed = ledger.observations_as_of(NOW)
+    assert [row["source_record_id"] for row in observed] == ["m-1", "m-2"]
+    assert len({row["payload_sha256"] for row in observed}) == 1
