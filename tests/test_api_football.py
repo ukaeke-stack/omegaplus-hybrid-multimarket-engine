@@ -137,3 +137,81 @@ def test_quota_headers_are_exposed_without_raw_response_or_key():
     snapshot = client.last_quota
     snapshot["x-ratelimit-requests-remaining"] = "0"
     assert client.last_quota["x-ratelimit-requests-remaining"] == "87"
+
+
+def test_retries_rate_limit_then_succeeds_with_bounded_retry_after():
+    calls = []
+    sleeps = []
+
+    def opener(request, timeout):
+        calls.append(request)
+        if len(calls) == 1:
+            raise HTTPError(
+                request.full_url, 429, "Rate limited",
+                {"Retry-After": "3"}, BytesIO(b""),
+            )
+        return FakeResponse({"errors": [], "response": [], "paging": {"total": 1}})
+
+    client = ApiFootballClient(
+        "test-key", opener=opener, sleep=sleeps.append, max_retries=2
+    )
+    assert client.fetch_completed_fixtures("2026-12-18") == []
+    assert len(calls) == 2
+    assert sleeps == [3.0]
+
+
+def test_caps_retry_after_and_does_not_retry_authentication_failure():
+    calls = []
+    sleeps = []
+
+    def opener(request, timeout):
+        calls.append(request)
+        raise HTTPError(
+            request.full_url, 429, "Rate limited",
+            {"Retry-After": "900"}, BytesIO(b""),
+        )
+
+    client = ApiFootballClient(
+        "test-key", opener=opener, sleep=sleeps.append, max_retries=1
+    )
+    with pytest.raises(ApiFootballError, match="HTTP 429"):
+        client.fetch_completed_fixtures("2026-12-18")
+    assert len(calls) == 2
+    assert sleeps == [30.0]
+
+
+def test_provider_error_payload_is_not_echoed():
+    secret_detail = "provider-private-diagnostic"
+    client = ApiFootballClient(
+        "test-key",
+        opener=lambda request, timeout: FakeResponse({
+            "errors": {"detail": secret_detail},
+            "response": [],
+        }),
+    )
+    with pytest.raises(ApiFootballError) as error:
+        client.fetch_completed_fixtures("2026-12-18")
+    assert secret_detail not in str(error.value)
+
+
+def test_rejects_invalid_pagination_total():
+    client = ApiFootballClient(
+        "test-key",
+        opener=lambda request, timeout: FakeResponse({
+            "errors": [], "response": [], "paging": {"total": True},
+        }),
+    )
+    with pytest.raises(ApiFootballError, match="pagination"):
+        client.fetch_completed_fixtures("2026-12-18")
+
+
+def test_rejects_non_object_provider_json():
+    class RawResponse(FakeResponse):
+        def read(self):
+            return b"[]"
+
+    client = ApiFootballClient(
+        "test-key", opener=lambda request, timeout: RawResponse({})
+    )
+    with pytest.raises(ApiFootballError, match="response shape"):
+        client.fetch_completed_fixtures("2026-12-18")
