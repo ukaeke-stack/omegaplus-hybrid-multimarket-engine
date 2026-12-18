@@ -7,6 +7,7 @@ from omegaplus_engine.markets.capture import CaptureAuthorization
 from omegaplus_engine.markets.discovery import DiscoveryPolicy
 from omegaplus_engine.markets.polling import ProviderPollingRegistry
 from omegaplus_engine.markets.provider_candidate_registry import ProviderCandidateRegistry
+from omegaplus_engine.markets.provider_sources import ProviderSourceCandidate
 from omegaplus_engine.markets.production_runtime import ProductionProviderDiscoveryRuntime
 from omegaplus_engine.markets.registry import MarketDiscoveryRegistry
 
@@ -58,3 +59,50 @@ def test_production_runtime_rejects_empty_capture_authorizations(tmp_path):
             observation_ledger=ObservationLedger(tmp_path / "o.sqlite"),
             capture_authorizations={}, clock=lambda: now,
         )
+
+
+
+def test_production_runtime_blocks_unreviewed_provider_before_network_contact(tmp_path):
+    now = datetime(2026, 12, 18, 12, tzinfo=timezone.utc)
+    runtime_parts = {
+        "candidate_registry": ProviderCandidateRegistry(tmp_path / "candidates.sqlite"),
+        "market_registry": MarketDiscoveryRegistry(tmp_path / "markets.sqlite"),
+        "polling_registry": ProviderPollingRegistry(tmp_path / "polling.sqlite"),
+        "observation_ledger": ObservationLedger(tmp_path / "observations.sqlite"),
+    }
+    runtime_parts["candidate_registry"].record_discovery(
+        ProviderSourceCandidate(
+            provider_id="licensed-feed",
+            display_name="Licensed feed",
+            discovery_reference="https://directory.example/feed",
+            official_api_documentation="https://feed.example/docs",
+            terms_reference="https://feed.example/terms",
+        ),
+        discovered_at_utc=now,
+    )
+
+    class MustNotBeContacted:
+        provider_id = "licensed-feed"
+
+        def fetch_market_snapshot(self):
+            raise AssertionError("unreviewed provider must be blocked before network contact")
+
+    runtime = ProductionProviderDiscoveryRuntime(
+        **runtime_parts,
+        adapters=(MustNotBeContacted(),),
+        intervals_seconds={"licensed-feed": 60},
+        policy=DiscoveryPolicy(authorized_providers=frozenset({"licensed-feed"})),
+        capture_authorizations={
+            "licensed-feed": CaptureAuthorization(
+                provider_id="licensed-feed", approval_reference="approval:1",
+                rights_review_reference="rights:1", valid_from_utc=now,
+                valid_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
+            )
+        },
+        clock=lambda: now,
+    )
+
+    result = runtime.run_tick(now=now)
+    assert result.discoveries == ()
+    assert result.polled_providers == ()
+    assert result.skipped_providers == ("licensed-feed",)
