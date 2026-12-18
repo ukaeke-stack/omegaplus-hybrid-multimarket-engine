@@ -250,6 +250,9 @@ class FixtureRunLedger:
                              "fixture_fingerprint": fingerprint},
                 )
                 self._db.execute("COMMIT")
+            except sqlite3.IntegrityError as exc:
+                self._db.execute("ROLLBACK")
+                raise ValueError("fixture already has an execution claim") from exc
             except Exception:
                 self._db.execute("ROLLBACK")
                 raise
