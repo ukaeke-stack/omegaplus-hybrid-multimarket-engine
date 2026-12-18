@@ -47,6 +47,16 @@ class AccountSettlementAuditVerifier:
             expected_groups = {self.policy.source_independence_groups[source] for source in sources}
             if len(expected_groups) < self.policy.minimum_independent_sources or sorted(expected_groups) != groups:
                 raise PermissionError("settlement provenance does not demonstrate independent sources")
+            auth = provenance.get("source_authentication")
+            if not isinstance(auth, dict) or set(auth) != set(sources):
+                raise PermissionError("settlement authentication provenance does not cover the trusted source set")
+            for source, metadata in auth.items():
+                if (not isinstance(metadata, dict) or not isinstance(metadata.get("key_id"), str)
+                    or not metadata["key_id"].strip() or metadata.get("algorithm") != "hmac-sha256"):
+                    raise PermissionError("settlement authentication metadata is malformed")
+                registry_version = metadata.get("key_registry_version")
+                if registry_version is not None and (not isinstance(registry_version, str) or not registry_version.strip()):
+                    raise PermissionError("settlement key registry version is malformed")
             evidence_refs = provenance.get("persisted_raw_evidence")
             if self.raw_evidence_store is not None:
                 if provenance.get("raw_evidence_traceability") != "verified" or not isinstance(evidence_refs, list):
