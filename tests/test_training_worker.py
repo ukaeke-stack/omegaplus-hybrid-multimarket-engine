@@ -112,3 +112,32 @@ def test_naive_clock_and_expired_completion_are_rejected(tmp_path):
     assert claim
     with pytest.raises(TrainingLeaseLost):
         worker.complete(claim, now=now + timedelta(seconds=2))
+
+
+def test_active_worker_can_renew_lease_and_stale_worker_cannot(tmp_path):
+    _market(tmp_path)
+    worker = SQLiteTrainingWorker(tmp_path / "inbox.sqlite")
+    now = datetime(2026, 12, 18, 12, tzinfo=timezone.utc)
+    old = worker.claim_next("worker-a", now=now, lease_seconds=5)
+    assert old
+    renewed_until = worker.renew(
+        old, now=now + timedelta(seconds=3), lease_seconds=20
+    )
+    assert renewed_until == now + timedelta(seconds=23)
+    # The original expiry has passed, but the renewed lease is still current.
+    assert worker.complete(old, now=now + timedelta(seconds=6)) is True
+    assert worker.list_events(old.idempotency_key)[-2]["event_type"] == "lease_renewed"
+
+
+def test_expired_or_stale_worker_cannot_renew(tmp_path):
+    _market(tmp_path)
+    worker = SQLiteTrainingWorker(tmp_path / "inbox.sqlite")
+    now = datetime(2026, 12, 18, 12, tzinfo=timezone.utc)
+    old = worker.claim_next("worker-old", now=now, lease_seconds=2)
+    assert old
+    with pytest.raises(TrainingLeaseLost):
+        worker.renew(old, now=now + timedelta(seconds=3), lease_seconds=10)
+    new = worker.claim_next("worker-new", now=now + timedelta(seconds=3))
+    assert new
+    with pytest.raises(TrainingLeaseLost):
+        worker.renew(old, now=now + timedelta(seconds=4), lease_seconds=10)
