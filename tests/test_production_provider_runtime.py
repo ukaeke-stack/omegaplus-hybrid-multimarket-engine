@@ -413,3 +413,57 @@ def test_production_runtime_creates_supervisor_bound_to_gated_tick(tmp_path):
     result = supervisor.tick()
     assert result.discoveries == ()
     assert result.polled_providers == ()
+
+def test_runtime_keeps_quarantined_provider_blocked_after_process_restart(tmp_path):
+    now = datetime.now(timezone.utc)
+    candidate_path = tmp_path / "candidates.sqlite"
+    polling_path = tmp_path / "polling.sqlite"
+    candidates = ProviderCandidateRegistry(candidate_path)
+    _approved_live_candidate(candidates, now)
+
+    first_process = ProviderPollingRegistry(polling_path)
+    first_process.register(
+        "licensed-feed", 60,
+        authorized_providers=frozenset({"licensed-feed"}), now=now,
+    )
+    lease = first_process.claim_due(
+        "licensed-feed", authorized_providers=frozenset({"licensed-feed"}), now=now,
+    )
+    assert lease
+    first_process.quarantine(
+        "licensed-feed", lease_token=lease,
+        reason_code="timestamp_integrity_failure", actor="runtime", now=now,
+    )
+
+    class MustNotBeContacted:
+        provider_id = "licensed-feed"
+
+        def fetch_market_snapshot(self):
+            raise AssertionError("quarantined provider must not be contacted after restart")
+
+    restarted_polling = ProviderPollingRegistry(polling_path)
+
+    runtime = ProductionProviderDiscoveryRuntime(
+        candidate_registry=ProviderCandidateRegistry(candidate_path),
+        market_registry=MarketDiscoveryRegistry(tmp_path / "markets.sqlite"),
+        polling_registry=restarted_polling,
+        adapters=(MustNotBeContacted(),),
+        intervals_seconds={"licensed-feed": 60},
+        policy=DiscoveryPolicy(authorized_providers=frozenset({"licensed-feed"})),
+        observation_ledger=ObservationLedger(tmp_path / "observations.sqlite"),
+        capture_authorizations={
+            "licensed-feed": CaptureAuthorization(
+                "licensed-feed", "approval:1", "rights:1",
+                now - timedelta(minutes=1), now + timedelta(days=1),
+            )
+        },
+        clock=lambda: now,
+    )
+
+    result = runtime.run_tick(now=now)
+    assert result.polled_providers == ()
+    assert result.skipped_providers == ("licensed-feed",)
+    assert restarted_polling.health("licensed-feed")["quarantine_reason"] == (
+        "timestamp_integrity_failure"
+    )
+    assert restarted_polling.events("licensed-feed")[0]["event_type"] == "quarantined"
