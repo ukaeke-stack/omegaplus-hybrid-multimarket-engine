@@ -7,7 +7,8 @@
 - Deduplicate identical provider identities returned across multiple queries.
 - Reject conflicting evidence for the same provider identity before the first write.
 - Preflight existing immutable candidate records so changed evidence cannot silently overwrite a prior discovery.
-- Persist new candidates through the registry's idempotent write path.
+- Persist the complete candidate batch in one `BEGIN IMMEDIATE` SQLite transaction; an identity conflict rolls back every insert.
+- Reject duplicate provider identities at the registry batch boundary, including identical duplicates.
 - Return inserted versus unchanged counts and stable provider IDs.
 - Keep every discovered candidate unreviewed; discovery cannot approve a provider, modify the feed allowlist, or enable polling.
 
@@ -20,6 +21,7 @@ Search output is untrusted discovery evidence. A public API page, terms page, or
 - Invalid timestamps or malformed candidates fail before persistence.
 - Conflicting same-provider claims fail before any candidate in that batch is written.
 - Existing provider identities are immutable; changed evidence is rejected.
+- Concurrent writers cannot cause a partially inserted batch within the single-host SQLite transaction.
 - Repeated identical discovery is idempotent and does not create duplicate review events.
 - The underlying SQLite registry remains a single-host store. This workflow does not claim distributed transaction semantics or remote immutable audit.
 
