@@ -34,6 +34,7 @@ class PlatformBettingLimits:
     approved_bookmakers: frozenset[str]
     approved_jurisdictions: frozenset[str]
     live_execution_enabled: bool = False
+    emergency_stop_active: bool = False
 
     def __post_init__(self) -> None:
         for field in ("maximum_stake", "maximum_daily_exposure", "maximum_daily_loss"):
@@ -46,6 +47,7 @@ class PlatformBettingLimits:
 class UserBettingSettings:
     user_id: str
     enabled: bool = False
+    emergency_stop_active: bool = False
     bookmaker: str | None = None
     jurisdiction: str | None = None
     maximum_stake: Decimal = Decimal("0")
@@ -106,6 +108,10 @@ def authorize_wager(
         reasons.append("wager_id_required")
     if not settings.enabled:
         reasons.append("user_opt_in_required")
+    if settings.emergency_stop_active:
+        reasons.append("user_emergency_stop_active")
+    if platform.emergency_stop_active:
+        reasons.append("platform_emergency_stop_active")
     if not platform.live_execution_enabled:
         reasons.append("platform_live_execution_disabled")
     if not request.account_connected_and_verified:
