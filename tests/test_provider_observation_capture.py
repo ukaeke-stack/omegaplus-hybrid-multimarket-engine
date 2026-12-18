@@ -281,7 +281,7 @@ def test_authorization_expiring_during_fetch_blocks_capture(tmp_path):
     class SlowSnapshotAdapter:
         provider_id = "licensed-feed"
 
-        def fetch_market_snapshot(self):
+        def fetch_market_snapshot(self, *, timeout_seconds):
             time.sleep(0.6)
             observed_offer = replace(offer(), external_market_id="total-2.5")
             observation = ProviderObservationBatch(
@@ -347,7 +347,7 @@ def test_invalid_offer_batch_is_not_committed_to_observation_ledger(tmp_path):
     )
 
     class StaleSnapshotAdapter(Adapter):
-        def fetch_market_snapshot(self):
+        def fetch_market_snapshot(self, *, timeout_seconds):
             stale_offer = replace(
                 offer(), external_market_id="total-2.5",
                 source_observed_at=NOW - timedelta(minutes=10),
