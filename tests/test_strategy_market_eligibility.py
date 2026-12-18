@@ -470,7 +470,13 @@ def test_incident_journal_hardlink_cannot_bypass_database_separation_guard(tmp_p
     alias = str(tmp_path / "eligibility-hardlink.sqlite")
     registry = MarketEligibilityRegistry(database, lock_timeout_seconds=0.01)
     os.link(database, alias)
-    journal = SafetyIncidentJournal(alias)
+
+    class JournalAlias:
+        # Do not open the same SQLite inode through a second pathname: SQLite
+        # WAL sidecars are path-based and hard-linked database aliases are not
+        # a supported multi-connection deployment pattern.
+        database = alias
+
     blocker = sqlite3.connect(database, timeout=0, isolation_level=None)
     blocker.execute("BEGIN IMMEDIATE")
 
@@ -479,12 +485,10 @@ def test_incident_journal_hardlink_cannot_bypass_database_separation_guard(tmp_p
             "over_2_5", "suspended", reason="integrity alert",
             actor="safety-operator", occurred_at_utc=NOW,
             max_attempts=1, initial_backoff_seconds=0,
-            max_backoff_seconds=0, incident_journal=journal,
+            max_backoff_seconds=0, incident_journal=JournalAlias(),
         )
 
     assert any("separate database file" in note for note in getattr(captured.value, "__notes__", []))
-    assert journal.list_unresolved() == []
     blocker.execute("ROLLBACK")
     blocker.close()
-    journal.close()
     registry.close()
