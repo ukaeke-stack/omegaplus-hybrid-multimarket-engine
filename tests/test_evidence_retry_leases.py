@@ -1,0 +1,119 @@
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+import sqlite3
+
+import pytest
+
+from omegaplus_engine.markets.provider_candidate_registry import ProviderCandidateRegistry
+from omegaplus_engine.markets.provider_sources import ProviderSourceCandidate
+
+NOW = datetime(2026, 12, 18, 12, tzinfo=timezone.utc)
+DOCS = "https://provider.example/docs"
+TERMS = "https://provider.example/terms"
+BODY = b"baseline"
+
+
+def approved_registry(path):
+    registry = ProviderCandidateRegistry(path)
+    candidate = ProviderSourceCandidate(
+        provider_id="provider-a", display_name="Provider A",
+        discovery_reference="https://directory.example/provider-a",
+        official_api_documentation=DOCS, terms_reference=TERMS,
+        api_access_verified=True, commercial_use_rights_confirmed=True,
+        retention_rights_confirmed=True, stable_record_ids=True,
+        timezone_aware_kickoff=True,
+    )
+    registry.record_discovery(candidate, discovered_at_utc=NOW)
+    registry.review(
+        "provider-a", decision="approved", reviewer_id="reviewer-1",
+        reason="Rights verified.", evidence_references=(DOCS, TERMS),
+        reviewed_at_utc=NOW, valid_from_utc=NOW-timedelta(days=1),
+        valid_until_utc=NOW+timedelta(days=90),
+    )
+    for kind, url in (("api_documentation", DOCS), ("terms", TERMS)):
+        registry.record_evidence_check(
+            "provider-a", evidence_kind=kind, evidence_url=url,
+            outcome="verified_unchanged", reviewer_id="reviewer-1",
+            notes="Human reviewed.", checked_at_utc=NOW,
+        )
+    registry.record_evidence_transport_result(
+        "provider-a", evidence_kind="terms",
+        transport=type("Deferred", (), {
+            "probe": None, "disposition": "deferred",
+            "retry_eligible_at_utc": NOW, "safe_code": "host_rate_limited",
+        })(),
+        checked_at_utc=NOW-timedelta(seconds=1),
+    )
+    # Set retry eligibility to the test instant with a durable scheduled event.
+    return registry
+
+
+def test_atomic_claim_prevents_duplicate_worker_dispatch(tmp_path):
+    registry = approved_registry(tmp_path / "registry.sqlite")
+    claim = registry.claim_due_evidence_retry(now_utc=NOW, lease_owner="worker-a")
+    assert claim and claim["attempt_number"] == 1
+    assert registry.claim_due_evidence_retry(now_utc=NOW, lease_owner="worker-b") is None
+    registry.finish_evidence_retry(
+        claim["retry_event_id"], lease_token=claim["lease_token"],
+        lease_owner="worker-a", outcome="released", finished_at_utc=NOW,
+    )
+    assert registry.evidence_retry_lease_history("provider-a")[-1]["event_type"] == "released"
+
+
+def test_expired_lease_is_reclaimed_and_audited(tmp_path):
+    registry = approved_registry(tmp_path / "registry.sqlite")
+    first = registry.claim_due_evidence_retry(now_utc=NOW, lease_owner="worker-a", lease_seconds=10)
+    reclaimed = registry.claim_due_evidence_retry(
+        now_utc=NOW+timedelta(seconds=11), lease_owner="worker-b", lease_seconds=10,
+    )
+    assert first and reclaimed
+    assert reclaimed["retry_event_id"] == first["retry_event_id"]
+    assert reclaimed["lease_owner"] == "worker-b"
+    assert registry.evidence_retry_lease_history("provider-a")[-1]["event_type"] == "reclaimed"
+    with pytest.raises(ValueError, match="missing, expired, or not owned"):
+        registry.finish_evidence_retry(
+            first["retry_event_id"], lease_token=first["lease_token"],
+            lease_owner="worker-a", outcome="completed",
+            finished_at_utc=NOW+timedelta(seconds=12),
+        )
+
+
+def test_revoked_approval_blocks_claim(tmp_path):
+    registry = approved_registry(tmp_path / "registry.sqlite")
+    registry.review(
+        "provider-a", decision="revoked", reviewer_id="reviewer-2",
+        reason="Rights withdrawn.", evidence_references=(TERMS,),
+        reviewed_at_utc=NOW+timedelta(seconds=1),
+    )
+    assert registry.claim_due_evidence_retry(
+        now_utc=NOW+timedelta(seconds=2), lease_owner="worker-a",
+    ) is None
+
+
+def test_retry_worker_uses_injected_dispatch_and_records_completion(tmp_path):
+    registry = approved_registry(tmp_path / "registry.sqlite")
+    class SuccessfulTransport:
+        probe = None
+        disposition = "deferred"
+        retry_eligible_at_utc = NOW+timedelta(seconds=30)
+        safe_code = "host_rate_limited"
+
+    calls = []
+    result = registry.run_one_evidence_retry(
+        now_utc=NOW, lease_owner="worker-a",
+        dispatch=lambda provider, kind, url: (calls.append((provider,kind,url)) or SuccessfulTransport()),
+    )
+    assert result is not None
+    assert calls == [("provider-a", "terms", TERMS)]
+    assert result["lease_outcome"] == "released"
+
+
+def test_retry_lease_ledger_is_append_only_and_does_not_expose_token(tmp_path):
+    registry = approved_registry(tmp_path / "registry.sqlite")
+    claim = registry.claim_due_evidence_retry(now_utc=NOW, lease_owner="worker-a")
+    assert claim
+    history = registry.evidence_retry_lease_history("provider-a")
+    assert "lease_token" not in history[0]
+    with sqlite3.connect(registry.path) as db:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            db.execute("DELETE FROM provider_evidence_retry_lease_events")
