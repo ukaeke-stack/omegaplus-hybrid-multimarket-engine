@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 import sqlite3
 import pytest
 from omegaplus_engine.strategy.market_eligibility import MarketEligibilityRegistry
+from omegaplus_engine.strategy.safety_incidents import SafetyIncidentJournal
 
 NOW = datetime(2026, 12, 16, 8, 0, tzinfo=timezone.utc)
 EVIDENCE = "sha256:" + "a" * 64
@@ -381,4 +382,34 @@ def test_bounded_state_retry_stops_after_configured_attempt_count(monkeypatch):
             max_backoff_seconds=0,
         )
     assert len(attempts) == 4
+    registry.close()
+
+
+
+def test_retry_exhaustion_records_unconfirmed_suspension_in_separate_journal(tmp_path):
+    database = str(tmp_path / "eligibility.sqlite")
+    registry = MarketEligibilityRegistry(database, lock_timeout_seconds=0.01)
+    journal = SafetyIncidentJournal(str(tmp_path / "safety-incidents.sqlite"))
+    blocker = sqlite3.connect(database, timeout=0, isolation_level=None)
+    blocker.execute("BEGIN IMMEDIATE")
+
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        registry.set_state_with_retry(
+            "over_2_5", "suspended", reason="integrity alert",
+            actor="safety-operator", occurred_at_utc=NOW,
+            max_attempts=2, initial_backoff_seconds=0,
+            max_backoff_seconds=0, incident_journal=journal,
+        )
+
+    incidents = journal.list_unresolved()
+    assert len(incidents) == 1
+    assert incidents[0]["market_id"] == "over_2_5"
+    assert incidents[0]["requested_state"] == "suspended"
+    assert incidents[0]["attempt_count"] == 2
+    assert incidents[0]["source_database"] == database
+    assert registry.get_state("over_2_5")["state"] == "benchmark_blocked"
+
+    blocker.execute("ROLLBACK")
+    blocker.close()
+    journal.close()
     registry.close()
