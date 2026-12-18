@@ -10,7 +10,7 @@ import base64
 import hashlib
 import json
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Protocol
 
@@ -219,7 +219,7 @@ class EvidenceVerifier:
 
         if envelope.published_at_utc is not None:
             published = _aware_utc(envelope.published_at_utc, "published_at_utc")
-            if published > now.timestamp_to_datetime(self.policy.max_future_clock_skew_seconds):
+            if published > now + timedelta(seconds=self.policy.max_future_clock_skew_seconds):
                 return self._record(envelope, now, status, "publication_timestamp_in_future")
             if (now - published).total_seconds() > self.policy.max_publication_age_seconds:
                 return self._record(envelope, now, EvidenceStatus.STALE, "publication_stale")
