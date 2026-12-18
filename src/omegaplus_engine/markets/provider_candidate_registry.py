@@ -546,6 +546,10 @@ class ProviderCandidateRegistry:
             datetime.fromisoformat(event["reviewed_at_utc"]) if is_approved else None
         )
         data["assessment"] = ProviderSourceCandidate(**candidate_data).assessment()
+        freshness = self.evidence_freshness(provider_id, now_utc=now_utc)
+        data["evidence_freshness"] = freshness
+        if data["current_decision"] == "approved" and not freshness["eligible"]:
+            data["current_decision"] = "approved_evidence_not_fresh"
         return data
 
     def review_history(self, provider_id: str) -> tuple[dict, ...]:
