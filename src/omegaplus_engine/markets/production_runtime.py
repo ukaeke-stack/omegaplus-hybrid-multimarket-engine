@@ -45,11 +45,12 @@ class ProductionProviderDiscoveryRuntime:
             ("polling registry", polling_registry),
             ("observation ledger", observation_ledger),
         ):
-            path = Path(store.path)
+            raw_path = store.database if label == "observation ledger" else store.path
+            path = Path(raw_path)
             if str(path) == ":memory:" or not path.is_absolute():
                 raise ValueError(f"production {label} must use an absolute durable database path")
         paths = {
-            str(Path(store.path).resolve())
+            str(Path(store.database if isinstance(store, ObservationLedger) else store.path).resolve())
             for store in (candidate_registry, market_registry, polling_registry, observation_ledger)
         }
         if len(paths) != 4:
