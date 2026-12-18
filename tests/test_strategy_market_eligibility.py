@@ -290,6 +290,54 @@ def test_sqlite_lock_timeout_fails_closed_then_exact_retry_commits(tmp_path):
     registry.close()
 
 
+def test_bounded_state_retry_succeeds_after_transient_lock_is_released(tmp_path):
+    import threading
+    import time
+
+    database = str(tmp_path / "eligibility-bounded-retry.sqlite")
+    registry = MarketEligibilityRegistry(database, lock_timeout_seconds=0.01)
+    blocker = sqlite3.connect(database, timeout=0, isolation_level=None)
+    blocker.execute("BEGIN IMMEDIATE")
+
+    def release_lock():
+        time.sleep(0.06)
+        blocker.execute("ROLLBACK")
+
+    worker = threading.Thread(target=release_lock)
+    worker.start()
+    event = registry.set_state_with_retry(
+        "over_2_5", "suspended", reason="integrity alert",
+        actor="safety-operator", occurred_at_utc=NOW,
+        max_attempts=5, initial_backoff_seconds=0.02,
+        max_backoff_seconds=0.04,
+    )
+    worker.join(timeout=1)
+    assert not worker.is_alive()
+    assert registry.get_state("over_2_5")["event_id"] == event["event_id"]
+    assert len(registry.list_events("over_2_5")) == 1
+    blocker.close()
+    registry.close()
+
+
+def test_bounded_state_retry_exhaustion_is_not_a_confirmed_suspension(tmp_path):
+    database = str(tmp_path / "eligibility-bounded-retry-exhausted.sqlite")
+    registry = MarketEligibilityRegistry(database, lock_timeout_seconds=0.01)
+    blocker = sqlite3.connect(database, timeout=0, isolation_level=None)
+    blocker.execute("BEGIN IMMEDIATE")
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        registry.set_state_with_retry(
+            "over_2_5", "suspended", reason="integrity alert",
+            actor="safety-operator", occurred_at_utc=NOW,
+            max_attempts=2, initial_backoff_seconds=0,
+            max_backoff_seconds=0,
+        )
+    assert registry.get_state("over_2_5")["state"] == "benchmark_blocked"
+    assert registry.list_events("over_2_5") == []
+    blocker.execute("ROLLBACK")
+    blocker.close()
+    registry.close()
+
+
 @pytest.mark.parametrize("timeout", [-0.1, float("inf"), float("nan"), True, "1"])
 def test_sqlite_lock_timeout_rejects_invalid_configuration(timeout):
     with pytest.raises(ValueError, match="finite non-negative"):
