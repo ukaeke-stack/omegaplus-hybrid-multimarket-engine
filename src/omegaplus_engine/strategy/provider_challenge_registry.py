@@ -88,23 +88,37 @@ class SQLiteProviderChallengeRegistry:
                 self._db.rollback()
         raise RuntimeError("could not allocate a unique provider challenge")
 
-    def lookup(self, *, market_id: str, request_id: str, provider_id: str,
-               now: datetime | None = None) -> tuple[str, str]:
-        """Resolve only a live challenge matching request, market, and provider."""
+    def resolve(self, *, market_id: str, request_id: str, provider_id: str,
+                now: datetime | None = None) -> ProviderChallenge:
+        """Resolve the full persisted challenge only in exact live context."""
         for value, name in ((market_id, "market_id"), (request_id, "request_id"),
                             (provider_id, "provider_id")):
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{name} must be non-empty")
         current = self._utc(now or datetime.now(timezone.utc), "now")
         row = self._db.execute(
-            """SELECT nonce,market_id,provider_id,expires_at
+            """SELECT request_id,nonce,market_id,provider_id,issued_at,expires_at
             FROM provider_challenges WHERE request_id=?""", (request_id,)
         ).fetchone()
-        if row is None or row[1] != market_id or row[2] != provider_id:
+        if row is None or row[2] != market_id or row[3] != provider_id:
             raise ValueError("provider challenge context mismatch")
-        if current >= datetime.fromisoformat(row[3]):
+        issued = datetime.fromisoformat(row[4])
+        expires = datetime.fromisoformat(row[5])
+        if current >= expires:
             raise ValueError("provider challenge has expired")
-        return request_id, row[0]
+        return ProviderChallenge(
+            request_id=row[0], nonce=row[1], market_id=row[2], provider_id=row[3],
+            issued_at=issued, expires_at=expires,
+        )
+
+    def lookup(self, *, market_id: str, request_id: str, provider_id: str,
+               now: datetime | None = None) -> tuple[str, str]:
+        """Resolve only a live challenge matching request, market, and provider."""
+        challenge = self.resolve(
+            market_id=market_id, request_id=request_id,
+            provider_id=provider_id, now=now,
+        )
+        return challenge.request_id, challenge.nonce
 
     def close(self) -> None:
         self._db.close()
