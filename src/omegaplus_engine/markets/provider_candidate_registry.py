@@ -109,6 +109,52 @@ class ProviderCandidateRegistry:
             db.commit()
         return True
 
+    def record_discoveries(
+        self, candidates: tuple[ProviderSourceCandidate, ...], *, discovered_at_utc: datetime
+    ) -> tuple[bool, ...]:
+        """Atomically insert a batch of unreviewed leads or leave the registry unchanged.
+
+        The returned booleans correspond to input order: True means inserted;
+        False means an identical immutable candidate already existed.
+        """
+        if not isinstance(candidates, tuple):
+            raise TypeError("candidates must be a tuple")
+        timestamp = self._utc(discovered_at_utc)
+        prepared: list[tuple[ProviderSourceCandidate, str]] = []
+        seen: dict[str, str] = {}
+        for candidate in candidates:
+            if not isinstance(candidate, ProviderSourceCandidate):
+                raise TypeError("every candidate must be ProviderSourceCandidate")
+            if candidate.rights_status is not RightsStatus.UNREVIEWED:
+                raise ValueError("discovery intake accepts only unreviewed candidates")
+            payload = self._candidate_payload(candidate)
+            prior = seen.get(candidate.provider_id)
+            if prior is not None and prior != payload:
+                raise ValueError("batch contains conflicting evidence for one provider identity")
+            if prior is None:
+                seen[candidate.provider_id] = payload
+                prepared.append((candidate, payload))
+
+        outcomes: list[bool] = []
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            for candidate, payload in prepared:
+                row = db.execute(
+                    "SELECT candidate_json FROM provider_candidates WHERE provider_id=?",
+                    (candidate.provider_id,),
+                ).fetchone()
+                if row is not None and json.loads(row["candidate_json"]) != json.loads(payload):
+                    raise ValueError("provider candidate identity already exists with different evidence")
+                outcomes.append(row is None)
+            for (candidate, payload), inserted in zip(prepared, outcomes):
+                if inserted:
+                    db.execute(
+                        "INSERT INTO provider_candidates VALUES(?,?,?,?)",
+                        (candidate.provider_id, payload, timestamp, timestamp),
+                    )
+            db.commit()
+        return tuple(outcomes)
+
     def review(
         self, provider_id: str, *, decision: str, reviewer_id: str, reason: str,
         evidence_references: tuple[str, ...], reviewed_at_utc: datetime,
