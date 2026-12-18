@@ -70,23 +70,14 @@ def discover_and_record_provider_candidates(
             )
         by_provider[candidate.provider_id] = candidate
 
-    # Preflight all known identities before writing any new candidate.
-    for provider_id, candidate in by_provider.items():
-        existing = registry.get_candidate(provider_id)
-        if existing is not None and not _same_discovery_evidence(existing, candidate):
-            raise ValueError(
-                "provider candidate identity already exists with different evidence"
-            )
-
-    inserted = 0
-    unchanged = 0
-    for candidate in by_provider.values():
-        if registry.record_discovery(
-            candidate, discovered_at_utc=discovered_at_utc
-        ):
-            inserted += 1
-        else:
-            unchanged += 1
+    # One SQLite transaction prevents partial batches if another writer
+    # changes an identity after discovery/preflight.
+    outcomes = registry.record_discoveries(
+        tuple(by_provider[key] for key in sorted(by_provider)),
+        discovered_at_utc=discovered_at_utc,
+    )
+    inserted = sum(outcomes)
+    unchanged = len(outcomes) - inserted
 
     provider_ids = tuple(sorted(by_provider))
     return ProviderCandidateIntakeResult(
