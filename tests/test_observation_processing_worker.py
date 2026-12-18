@@ -113,3 +113,49 @@ def test_worker_rejects_empty_contract_id_without_acknowledging(tmp_path):
     assert result.failed == 1
     assert result.processed == 0
     assert ledger.pending_processing()[0]["observation_id"] == observation_id
+
+
+
+def test_failure_audit_rejects_invalid_codes_even_on_direct_sql(tmp_path):
+    import sqlite3
+    import pytest
+
+    now = datetime.now(timezone.utc)
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    observation_id = add_observation(ledger, now)
+
+    for invalid in ("lowercase", "HAS-DASH", "VALID\\nINJECTED", "X" * 65):
+        with pytest.raises(sqlite3.IntegrityError):
+            with ledger._connect() as connection:
+                connection.execute(
+                    """INSERT INTO observation_processing_failure_events
+                       (observation_id, worker_id, failure_code, event_at_utc)
+                       VALUES (?, ?, ?, ?)""",
+                    (observation_id, "worker", invalid, now.isoformat()),
+                )
+
+
+def test_failure_audit_rejects_update_and_delete(tmp_path):
+    import sqlite3
+    import pytest
+
+    now = datetime.now(timezone.utc)
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    observation_id = add_observation(ledger, now)
+    ledger.record_processing_failure(
+        observation_id, worker_id="worker", failure_code="PROCESSOR_FAILURE",
+        failed_at_utc=now,
+    )
+    event_id = ledger.processing_failure_events(observation_id)[0]["event_id"]
+
+    with ledger._connect() as connection:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            connection.execute(
+                "UPDATE observation_processing_failure_events SET failure_code='OTHER' WHERE event_id=?",
+                (event_id,),
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            connection.execute(
+                "DELETE FROM observation_processing_failure_events WHERE event_id=?",
+                (event_id,),
+            )
