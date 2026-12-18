@@ -1,0 +1,113 @@
+from datetime import datetime, timezone
+
+import pytest
+
+from omegaplus_engine.markets.provider_sources import ProviderSourceCandidate
+from omegaplus_engine.markets.provider_candidate_registry import ProviderCandidateRegistry
+
+
+NOW = datetime(2026, 12, 18, 12, tzinfo=timezone.utc)
+
+
+def candidate(**changes):
+    values = dict(
+        provider_id="feed-a",
+        display_name="Feed A",
+        discovery_reference="https://directory.example/feed-a",
+        official_api_documentation="https://feed.example/docs",
+        terms_reference="https://feed.example/terms",
+    )
+    values.update(changes)
+    return ProviderSourceCandidate(**values)
+
+
+def test_discovery_is_durable_and_idempotent(tmp_path):
+    path = tmp_path / "providers.sqlite"
+    registry = ProviderCandidateRegistry(path)
+    assert registry.record_discovery(candidate(), discovered_at_utc=NOW)
+    assert not registry.record_discovery(candidate(), discovered_at_utc=NOW)
+    restored = ProviderCandidateRegistry(path).get_candidate("feed-a")
+    assert restored["current_decision"] == "unreviewed"
+    assert registry.eligible_providers(purpose="live_capture") == ()
+
+
+def test_discovery_cannot_insert_preapproved_candidate(tmp_path):
+    registry = ProviderCandidateRegistry(tmp_path / "providers.sqlite")
+    with pytest.raises(ValueError, match="unreviewed"):
+        registry.record_discovery(
+            candidate(rights_status="approved", approved_by="admin", reviewed_at=NOW),
+            discovered_at_utc=NOW,
+        )
+
+
+def test_review_requires_discovered_candidate_and_evidence(tmp_path):
+    registry = ProviderCandidateRegistry(tmp_path / "providers.sqlite")
+    with pytest.raises(KeyError):
+        registry.review(
+            "missing", decision="approved", reviewer_id="admin", reason="checked",
+            evidence_references=("https://evidence.example/review",), reviewed_at_utc=NOW,
+        )
+    registry.record_discovery(candidate(), discovered_at_utc=NOW)
+    with pytest.raises(ValueError, match="evidence"):
+        registry.review(
+            "feed-a", decision="approved", reviewer_id="admin", reason="checked",
+            evidence_references=(), reviewed_at_utc=NOW,
+        )
+
+
+def test_approval_is_separate_from_historical_benchmark_eligibility(tmp_path):
+    registry = ProviderCandidateRegistry(tmp_path / "providers.sqlite")
+    source = candidate(
+        api_access_verified=True, commercial_use_rights_confirmed=True,
+        retention_rights_confirmed=True, stable_record_ids=True,
+        timezone_aware_kickoff=True,
+    )
+    registry.record_discovery(source, discovered_at_utc=NOW)
+    registry.review(
+        "feed-a", decision="approved", reviewer_id="reviewer-7",
+        reason="API access and commercial retention rights verified",
+        evidence_references=("https://feed.example/docs", "https://feed.example/terms"),
+        reviewed_at_utc=NOW,
+    )
+    assert registry.eligible_providers(purpose="live_capture") == ("feed-a",)
+    assert registry.eligible_providers(purpose="historical_benchmark") == ()
+
+
+def test_revocation_supersedes_approval_and_preserves_history(tmp_path):
+    registry = ProviderCandidateRegistry(tmp_path / "providers.sqlite")
+    source = candidate(
+        api_access_verified=True, commercial_use_rights_confirmed=True,
+        retention_rights_confirmed=True, stable_record_ids=True,
+        timezone_aware_kickoff=True,
+    )
+    registry.record_discovery(source, discovered_at_utc=NOW)
+    common = dict(
+        provider_id="feed-a", reviewer_id="reviewer-7",
+        evidence_references=("https://evidence.example/rights",), reviewed_at_utc=NOW,
+    )
+    registry.review(
+        decision="approved", reason="rights verified", **common
+    )
+    registry.review(
+        decision="revoked", reason="rights withdrawn", **common
+    )
+    assert registry.eligible_providers(purpose="live_capture") == ()
+    history = registry.review_history("feed-a")
+    assert [event["decision"] for event in history] == ["approved", "revoked"]
+    assert history[0]["reviewer_id"] == "reviewer-7"
+
+
+def test_review_history_is_append_only(tmp_path):
+    import sqlite3
+
+    registry = ProviderCandidateRegistry(tmp_path / "providers.sqlite")
+    registry.record_discovery(candidate(), discovered_at_utc=NOW)
+    registry.review(
+        "feed-a", decision="rejected", reviewer_id="reviewer",
+        reason="insufficient rights evidence",
+        evidence_references=("https://evidence.example/terms",),
+        reviewed_at_utc=NOW,
+    )
+    with sqlite3.connect(registry.path) as db:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            db.execute("UPDATE provider_review_events SET reason='changed' WHERE event_id=1")
