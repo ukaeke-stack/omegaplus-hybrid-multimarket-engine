@@ -34,8 +34,13 @@ Import scheduled/live fixture observations:
 
 The results command writes to `OMEGAPLUS_MATCH_DB` or
 `omegaplus-matches.sqlite`. The fixture command writes to
-`OMEGAPLUS_FIXTURE_DB` or `omegaplus-fixtures.sqlite`. Both commands print
-aggregate counts only, not credentials or raw provider payloads.
+`OMEGAPLUS_FIXTURE_DB` or `omegaplus-fixtures.sqlite`. The fixture command also returns a read-only quality audit over the persisted
+observation database. It reports missing fields, duplicate fingerprints,
+timezone-invalid timestamps, suspicious pre-kickoff status observations, and
+kickoff conflicts exceeding the default five-minute tolerance. Its output includes
+`mutations_performed: 0`; findings require review and do not rewrite provider
+observations. Both commands print aggregate results only, not credentials or raw
+provider payloads.
 
 The date parameter represents a local calendar date in the selected timezone.
 The provider query uses that timezone when requesting fixtures.
