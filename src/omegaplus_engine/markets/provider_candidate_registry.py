@@ -102,6 +102,51 @@ class ProviderCandidateRegistry:
                 CREATE TRIGGER IF NOT EXISTS provider_evidence_checks_no_delete
                 BEFORE DELETE ON provider_evidence_checks
                 BEGIN SELECT RAISE(ABORT, 'provider evidence history is append-only'); END;
+                CREATE TABLE IF NOT EXISTS provider_evidence_baselines (
+                    baseline_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    provider_id TEXT NOT NULL,
+                    evidence_kind TEXT NOT NULL,
+                    evidence_url TEXT NOT NULL,
+                    content_fingerprint TEXT NOT NULL,
+                    reviewer_id TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    approved_at_utc TEXT NOT NULL,
+                    FOREIGN KEY(provider_id) REFERENCES provider_candidates(provider_id),
+                    CHECK(evidence_kind IN ('api_documentation','terms')),
+                    CHECK(length(content_fingerprint)=64)
+                );
+                CREATE INDEX IF NOT EXISTS idx_provider_evidence_baselines_latest
+                    ON provider_evidence_baselines(provider_id,evidence_kind,baseline_id);
+                CREATE TRIGGER IF NOT EXISTS provider_evidence_baselines_no_update
+                BEFORE UPDATE ON provider_evidence_baselines
+                BEGIN SELECT RAISE(ABORT, 'provider evidence baseline history is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS provider_evidence_baselines_no_delete
+                BEFORE DELETE ON provider_evidence_baselines
+                BEGIN SELECT RAISE(ABORT, 'provider evidence baseline history is append-only'); END;
+                CREATE TABLE IF NOT EXISTS provider_evidence_verification_events (
+                    verification_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    provider_id TEXT NOT NULL,
+                    evidence_kind TEXT NOT NULL,
+                    evidence_url TEXT NOT NULL,
+                    baseline_id INTEGER,
+                    outcome TEXT NOT NULL,
+                    content_fingerprint TEXT,
+                    failure_code TEXT,
+                    http_status INTEGER,
+                    checked_at_utc TEXT NOT NULL,
+                    FOREIGN KEY(provider_id) REFERENCES provider_candidates(provider_id),
+                    FOREIGN KEY(baseline_id) REFERENCES provider_evidence_baselines(baseline_id),
+                    CHECK(evidence_kind IN ('api_documentation','terms')),
+                    CHECK(outcome IN ('baseline_required','verified_unchanged','changed','unavailable','invalid'))
+                );
+                CREATE INDEX IF NOT EXISTS idx_provider_evidence_verification_latest
+                    ON provider_evidence_verification_events(provider_id,evidence_kind,verification_id);
+                CREATE TRIGGER IF NOT EXISTS provider_evidence_verification_no_update
+                BEFORE UPDATE ON provider_evidence_verification_events
+                BEGIN SELECT RAISE(ABORT, 'provider evidence verification history is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS provider_evidence_verification_no_delete
+                BEFORE DELETE ON provider_evidence_verification_events
+                BEGIN SELECT RAISE(ABORT, 'provider evidence verification history is append-only'); END;
                 CREATE TABLE IF NOT EXISTS provider_review_events (
                     event_id INTEGER PRIMARY KEY AUTOINCREMENT,
                     provider_id TEXT NOT NULL,
@@ -361,6 +406,105 @@ class ProviderCandidateRegistry:
             )
             db.commit()
             return int(cursor.lastrowid)
+
+    def approve_evidence_baseline(
+        self, provider_id: str, *, evidence_kind: str, evidence_url: str,
+        content_fingerprint: str, reviewer_id: str, reason: str,
+        approved_at_utc: datetime,
+    ) -> int:
+        """Append a human-approved content baseline; automation cannot approve it."""
+        import re
+        if evidence_kind not in {"api_documentation", "terms"}:
+            raise ValueError("evidence kind must be api_documentation or terms")
+        if not re.fullmatch(r"[0-9a-f]{64}", content_fingerprint or ""):
+            raise ValueError("baseline fingerprint must be a lowercase SHA-256 hex digest")
+        if not reviewer_id.strip() or not reason.strip():
+            raise ValueError("human reviewer identity and baseline rationale are required")
+        timestamp = self._utc(approved_at_utc)
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT candidate_json FROM provider_candidates WHERE provider_id=?", (provider_id,)).fetchone()
+            if row is None:
+                raise KeyError("provider candidate has not been discovered")
+            candidate = json.loads(row["candidate_json"])
+            expected = candidate["official_api_documentation"] if evidence_kind == "api_documentation" else candidate["terms_reference"]
+            if evidence_url != expected:
+                raise ValueError("baseline URL must match the registered candidate reference")
+            cursor = db.execute(
+                """INSERT INTO provider_evidence_baselines
+                   (provider_id,evidence_kind,evidence_url,content_fingerprint,reviewer_id,reason,approved_at_utc)
+                   VALUES(?,?,?,?,?,?,?)""",
+                (provider_id,evidence_kind,evidence_url,content_fingerprint,reviewer_id,reason,timestamp),
+            )
+            db.commit()
+            return int(cursor.lastrowid)
+
+    def record_automated_evidence_verification(
+        self, provider_id: str, *, evidence_kind: str, probe,
+        checked_at_utc: datetime,
+    ) -> dict:
+        """Classify and atomically persist a check against a human-approved baseline."""
+        from dataclasses import replace
+        from .provider_evidence_verification import classify_evidence_probe
+        if evidence_kind not in {"api_documentation", "terms"}:
+            raise ValueError("evidence kind must be api_documentation or terms")
+        timestamp = self._utc(checked_at_utc)
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT candidate_json FROM provider_candidates WHERE provider_id=?", (provider_id,)).fetchone()
+            if row is None:
+                raise KeyError("provider candidate has not been discovered")
+            candidate = json.loads(row["candidate_json"])
+            expected_url = candidate["official_api_documentation"] if evidence_kind == "api_documentation" else candidate["terms_reference"]
+            if getattr(probe, "registered_url", None) != expected_url:
+                raise ValueError("probe URL must match the registered candidate reference")
+            baseline = db.execute(
+                """SELECT * FROM provider_evidence_baselines
+                   WHERE provider_id=? AND evidence_kind=? ORDER BY baseline_id DESC LIMIT 1""",
+                (provider_id,evidence_kind),
+            ).fetchone()
+            baseline_fingerprint = baseline["content_fingerprint"] if baseline else None
+            trusted_probe = replace(probe, baseline_fingerprint=baseline_fingerprint)
+            verification = classify_evidence_probe(trusted_probe)
+            baseline_id = baseline["baseline_id"] if baseline else None
+            cursor = db.execute(
+                """INSERT INTO provider_evidence_verification_events
+                   (provider_id,evidence_kind,evidence_url,baseline_id,outcome,content_fingerprint,
+                    failure_code,http_status,checked_at_utc)
+                   VALUES(?,?,?,?,?,?,?,?,?)""",
+                (provider_id,evidence_kind,expected_url,baseline_id,verification.outcome.value,
+                 verification.content_fingerprint,verification.failure_code,verification.http_status,timestamp),
+            )
+            verification_id = int(cursor.lastrowid)
+            check_id = None
+            if verification.outcome.value in {"verified_unchanged","changed","unavailable","invalid"}:
+                check = db.execute(
+                    """INSERT INTO provider_evidence_checks
+                       (provider_id,evidence_kind,evidence_url,outcome,checked_at_utc,reviewer_id,notes)
+                       VALUES(?,?,?,?,?,?,?)""",
+                    (provider_id,evidence_kind,expected_url,verification.outcome.value,
+                     timestamp,"automated-verifier",verification.failure_code or "Matched human-approved content fingerprint."),
+                )
+                check_id = int(check.lastrowid)
+            db.commit()
+        return {
+            "verification_id": verification_id, "check_id": check_id,
+            "provider_id": provider_id, "evidence_kind": evidence_kind,
+            "outcome": verification.outcome.value,
+            "content_fingerprint": verification.content_fingerprint,
+            "failure_code": verification.failure_code, "http_status": verification.http_status,
+            "baseline_id": baseline_id,
+        }
+
+    def evidence_baseline_history(self, provider_id: str) -> tuple[dict, ...]:
+        with closing(self._connect()) as db:
+            rows = db.execute("SELECT * FROM provider_evidence_baselines WHERE provider_id=? ORDER BY baseline_id", (provider_id,)).fetchall()
+        return tuple(dict(row) for row in rows)
+
+    def automated_evidence_verification_history(self, provider_id: str) -> tuple[dict, ...]:
+        with closing(self._connect()) as db:
+            rows = db.execute("SELECT * FROM provider_evidence_verification_events WHERE provider_id=? ORDER BY verification_id", (provider_id,)).fetchall()
+        return tuple(dict(row) for row in rows)
 
     def record_evidence_check(
         self, provider_id: str, *, evidence_kind: str, evidence_url: str,
