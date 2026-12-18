@@ -143,3 +143,27 @@ benchmark source:
 This is a documentation screen, not a provider certification, API test, legal
 opinion, or proof of account coverage. These providers remain candidates only;
 none is automatically connected or approved by the new source-discovery code.
+
+
+## Supervised execution and lease heartbeat
+
+The scheduled discovery tick now renews its exact provider lease in a background
+heartbeat while a provider adapter is fetching. The heartbeat uses the lease
+token; it cannot renew a superseded worker's lease. If renewal fails, the fetched
+response is discarded and cannot enter discovery. Freshness is checked against
+the fetch completion time after a long request, not merely against the tick's
+start time.
+
+`ScheduledDiscoverySupervisor` provides an interruptible service loop:
+- graceful stop through a stop signal;
+- bounded exponential retry after unexpected tick failures;
+- retry backoff reset after a successful tick;
+- sanitized failure callback for operational logging;
+- cycle-limited execution for controlled service checks.
+
+Run this loop under an external process supervisor with a restart policy. The
+SQLite polling registry survives process restart on one host; expired leases
+become claimable after restart. This implementation is not a distributed
+multi-host scheduler. Production deployment still needs a durable volume,
+single active scheduler instance (or a future shared database/lease service),
+process restart policy, secret injection, metrics/log shipping, and alerting.
