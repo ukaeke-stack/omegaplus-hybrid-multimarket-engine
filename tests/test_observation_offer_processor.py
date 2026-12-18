@@ -4,7 +4,10 @@ import hashlib
 import pytest
 
 from omegaplus_engine.markets.discovery import DiscoveryPolicy, ProviderMarketOffer
-from omegaplus_engine.markets.observation_offer_processor import ObservationOfferProcessor
+from omegaplus_engine.markets.observation_offer_processor import (
+    ObservationOfferProcessor,
+    candidate_registry_authorization_verifier,
+)
 from omegaplus_engine.markets.registry import MarketDiscoveryRegistry
 from omegaplus_engine.data.observation_ledger import ObservationLedger
 from omegaplus_engine.markets.observation_recovery import process_pending_observations
@@ -227,3 +230,50 @@ def test_processor_rejects_provider_revoked_after_capture(tmp_path):
     )
     with pytest.raises(PermissionError, match="not_currently_valid"):
         processor(_row())
+
+
+
+def test_candidate_registry_verifier_requires_current_approval_and_both_evidence_refs():
+    row = _row()
+
+    class FakeCandidateRegistry:
+        active = True
+
+        def eligible_providers(self, *, purpose, now_utc):
+            assert purpose == "live_capture"
+            assert now_utc.tzinfo is not None
+            return ("approved-feed",) if self.active else ()
+
+        def review_history(self, provider_id):
+            assert provider_id == "approved-feed"
+            return ({
+                "decision": "approved",
+                "evidence_references": ("approval-7", "rights-7"),
+                "valid_from_utc": row["authorization_valid_from_utc"],
+                "valid_until_utc": row["authorization_valid_until_utc"],
+            },)
+
+    registry = FakeCandidateRegistry()
+    verifier = candidate_registry_authorization_verifier(registry)
+    assert verifier(row) is True
+    registry.active = False
+    assert verifier(row) is False
+
+
+def test_candidate_registry_verifier_rejects_unmatched_rights_evidence():
+    row = _row()
+
+    class FakeCandidateRegistry:
+        def eligible_providers(self, *, purpose, now_utc):
+            return ("approved-feed",)
+
+        def review_history(self, provider_id):
+            return ({
+                "decision": "approved",
+                "evidence_references": ("approval-7", "different-rights-reference"),
+                "valid_from_utc": row["authorization_valid_from_utc"],
+                "valid_until_utc": row["authorization_valid_until_utc"],
+            },)
+
+    verifier = candidate_registry_authorization_verifier(FakeCandidateRegistry())
+    assert verifier(row) is False
