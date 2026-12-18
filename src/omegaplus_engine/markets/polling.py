@@ -4,6 +4,8 @@ from __future__ import annotations
 from contextlib import closing
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
+import hashlib
+import json
 import secrets
 import sqlite3
 from pathlib import Path
@@ -77,16 +79,95 @@ class ProviderPollingRegistry:
                     occurred_at TEXT NOT NULL
                 )
             """)
+            event_columns = {row["name"] for row in db.execute(
+                "PRAGMA table_info(provider_poll_events)"
+            )}
+            for name in ("previous_hash", "event_hash"):
+                if name not in event_columns:
+                    db.execute(f"ALTER TABLE provider_poll_events ADD COLUMN {name} TEXT")
+            # Rebuild missing hashes in event order for databases created before
+            # hash chaining was introduced. Triggers are restored immediately.
+            db.execute("DROP TRIGGER IF EXISTS provider_poll_events_no_update")
+            db.execute("DROP TRIGGER IF EXISTS provider_poll_events_no_delete")
+            previous_hash = ""
+            for event in db.execute(
+                "SELECT * FROM provider_poll_events ORDER BY event_id"
+            ).fetchall():
+                if event["event_hash"] and event["previous_hash"] is not None:
+                    previous_hash = event["event_hash"]
+                    continue
+                digest = self._event_digest(
+                    event["event_id"], event["provider_id"], event["event_type"],
+                    event["reason_code"], event["actor"], event["occurred_at"],
+                    previous_hash,
+                )
+                db.execute(
+                    "UPDATE provider_poll_events SET previous_hash=?, event_hash=? WHERE event_id=?",
+                    (previous_hash, digest, event["event_id"]),
+                )
+                previous_hash = digest
             db.execute("""
-                CREATE TRIGGER IF NOT EXISTS provider_poll_events_no_update
+                CREATE TRIGGER provider_poll_events_no_update
                 BEFORE UPDATE ON provider_poll_events
                 BEGIN SELECT RAISE(ABORT, 'provider poll events are append-only'); END
             """)
             db.execute("""
-                CREATE TRIGGER IF NOT EXISTS provider_poll_events_no_delete
+                CREATE TRIGGER provider_poll_events_no_delete
                 BEFORE DELETE ON provider_poll_events
                 BEGIN SELECT RAISE(ABORT, 'provider poll events are append-only'); END
             """)
+
+    @staticmethod
+    def _event_digest(event_id: int, provider_id: str, event_type: str,
+                      reason_code: str, actor: str, occurred_at: str,
+                      previous_hash: str) -> str:
+        canonical = json.dumps(
+            [event_id, provider_id, event_type, reason_code, actor,
+             occurred_at, previous_hash],
+            ensure_ascii=False, separators=(",", ":"),
+        ).encode("utf-8")
+        return hashlib.sha256(canonical).hexdigest()
+
+    @classmethod
+    def _append_event(cls, db: sqlite3.Connection, provider_id: str,
+                      event_type: str, reason_code: str, actor: str,
+                      occurred_at: str) -> None:
+        prior = db.execute(
+            "SELECT event_id, event_hash FROM provider_poll_events ORDER BY event_id DESC LIMIT 1"
+        ).fetchone()
+        event_id = (prior["event_id"] + 1) if prior else 1
+        previous_hash = (prior["event_hash"] or "") if prior else ""
+        digest = cls._event_digest(
+            event_id, provider_id, event_type, reason_code, actor,
+            occurred_at, previous_hash,
+        )
+        db.execute("""
+            INSERT INTO provider_poll_events
+                (event_id, provider_id, event_type, reason_code, actor,
+                 occurred_at, previous_hash, event_hash)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, (event_id, provider_id, event_type, reason_code, actor,
+              occurred_at, previous_hash, digest))
+
+    def verify_event_chain(self) -> bool:
+        """Verify event ordering and hash linkage; this is not an external trust anchor."""
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT * FROM provider_poll_events ORDER BY event_id"
+            ).fetchall()
+        previous_hash = ""
+        for event in rows:
+            if event["previous_hash"] != previous_hash:
+                return False
+            expected = self._event_digest(
+                event["event_id"], event["provider_id"], event["event_type"],
+                event["reason_code"], event["actor"], event["occurred_at"],
+                previous_hash,
+            )
+            if event["event_hash"] != expected:
+                return False
+            previous_hash = expected
+        return True
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=10, isolation_level=None)
@@ -231,12 +312,10 @@ class ProviderPollingRegistry:
                   safe_error_code, stamp, provider_id))
             # Keep every retryable outcome in the append-only audit stream;
             # health state alone only retains the latest failure.
-            db.execute("""
-                INSERT INTO provider_poll_events
-                    (provider_id, event_type, reason_code, actor, occurred_at)
-                VALUES (?, ?, ?, ?, ?)
-            """, (provider_id, "poll_succeeded" if success else "poll_failed",
-                  "ok" if success else safe_error_code, safe_actor, stamp))
+            self._append_event(
+                db, provider_id, "poll_succeeded" if success else "poll_failed",
+                "ok" if success else safe_error_code, safe_actor, stamp,
+            )
             db.commit()
 
     def quarantine(self, provider_id: str, *, lease_token: str, reason_code: str,
@@ -266,11 +345,9 @@ class ProviderPollingRegistry:
                     lease_until=NULL, lease_token=NULL, updated_at=?
                 WHERE provider_id=?
             """, (stamp, safe_reason_code, safe_reason_code, stamp, provider_id))
-            db.execute("""
-                INSERT INTO provider_poll_events
-                    (provider_id, event_type, reason_code, actor, occurred_at)
-                VALUES (?, 'quarantined', ?, ?, ?)
-            """, (provider_id, safe_reason_code, safe_actor, stamp))
+            self._append_event(
+                db, provider_id, "quarantined", safe_reason_code, safe_actor, stamp,
+            )
             db.commit()
 
     def clear_quarantine(self, provider_id: str, *, reviewed_by: str,
@@ -298,7 +375,8 @@ class ProviderPollingRegistry:
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
-                "SELECT quarantined_at FROM provider_poll_state WHERE provider_id=?",
+                """SELECT quarantined_at, lease_until, lease_token
+                   FROM provider_poll_state WHERE provider_id=?""",
                 (provider_id,),
             ).fetchone()
             if row is None:
@@ -307,16 +385,23 @@ class ProviderPollingRegistry:
             if row["quarantined_at"] is None:
                 db.rollback()
                 raise RuntimeError("provider is not quarantined")
-            db.execute("""
+            # A quarantined feed must not retain a worker lease. Refuse recovery
+            # if state is inconsistent rather than silently reviving a worker.
+            if row["lease_until"] is not None or row["lease_token"] is not None:
+                db.rollback()
+                raise RuntimeError("quarantined provider still has an active lease")
+            changed = db.execute("""
                 UPDATE provider_poll_state SET quarantined_at=NULL, quarantine_reason=NULL,
                     consecutive_failures=0, last_error=NULL, next_poll_at=?,
-                    updated_at=? WHERE provider_id=?
-            """, (stamp, stamp, provider_id))
-            db.execute("""
-                INSERT INTO provider_poll_events
-                    (provider_id, event_type, reason_code, actor, occurred_at)
-                VALUES (?, 'quarantine_cleared', ?, ?, ?)
-            """, (provider_id, review_reason, reviewer, stamp))
+                    updated_at=? WHERE provider_id=? AND quarantined_at IS NOT NULL
+                    AND lease_until IS NULL AND lease_token IS NULL
+            """, (stamp, stamp, provider_id)).rowcount
+            if changed != 1:
+                db.rollback()
+                raise RuntimeError("provider quarantine state changed during recovery")
+            self._append_event(
+                db, provider_id, "quarantine_cleared", review_reason, reviewer, stamp,
+            )
             db.commit()
 
     def events(self, provider_id: str) -> list[dict]:
