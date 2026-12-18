@@ -36,13 +36,14 @@ def test_poll_success_resets_failures_and_schedules_next_interval(tmp_path):
     assert registry.claim_due("licensed-feed", authorized_providers=ALLOWED, now=NOW)
     registry.finish("licensed-feed", success=False, now=NOW, error_code="timeout")
     assert registry.health("licensed-feed")["consecutive_failures"] == 1
-    assert registry.claim_due("licensed-feed", authorized_providers=ALLOWED, now=NOW + timedelta(seconds=1))
-    registry.finish("licensed-feed", success=True, now=NOW + timedelta(seconds=1))
+    success_time = NOW + timedelta(seconds=120)
+    assert registry.claim_due("licensed-feed", authorized_providers=ALLOWED, now=success_time)
+    registry.finish("licensed-feed", success=True, now=success_time)
     health = registry.health("licensed-feed")
     assert health["consecutive_failures"] == 0
     assert health["last_error"] is None
-    assert health["last_success_at"] == (NOW + timedelta(seconds=1)).isoformat()
-    assert health["next_poll_at"] == (NOW + timedelta(seconds=61)).isoformat()
+    assert health["last_success_at"] == success_time.isoformat()
+    assert health["next_poll_at"] == (success_time + timedelta(seconds=60)).isoformat()
 
 
 def test_failure_uses_bounded_exponential_backoff(tmp_path):
