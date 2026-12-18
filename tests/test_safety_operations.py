@@ -159,3 +159,42 @@ def test_outbox_audit_history_is_append_only(tmp_path):
         registry._db.execute("DELETE FROM safety_operation_events")
     assert queue.get(request["operation_id"])["events"][0]["event_type"] == "requested"
     registry.close()
+
+
+def test_expired_lease_cannot_complete_or_fail_even_before_reclaim(tmp_path):
+    registry, queue = make_outbox(tmp_path)
+    request = queue.enqueue("over_2_5", "suspended", reason="integrity alert",
+                            actor="safety-operator", occurred_at_utc=NOW)
+    claim = queue.claim("worker-a", now=NOW, lease_seconds=2)
+    expired_at = NOW + timedelta(seconds=3)
+    with pytest.raises(PermissionError, match="expired"):
+        queue.complete(request["operation_id"], claim["lease_token"],
+                       committed_at=expired_at)
+    with pytest.raises(PermissionError, match="expired"):
+        queue.fail(request["operation_id"], claim["lease_token"], error="late failure",
+                   retryable=True, now=expired_at)
+    assert registry.get_state("over_2_5")["state"] == "benchmark_blocked"
+    assert queue.get(request["operation_id"])["status"] == "leased"
+    registry.close()
+
+
+def test_state_event_and_outbox_commit_roll_back_together(tmp_path):
+    registry, queue = make_outbox(tmp_path)
+    request = queue.enqueue("over_2_5", "suspended", reason="integrity alert",
+                            actor="safety-operator", occurred_at_utc=NOW)
+    claim = queue.claim("worker-a", now=NOW)
+    registry._db.execute("""
+        CREATE TRIGGER force_outbox_commit_failure
+        BEFORE UPDATE OF status ON safety_operations
+        WHEN NEW.status = 'committed'
+        BEGIN SELECT RAISE(ABORT, 'injected commit-path failure'); END
+    """)
+    with pytest.raises(sqlite3.IntegrityError, match="injected commit-path failure"):
+        queue.complete(request["operation_id"], claim["lease_token"],
+                       committed_at=NOW + timedelta(seconds=1))
+    assert registry.get_state("over_2_5")["state"] == "benchmark_blocked"
+    assert queue.get(request["operation_id"])["status"] == "leased"
+    assert [event["event_type"] for event in queue.get(request["operation_id"])["events"]] == [
+        "requested", "claimed"
+    ]
+    registry.close()
