@@ -101,6 +101,33 @@ class ProviderPollingRegistry:
             db.commit()
             return lease_token
 
+    def renew(self, provider_id: str, *, lease_token: str, now: datetime) -> datetime:
+        """Extend only the caller's still-live lease; stale workers cannot revive it."""
+        if not isinstance(lease_token, str) or not lease_token:
+            raise ValueError("lease_token must be non-empty")
+        current = _utc(now)
+        stamp = current.isoformat()
+        lease_until = (current + timedelta(seconds=self.lease_seconds)).isoformat()
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT lease_until, lease_token FROM provider_poll_state WHERE provider_id=?",
+                (provider_id,),
+            ).fetchone()
+            if row is None:
+                db.rollback()
+                raise KeyError(provider_id)
+            if (row["lease_until"] is None or row["lease_until"] <= stamp
+                    or not secrets.compare_digest(row["lease_token"] or "", lease_token)):
+                db.rollback()
+                raise RuntimeError("provider poll lease is missing or expired")
+            db.execute(
+                "UPDATE provider_poll_state SET lease_until=?, updated_at=? WHERE provider_id=?",
+                (lease_until, stamp, provider_id),
+            )
+            db.commit()
+        return current + timedelta(seconds=self.lease_seconds)
+
     def finish(self, provider_id: str, *, lease_token: str, success: bool,
                now: datetime, error_code: str | None = None) -> None:
         if not isinstance(lease_token, str) or not lease_token:
