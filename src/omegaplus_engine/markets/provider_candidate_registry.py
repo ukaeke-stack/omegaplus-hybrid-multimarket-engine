@@ -671,6 +671,7 @@ class ProviderCandidateRegistry:
                                 if row["evidence_kind"] == "api_documentation"
                                 else candidate["terms_reference"])
                 if expected_url != row["evidence_url"]:
+                    block_retry("registered_evidence_url_mismatch")
                     continue
                 # Re-evaluate all live-capture capability and evidence gates at claim time.
                 approval_data = {
@@ -710,7 +711,13 @@ class ProviderCandidateRegistry:
                     block_retry("provider_evidence_changed_or_invalid")
                     continue
                 token = uuid4().hex
-                event_type = "reclaimed" if latest is not None else "claimed"
+                expired_prior_lease = bool(
+                    latest is not None
+                    and latest["event_type"] in {"claimed", "reclaimed"}
+                    and latest["lease_expires_at_utc"]
+                    and latest["lease_expires_at_utc"] <= now_text
+                )
+                event_type = "reclaimed" if expired_prior_lease else "claimed"
                 db.execute(
                     """INSERT INTO provider_evidence_retry_lease_events
                        (retry_event_id,provider_id,evidence_kind,event_type,lease_token,
@@ -745,7 +752,7 @@ class ProviderCandidateRegistry:
             ).fetchone()
             if (latest is None or latest["event_type"] not in {"claimed","reclaimed"}
                 or latest["lease_token"] != lease_token or latest["lease_owner"] != lease_owner
-                or (latest["lease_expires_at_utc"] and latest["lease_expires_at_utc"] < timestamp)):
+                or (latest["lease_expires_at_utc"] and latest["lease_expires_at_utc"] <= timestamp)):
                 raise ValueError("retry lease is missing, expired, or not owned by this worker")
             cursor = db.execute(
                 """INSERT INTO provider_evidence_retry_lease_events
