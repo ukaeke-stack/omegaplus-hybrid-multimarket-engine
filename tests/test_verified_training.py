@@ -40,7 +40,7 @@ def test_expected_goals_training_requires_verified_artifact(tmp_path):
     path = tmp_path / "data.json"
     _artifact(path)
     run = train_expected_goals_from_verified_artifact(
-        path, fit_cutoff_utc=datetime(2025, 1, 20, tzinfo=timezone.utc)
+        path, fit_cutoff_utc=datetime(2025, 3, 1, tzinfo=timezone.utc)
     )
     assert run.model.training_rows == 6
     assert run.provenance.dataset_record_count == 6
@@ -51,7 +51,7 @@ def test_poisson_training_retains_dataset_provenance(tmp_path):
     path = tmp_path / "data.json"
     _artifact(path)
     run = train_decayed_poisson_or_dixon_coles_from_verified_artifact(
-        path, fit_cutoff_utc=datetime(2025, 1, 20, tzinfo=timezone.utc),
+        path, fit_cutoff_utc=datetime(2025, 3, 1, tzinfo=timezone.utc),
         half_life_days=60, rho=-0.05,
     )
     assert run.model.training_rows == 6
@@ -64,7 +64,7 @@ def test_corrupt_artifact_cannot_train(tmp_path):
     path.write_text('{"artifact_version":"bad"}', encoding="utf-8")
     with pytest.raises(ValueError):
         train_expected_goals_from_verified_artifact(
-            path, fit_cutoff_utc=datetime(2025, 1, 20, tzinfo=timezone.utc)
+            path, fit_cutoff_utc=datetime(2025, 3, 1, tzinfo=timezone.utc)
         )
 
 
@@ -73,5 +73,5 @@ def test_fit_cutoff_is_required_and_timezone_aware(tmp_path):
     _artifact(path)
     with pytest.raises(ValueError, match="timezone-aware"):
         train_expected_goals_from_verified_artifact(
-            path, fit_cutoff_utc=datetime(2025, 1, 20)
+            path, fit_cutoff_utc=datetime(2025, 3, 1)
         )
