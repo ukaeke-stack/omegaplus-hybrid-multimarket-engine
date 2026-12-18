@@ -150,3 +150,73 @@ def coverage_report(
             "requests and the account's plan/quota before production ingestion."
         ),
     }
+
+
+def audit_historical_season_coverage(
+    competitions: list[Competition],
+    *,
+    required_seasons: tuple[int, ...],
+    country: str | None = None,
+    name_terms: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    """Audit observed season years for a caller-defined competition target.
+
+    This function deliberately accepts explicit target criteria rather than
+    assuming provider league IDs or subscription access for a competition.
+    """
+    if not required_seasons:
+        raise ValueError("required_seasons must contain at least one season year")
+    if any(
+        isinstance(year, bool) or not isinstance(year, int) or year < 1900
+        for year in required_seasons
+    ):
+        raise ValueError("required_seasons must contain valid four-digit years")
+    if country is not None and (not isinstance(country, str) or not country.strip()):
+        raise ValueError("country must be a non-empty string when supplied")
+    if any(not isinstance(term, str) or not term.strip() for term in name_terms):
+        raise ValueError("name_terms must contain non-empty strings")
+
+    normalized_terms = tuple(term.casefold() for term in name_terms)
+    candidates = [
+        item for item in competitions
+        if (country is None or item.country.casefold() == country.casefold())
+        and (
+            not normalized_terms
+            or any(term in item.name.casefold() for term in normalized_terms)
+        )
+    ]
+    required = sorted(set(required_seasons))
+    if len(candidates) == 1:
+        observed = set(candidates[0].seasons)
+        missing = [year for year in required if year not in observed]
+        status = "complete" if not missing else "incomplete"
+        selected = [{
+            "provider_league_id": candidates[0].provider_league_id,
+            "name": candidates[0].name,
+            "country": candidates[0].country,
+            "observed_seasons": sorted(observed),
+            "missing_required_seasons": missing,
+        }]
+    elif not candidates:
+        status = "not_observed"
+        selected = []
+    else:
+        status = "ambiguous"
+        selected = [{
+            "provider_league_id": item.provider_league_id,
+            "name": item.name,
+            "country": item.country,
+            "observed_seasons": list(item.seasons),
+        } for item in candidates]
+
+    return {
+        "required_seasons": required,
+        "candidate_count": len(candidates),
+        "coverage_status": status,
+        "matches": selected,
+        "subscription_entitlement": "not_verified",
+        "note": (
+            "This audit measures season metadata returned by the provider catalogue only. "
+            "It does not prove fixture availability or historical match-result completeness."
+        ),
+    }
