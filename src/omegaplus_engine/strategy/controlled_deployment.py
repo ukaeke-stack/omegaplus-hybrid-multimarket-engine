@@ -369,11 +369,17 @@ class ControlledDeploymentAdapter:
             return {"decision": "reconciled_not_applied"}
         return {"decision": "unresolved", "reason": outcome}
 
-    def deploy(
+    def _deploy_verified_evidence(
         self, *, policy_evidence: ReleaseEvidence, release_id: str,
         expected_current_release_id: str | None, expected_current_digest: str | None = None,
         idempotency_key: str, now: datetime | None = None,
     ) -> dict[str, object]:
+        """Internal execution primitive; use SignedEvidenceDeploymentGate.deploy publicly.
+
+        Callers must authenticate and bind the signed evidence envelope before
+        reaching this method. The adapter intentionally exposes no unsigned
+        public deploy method.
+        """
         gate = evaluate_release(self.gate_policy, policy_evidence, now=now)
         if gate["decision"] != "eligible_for_separate_deployment_authorization":
             return {"decision": "blocked", "reason": "release_gates_failed",
