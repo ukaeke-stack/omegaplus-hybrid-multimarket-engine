@@ -54,3 +54,6 @@ Timestamps must be ISO-8601 and include a timezone. Scores must be non-negative 
 - Store credentials in deployment secrets, never in Git.
 
 See [market discovery and per-user betting controls](docs/AUTONOMOUS_MARKET_DISCOVERY_AND_USER_BETTING.md), [the architecture and validation plan](docs/ENGINE_ARCHITECTURE.md), the [multimarket catalogue and release gates](docs/MULTIMARKET_CATALOG_AND_GATES.md), the [owner's autonomous production authorization](docs/PRODUCTION_AUTONOMY_AUTHORIZATION.md), and the [market definitions in code](src/omegaplus_engine/markets/catalog.py).
+## Multi-selection slips
+
+Users can assemble a personal slip from multiple verified, previously analyzed forecast selections and export a 1080px JPEG ticket. The slip does not place a wager. SportyBet booking-code creation is intentionally unavailable until an officially supported and contractually authorized API is provided. See [multi-selection slips and export](docs/MULTI_SELECTION_SLIPS_AND_EXPORT.md).
