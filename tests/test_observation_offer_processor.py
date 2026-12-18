@@ -64,6 +64,7 @@ def _processor(path, *, verifier=lambda row, offer: row["source_record_id"] == "
         MarketDiscoveryRegistry(path),
         decoder=lambda _payload, _row: _offer(),
         identity_verifier=verifier,
+        current_authorization_verifier=lambda _row: True,
         policy=policy,
         approved_provider_ids=frozenset({"approved-feed"}),
     )
@@ -165,6 +166,7 @@ def test_processor_rejects_provider_timestamp_after_local_capture(tmp_path):
         MarketDiscoveryRegistry(tmp_path / "future.sqlite"),
         decoder=lambda _payload, _row: replace(offer, source_observed_at=future),
         identity_verifier=lambda _row, _offer: True,
+        current_authorization_verifier=lambda _row: True,
         policy=policy,
         approved_provider_ids=frozenset({"approved-feed"}),
     )
@@ -202,3 +204,26 @@ def test_real_ledger_claim_flows_through_processor_before_ack(tmp_path):
     registry = MarketDiscoveryRegistry(market_db)
     assert len(registry.list_markets(eligible_only=True)) == 1
     assert len(registry.pending_training()) == 1
+
+
+
+def test_processor_rejects_provider_revoked_after_capture(tmp_path):
+    policy = DiscoveryPolicy(
+        minimum_data_coverage=0.7,
+        minimum_settlement_reliability=0.98,
+        minimum_sample_size=500,
+        minimum_source_quality=0.8,
+        minimum_competition_coverage=0.3,
+        maximum_resource_cost=100,
+        authorized_providers=frozenset({"approved-feed"}),
+    )
+    processor = ObservationOfferProcessor(
+        MarketDiscoveryRegistry(tmp_path / "revoked.sqlite"),
+        decoder=lambda _payload, _row: _offer(),
+        identity_verifier=lambda _row, _offer: True,
+        current_authorization_verifier=lambda _row: False,
+        policy=policy,
+        approved_provider_ids=frozenset({"approved-feed"}),
+    )
+    with pytest.raises(PermissionError, match="not_currently_valid"):
+        processor(_row())
