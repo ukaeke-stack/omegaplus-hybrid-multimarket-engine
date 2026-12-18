@@ -12,7 +12,7 @@ class FakeAdapter:
     def __init__(self):
         self.calls = []
 
-    def deploy(self, **kwargs):
+    def _deploy_verified_evidence(self, **kwargs):
         self.calls.append(kwargs)
         return {"decision": "blocked", "reason": "adapter_disabled"}
 
@@ -70,7 +70,7 @@ def test_invalid_or_untrusted_signed_evidence_never_reaches_deployment():
 @pytest.mark.parametrize(
     ("adapter", "verifier", "message"),
     [
-        (object(), FakeManagedVerifier(), "adapter must provide deploy"),
+        (object(), FakeManagedVerifier(), "deployment core must provide internal verified-evidence execution"),
         (FakeAdapter(), object(), "verifier must provide verify"),
     ],
 )

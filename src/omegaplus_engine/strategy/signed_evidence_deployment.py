@@ -14,7 +14,7 @@ from typing import Protocol
 
 
 class _DeploymentAdapter(Protocol):
-    def deploy(self, **kwargs) -> dict[str, object]: ...
+    def _deploy_verified_evidence(self, **kwargs) -> dict[str, object]: ...
 
 
 class _EvidenceVerifier(Protocol):
@@ -31,8 +31,8 @@ class SignedEvidenceDeploymentGate:
         evidence_verifier: _EvidenceVerifier,
         max_evidence_age_seconds: int = 900,
     ) -> None:
-        if not callable(getattr(adapter, "deploy", None)):
-            raise TypeError("deployment adapter must provide deploy()")
+        if not callable(getattr(adapter, "_deploy_verified_evidence", None)):
+            raise TypeError("deployment core must provide internal verified-evidence execution")
         if not callable(getattr(evidence_verifier, "verify", None)):
             raise TypeError("evidence verifier must provide verify()")
         if (isinstance(max_evidence_age_seconds, bool)
@@ -70,7 +70,7 @@ class SignedEvidenceDeploymentGate:
                 "reason": "signed_release_evidence_rejected",
                 "detail": str(exc),
             }
-        return self.__adapter.deploy(
+        return self.__adapter._deploy_verified_evidence(
             policy_evidence=evidence,
             release_id=release_id,
             expected_current_release_id=expected_current_release_id,
