@@ -448,10 +448,11 @@ def test_fixture_to_record_rejects_non_datetime_retrieval_time(bad_retrieval_tim
         fixture_to_record(fixture(status="NS"), retrieved_at_utc=bad_retrieval_time)
 
 
-def test_fixture_to_record_rejects_retrieval_before_kickoff():
-    before_kickoff = datetime(2026, 12, 18, 14, 59, tzinfo=timezone.utc)
-    with pytest.raises(ValueError, match="cannot precede fixture kickoff"):
-        fixture_to_record(fixture(status="NS"), retrieved_at_utc=before_kickoff)
+def test_fixture_to_record_accepts_pre_kickoff_metadata_retrieval():
+    before_kickoff = datetime(2026, 12, 18, 10, 0, tzinfo=timezone.utc)
+    record = fixture_to_record(fixture(status="NS"), retrieved_at_utc=before_kickoff)
+    assert record.retrieved_at_utc == before_kickoff
+    assert record.retrieved_at_utc < record.kickoff_utc
 
 
 @pytest.mark.parametrize("bad_status", [None, [], {}, 7, " "])
