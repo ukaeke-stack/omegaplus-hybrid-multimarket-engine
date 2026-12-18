@@ -16,6 +16,12 @@ from .discovery import (
 from .registry import MarketDiscoveryRegistry
 from .polling import ProviderPollingRegistry
 from .provider_sources import FailureDisposition, classify_provider_failure
+from omegaplus_engine.data.observation_ledger import ObservationLedger
+from .capture import (
+    CaptureAuthorization,
+    ProviderMarketSnapshot,
+    capture_provider_observation_batch,
+)
 
 
 class MarketFeedAdapter(Protocol):
@@ -104,7 +110,8 @@ def _fetch_with_lease_heartbeat(
     interval_seconds: float,
     clock: Callable[[], datetime],
     initial_now: datetime,
-) -> tuple[tuple[ProviderMarketOffer, ...], datetime, bool]:
+    require_snapshot: bool = False,
+) -> tuple[tuple[ProviderMarketOffer, ...], datetime, bool, ProviderMarketSnapshot | None]:
     """Fetch offers while renewing the exact lease on a background heartbeat."""
     if interval_seconds <= 0:
         raise ValueError("lease heartbeat interval must be positive")
@@ -134,7 +141,17 @@ def _fetch_with_lease_heartbeat(
     fetch_error: BaseException | None = None
     offers: tuple[ProviderMarketOffer, ...] = ()
     try:
-        offers = tuple(adapter.fetch_market_offers())
+        if require_snapshot:
+            fetch_snapshot = getattr(adapter, "fetch_market_snapshot", None)
+            if not callable(fetch_snapshot):
+                raise TypeError("ledger-enabled adapters must implement fetch_market_snapshot")
+            snapshot = fetch_snapshot()
+            if not isinstance(snapshot, ProviderMarketSnapshot):
+                raise TypeError("fetch_market_snapshot must return ProviderMarketSnapshot")
+            offers = tuple(snapshot.offers)
+        else:
+            snapshot = None
+            offers = tuple(adapter.fetch_market_offers())
     except BaseException as exc:
         fetch_error = exc
     finally:
@@ -146,7 +163,7 @@ def _fetch_with_lease_heartbeat(
     if fetch_error is not None:
         raise fetch_error
     completion_time = clock() if heartbeat_count else initial_now
-    return offers, completion_time, heartbeat_count > 0
+    return offers, completion_time, heartbeat_count > 0, snapshot
 
 def run_scheduled_discovery_cycle(
     adapters: Iterable[MarketFeedAdapter],
@@ -161,6 +178,8 @@ def run_scheduled_discovery_cycle(
     maximum_future_skew_seconds: int = 30,
     lease_heartbeat_interval_seconds: float = 30.0,
     clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    observation_ledger: ObservationLedger | None = None,
+    capture_authorizations: dict[str, CaptureAuthorization] | None = None,
 ) -> ScheduledDiscoveryResult:
     """Poll due, allowlisted adapters; quarantine integrity failures.
 
@@ -178,6 +197,10 @@ def run_scheduled_discovery_cycle(
             or lease_heartbeat_interval_seconds <= 0
             or lease_heartbeat_interval_seconds >= polling_registry.lease_seconds):
         raise ValueError("lease heartbeat interval must be positive and shorter than the lease")
+    if observation_ledger is not None and capture_authorizations is None:
+        raise ValueError("capture_authorizations are required when observation ledger is enabled")
+    if observation_ledger is None and capture_authorizations:
+        raise ValueError("capture_authorizations require an observation ledger")
     clock_now = clock()
     if clock_now.tzinfo is None or clock_now.utcoffset() is None:
         raise ValueError("heartbeat clock must return timezone-aware timestamps")
@@ -219,11 +242,24 @@ def run_scheduled_discovery_cycle(
             continue
         fetch_completed_at = now
         try:
-            provider_offers, fetch_completed_at, _ = _fetch_with_lease_heartbeat(
+            provider_offers, fetch_completed_at, _, snapshot = _fetch_with_lease_heartbeat(
                 adapter, polling_registry, provider_id, lease_token,
                 interval_seconds=lease_heartbeat_interval_seconds,
                 clock=clock, initial_now=now,
+                require_snapshot=observation_ledger is not None,
             )
+            if observation_ledger is not None:
+                authorization = capture_authorizations.get(provider_id)
+                if authorization is None:
+                    raise PermissionError("provider has no active capture authorization")
+                if snapshot is None:
+                    raise TypeError("ledger-enabled provider fetch returned no observation snapshot")
+                capture_provider_observation_batch(
+                    snapshot.observation, observation_ledger,
+                    authorization=authorization,
+                    authorized_providers=policy.authorized_providers,
+                    captured_at_utc=fetch_completed_at,
+                )
             if any(offer.provider != provider_id for offer in provider_offers):
                 raise ValueError("market adapter returned an offer for a different provider")
             if any(not offer.source_authorized for offer in provider_offers):
