@@ -33,17 +33,21 @@ def test_new_observation_is_durably_queued_and_survives_restart(tmp_path):
     assert pending[0]["payload_sha256"]
 
 
-def test_processing_acknowledgement_is_idempotent_and_append_only(tmp_path):
+def test_processing_acknowledgement_is_lease_fenced_and_append_only(tmp_path):
     path = tmp_path / "observations.sqlite"
     observed = datetime.now(timezone.utc)
     ledger = ObservationLedger(path)
     observation_id = capture(ledger, observed_at=observed)
+    claim = ledger.claim_pending_processing(
+        worker_id="worker-a", now_utc=observed, lease_seconds=60
+    )[0]
+    token = claim["lease_token"]
 
     assert ledger.mark_observation_processed(
-        observation_id, "contract-abc", processed_at_utc=observed
+        observation_id, "contract-abc", lease_token=token, processed_at_utc=observed
     ) is True
     assert ledger.mark_observation_processed(
-        observation_id, "contract-abc", processed_at_utc=observed
+        observation_id, "contract-abc", lease_token=token, processed_at_utc=observed
     ) is False
     assert ledger.pending_processing() == ()
     events = ledger.processing_events(observation_id)
@@ -51,17 +55,22 @@ def test_processing_acknowledgement_is_idempotent_and_append_only(tmp_path):
     assert events[-1]["contract_id"] == "contract-abc"
 
 
-def test_observation_cannot_be_reconciled_to_two_contracts(tmp_path):
+def test_processed_observation_cannot_be_reassigned(tmp_path):
     ledger = ObservationLedger(tmp_path / "observations.sqlite")
     observed = datetime.now(timezone.utc)
     observation_id = capture(ledger, observed_at=observed)
-    ledger.mark_observation_processed(
-        observation_id, "contract-abc", processed_at_utc=observed
+    claim = ledger.claim_pending_processing(
+        worker_id="worker-a", now_utc=observed, lease_seconds=60
+    )[0]
+    assert ledger.mark_observation_processed(
+        observation_id, "contract-abc", lease_token=claim["lease_token"],
+        processed_at_utc=observed,
     )
-    with pytest.raises(ValueError, match="different contract"):
-        ledger.mark_observation_processed(
-            observation_id, "contract-other", processed_at_utc=observed
-        )
+    assert not ledger.mark_observation_processed(
+        observation_id, "contract-other", lease_token=claim["lease_token"],
+        processed_at_utc=observed,
+    )
+    assert ledger.processing_events(observation_id)[-1]["contract_id"] == "contract-abc"
 
 
 def test_duplicate_capture_does_not_create_duplicate_recovery_events(tmp_path):
@@ -76,7 +85,7 @@ def test_duplicate_capture_does_not_create_duplicate_recovery_events(tmp_path):
 
 def test_unknown_observation_cannot_be_acknowledged(tmp_path):
     ledger = ObservationLedger(tmp_path / "observations.sqlite")
-    with pytest.raises(KeyError, match="unknown observation"):
-        ledger.mark_observation_processed(
-            999, "contract-abc", processed_at_utc=datetime.now(timezone.utc)
-        )
+    assert ledger.mark_observation_processed(
+        999, "contract-abc", lease_token="not-a-lease",
+        processed_at_utc=datetime.now(timezone.utc),
+    ) is False
