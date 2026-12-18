@@ -470,7 +470,7 @@ def test_runtime_keeps_quarantined_provider_blocked_after_process_restart(tmp_pa
 
 
 
-def def test_supervisor_tick_cannot_bypass_unreviewed_provider_gate(tmp_path):
+def test_supervisor_tick_cannot_bypass_unreviewed_provider_gate(tmp_path):
     now = datetime.now(timezone.utc)
     candidate_registry = ProviderCandidateRegistry(tmp_path / "candidates.sqlite")
     candidate_registry.record_discovery(
