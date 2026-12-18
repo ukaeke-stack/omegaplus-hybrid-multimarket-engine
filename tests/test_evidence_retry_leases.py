@@ -202,3 +202,28 @@ def test_dispatch_exception_is_sanitized_and_lease_is_closed(tmp_path):
     assert result["error_code"] == "RuntimeError"
     assert "secret response token" not in str(result)
     assert registry.evidence_retry_lease_history("provider-a")[-1]["event_type"] == "worker_error"
+
+
+def test_retry_after_worker_error_is_a_new_claim_not_a_lease_reclaim(tmp_path):
+    registry = approved_registry(tmp_path / "registry.sqlite")
+    failed = registry.run_one_evidence_retry(
+        now_utc=NOW, lease_owner="worker-a",
+        dispatch=lambda *_: (_ for _ in ()).throw(RuntimeError("temporary failure")),
+    )
+    assert failed["lease_outcome"] == "worker_error"
+
+    class DeferredAgain:
+        probe = None
+        disposition = "deferred"
+        retry_eligible_at_utc = NOW + timedelta(seconds=60)
+        safe_code = "host_rate_limited"
+
+    retried = registry.run_one_evidence_retry(
+        now_utc=NOW, lease_owner="worker-b",
+        dispatch=lambda *_: DeferredAgain(),
+    )
+    assert retried["lease_outcome"] == "released"
+    assert [
+        event["event_type"]
+        for event in registry.evidence_retry_lease_history("provider-a")
+    ] == ["claimed", "worker_error", "claimed", "released"]
