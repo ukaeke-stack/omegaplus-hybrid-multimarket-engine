@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import json
-from typing import Iterable
+from typing import Iterable, Mapping
 
 from omegaplus_engine.data.ingest import MatchRecord
 
@@ -28,6 +28,7 @@ class ResultSourceTrustPolicy:
     trusted_source_ids: frozenset[str]
     minimum_independent_sources: int = 2
     policy_version: str = "result-source-trust-v1"
+    source_independence_groups: Mapping[str, str] | None = None
 
     def __post_init__(self) -> None:
         sources = frozenset(self.trusted_source_ids)
@@ -42,6 +43,13 @@ class ResultSourceTrustPolicy:
         if not isinstance(self.policy_version, str) or not self.policy_version.strip():
             raise ValueError("policy_version must be non-empty")
         object.__setattr__(self, "trusted_source_ids", sources)
+        if self.source_independence_groups is not None:
+            groups = dict(self.source_independence_groups)
+            if any(not isinstance(source, str) or source not in sources for source in groups):
+                raise ValueError("source independence groups must reference trusted source identifiers")
+            if any(not isinstance(group, str) or not group.strip() for group in groups.values()):
+                raise ValueError("source independence group identifiers must be non-empty")
+            object.__setattr__(self, "source_independence_groups", groups)
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +111,10 @@ def reconcile_result_sources(
 
     if len(seen_sources) < policy.minimum_independent_sources:
         raise ValueError("insufficient independent result sources")
+    if policy.source_independence_groups is not None:
+        groups = [policy.source_independence_groups.get(source) for source in seen_sources]
+        if any(group is None for group in groups) or len(set(groups)) < policy.minimum_independent_sources:
+            raise ValueError("insufficient independent result source groups")
 
     first, first_source, first_kickoff, _ = normalized[0]
     fixture_identity = (
