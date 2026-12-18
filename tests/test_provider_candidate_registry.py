@@ -21,6 +21,18 @@ def candidate(**changes):
     return ProviderSourceCandidate(**values)
 
 
+
+def record_fresh_evidence(registry, provider_id="feed-a", checked_at=NOW):
+    for kind, url in (
+        ("api_documentation", "https://feed.example/docs"),
+        ("terms", "https://feed.example/terms"),
+    ):
+        registry.record_evidence_check(
+            provider_id, evidence_kind=kind, evidence_url=url,
+            outcome="verified_unchanged", reviewer_id="reviewer-7",
+            notes="Manually reviewed registered evidence.", checked_at_utc=checked_at,
+        )
+
 def test_discovery_is_durable_and_idempotent(tmp_path):
     path = tmp_path / "providers.sqlite"
     registry = ProviderCandidateRegistry(path)
@@ -70,6 +82,7 @@ def test_approval_is_separate_from_historical_benchmark_eligibility(tmp_path):
         evidence_references=("https://feed.example/docs", "https://feed.example/terms"),
         reviewed_at_utc=NOW, valid_from_utc=NOW, valid_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
     )
+    record_fresh_evidence(registry)
     assert registry.eligible_providers(purpose="live_capture", now_utc=NOW) == ("feed-a",)
     assert registry.eligible_providers(purpose="historical_benchmark", now_utc=NOW) == ()
 
@@ -136,6 +149,7 @@ def test_approval_requires_validity_bounds_and_expires(tmp_path):
         reviewed_at_utc=NOW, valid_from_utc=NOW,
         valid_until_utc=datetime(2026, 12, 19, tzinfo=timezone.utc),
     )
+    record_fresh_evidence(registry)
     assert registry.eligible_providers(purpose="live_capture", now_utc=NOW) == ("feed-a",)
     after_expiry = datetime(2026, 12, 20, tzinfo=timezone.utc)
     assert registry.eligible_providers(purpose="live_capture", now_utc=after_expiry) == ()
