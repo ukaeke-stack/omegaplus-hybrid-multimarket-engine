@@ -275,3 +275,53 @@ def test_discovery_failure_audit_is_append_only(tmp_path):
             )
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
             db.execute("DELETE FROM provider_discovery_failures")
+
+
+def test_human_identity_review_is_append_only_and_does_not_merge_candidates(tmp_path):
+    import sqlite3
+
+    registry = ProviderCandidateRegistry(tmp_path / "providers.sqlite")
+    registry.record_discoveries(
+        (candidate("provider-a"), candidate("provider-b")),
+        discovered_at_utc=NOW,
+    )
+    event_id = registry.review_identity_match(
+        "provider-b", "provider-a", decision="same_entity",
+        reviewer_id="reviewer-7",
+        reason="Verified legal entity documents and API ownership.",
+        evidence_references=("https://provider.example/legal-entity",),
+        reviewed_at_utc=NOW,
+    )
+    history = registry.identity_review_history("provider-a", "provider-b")
+    assert history[0]["event_id"] == event_id
+    assert history[0]["left_provider_id"] == "provider-a"
+    assert history[0]["right_provider_id"] == "provider-b"
+    assert registry.get_candidate("provider-a") is not None
+    assert registry.get_candidate("provider-b") is not None
+    assert registry.eligible_providers(purpose="live_capture", now_utc=NOW) == ()
+
+    with sqlite3.connect(registry.path) as db:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            db.execute(
+                "UPDATE provider_identity_review_events SET decision='inconclusive'"
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            db.execute("DELETE FROM provider_identity_review_events")
+
+
+def test_identity_review_requires_both_registered_candidates_and_reviewer_evidence(tmp_path):
+    registry = ProviderCandidateRegistry(tmp_path / "providers.sqlite")
+    registry.record_discovery(candidate("provider-a"), discovered_at_utc=NOW)
+    with pytest.raises(KeyError, match="both provider candidates"):
+        registry.review_identity_match(
+            "provider-a", "missing", decision="same_entity",
+            reviewer_id="reviewer-7", reason="Evidence checked.",
+            evidence_references=("https://provider.example/evidence",),
+            reviewed_at_utc=NOW,
+        )
+    with pytest.raises(ValueError, match="evidence reference"):
+        registry.review_identity_match(
+            "provider-a", "provider-a", decision="same_entity",
+            reviewer_id="reviewer-7", reason="Evidence checked.",
+            evidence_references=(), reviewed_at_utc=NOW,
+        )
