@@ -135,22 +135,29 @@ class MarketDiscoveryRegistry:
             rows = db.execute(
                 """SELECT m.* FROM training_dispatch_queue q
                    JOIN discovered_markets m USING(contract_id)
-                   WHERE q.status='pending' ORDER BY q.created_at,q.contract_id LIMIT ?""",
-                (limit,),
+                   WHERE q.status='pending' ORDER BY q.created_at,q.contract_id""",
             ).fetchall()
         restored: list[DiscoveredMarket] = []
         required = {
-            "event_scope", "family", "selection_schema", "period",
-            "settlement_rules", "data_coverage", "settlement_reliability",
-            "sample_size", "source_quality", "competition_coverage",
-            "usefulness", "resource_cost",
+            "provider", "external_market_id", "event_scope", "family",
+            "selection_schema", "period", "settlement_rules", "source_authorized",
+            "data_coverage", "settlement_reliability", "sample_size",
+            "source_quality", "competition_coverage", "usefulness", "resource_cost",
         }
         for row in rows:
-            raw_offers = json.loads(row["offers_json"])
-            if not raw_offers or any(not required.issubset(offer) for offer in raw_offers):
-                continue
-            offers = []
-            for raw in raw_offers:
+            if len(restored) >= limit:
+                break
+            try:
+                raw_offers = json.loads(row["offers_json"])
+                if (
+                    not isinstance(raw_offers, list)
+                    or not raw_offers
+                    or any(not isinstance(offer, dict) or not required.issubset(offer)
+                           for offer in raw_offers)
+                ):
+                    continue
+                offers = []
+                for raw in raw_offers:
                 observed = raw.get("source_observed_at")
                 offers.append(ProviderMarketOffer(
                     provider=raw["provider"],
@@ -170,15 +177,19 @@ class MarketDiscoveryRegistry:
                     usefulness=raw["usefulness"],
                     resource_cost=raw["resource_cost"],
                     source_observed_at=datetime.fromisoformat(observed) if observed else None,
+                    ))
+                restored.append(DiscoveredMarket(
+                    contract_id=row["contract_id"],
+                    canonical_contract=row["canonical_contract"],
+                    offers=tuple(offers),
+                    score=row["score"],
+                    eligible=bool(row["eligible"]),
+                    rejection_reasons=tuple(json.loads(row["rejection_reasons_json"])),
                 ))
-            restored.append(DiscoveredMarket(
-                contract_id=row["contract_id"],
-                canonical_contract=row["canonical_contract"],
-                offers=tuple(offers),
-                score=row["score"],
-                eligible=bool(row["eligible"]),
-                rejection_reasons=tuple(json.loads(row["rejection_reasons_json"])),
-            ))
+            except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+                # Corrupt or incompatible snapshots remain pending for operator review;
+                # never dispatch partial metadata or let one bad row starve later jobs.
+                continue
         return tuple(restored)
 
     def mark_training_dispatched(self, contract_id: str) -> bool:
