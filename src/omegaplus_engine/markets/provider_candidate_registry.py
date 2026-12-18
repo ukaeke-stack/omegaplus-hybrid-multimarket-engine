@@ -418,7 +418,8 @@ class ProviderCandidateRegistry:
             raise ValueError("evidence kind must be api_documentation or terms")
         if not re.fullmatch(r"[0-9a-f]{64}", content_fingerprint or ""):
             raise ValueError("baseline fingerprint must be a lowercase SHA-256 hex digest")
-        if not reviewer_id.strip() or not reason.strip():
+        if (not reviewer_id.strip() or reviewer_id.strip().lower().startswith("automated")
+                or not reason.strip()):
             raise ValueError("human reviewer identity and baseline rationale are required")
         timestamp = self._utc(approved_at_utc)
         with closing(self._connect()) as db:
