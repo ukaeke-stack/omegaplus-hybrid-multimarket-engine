@@ -6,6 +6,7 @@ opens an account, or assumes that similarly named markets share settlement rules
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 import hashlib
 import json
 import math
@@ -39,8 +40,16 @@ class ProviderMarketOffer:
     competition_coverage: float
     usefulness: float
     resource_cost: float
+    # Timestamp supplied by the provider adapter from source metadata; never synthesize it.
+    source_observed_at: datetime | None = None
 
     def __post_init__(self) -> None:
+        if self.source_observed_at is not None and (
+            not isinstance(self.source_observed_at, datetime)
+            or self.source_observed_at.tzinfo is None
+            or self.source_observed_at.utcoffset() is None
+        ):
+            raise ValueError("source_observed_at must be timezone-aware")
         for name in ("provider", "external_market_id", "event_scope", "family", "period", "settlement_rules"):
             if not getattr(self, name).strip():
                 raise ValueError(f"{name} must be non-empty")
