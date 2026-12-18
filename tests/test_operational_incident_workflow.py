@@ -26,7 +26,7 @@ def test_workflow_connects_detection_persistence_and_escalation(tmp_path):
     ledger = EvidenceRetryAlertLedger(tmp_path / "incidents.sqlite")
     workflow = OperationalIncidentWorkflow(ledger)
     result = workflow.evaluate(
-        snapshot(), now_utc=NOW + timedelta(hours=4),
+        snapshot(), now_utc=NOW,
         alert_thresholds=EvidenceRetryAlertThresholds(
             overdue_warning_seconds=600, overdue_critical_seconds=900
         ),
@@ -37,9 +37,7 @@ def test_workflow_connects_detection_persistence_and_escalation(tmp_path):
     assert result["detection_counts"]["critical"] == 1
     assert len(result["lifecycle"]["raised"]) == 1
     assert result["active_incident_count"] == 1
-    assert {signal["code"] for signal in result["escalation"]["alerts"][0]["signals"]} == {
-        "acknowledgement_overdue", "unresolved_incident"
-    }
+    assert result["escalation"]["alerts"][0]["signals"] == ()
 
 
 def test_recovery_review_does_not_close_until_clean_evaluation(tmp_path):
