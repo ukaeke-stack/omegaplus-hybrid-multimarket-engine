@@ -81,3 +81,33 @@ def test_failed_handoff_retries_when_contract_reappears(tmp_path):
     run_discovery_cycle([adapter], registry, policy=DiscoveryPolicy(authorized_providers=frozenset({"licensed-feed"})), training_dispatch=delivered.append)
     assert len(delivered) == 1
     assert registry.pending_training() == ()
+
+
+def test_pending_training_is_not_dispatched_if_current_discovery_rejects_contract(tmp_path):
+    registry = MarketDiscoveryRegistry(tmp_path / "markets.sqlite")
+    import pytest
+
+    # First cycle enqueues an eligible contract but cannot hand it off.
+    with pytest.raises(RuntimeError):
+        run_discovery_cycle(
+            [FakeAuthorizedAdapter()], registry,
+            policy=DiscoveryPolicy(authorized_providers=frozenset({"licensed-feed"})),
+            training_dispatch=lambda _market: (_ for _ in ()).throw(RuntimeError("offline")),
+        )
+    pending = registry.pending_training()
+    assert len(pending) == 1
+
+    class NewlyUnauthorizedAdapter:
+        def fetch_market_offers(self):
+            from dataclasses import replace
+            return [replace(make_offer(), source_authorized=False)]
+
+    dispatched = []
+    rejected = run_discovery_cycle(
+        [NewlyUnauthorizedAdapter()], registry,
+        policy=DiscoveryPolicy(authorized_providers=frozenset({"licensed-feed"})),
+        training_dispatch=dispatched.append,
+    )
+    assert len(rejected) == 1 and not rejected[0].eligible
+    assert dispatched == []
+    assert registry.pending_training() == pending
