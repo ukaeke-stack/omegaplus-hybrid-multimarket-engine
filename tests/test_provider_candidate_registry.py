@@ -46,6 +46,7 @@ def test_review_requires_discovered_candidate_and_evidence(tmp_path):
         registry.review(
             "missing", decision="approved", reviewer_id="admin", reason="checked",
             evidence_references=("https://evidence.example/review",), reviewed_at_utc=NOW,
+            valid_from_utc=NOW, valid_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
         )
     registry.record_discovery(candidate(), discovered_at_utc=NOW)
     with pytest.raises(ValueError, match="evidence"):
@@ -90,7 +91,9 @@ def test_revocation_supersedes_approval_and_preserves_history(tmp_path):
         decision="approved", reason="rights verified", **common
     )
     registry.review(
-        decision="revoked", reason="rights withdrawn", **common
+        decision="revoked", reason="rights withdrawn",
+        provider_id=common["provider_id"], reviewer_id=common["reviewer_id"],
+        evidence_references=common["evidence_references"], reviewed_at_utc=NOW,
     )
     assert registry.eligible_providers(purpose="live_capture", now_utc=NOW) == ()
     history = registry.review_history("feed-a")
