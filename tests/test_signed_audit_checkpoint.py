@@ -4,74 +4,86 @@ from omegaplus_engine.data.integrity_audit import (
     AuditEvent, AuditEventType, IntegrityAuditLedger,
 )
 from omegaplus_engine.data.signed_audit_checkpoint import (
-    create_signed_checkpoint, verify_signed_checkpoint,
+    create_signed_checkpoint, verify_signed_checkpoint, verify_checkpoint_series,
 )
 
 
 def make_ledger():
-    event = AuditEvent(
-        event_id="event-1",
-        event_type=AuditEventType.SOURCE_RETRIEVED,
-        occurred_at_utc=datetime(2026, 12, 18, tzinfo=timezone.utc),
-        source_id="provider-a",
+    first = AuditEvent("event-1", AuditEventType.SOURCE_RETRIEVED,
+                       datetime(2026, 12, 18, tzinfo=timezone.utc), source_id="provider-a")
+    second = AuditEvent("event-2", AuditEventType.SOURCE_RETRIEVED,
+                        datetime(2026, 12, 18, 1, tzinfo=timezone.utc), source_id="provider-b")
+    return IntegrityAuditLedger().append(first).append(second)
+
+
+def signer(payload):
+    return b"test-signature:" + payload
+
+
+def verifier(key_id, algorithm, payload, signature):
+    return key_id == "kms:key-7" and algorithm == "test-only" and signature == signer(payload)
+
+
+def checkpoint(ledger, sequence, issued):
+    prefix = IntegrityAuditLedger(ledger.entries[:sequence])
+    return create_signed_checkpoint(
+        prefix, ledger_id="production-audit", key_id="kms:key-7",
+        algorithm="test-only", sign=signer, issued_at_utc=issued,
     )
-    return IntegrityAuditLedger().append(event)
 
 
 def test_checkpoint_signs_canonical_payload_and_verifies_prefix():
     ledger = make_ledger()
-    signer = lambda payload: b"test-signature:" + payload[:8]
-    checkpoint = create_signed_checkpoint(
-        ledger, ledger_id="production-audit", key_id="kms:key-7",
-        algorithm="test-only", sign=signer,
-        issued_at_utc=datetime(2026, 12, 18, tzinfo=timezone.utc),
-    )
-
-    def verifier(key_id, algorithm, payload, signature):
-        return (
-            key_id == "kms:key-7" and algorithm == "test-only"
-            and signature == signer(payload)
-        )
-
-    assert verify_signed_checkpoint(
-        checkpoint, ledger, ledger_id="production-audit",
-        verify_signature=verifier,
-    )
+    item = checkpoint(ledger, 1, datetime(2026, 12, 18, 2, tzinfo=timezone.utc))
+    assert verify_signed_checkpoint(item, ledger, ledger_id="production-audit", verify_signature=verifier)
 
 
 def test_checkpoint_rejects_wrong_ledger_or_changed_prefix():
     ledger = make_ledger()
-    signer = lambda payload: b"signature"
-    checkpoint = create_signed_checkpoint(
-        ledger, ledger_id="ledger-a", key_id="key-a",
-        algorithm="test", sign=signer,
-    )
-    verifier = lambda key, algorithm, payload, signature: signature == b"signature"
-
-    assert not verify_signed_checkpoint(
-        checkpoint, ledger, ledger_id="ledger-b", verify_signature=verifier
-    )
-    changed = IntegrityAuditLedger()
-    assert not verify_signed_checkpoint(
-        checkpoint, changed, ledger_id="ledger-a", verify_signature=verifier
-    )
+    item = checkpoint(ledger, 1, datetime(2026, 12, 18, 2, tzinfo=timezone.utc))
+    assert not verify_signed_checkpoint(item, ledger, ledger_id="ledger-b", verify_signature=verifier)
+    assert not verify_signed_checkpoint(item, IntegrityAuditLedger(), ledger_id="production-audit",
+                                        verify_signature=verifier)
 
 
 def test_checkpoint_signature_covers_metadata():
     ledger = make_ledger()
-    checkpoint = create_signed_checkpoint(
-        ledger, ledger_id="ledger-a", key_id="key-a",
-        algorithm="test", sign=lambda payload: payload,
+    item = checkpoint(ledger, 1, datetime(2026, 12, 18, 2, tzinfo=timezone.utc))
+    altered = type(item)(item.schema_version, item.ledger_id, item.sequence, item.head_hash,
+                         item.issued_at_utc, item.algorithm, "different-key", item.signature_b64)
+    assert not verify_signed_checkpoint(altered, ledger, ledger_id="production-audit",
+                                        verify_signature=verifier)
+
+
+def test_checkpoint_series_accepts_monotonic_prefix_anchors():
+    ledger = make_ledger()
+    items = (
+        checkpoint(ledger, 1, datetime(2026, 12, 18, 2, tzinfo=timezone.utc)),
+        checkpoint(ledger, 2, datetime(2026, 12, 18, 3, tzinfo=timezone.utc)),
     )
-    verifier = lambda key, algorithm, payload, signature: payload == signature
-    assert verify_signed_checkpoint(
-        checkpoint, ledger, ledger_id="ledger-a", verify_signature=verifier
+    report = verify_checkpoint_series(items, ledger, ledger_id="production-audit",
+                                       verify_signature=verifier)
+    assert report.valid is True
+    assert report.checkpoint_count == 2
+
+
+def test_checkpoint_series_rejects_rollback_and_duplicate_sequence():
+    ledger = make_ledger()
+    first = checkpoint(ledger, 2, datetime(2026, 12, 18, 3, tzinfo=timezone.utc))
+    earlier = checkpoint(ledger, 1, datetime(2026, 12, 18, 4, tzinfo=timezone.utc))
+    report = verify_checkpoint_series((first, earlier), ledger, ledger_id="production-audit",
+                                      verify_signature=verifier)
+    assert report.valid is False
+    assert "checkpoint_sequence_not_increasing" in report.issues
+
+
+def test_checkpoint_series_rejects_timestamp_regression():
+    ledger = make_ledger()
+    items = (
+        checkpoint(ledger, 1, datetime(2026, 12, 18, 4, tzinfo=timezone.utc)),
+        checkpoint(ledger, 2, datetime(2026, 12, 18, 3, tzinfo=timezone.utc)),
     )
-    altered = type(checkpoint)(
-        checkpoint.schema_version, checkpoint.ledger_id, checkpoint.sequence,
-        checkpoint.head_hash, checkpoint.issued_at_utc, checkpoint.algorithm,
-        "different-key", checkpoint.signature_b64,
-    )
-    assert not verify_signed_checkpoint(
-        altered, ledger, ledger_id="ledger-a", verify_signature=verifier
-    )
+    report = verify_checkpoint_series(items, ledger, ledger_id="production-audit",
+                                       verify_signature=verifier)
+    assert report.valid is False
+    assert "checkpoint_timestamp_regressed" in report.issues
