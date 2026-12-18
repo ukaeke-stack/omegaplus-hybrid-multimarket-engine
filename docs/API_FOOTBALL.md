@@ -11,16 +11,16 @@ after deployment is explicitly authorized.
 
 - Uses API-Football v3 at `https://v3.football.api-sports.io`.
 - Sends the key in the `x-apisports-key` request header.
-- Requests fixtures by date in the Africa/Lagos timezone by default and follows the provider's page count.
+- Requests fixtures by date in the `Africa/Lagos` timezone by default and follows pagination.
 - Uses bounded retries for network errors, HTTP 429, and HTTP 5xx.
 - Treats HTTP 401/403 as a credential or subscription failure.
-- Converts completed FT/AET/PEN fixtures to canonical MatchRecord values for historical result ingestion.
-- Separately maps scheduled/live fixture metadata to FixtureRecord values, without fabricating scores, in CanonicalFixtureStore.
-- Skips live, scheduled, postponed, cancelled, and unsettled-score fixtures.
-- Stores each source observation in CanonicalMatchStore; later corrections are
-  retained as separate observations rather than overwriting history.
+- Historical result ingestion maps FT/AET/PEN fixtures to canonical `MatchRecord` values.
+- Pre-match ingestion maps scheduled/live fixture metadata to `FixtureRecord` values,
+  without inventing scores, and stores observations in `CanonicalFixtureStore`.
+- Pre-match status changes and historical score corrections are retained as separate
+  observations rather than overwriting previous evidence.
 
-## Local use
+## Local use: completed results
 
 Set `APIFOOTBALL_KEY` in a local environment (never in source control), then:
 
@@ -34,8 +34,9 @@ Set `APIFOOTBALL_KEY` in a local environment (never in source control), then:
     finally:
         store.close()
 
-Pre-match fixture queries default to Africa/Lagos so a requested date represents
-the Nigeria-local calendar day. Override the timezone explicitly only when needed.
+The date parameter represents a Nigeria-local calendar date by default. The
+provider query uses `timezone=Africa/Lagos`. A different timezone can be supplied
+explicitly for other use cases.
 
 All tests use mocked HTTP responses. No live provider request is made by the
 test suite. Before enabling scheduled ingestion, validate the user's API plan,
