@@ -54,7 +54,7 @@ def _load_training_rows(artifact_path: str | Path):
     return snapshot, approvals, rows
 
 
-def _provenance(snapshot, approvals, cutoff: datetime, family: str) -> TrainingProvenance:
+def _provenance(snapshot, approvals, cutoff: datetime, family: str, code_version: str) -> TrainingProvenance:
     if not isinstance(cutoff, datetime) or cutoff.tzinfo is None or cutoff.utcoffset() is None:
         raise ValueError("fit_cutoff_utc must be timezone-aware")
     return TrainingProvenance(
@@ -68,6 +68,7 @@ def _provenance(snapshot, approvals, cutoff: datetime, family: str) -> TrainingP
         reconciliation_sources=snapshot.reconciliation_sources,
         fit_cutoff_utc=cutoff.isoformat().replace("+00:00", "Z"),
         model_family=family,
+        code_version=code_version,
     )
 
 
