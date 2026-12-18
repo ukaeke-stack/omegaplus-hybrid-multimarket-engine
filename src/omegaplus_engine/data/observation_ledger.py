@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import secrets
 from contextlib import nullcontext
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
@@ -43,8 +44,27 @@ CREATE TABLE IF NOT EXISTS observation_processing (
     observation_id INTEGER PRIMARY KEY REFERENCES provider_observations(observation_id),
     status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','processed')),
     contract_id TEXT,
+    lease_token TEXT,
+    lease_owner TEXT,
+    lease_expires_at_utc TEXT,
     updated_at_utc TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS observation_processing_lease_events (
+    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    observation_id INTEGER NOT NULL,
+    event_type TEXT NOT NULL CHECK(event_type IN ('claimed','reclaimed','completed')),
+    worker_id TEXT NOT NULL,
+    lease_expires_at_utc TEXT,
+    event_at_utc TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS observation_processing_lease_events_no_update
+BEFORE UPDATE ON observation_processing_lease_events BEGIN
+    SELECT RAISE(ABORT, 'processing lease events are append-only');
+END;
+CREATE TRIGGER IF NOT EXISTS observation_processing_lease_events_no_delete
+BEFORE DELETE ON observation_processing_lease_events BEGIN
+    SELECT RAISE(ABORT, 'processing lease events are append-only');
+END;
 CREATE TABLE IF NOT EXISTS observation_processing_events (
     event_id INTEGER PRIMARY KEY AUTOINCREMENT,
     observation_id INTEGER NOT NULL,
@@ -97,6 +117,15 @@ class ObservationLedger:
                 row["name"]
                 for row in connection.execute("PRAGMA table_info(provider_observations)")
             }
+            processing_columns = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(observation_processing)")
+            }
+            for column in ("lease_token", "lease_owner", "lease_expires_at_utc"):
+                if column not in processing_columns:
+                    connection.execute(
+                        f"ALTER TABLE observation_processing ADD COLUMN {column} TEXT"
+                    )
             if "response_status" not in columns:
                 connection.execute(
                     "ALTER TABLE provider_observations ADD COLUMN response_status INTEGER"
@@ -268,6 +297,111 @@ class ObservationLedger:
                 for item in observations
             )
 
+
+    def claim_pending_processing(
+        self, *, worker_id: str, now_utc: datetime, lease_seconds: int = 120,
+        limit: int = 100,
+    ) -> tuple[dict, ...]:
+        """Atomically lease pending observations; expired leases may be reclaimed."""
+        if not isinstance(worker_id, str) or not worker_id.strip():
+            raise ValueError("worker_id cannot be empty")
+        now = _utc_iso(now_utc, "now_utc")
+        if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or lease_seconds < 1:
+            raise ValueError("lease_seconds must be a positive integer")
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise ValueError("limit must be a positive integer")
+        expires = (datetime.fromisoformat(now) + __import__("datetime").timedelta(seconds=lease_seconds)).isoformat()
+        claimed = []
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            rows = connection.execute(
+                """SELECT observation_id FROM observation_processing
+                   WHERE status='pending'
+                     AND (lease_token IS NULL OR lease_expires_at_utc <= ?)
+                   ORDER BY observation_id LIMIT ?""", (now, limit)
+            ).fetchall()
+            for row in rows:
+                observation_id = int(row["observation_id"])
+                previous = connection.execute(
+                    "SELECT lease_token FROM observation_processing WHERE observation_id=?",
+                    (observation_id,),
+                ).fetchone()["lease_token"]
+                token = secrets.token_urlsafe(32)
+                connection.execute(
+                    """UPDATE observation_processing
+                       SET lease_token=?, lease_owner=?, lease_expires_at_utc=?, updated_at_utc=?
+                       WHERE observation_id=? AND status='pending'
+                         AND (lease_token IS NULL OR lease_expires_at_utc <= ?)""",
+                    (token, worker_id, expires, now, observation_id, now),
+                )
+                if connection.total_changes:
+                    connection.execute(
+                        """INSERT INTO observation_processing_lease_events
+                           (observation_id,event_type,worker_id,lease_expires_at_utc,event_at_utc)
+                           VALUES(?,?,?,?,?)""",
+                        (observation_id, "reclaimed" if previous else "claimed", worker_id, expires, now),
+                    )
+                    claimed.append(observation_id)
+            if claimed:
+                placeholders = ",".join("?" for _ in claimed)
+                rows = connection.execute(
+                    f"""SELECT o.observation_id,o.source_name,o.source_record_id,
+                               o.observed_at_utc,o.payload_sha256,o.raw_payload,
+                               p.lease_token,p.lease_owner,p.lease_expires_at_utc
+                        FROM provider_observations o JOIN observation_processing p USING(observation_id)
+                        WHERE o.observation_id IN ({placeholders}) ORDER BY o.observation_id""",
+                    tuple(claimed),
+                ).fetchall()
+                return tuple(dict(row) for row in rows)
+        return ()
+
+    def complete_processing_claim(
+        self, observation_id: int, contract_id: str, *, lease_token: str,
+        processed_at_utc: datetime,
+    ) -> bool:
+        """Complete only the current lease; stale workers cannot acknowledge."""
+        if not isinstance(lease_token, str) or not lease_token:
+            raise ValueError("lease_token is required")
+        processed_at = _utc_iso(processed_at_utc, "processed_at_utc")
+        if not isinstance(contract_id, str) or not contract_id.strip():
+            raise ValueError("contract_id cannot be empty")
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                """SELECT status,contract_id,lease_owner FROM observation_processing
+                   WHERE observation_id=? AND lease_token=?""",
+                (observation_id, lease_token),
+            ).fetchone()
+            if row is None or row["status"] != "pending":
+                return False
+            connection.execute(
+                """UPDATE observation_processing
+                   SET status='processed',contract_id=?,lease_token=NULL,lease_owner=NULL,
+                       lease_expires_at_utc=NULL,updated_at_utc=?
+                   WHERE observation_id=? AND lease_token=? AND status='pending'""",
+                (contract_id, processed_at, observation_id, lease_token),
+            )
+            connection.execute(
+                """INSERT INTO observation_processing_events
+                   (observation_id,event_type,contract_id,event_at_utc)
+                   VALUES(?,'processed',?,?)""",
+                (observation_id, contract_id, processed_at),
+            )
+            connection.execute(
+                """INSERT INTO observation_processing_lease_events
+                   (observation_id,event_type,worker_id,event_at_utc)
+                   VALUES(?,'completed',?,?)""",
+                (observation_id, row["lease_owner"], processed_at),
+            )
+            return True
+
+    def processing_lease_events(self, observation_id: int) -> tuple[dict, ...]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM observation_processing_lease_events WHERE observation_id=? ORDER BY event_id",
+                (observation_id,),
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
 
     def pending_processing(self, *, limit: int = 500) -> tuple[dict, ...]:
         """Return durable observations awaiting downstream processing."""
