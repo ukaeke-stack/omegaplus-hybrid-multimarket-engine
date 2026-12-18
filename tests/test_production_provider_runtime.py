@@ -319,8 +319,8 @@ def _approved_live_candidate(registry, now):
         "licensed-feed", decision="approved", reviewer_id="reviewer-1",
         reason="rights verified",
         evidence_references=("https://feed.example/docs", "https://feed.example/terms"),
-        reviewed_at_utc=now - timedelta(hours=1),
-        valid_from_utc=now - timedelta(hours=1),
+        reviewed_at_utc=now,
+        valid_from_utc=now,
         valid_until_utc=now + timedelta(days=1),
     )
 
