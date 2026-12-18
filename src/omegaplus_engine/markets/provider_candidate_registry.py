@@ -1,0 +1,287 @@
+"""Durable provider candidate register with append-only review history.
+
+Discovery records leads only. Explicit, attributable review events control the
+current authorization state; candidate capability claims never auto-approve.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .provider_sources import ProviderSourceCandidate, RightsStatus
+
+
+_STATES = {"approved", "rejected", "suspended", "revoked"}
+
+
+class ProviderCandidateRegistry:
+    def __init__(self, database_path: str | Path) -> None:
+        self.path = str(database_path)
+        if self.path == ":memory:":
+            raise ValueError("durable file-backed SQLite storage is required")
+        with closing(self._connect()) as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS provider_candidates (
+                    provider_id TEXT PRIMARY KEY,
+                    candidate_json TEXT NOT NULL,
+                    discovered_at_utc TEXT NOT NULL,
+                    updated_at_utc TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS provider_review_events (
+                    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    provider_id TEXT NOT NULL,
+                    decision TEXT NOT NULL,
+                    reviewer_id TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    evidence_references_json TEXT NOT NULL,
+                    reviewed_at_utc TEXT NOT NULL,
+                    valid_from_utc TEXT,
+                    valid_until_utc TEXT,
+                    FOREIGN KEY(provider_id) REFERENCES provider_candidates(provider_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_provider_review_history
+                    ON provider_review_events(provider_id, event_id);
+                CREATE TRIGGER IF NOT EXISTS provider_review_events_no_update
+                BEFORE UPDATE ON provider_review_events
+                BEGIN SELECT RAISE(ABORT, 'provider review history is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS provider_review_events_no_delete
+                BEFORE DELETE ON provider_review_events
+                BEGIN SELECT RAISE(ABORT, 'provider review history is append-only'); END;
+            """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(provider_review_events)")}
+            if "valid_from_utc" not in columns:
+                db.execute("ALTER TABLE provider_review_events ADD COLUMN valid_from_utc TEXT")
+            if "valid_until_utc" not in columns:
+                db.execute("ALTER TABLE provider_review_events ADD COLUMN valid_until_utc TEXT")
+
+    def _connect(self) -> sqlite3.Connection:
+        db = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA synchronous=FULL")
+        return db
+
+    @staticmethod
+    def _utc(value: datetime) -> str:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("timestamp must be timezone-aware")
+        return value.astimezone(timezone.utc).isoformat()
+
+    @staticmethod
+    def _candidate_payload(candidate: ProviderSourceCandidate) -> str:
+        data = {
+            field: getattr(candidate, field)
+            for field in candidate.__dataclass_fields__
+        }
+        data["rights_status"] = candidate.rights_status.value
+        if candidate.reviewed_at is not None:
+            data["reviewed_at"] = candidate.reviewed_at.isoformat()
+        return json.dumps(data, sort_keys=True, separators=(",", ":"))
+
+    def record_discovery(self, candidate: ProviderSourceCandidate, *, discovered_at_utc: datetime) -> bool:
+        if not isinstance(candidate, ProviderSourceCandidate):
+            raise TypeError("candidate must be ProviderSourceCandidate")
+        if candidate.rights_status is not RightsStatus.UNREVIEWED:
+            raise ValueError("discovery intake accepts only unreviewed candidates")
+        timestamp = self._utc(discovered_at_utc)
+        payload = self._candidate_payload(candidate)
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT candidate_json FROM provider_candidates WHERE provider_id=?",
+                (candidate.provider_id,),
+            ).fetchone()
+            if row is not None:
+                existing = json.loads(row["candidate_json"])
+                incoming = json.loads(payload)
+                if existing != incoming:
+                    raise ValueError("provider candidate identity already exists with different evidence")
+                db.commit()
+                return False
+            db.execute(
+                "INSERT INTO provider_candidates VALUES(?,?,?,?)",
+                (candidate.provider_id, payload, timestamp, timestamp),
+            )
+            db.commit()
+        return True
+
+    def record_discoveries(
+        self, candidates: tuple[ProviderSourceCandidate, ...], *, discovered_at_utc: datetime
+    ) -> tuple[bool, ...]:
+        """Atomically insert a batch of unreviewed leads or leave the registry unchanged.
+
+        The returned booleans correspond to input order: True means inserted;
+        False means an identical immutable candidate already existed.
+        """
+        if not isinstance(candidates, tuple):
+            raise TypeError("candidates must be a tuple")
+        timestamp = self._utc(discovered_at_utc)
+        prepared: list[tuple[ProviderSourceCandidate, str]] = []
+        seen: dict[str, str] = {}
+        for candidate in candidates:
+            if not isinstance(candidate, ProviderSourceCandidate):
+                raise TypeError("every candidate must be ProviderSourceCandidate")
+            if candidate.rights_status is not RightsStatus.UNREVIEWED:
+                raise ValueError("discovery intake accepts only unreviewed candidates")
+            payload = self._candidate_payload(candidate)
+            prior = seen.get(candidate.provider_id)
+            if prior is not None:
+                if prior != payload:
+                    raise ValueError("batch contains conflicting evidence for one provider identity")
+                raise ValueError("batch contains duplicate provider identity")
+            seen[candidate.provider_id] = payload
+            prepared.append((candidate, payload))
+
+        outcomes: list[bool] = []
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            for candidate, payload in prepared:
+                row = db.execute(
+                    "SELECT candidate_json FROM provider_candidates WHERE provider_id=?",
+                    (candidate.provider_id,),
+                ).fetchone()
+                if row is not None and json.loads(row["candidate_json"]) != json.loads(payload):
+                    raise ValueError("provider candidate identity already exists with different evidence")
+                outcomes.append(row is None)
+            for (candidate, payload), inserted in zip(prepared, outcomes):
+                if inserted:
+                    db.execute(
+                        "INSERT INTO provider_candidates VALUES(?,?,?,?)",
+                        (candidate.provider_id, payload, timestamp, timestamp),
+                    )
+            db.commit()
+        return tuple(outcomes)
+
+    def review(
+        self, provider_id: str, *, decision: str, reviewer_id: str, reason: str,
+        evidence_references: tuple[str, ...], reviewed_at_utc: datetime,
+        valid_from_utc: datetime | None = None, valid_until_utc: datetime | None = None,
+    ) -> int:
+        if decision not in _STATES:
+            raise ValueError("decision must be approved, rejected, suspended, or revoked")
+        if not provider_id.strip() or not reviewer_id.strip() or not reason.strip():
+            raise ValueError("provider, reviewer identity, and review reason are required")
+        if not evidence_references or any(not ref.strip() for ref in evidence_references):
+            raise ValueError("at least one non-empty evidence reference is required")
+        timestamp = self._utc(reviewed_at_utc)
+        valid_from = self._utc(valid_from_utc) if valid_from_utc is not None else None
+        valid_until = self._utc(valid_until_utc) if valid_until_utc is not None else None
+        if decision == "approved":
+            if valid_from is None or valid_until is None:
+                raise ValueError("approval requires explicit validity bounds")
+            if valid_from < timestamp:
+                raise ValueError("approval cannot become valid before its review timestamp")
+            if valid_until <= valid_from:
+                raise ValueError("approval validity end must follow its start")
+        elif valid_from is not None or valid_until is not None:
+            raise ValueError("validity bounds apply only to approval decisions")
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM provider_candidates WHERE provider_id=?", (provider_id,)).fetchone() is None:
+                raise KeyError("provider candidate has not been discovered")
+            cursor = db.execute(
+                """INSERT INTO provider_review_events
+                   (provider_id,decision,reviewer_id,reason,evidence_references_json,reviewed_at_utc,
+                    valid_from_utc,valid_until_utc)
+                   VALUES(?,?,?,?,?,?,?,?)""",
+                (provider_id, decision, reviewer_id, reason,
+                 json.dumps(evidence_references, separators=(",", ":")), timestamp,
+                 valid_from, valid_until),
+            )
+            db.commit()
+            return int(cursor.lastrowid)
+
+    def get_candidate(self, provider_id: str) -> dict | None:
+        with closing(self._connect()) as db:
+            candidate = db.execute(
+                "SELECT * FROM provider_candidates WHERE provider_id=?", (provider_id,)
+            ).fetchone()
+            if candidate is None:
+                return None
+            event = db.execute(
+                """SELECT * FROM provider_review_events WHERE provider_id=?
+                   ORDER BY event_id DESC LIMIT 1""", (provider_id,)
+            ).fetchone()
+        data = json.loads(candidate["candidate_json"])
+        is_approved = event is not None and event["decision"] == "approved"
+        now_utc = datetime.now(timezone.utc)
+        active_approval = bool(
+            is_approved and event["valid_from_utc"] and event["valid_until_utc"]
+            and event["valid_from_utc"] <= now_utc.isoformat()
+            and now_utc.isoformat() < event["valid_until_utc"]
+        )
+        data["current_decision"] = (
+            "approved" if active_approval else "expired" if is_approved else event["decision"] if event else "unreviewed"
+        )
+        data["reviewer_id"] = event["reviewer_id"] if event else None
+        data["reviewed_at_utc"] = event["reviewed_at_utc"] if event else None
+        is_approved = active_approval
+        candidate_data = {
+            key: data[key] for key in ProviderSourceCandidate.__dataclass_fields__
+        }
+        candidate_data["rights_status"] = RightsStatus.APPROVED if is_approved else RightsStatus.UNREVIEWED
+        candidate_data["approved_by"] = event["reviewer_id"] if is_approved else None
+        candidate_data["reviewed_at"] = (
+            datetime.fromisoformat(event["reviewed_at_utc"]) if is_approved else None
+        )
+        data["assessment"] = ProviderSourceCandidate(**candidate_data).assessment()
+        return data
+
+    def review_history(self, provider_id: str) -> tuple[dict, ...]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT * FROM provider_review_events WHERE provider_id=? ORDER BY event_id",
+                (provider_id,),
+            ).fetchall()
+        return tuple({
+            "event_id": row["event_id"], "decision": row["decision"],
+            "reviewer_id": row["reviewer_id"], "reason": row["reason"],
+            "evidence_references": tuple(json.loads(row["evidence_references_json"])),
+            "reviewed_at_utc": row["reviewed_at_utc"],
+            "valid_from_utc": row["valid_from_utc"],
+            "valid_until_utc": row["valid_until_utc"],
+        } for row in rows)
+
+    def eligible_providers(
+        self, *, purpose: str, now_utc: datetime
+    ) -> tuple[str, ...]:
+        """Return providers with a current, explicitly bounded approval."""
+        if purpose not in {"live_capture", "historical_benchmark"}:
+            raise ValueError("unknown provider eligibility purpose")
+        now = self._utc(now_utc)
+        with closing(self._connect()) as db:
+            rows = db.execute("""
+                SELECT c.provider_id, c.candidate_json, e.decision,
+                       e.reviewer_id, e.reviewed_at_utc, e.valid_from_utc, e.valid_until_utc
+                FROM provider_candidates c
+                LEFT JOIN provider_review_events e ON e.event_id = (
+                    SELECT MAX(latest.event_id) FROM provider_review_events latest
+                    WHERE latest.provider_id=c.provider_id
+                )
+            """).fetchall()
+        eligible = []
+        for row in rows:
+            if row["decision"] != "approved":
+                continue
+            if not row["valid_from_utc"] or not row["valid_until_utc"]:
+                continue
+            if not (row["valid_from_utc"] <= now < row["valid_until_utc"]):
+                continue
+            candidate = json.loads(row["candidate_json"])
+            assessment = ProviderSourceCandidate(**{
+                **candidate, "rights_status": RightsStatus.APPROVED,
+                "approved_by": row["reviewer_id"],
+                "reviewed_at": datetime.fromisoformat(row["reviewed_at_utc"])
+            }).assessment()
+            allowed = (
+                assessment.eligible_for_live_capture
+                if purpose == "live_capture"
+                else assessment.eligible_for_historical_benchmark
+            )
+            if allowed:
+                eligible.append(row["provider_id"])
+        return tuple(sorted(eligible))
