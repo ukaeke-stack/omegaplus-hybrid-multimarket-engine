@@ -65,7 +65,6 @@ def test_tampered_entry_fails_verification():
     ledger = IntegrityAuditLedger().append(event())
     original = ledger.entries[0]
     tampered = replace(original, entry_hash="sha256:tampered")
-    assert IntegrityAuditLedger.__new__(IntegrityAuditLedger).verify is not None
     object.__setattr__(ledger, "entries", (tampered,))
     assert ledger.verify() is False
 
