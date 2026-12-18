@@ -158,7 +158,9 @@ def test_revocation_survives_registry_restart(tmp_path):
         decision="approved", reason="rights verified", **review_args
     )
     first_process.review(
-        decision="revoked", reason="rights withdrawn", **review_args
+        provider_id="feed-a", decision="revoked", reviewer_id="reviewer-7",
+        reason="rights withdrawn", evidence_references=("https://feed.example/terms",),
+        reviewed_at_utc=NOW,
     )
 
     restarted_process = ProviderCandidateRegistry(path)
