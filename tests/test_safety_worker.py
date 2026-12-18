@@ -156,3 +156,44 @@ def test_two_worker_instances_on_separate_connections_process_request_once(tmp_p
     assert registry_a.get_state("market-concurrent")["state"] == "rejected"
     registry_a.close()
     registry_b.close()
+
+
+
+def test_worker_propagates_claim_storage_outage_without_claiming_success():
+    class UnavailableOutbox:
+        def claim(self, *args, **kwargs):
+            raise sqlite3.OperationalError("disk I/O error")
+
+    worker = SafetyOperationWorker(UnavailableOutbox(), worker_id="worker-outage")
+    import pytest
+    with pytest.raises(sqlite3.OperationalError, match="disk I/O error"):
+        worker.process_one(now=NOW)
+
+
+def test_worker_propagates_readback_outage_after_completion_error():
+    class OutboxWithUnavailableReadback:
+        def __init__(self):
+            self.fail_called = False
+
+        def claim(self, *args, **kwargs):
+            return {
+                "operation_id": "operation-1",
+                "lease_token": "lease-1",
+            }
+
+        def complete(self, *args, **kwargs):
+            raise sqlite3.OperationalError("disk I/O error")
+
+        def get(self, *args, **kwargs):
+            raise sqlite3.OperationalError("unable to open database file")
+
+        def fail(self, *args, **kwargs):
+            self.fail_called = True
+            raise AssertionError("failure handling must not run without durable readback")
+
+    outbox = OutboxWithUnavailableReadback()
+    worker = SafetyOperationWorker(outbox, worker_id="worker-outage")
+    import pytest
+    with pytest.raises(sqlite3.OperationalError, match="unable to open database file"):
+        worker.process_one(now=NOW)
+    assert outbox.fail_called is False
