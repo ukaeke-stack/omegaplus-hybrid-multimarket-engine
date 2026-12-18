@@ -114,6 +114,7 @@ class Over25ShadowLedger:
 
     def record_forecast_with_execution_receipt(
         self, *, claim_id: str, execution_fingerprint: str,
+        fixture_fingerprint: str, run_id: str, source_id: str,
         fixture_id: str, competition_id: str, kickoff_utc: datetime,
         issued_at_utc: datetime, over25_probability: float,
         model_sha256: str, dataset_sha256: str,
@@ -125,6 +126,10 @@ class Over25ShadowLedger:
         """
         if not isinstance(claim_id, str) or not claim_id.strip():
             raise ValueError("claim_id must be non-empty")
+        if not isinstance(fixture_fingerprint, str) or len(fixture_fingerprint) != 64:
+            raise ValueError("fixture_fingerprint must be a SHA-256 digest")
+        if not isinstance(run_id, str) or not run_id.strip() or not isinstance(source_id, str) or not source_id.strip():
+            raise ValueError("run_id and source_id must be non-empty")
         fingerprint = _digest(execution_fingerprint, "execution_fingerprint")
         if not isinstance(fixture_id, str) or not fixture_id.strip():
             raise ValueError("fixture_id must be non-empty")
@@ -149,7 +154,8 @@ class Over25ShadowLedger:
         forecast_id = "shadow_" + hashlib.sha256(forecast_json.encode("utf-8")).hexdigest()[:24]
         receipt_payload = {
             "claim_id": claim_id, "forecast_id": forecast_id,
-            "execution_sha256": fingerprint, "fixture_id": fixture_id.strip(),
+            "execution_sha256": fingerprint, "fixture_fingerprint": fixture_fingerprint,
+            "run_id": run_id, "source_id": source_id, "fixture_id": fixture_id.strip(),
             "market": "over_2_5_goals", "probability": probability,
             "model_sha256": model, "dataset_sha256": dataset,
             "issued_at_utc": issued, "kickoff_utc": kickoff,
