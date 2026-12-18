@@ -575,15 +575,45 @@ class ProviderCandidateRegistry:
     ) -> dict:
         """Persist one transport result, classifier audit and retry state."""
         if transport.probe is None:
-            # Policy rejection or host pacing is not an evidence verification.
-            # It is intentionally not converted into a retry without an explicit scheduler decision.
+            # Deferrals are durable scheduling events, not evidence checks.
+            if evidence_kind not in {"api_documentation", "terms"}:
+                raise ValueError("evidence kind must be api_documentation or terms")
+            retry_at = (
+                self._utc(transport.retry_eligible_at_utc)
+                if transport.retry_eligible_at_utc else None
+            )
+            recorded_at = self._utc(checked_at_utc)
+            state = "scheduled" if transport.disposition == "deferred" else "blocked"
+            if state == "scheduled" and (
+                retry_at is None
+                or datetime.fromisoformat(retry_at) <= datetime.fromisoformat(recorded_at)
+            ):
+                raise ValueError("deferred retry must have a future eligibility timestamp")
+            with closing(self._connect()) as db:
+                db.execute("BEGIN IMMEDIATE")
+                row = db.execute(
+                    "SELECT candidate_json FROM provider_candidates WHERE provider_id=?",
+                    (provider_id,),
+                ).fetchone()
+                if row is None:
+                    raise KeyError("provider candidate has not been discovered")
+                candidate = json.loads(row["candidate_json"])
+                evidence_url = (
+                    candidate["official_api_documentation"]
+                    if evidence_kind == "api_documentation" else candidate["terms_reference"]
+                )
+                db.execute(
+                    """INSERT INTO provider_evidence_retry_events
+                       (provider_id,evidence_kind,evidence_url,state,retry_eligible_at_utc,reason_code,recorded_at_utc)
+                       VALUES(?,?,?,?,?,?,?)""",
+                    (provider_id,evidence_kind,evidence_url,state,retry_at,
+                     transport.safe_code or transport.disposition,recorded_at),
+                )
+                db.commit()
             return {
                 "provider_id": provider_id, "evidence_kind": evidence_kind,
-                "outcome": transport.disposition, "retry_state": "not_recorded",
-                "retry_eligible_at_utc": (
-                    self._utc(transport.retry_eligible_at_utc)
-                    if transport.retry_eligible_at_utc else None
-                ),
+                "outcome": transport.disposition, "retry_state": state,
+                "retry_eligible_at_utc": retry_at,
                 "failure_code": transport.safe_code,
             }
         result = self.record_automated_evidence_verification(
