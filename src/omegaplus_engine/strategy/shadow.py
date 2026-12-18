@@ -11,6 +11,9 @@ import threading
 from typing import Mapping
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.integrity_audit import (
+    AuditEntry, AuditEvent, AuditEventType, IntegrityAuditLedger, ReviewDisposition,
+)
 from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.promotion import ProspectiveShadowEvidence
 
@@ -126,6 +129,19 @@ class ShadowForecastLedger:
             );
             CREATE INDEX IF NOT EXISTS idx_shadow_settlements_candidate_time
                 ON shadow_settlements(market_id, candidate_id, settled_at_utc);
+            CREATE TABLE IF NOT EXISTS shadow_settlement_audit_entries (
+                sequence INTEGER PRIMARY KEY CHECK(sequence > 0),
+                event_id TEXT NOT NULL UNIQUE,
+                event_json TEXT NOT NULL,
+                previous_hash TEXT NOT NULL,
+                entry_hash TEXT NOT NULL UNIQUE
+            );
+            CREATE TRIGGER IF NOT EXISTS shadow_settlement_audit_no_update
+                BEFORE UPDATE ON shadow_settlement_audit_entries
+                BEGIN SELECT RAISE(ABORT, 'settlement audit entries are append-only'); END;
+            CREATE TRIGGER IF NOT EXISTS shadow_settlement_audit_no_delete
+                BEFORE DELETE ON shadow_settlement_audit_entries
+                BEGIN SELECT RAISE(ABORT, 'settlement audit entries are append-only'); END;
             CREATE TRIGGER IF NOT EXISTS shadow_forecasts_no_update
                 BEFORE UPDATE ON shadow_forecasts
                 BEGIN SELECT RAISE(ABORT, 'shadow forecasts are immutable'); END;
@@ -386,6 +402,168 @@ class ShadowForecastLedger:
             settled_at_utc=retrieved,
             retrieved_at_utc=retrieved,
         )
+
+    def settle_verified_match_record(
+        self,
+        market_id: str,
+        candidate_id: str,
+        match: MatchRecord,
+        *,
+        source_ids: tuple[str, ...],
+        policy_version: str,
+        consensus_fingerprint: str,
+    ) -> dict:
+        """Atomically persist a verified result settlement and its audit event.
+
+        Both rows share this ledger's SQLite transaction. A retry is accepted
+        only when the matching settlement and matching audit event already
+        exist; partial legacy state fails closed.
+        """
+        if not isinstance(match, MatchRecord):
+            raise TypeError("match must be a canonical MatchRecord")
+        for name, value in (("market_id", market_id), ("candidate_id", candidate_id)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be non-empty")
+        if not isinstance(source_ids, tuple) or not source_ids or any(
+            not isinstance(value, str) or not value.strip() for value in source_ids
+        ) or len(set(source_ids)) != len(source_ids):
+            raise ValueError("source_ids must be a non-empty tuple of unique source IDs")
+        if not isinstance(policy_version, str) or not policy_version.strip():
+            raise ValueError("policy_version must be non-empty")
+        _fingerprint(consensus_fingerprint, "consensus_fingerprint")
+        for name in ("match_id", "competition", "home_team", "away_team", "source"):
+            value = getattr(match, name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"match.{name} must be non-empty")
+        for name in ("home_goals", "away_goals"):
+            value = getattr(match, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"match.{name} must be a non-negative integer")
+        kickoff = _utc(match.kickoff_utc, "match.kickoff_utc")
+        retrieved = _utc(match.retrieved_at_utc, "match.retrieved_at_utc")
+        if retrieved < kickoff:
+            raise ValueError("result record cannot be retrieved before fixture kickoff")
+
+        market, candidate, fixture = market_id.strip(), candidate_id.strip(), match.match_id.strip()
+        payload = {
+            "market_id": market, "candidate_id": candidate, "match_id": fixture,
+            "outcome": int(match.over_2_5), "source_provenance": match.source.strip(),
+            "settled_at_utc": retrieved.isoformat().replace("+00:00", "Z"),
+            "retrieved_at_utc": retrieved.isoformat().replace("+00:00", "Z"),
+        }
+        encoded = _json(payload)
+        settlement_fp = _sha(payload)
+        event_id = "shadow-settlement:" + settlement_fp
+        event = AuditEvent(
+            event_id=event_id,
+            event_type=AuditEventType.SHADOW_SETTLEMENT_VERIFIED,
+            occurred_at_utc=retrieved,
+            fixture_ids=(fixture,),
+            reconciliation_ref=consensus_fingerprint,
+            evidence_refs=tuple(sorted(set(source_ids))) + (
+                "policy:" + policy_version.strip(), "settlement:" + settlement_fp,
+            ),
+            detail_code="verified_shadow_settlement",
+        )
+
+        with self._lock:
+            connection = self._connection
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                forecast = connection.execute(
+                    "SELECT competition, home_team, away_team, kickoff_utc FROM shadow_forecasts "
+                    "WHERE market_id=? AND candidate_id=? AND match_id=?",
+                    (market, candidate, fixture),
+                ).fetchone()
+                if forecast is None:
+                    raise KeyError("no prospective shadow forecast exists for this fixture")
+                expected_kickoff = datetime.fromisoformat(forecast["kickoff_utc"].replace("Z", "+00:00"))
+                if (
+                    forecast["competition"] != match.competition.strip()
+                    or forecast["home_team"] != match.home_team.strip()
+                    or forecast["away_team"] != match.away_team.strip()
+                    or expected_kickoff != kickoff
+                ):
+                    raise ValueError("result record fixture identity does not match the frozen shadow forecast")
+                if retrieved < expected_kickoff.astimezone(timezone.utc):
+                    raise ValueError("fixture cannot be settled before kickoff")
+
+                rows = connection.execute(
+                    "SELECT sequence, event_json, previous_hash, entry_hash "
+                    "FROM shadow_settlement_audit_entries ORDER BY sequence"
+                ).fetchall()
+                entries = []
+                for row in rows:
+                    data = json.loads(row["event_json"])
+                    timestamp = data["occurred_at_utc"]
+                    if timestamp.endswith("Z"):
+                        timestamp = timestamp[:-1] + "+00:00"
+                    data["occurred_at_utc"] = datetime.fromisoformat(timestamp)
+                    for field in ("retrieval_ids", "incident_ids", "fixture_ids", "evidence_refs"):
+                        data[field] = tuple(data[field])
+                    data["event_type"] = AuditEventType(data["event_type"])
+                    data["disposition"] = ReviewDisposition(data["disposition"])
+                    entries.append(AuditEntry(
+                        row["sequence"], AuditEvent(**data), row["previous_hash"], row["entry_hash"]
+                    ))
+                audit = IntegrityAuditLedger(entries=tuple(entries))
+
+                existing = connection.execute(
+                    "SELECT payload_json, settlement_fingerprint FROM shadow_settlements "
+                    "WHERE market_id=? AND candidate_id=? AND match_id=?",
+                    (market, candidate, fixture),
+                ).fetchone()
+                if existing is not None:
+                    if existing["payload_json"] != encoded:
+                        raise ValueError("fixture already has a conflicting shadow settlement")
+                    matching = [entry for entry in audit.entries if entry.event.event_id == event_id]
+                    if len(matching) != 1 or matching[0].event.payload() != event.payload():
+                        raise ValueError("existing settlement is missing its matching verified audit event")
+                    connection.execute("COMMIT")
+                    return {"settlement_fingerprint": existing["settlement_fingerprint"], "audit_event_id": event_id, "status": "existing_verified_settlement_reused"}
+
+                updated = audit.append(event)
+                entry = updated.entries[-1]
+                connection.execute(
+                    "INSERT INTO shadow_settlements VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (market, candidate, fixture, payload["outcome"], payload["source_provenance"],
+                     payload["settled_at_utc"], payload["retrieved_at_utc"], encoded, settlement_fp),
+                )
+                event_json = _json(event.payload())
+                connection.execute(
+                    "INSERT INTO shadow_settlement_audit_entries "
+                    "(sequence, event_id, event_json, previous_hash, entry_hash) VALUES (?, ?, ?, ?, ?)",
+                    (entry.sequence, event.event_id, event_json, entry.previous_hash, entry.entry_hash),
+                )
+                connection.execute("COMMIT")
+                return {"settlement_fingerprint": settlement_fp, "audit_event_id": event_id, "audit_entry_hash": entry.entry_hash, "status": "verified_settlement_recorded"}
+            except Exception:
+                if connection.in_transaction:
+                    connection.execute("ROLLBACK")
+                raise
+
+    def load_verified_settlement_audit(self) -> IntegrityAuditLedger:
+        """Load and verify the settlement audit chain; corruption fails closed."""
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT sequence, event_json, previous_hash, entry_hash "
+                "FROM shadow_settlement_audit_entries ORDER BY sequence"
+            ).fetchall()
+        entries = []
+        for row in rows:
+            data = json.loads(row["event_json"])
+            timestamp = data["occurred_at_utc"]
+            if timestamp.endswith("Z"):
+                timestamp = timestamp[:-1] + "+00:00"
+            data["occurred_at_utc"] = datetime.fromisoformat(timestamp)
+            for field in ("retrieval_ids", "incident_ids", "fixture_ids", "evidence_refs"):
+                data[field] = tuple(data[field])
+            data["event_type"] = AuditEventType(data["event_type"])
+            data["disposition"] = ReviewDisposition(data["disposition"])
+            entries.append(AuditEntry(
+                row["sequence"], AuditEvent(**data), row["previous_hash"], row["entry_hash"]
+            ))
+        return IntegrityAuditLedger(entries=tuple(entries))
 
     def build_evidence(
         self,
