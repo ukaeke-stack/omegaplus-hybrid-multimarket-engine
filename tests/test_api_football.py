@@ -379,3 +379,38 @@ def test_completed_results_import_rejects_empty_timezone():
             )
     finally:
         store.close()
+
+
+def test_rejects_non_object_pagination_metadata():
+    client = ApiFootballClient(
+        "test-key",
+        opener=lambda request, timeout: FakeResponse({
+            "errors": [], "response": [], "paging": [],
+        }),
+    )
+    with pytest.raises(ApiFootballError, match="pagination"):
+        client.fetch_completed_fixtures("2026-12-18")
+
+
+def test_rejects_pagination_current_page_mismatch():
+    client = ApiFootballClient(
+        "test-key",
+        opener=lambda request, timeout: FakeResponse({
+            "errors": [], "response": [],
+            "paging": {"current": 2, "total": 2},
+        }),
+    )
+    with pytest.raises(ApiFootballError, match="inconsistent pagination"):
+        client.fetch_completed_fixtures("2026-12-18")
+
+
+def test_rejects_malformed_fixture_entry_before_import():
+    client = ApiFootballClient(
+        "test-key",
+        opener=lambda request, timeout: FakeResponse({
+            "errors": [], "response": ["not-a-fixture"],
+            "paging": {"current": 1, "total": 1},
+        }),
+    )
+    with pytest.raises(ApiFootballError, match="malformed fixture entry"):
+        client.fetch_completed_fixtures("2026-12-18")
