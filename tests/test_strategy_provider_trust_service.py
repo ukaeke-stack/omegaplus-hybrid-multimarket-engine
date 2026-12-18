@@ -7,8 +7,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from omegaplus_engine.strategy.provider_response_signature import canonical_provider_response
 from omegaplus_engine.strategy.provider_response_trust import ProviderResponseEnvelope
+from omegaplus_engine.strategy.provider_replay_protection import ReplayProtectionStore
 from omegaplus_engine.strategy.provider_signing_roots import SigningRoot, SigningRootSnapshot
-from omegaplus_engine.strategy.provider_trust_provenance import _DOMAIN
 from omegaplus_engine.strategy.provider_trust_runtime import ManagedProviderTrustRuntime
 from omegaplus_engine.strategy.provider_trust_service import ManagedProviderTrustService
 from omegaplus_engine.strategy.provider_trust_store import parse_provider_trust_bundle
@@ -42,36 +42,65 @@ def _service(tmp_path):
         expected_provider_store_id="provider-trust",
         expected_signing_root_store_id="root-authority",
     )
-    return ManagedProviderTrustService(runtime), provider_key
+    replay = ReplayProtectionStore(str(tmp_path / "replay.sqlite"))
+    return ManagedProviderTrustService(runtime, replay), provider_key
 
 
-def test_service_verifies_provider_response_using_managed_snapshot(tmp_path):
-    service, key = _service(tmp_path)
+def _signed_envelope(key, *, request_id="request-1", nonce="nonce-1",
+                     market_id="over_2_5", provider_id="provider-a"):
     now = datetime.now(timezone.utc)
-    envelope = ProviderResponseEnvelope(
+    unsigned = ProviderResponseEnvelope(
         response_body=b'{"status":"ok"}', signature=b"pending",
-        key_id="provider-key", request_id="request-1", nonce="nonce-1",
-        market_id="over_2_5", provider_id="provider-a",
+        key_id="provider-key", request_id=request_id, nonce=nonce,
+        market_id=market_id, provider_id=provider_id,
         issued_at=now, expires_at=now + timedelta(minutes=2),
     )
-    signed = ProviderResponseEnvelope(
-        response_body=envelope.response_body,
-        signature=key.sign(canonical_provider_response(envelope)),
-        key_id=envelope.key_id, request_id=envelope.request_id,
-        nonce=envelope.nonce, market_id=envelope.market_id,
-        provider_id=envelope.provider_id, issued_at=envelope.issued_at,
-        expires_at=envelope.expires_at,
+    return ProviderResponseEnvelope(
+        response_body=unsigned.response_body,
+        signature=key.sign(canonical_provider_response(unsigned)),
+        key_id=unsigned.key_id, request_id=unsigned.request_id,
+        nonce=unsigned.nonce, market_id=unsigned.market_id,
+        provider_id=unsigned.provider_id, issued_at=unsigned.issued_at,
+        expires_at=unsigned.expires_at,
     )
 
-    assert service.verify_provider_response(signed, expected_provider_id="provider-a") is True
-    assert service.verify_provider_response(signed, expected_provider_id="provider-b") is False
+
+def test_service_verifies_and_consumes_provider_response_once(tmp_path):
+    service, key = _service(tmp_path)
+    signed = _signed_envelope(key)
+    context = {
+        "expected_request_id": "request-1", "expected_nonce": "nonce-1",
+        "expected_market_id": "over_2_5", "expected_provider_id": "provider-a",
+    }
+
+    assert service.verify_provider_response(signed, **context) is True
+    assert service.verify_provider_response(signed, **context) is False
     assert service.audit_healthy() is True
     service.close()
 
 
+def test_service_rejects_wrong_request_context_without_consuming(tmp_path):
+    service, key = _service(tmp_path)
+    signed = _signed_envelope(key)
+
+    assert service.verify_provider_response(
+        signed, expected_request_id="other-request", expected_nonce="nonce-1",
+        expected_market_id="over_2_5", expected_provider_id="provider-a",
+    ) is False
+    assert service.verify_provider_response(
+        signed, expected_request_id="request-1", expected_nonce="nonce-1",
+        expected_market_id="over_2_5", expected_provider_id="provider-a",
+    ) is True
+    service.close()
+
+
 def test_service_fails_closed_after_close(tmp_path):
-    service, _ = _service(tmp_path)
+    service, key = _service(tmp_path)
+    signed = _signed_envelope(key)
     service.close()
 
     assert service.audit_healthy() is False
-    assert service.verify_provider_response(None, expected_provider_id="provider-a") is False
+    assert service.verify_provider_response(
+        signed, expected_request_id="request-1", expected_nonce="nonce-1",
+        expected_market_id="over_2_5", expected_provider_id="provider-a",
+    ) is False
