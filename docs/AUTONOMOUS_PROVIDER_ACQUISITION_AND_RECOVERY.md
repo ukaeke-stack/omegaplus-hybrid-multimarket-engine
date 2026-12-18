@@ -174,3 +174,14 @@ process restart policy, secret injection, metrics/log shipping, and alerting.
 The durable training-dispatch queue stores a stable canonical `contract_id` as the handoff identity. A pending item survives process restart and is eligible for retry when the same contract is rediscovered as eligible. A rejected or missing contract is not dispatched merely because an older queue entry exists.
 
 The handoff is **at-least-once**, not exactly-once. A process can stop after the training service accepts a request but before the local queue records it as dispatched. The queue will then retry after restart. Therefore the downstream training worker must persistently deduplicate requests by `contract_id` (or a derived immutable idempotency key) before creating a training run. Without downstream idempotency support or a shared transaction spanning both systems, claiming exactly-once execution would be incorrect. The queue's local `dispatched` status alone cannot prove that a remote training job ran exactly once.
+
+
+## Capture authorization is a pre-poll gate
+
+For ledger-enabled production ticks, a provider must have a matching
+provider-scoped capture authorization whose UTC validity window is active
+before the adapter is contacted. Missing, mismatched, not-yet-valid, and expired
+authorizations are skipped before network access. The capture boundary checks
+the same authorization again at the actual observation instant, so an
+authorization that expires while a request is in flight cannot authorize a
+later capture. A skipped provider produces no observation or discovery input.
