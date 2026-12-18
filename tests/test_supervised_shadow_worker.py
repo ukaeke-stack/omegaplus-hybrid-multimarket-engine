@@ -73,11 +73,10 @@ def test_worker_does_not_retry_permission_failures(tmp_path):
 
 def test_worker_stops_cleanly_before_next_item(tmp_path):
     store = ShadowScheduleLeaseStore(tmp_path / "leases.sqlite")
-    count = {"checks": 0, "executions": 0}
+    count = {"executions": 0}
 
     def stop():
-        count["checks"] += 1
-        return count["checks"] >= 2
+        return count["executions"] >= 1
 
     def execute(_guard):
         count["executions"] += 1
