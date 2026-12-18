@@ -9,7 +9,8 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from collections.abc import Mapping
+from contextlib import nullcontext
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
@@ -117,6 +118,7 @@ class ObservationLedger:
         rights_review_reference: str | None = None,
         authorization_valid_from_utc: datetime | None = None,
         authorization_valid_until_utc: datetime | None = None,
+        _connection: sqlite3.Connection | None = None,
     ) -> int:
         """Append a captured response; identical retries are idempotent."""
         for value, field in (
@@ -175,7 +177,8 @@ class ObservationLedger:
         if valid_from is not None and valid_until is not None and valid_until <= valid_from:
             raise ValueError("authorization_valid_until_utc must be later than authorization_valid_from_utc")
 
-        with self._connect() as connection:
+        connection_context = nullcontext(_connection) if _connection is not None else self._connect()
+        with connection_context as connection:
             connection.execute(
                 """
                 INSERT OR IGNORE INTO provider_observations (
@@ -214,6 +217,23 @@ class ObservationLedger:
                     "idempotent observation retry conflicts with stored authorization provenance"
                 )
         return int(row["observation_id"])
+
+
+    def append_observations_batch(self, observations: Sequence[Mapping]) -> tuple[int, ...]:
+        """Append a related observation batch atomically in one SQLite transaction.
+
+        Every item uses the same validation and idempotency rules as
+        append_observation. Any invalid row or conflicting retry rolls back
+        the entire batch, so callers never observe a partial response batch.
+        """
+        if not observations:
+            raise ValueError("observation batch cannot be empty")
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            return tuple(
+                self.append_observation(**dict(item), _connection=connection)
+                for item in observations
+            )
 
     def observations_as_of(
         self, cutoff_utc: datetime, *, source_name: str | None = None
