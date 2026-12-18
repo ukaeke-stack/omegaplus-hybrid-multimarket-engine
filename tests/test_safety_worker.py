@@ -259,3 +259,17 @@ def test_worker_heartbeat_rejects_invalid_status_and_staleness_threshold(tmp_pat
     with pytest.raises(ValueError, match="stale_after_seconds"):
         queue.worker_health_summary(now=NOW, stale_after_seconds=0)
     registry.close()
+
+
+def test_worker_exposes_explicit_supervisor_heartbeat(tmp_path):
+    registry = MarketEligibilityRegistry(str(tmp_path / "worker-api-heartbeat.sqlite"))
+    queue = SafetyOperationOutbox(registry)
+    worker = SafetyOperationWorker(queue, worker_id="worker-supervised")
+    heartbeat = worker.heartbeat(
+        now=NOW, status="active", detail={"supervisor_cycle": 7},
+    )
+    assert heartbeat["worker_id"] == "worker-supervised"
+    summary = queue.worker_health_summary(now=NOW + timedelta(seconds=1))
+    assert summary["workers"][0]["status"] == "active"
+    assert summary["workers"][0]["detail"] == {"supervisor_cycle": 7}
+    registry.close()
