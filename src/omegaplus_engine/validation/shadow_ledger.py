@@ -101,6 +101,17 @@ class Over25ShadowLedger:
                 raise ValueError("fixture already has a shadow forecast; forecasts cannot be overwritten") from exc
         return forecast_id
 
+    def get_forecast(self, forecast_id: str) -> dict[str, Any]:
+        """Return immutable forecast metadata for downstream evidence binding."""
+        with self._lock:
+            row = self._db.execute(
+                "SELECT forecast_json FROM shadow_forecasts WHERE forecast_id = ?",
+                (forecast_id,),
+            ).fetchone()
+        if row is None:
+            raise KeyError(f"unknown forecast_id: {forecast_id}")
+        return json.loads(row["forecast_json"])
+
     def settle(
         self, forecast_id: str, *, settled_at_utc: datetime, over25_result: int,
         result_source_url: str, publisher: str,
