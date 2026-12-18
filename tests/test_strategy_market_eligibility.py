@@ -162,3 +162,55 @@ def test_promotion_guard_rejects_unapproved_or_mismatched_evidence():
         with registry.promotion_guard("over_2_5", "sha256:" + "b" * 64):
             pass
     registry.close()
+
+
+
+def test_forecast_guard_serializes_suspension_across_registry_connections(tmp_path):
+    import threading
+
+    database = str(tmp_path / "forecast-eligibility.sqlite")
+    forecasting = MarketEligibilityRegistry(database)
+    suspending = MarketEligibilityRegistry(database)
+    forecasting.set_state("over_2_5", "awaiting_human_approval",
+        reason="review package ready", actor="research-operator",
+        occurred_at_utc=NOW, evidence_fingerprint=EVIDENCE)
+    forecasting.set_state("over_2_5", "approved", reason="reviewed",
+        actor="named-reviewer", occurred_at_utc=NOW.replace(minute=1),
+        evidence_fingerprint=EVIDENCE)
+
+    attempting = threading.Event()
+    finished = threading.Event()
+    errors = []
+
+    def suspend():
+        attempting.set()
+        try:
+            suspending.set_state("over_2_5", "suspended",
+                reason="concurrent integrity alert", actor="safety-operator",
+                occurred_at_utc=NOW.replace(minute=2))
+        except Exception as exc:
+            errors.append(exc)
+        finally:
+            finished.set()
+
+    worker = threading.Thread(target=suspend)
+    with forecasting.forecast_guard("over_2_5"):
+        worker.start()
+        assert attempting.wait(timeout=1)
+        assert not finished.wait(timeout=0.1)
+
+    worker.join(timeout=2)
+    assert not worker.is_alive()
+    assert not errors
+    assert finished.is_set()
+    assert forecasting.get_state("over_2_5")["state"] == "suspended"
+    forecasting.close()
+    suspending.close()
+
+
+def test_forecast_guard_fails_closed_for_unapproved_market():
+    registry = MarketEligibilityRegistry()
+    with pytest.raises(PermissionError, match="not approved for forecasting"):
+        with registry.forecast_guard("over_2_5"):
+            pass
+    registry.close()
