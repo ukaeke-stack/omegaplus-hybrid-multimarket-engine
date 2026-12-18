@@ -45,10 +45,10 @@ def test_incident_fingerprint_is_order_independent_and_rejects_duplicates():
 
 
 def test_recovery_requires_quorum_and_explicit_reviewer_evidence():
-    pending = validate_recovery(ProviderHealthState.QUARANTINED, approval(3))
+    pending = validate_recovery(ProviderHealthState.QUARANTINED, approval(3), source_id="p")
     assert pending["approved"] is False
     assert pending["resulting_health_state"] == ProviderHealthState.RECOVERY_PENDING.value
-    approved = validate_recovery(ProviderHealthState.QUARANTINED, approval(5))
+    approved = validate_recovery(ProviderHealthState.QUARANTINED, approval(5), source_id="p")
     assert approved["approved"] is True
     assert approved["resulting_health_state"] == ProviderHealthState.RECOVERED_REVIEWED.value
     assert approved["access_change_performed"] is False
@@ -57,7 +57,7 @@ def test_recovery_requires_quorum_and_explicit_reviewer_evidence():
 def test_recovery_cannot_be_used_for_unknown_or_healthy_source():
     for state in (ProviderHealthState.UNKNOWN, ProviderHealthState.HEALTHY):
         with pytest.raises(ValueError, match="recovery review"):
-            validate_recovery(state, approval())
+            validate_recovery(state, approval(), source_id="p")
 
 
 def test_recovery_approval_requires_evidence_and_positive_success_count():
@@ -65,3 +65,8 @@ def test_recovery_approval_requires_evidence_and_positive_success_count():
         RecoveryApproval("p", NOW, "", "evidence:1", 5)
     with pytest.raises(ValueError, match="positive integer"):
         RecoveryApproval("p", NOW, "reviewer:1", "evidence:1", 0)
+
+
+def test_recovery_approval_cannot_be_reused_for_another_source():
+    with pytest.raises(ValueError, match="does not match"):
+        validate_recovery(ProviderHealthState.QUARANTINED, approval(), source_id="other-provider")
