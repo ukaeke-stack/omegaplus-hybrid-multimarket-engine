@@ -575,6 +575,154 @@ class ProviderCandidateRegistry:
             ).fetchall()
         return tuple(dict(row) for row in rows)
 
+    def recover_blocked_evidence_retry(
+        self, provider_id: str, *, evidence_kind: str, reviewer_id: str,
+        reason: str, evidence_references: tuple[str, ...],
+        now_utc: datetime, retry_eligible_at_utc: datetime,
+        max_attempts: int = 5,
+    ) -> int:
+        """Append a human-authorized retry for a blocked item without resetting attempts."""
+        if evidence_kind not in {"api_documentation", "terms"}:
+            raise ValueError("evidence kind must be api_documentation or terms")
+        if not isinstance(reviewer_id, str) or not reviewer_id.strip():
+            raise ValueError("reviewer identity is required")
+        if reviewer_id.strip().lower().startswith("automated"):
+            raise ValueError("dead-letter recovery requires a human reviewer")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("recovery reason is required")
+        if not isinstance(evidence_references, tuple) or not evidence_references or any(
+            not isinstance(ref, str) or not ref.strip() for ref in evidence_references
+        ):
+            raise ValueError("one or more evidence references are required")
+        if isinstance(max_attempts, bool) or not isinstance(max_attempts, int) or max_attempts < 1:
+            raise ValueError("max_attempts must be a positive integer")
+        now_text = self._utc(now_utc)
+        retry_at = self._utc(retry_eligible_at_utc)
+        now = datetime.fromisoformat(now_text)
+        if datetime.fromisoformat(retry_at) <= now:
+            raise ValueError("recovered retry must be scheduled for a future time")
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS provider_evidence_retry_recovery_events (
+                    recovery_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    provider_id TEXT NOT NULL,
+                    evidence_kind TEXT NOT NULL,
+                    prior_retry_event_id INTEGER NOT NULL,
+                    new_retry_event_id INTEGER NOT NULL,
+                    reviewer_id TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    evidence_references_json TEXT NOT NULL,
+                    recovered_at_utc TEXT NOT NULL,
+                    FOREIGN KEY(provider_id) REFERENCES provider_candidates(provider_id),
+                    FOREIGN KEY(prior_retry_event_id) REFERENCES provider_evidence_retry_events(retry_event_id),
+                    FOREIGN KEY(new_retry_event_id) REFERENCES provider_evidence_retry_events(retry_event_id),
+                    CHECK(evidence_kind IN ('api_documentation','terms'))
+                )
+            """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS provider_evidence_retry_recovery_no_update
+                BEFORE UPDATE ON provider_evidence_retry_recovery_events
+                BEGIN SELECT RAISE(ABORT, 'provider retry recovery history is append-only'); END
+            """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS provider_evidence_retry_recovery_no_delete
+                BEFORE DELETE ON provider_evidence_retry_recovery_events
+                BEGIN SELECT RAISE(ABORT, 'provider retry recovery history is append-only'); END
+            """)
+            candidate_row = db.execute(
+                "SELECT candidate_json FROM provider_candidates WHERE provider_id=?",
+                (provider_id,),
+            ).fetchone()
+            if candidate_row is None:
+                raise KeyError("provider candidate has not been discovered")
+            candidate = json.loads(candidate_row["candidate_json"])
+            expected_url = (
+                candidate["official_api_documentation"]
+                if evidence_kind == "api_documentation" else candidate["terms_reference"]
+            )
+            latest = db.execute(
+                """SELECT * FROM provider_evidence_retry_events
+                   WHERE provider_id=? AND evidence_kind=?
+                   ORDER BY retry_event_id DESC LIMIT 1""",
+                (provider_id, evidence_kind),
+            ).fetchone()
+            if latest is None or latest["state"] != "blocked":
+                raise ValueError("only the latest blocked retry can be recovered")
+            if latest["evidence_url"] != expected_url:
+                raise ValueError("blocked retry URL no longer matches registered evidence")
+            review = db.execute(
+                """SELECT decision,reviewer_id,reviewed_at_utc,valid_from_utc,valid_until_utc
+                   FROM provider_review_events WHERE provider_id=?
+                   ORDER BY event_id DESC LIMIT 1""",
+                (provider_id,),
+            ).fetchone()
+            if (review is None or review["decision"] != "approved"
+                or not review["valid_from_utc"] or not review["valid_until_utc"]
+                or not (review["valid_from_utc"] <= now_text < review["valid_until_utc"])):
+                raise ValueError("current bounded provider rights approval is required")
+            approval_data = {
+                **candidate, "rights_status": RightsStatus.APPROVED,
+                "approved_by": review["reviewer_id"],
+                "reviewed_at": datetime.fromisoformat(review["reviewed_at_utc"]),
+            }
+            if not ProviderSourceCandidate(**approval_data).assessment().eligible_for_live_capture:
+                raise ValueError("provider capability or rights gate failed")
+            for kind in ("api_documentation", "terms"):
+                check = db.execute(
+                    """SELECT outcome,evidence_url,checked_at_utc FROM provider_evidence_checks
+                       WHERE provider_id=? AND evidence_kind=? ORDER BY check_id DESC LIMIT 1""",
+                    (provider_id, kind),
+                ).fetchone()
+                expected = candidate["official_api_documentation"] if kind == "api_documentation" else candidate["terms_reference"]
+                if (check is None or check["outcome"] != "verified_unchanged"
+                    or check["evidence_url"] != expected):
+                    raise ValueError("both provider evidence checks must be verified and current")
+                age = (now - datetime.fromisoformat(check["checked_at_utc"])).total_seconds()
+                if age < 0 or age > 30 * 86400:
+                    raise ValueError("provider evidence checks are stale or future-dated")
+            attempts = db.execute(
+                """SELECT COUNT(*) FROM provider_evidence_retry_lease_events
+                   WHERE provider_id=? AND evidence_kind=?
+                     AND event_type IN ('claimed','reclaimed')""",
+                (provider_id, evidence_kind),
+            ).fetchone()[0]
+            if attempts >= max_attempts:
+                raise ValueError("retry attempt ceiling reached; human recovery cannot reset it")
+            cursor = db.execute(
+                """INSERT INTO provider_evidence_retry_events
+                   (provider_id,evidence_kind,evidence_url,state,retry_eligible_at_utc,reason_code,recorded_at_utc)
+                   VALUES(?,?,?,'scheduled',?,'human_dead_letter_recovery',?)""",
+                (provider_id,evidence_kind,expected_url,retry_at,now_text),
+            )
+            new_retry_id = int(cursor.lastrowid)
+            db.execute(
+                """INSERT INTO provider_evidence_retry_recovery_events
+                   (provider_id,evidence_kind,prior_retry_event_id,new_retry_event_id,
+                    reviewer_id,reason,evidence_references_json,recovered_at_utc)
+                   VALUES(?,?,?,?,?,?,?,?)""",
+                (provider_id,evidence_kind,latest["retry_event_id"],new_retry_id,
+                 reviewer_id.strip(),reason.strip(),
+                 json.dumps(evidence_references,separators=(",",":")),now_text),
+            )
+            db.commit()
+            return new_retry_id
+
+    def evidence_retry_recovery_history(self, provider_id: str) -> tuple[dict, ...]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                """SELECT * FROM provider_evidence_retry_recovery_events
+                   WHERE provider_id=? ORDER BY recovery_id""",
+                (provider_id,),
+            ).fetchall()
+        return tuple({
+            **{key: row[key] for key in (
+                "recovery_id","provider_id","evidence_kind","prior_retry_event_id",
+                "new_retry_event_id","reviewer_id","reason","recovered_at_utc"
+            )},
+            "evidence_references": tuple(json.loads(row["evidence_references_json"])),
+        } for row in rows)
+
     def due_evidence_retries(self, *, now_utc: datetime) -> tuple[dict, ...]:
         """Return only latest scheduled retry events whose eligibility time has arrived."""
         now = self._utc(now_utc)
