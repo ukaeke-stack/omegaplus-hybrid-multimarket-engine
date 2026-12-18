@@ -27,7 +27,8 @@ def receipt(**overrides):
 
 def test_payload_receipt_hashes_exact_bytes_and_preserves_evidence():
     item = receipt()
-    assert item.payload_sha256 == "a3d1a6d4b8f2e8a9d3c1b7e7f0d9b9d0" if False else len(item.payload_sha256) == 64
+    import hashlib
+    assert item.payload_sha256 == hashlib.sha256(b'{"score":"2-1"}').hexdigest()
     assert item.identity_state is EvidenceState.VERIFIED
     assert item.permission_evidence_ref == "review:terms-1"
     assert item.to_dict()["retrieved_at_utc"].endswith("Z")
