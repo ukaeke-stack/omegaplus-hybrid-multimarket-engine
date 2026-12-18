@@ -167,3 +167,10 @@ become claimable after restart. This implementation is not a distributed
 multi-host scheduler. Production deployment still needs a durable volume,
 single active scheduler instance (or a future shared database/lease service),
 process restart policy, secret injection, metrics/log shipping, and alerting.
+
+
+## Training handoff crash semantics and idempotency
+
+The durable training-dispatch queue stores a stable canonical `contract_id` as the handoff identity. A pending item survives process restart and is eligible for retry when the same contract is rediscovered as eligible. A rejected or missing contract is not dispatched merely because an older queue entry exists.
+
+The handoff is **at-least-once**, not exactly-once. A process can stop after the training service accepts a request but before the local queue records it as dispatched. The queue will then retry after restart. Therefore the downstream training worker must persistently deduplicate requests by `contract_id` (or a derived immutable idempotency key) before creating a training run. Without downstream idempotency support or a shared transaction spanning both systems, claiming exactly-once execution would be incorrect. The queue's local `dispatched` status alone cannot prove that a remote training job ran exactly once.
