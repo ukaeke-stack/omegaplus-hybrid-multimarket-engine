@@ -23,7 +23,7 @@ def test_discovery_cycle_persists_and_dispatches_only_eligible_markets(tmp_path)
     registry = MarketDiscoveryRegistry(tmp_path / "markets.sqlite")
     dispatched = []
     result = run_discovery_cycle(
-        [FakeAuthorizedAdapter()], registry, training_dispatch=dispatched.append
+        [FakeAuthorizedAdapter()], registry, policy=DiscoveryPolicy(authorized_providers=frozenset({"licensed-feed"})), training_dispatch=dispatched.append
     )
     assert len(result) == 1 and result[0].eligible
     assert len(dispatched) == 1
@@ -50,7 +50,7 @@ def test_discovery_handoff_is_enqueued_once_across_repeated_cycles(tmp_path):
     calls = []
     adapter = FakeAuthorizedAdapter()
     run_discovery_cycle([adapter], registry, policy=DiscoveryPolicy(authorized_providers=frozenset({"licensed-feed"})), training_dispatch=calls.append)
-    run_discovery_cycle([adapter], registry, training_dispatch=calls.append)
+    run_discovery_cycle([adapter], registry, policy=DiscoveryPolicy(authorized_providers=frozenset({"licensed-feed"})), training_dispatch=calls.append)
     assert len(calls) == 1
     assert registry.pending_training() == ()
 
