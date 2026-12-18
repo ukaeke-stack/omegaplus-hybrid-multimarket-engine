@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from enum import Enum
 import hashlib
 import json
+import math
 import sqlite3
 import threading
 
@@ -44,8 +45,16 @@ def _fingerprint(value: str | None) -> str | None:
 class MarketEligibilityRegistry:
     """SQLite-backed market gate; missing records are blocked, never approved."""
 
-    def __init__(self, database: str = ":memory:") -> None:
-        self._db = sqlite3.connect(database, check_same_thread=False, isolation_level=None)
+    def __init__(self, database: str = ":memory:", *, lock_timeout_seconds: float = 5.0) -> None:
+        if isinstance(lock_timeout_seconds, bool) or not isinstance(lock_timeout_seconds, (int, float)):
+            raise ValueError("lock_timeout_seconds must be a finite non-negative number")
+        if not math.isfinite(lock_timeout_seconds) or lock_timeout_seconds < 0:
+            raise ValueError("lock_timeout_seconds must be a finite non-negative number")
+        self.lock_timeout_seconds = float(lock_timeout_seconds)
+        self._db = sqlite3.connect(
+            database, timeout=self.lock_timeout_seconds,
+            check_same_thread=False, isolation_level=None,
+        )
         self._db.row_factory = sqlite3.Row
         self._lock = threading.RLock()
         self._db.executescript("""
