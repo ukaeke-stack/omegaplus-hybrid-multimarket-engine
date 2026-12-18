@@ -9,12 +9,7 @@
 The repository owner authorizes OMEGAPLUS to perform the following without per-stage approval, once the corresponding controls are implemented:
 
 1. Discover newly registered market definitions.
-2. Create an independent model/training pipeline for each market.
-3. Acquire and prepare data only from sources for which the deployment has valid credentials and permitted usage rights.
-4. Train, tune, evaluate, calibrate, and retrain market-specific models within configured compute and data budgets.
-5. Run leakage-safe chronological evaluation, sealed holdout evaluation, and prospective shadow evaluation.
-6. Automatically promote and deploy a candidate only when every applicable, pre-registered market release gate passes.
-7. Monitor deployed versions, disable unhealthy versions, and automatically roll back to the last known-good release.
+2. Create an independent model/training pipeline for each market.\n7. Acquire and prepare data only from sources for which the deployment has valid credentials and permitted usage rights.\n8. Train, tune, evaluate, calibrate, and retrain market-specific models within configured compute and data budgets.\n9. Run leakage-safe chronological evaluation, sealed holdout evaluation, and prospective shadow evaluation.\n10. Automatically promote and deploy a candidate only when every applicable, pre-registered market release gate passes.\n11. Monitor deployed versions, disable unhealthy versions, and automatically roll back to the last known-good release.
 8. Preserve immutable model, dataset, evaluation, promotion, deployment, and rollback records.
 
 Common football data and feature infrastructure may be shared. Target definitions, settlement contracts, model artifacts, calibration, evaluation, and release decisions remain market-specific. A model for one market cannot stand in for another market.
@@ -69,15 +64,6 @@ The system must retain an emergency stop that disables new promotions/deployment
 This authorization is fully enforced only when all of the following are true:
 
 1. The authorization is represented in a trusted, auditable control plane and cannot be forged by repository content alone.
-2. Every user has an isolated betting profile, explicit opt-in, independent bookmaker connection, personal stake/budget/loss limits, market/competition filters, confidence threshold, pause control, and complete private transaction history.
-3. Platform-wide limits are hard ceilings; users may choose stricter settings but cannot raise limits beyond administrator policy. Every wager passes both platform and user risk checks.
-4. Duplicate prevention, atomic wager reservation, append-only transaction/audit records, settlement reconciliation, account disconnection, and global/user emergency stops are enforced.
-5. Live execution remains disabled until jurisdiction and bookmaker terms are reviewed, approved integrations are configured, user identity/account ownership is verified, and paper-trading plus live integration conformance tests pass.
-2. The model factory and lifecycle orchestrator can discover and train every registered market independently.
-3. The promotion service consumes verified registry-bound evidence and a versioned policy.
-4. The deployment controller deploys immutable artifacts and records the resulting release identity.
-5. Runtime monitoring can disable and roll back the exact active version safely.
-6. CI exercises positive and negative paths, including missing credentials, insufficient data, leakage, failed gates, stale rollback signals, and deployment health failures.
-7. The actual production platform has the required protected environment and secret bindings configured and a verified deployment/rollback drill completed.
+2. Every user has an isolated betting profile, explicit opt-in, independent bookmaker connection, personal stake/budget/loss limits, market/competition filters, confidence threshold, pause control, and complete private transaction history.\n7. Platform-wide limits are hard ceilings; users may choose stricter settings but cannot raise limits beyond administrator policy. Every wager passes both platform and user risk checks.\n8. Duplicate prevention, atomic wager reservation, append-only transaction/audit records, settlement reconciliation, account disconnection, and global/user emergency stops are enforced.\n9. Live execution remains disabled until jurisdiction and bookmaker terms are reviewed, approved integrations are configured, user identity/account ownership is verified, and paper-trading plus live integration conformance tests pass.\n10. The model factory and lifecycle orchestrator can discover and train every registered market independently.\n7. The promotion service consumes verified registry-bound evidence and a versioned policy.\n8. The deployment controller deploys immutable artifacts and records the resulting release identity.\n9. Runtime monitoring can disable and roll back the exact active version safely.\n10. CI exercises positive and negative paths, including missing credentials, insufficient data, leakage, failed gates, stale rollback signals, and deployment health failures.\n11. The actual production platform has the required protected environment and secret bindings configured and a verified deployment/rollback drill completed.
 
 Until these criteria are verified, production deployment remains technically inactive even though owner authorization has been granted.
