@@ -106,7 +106,7 @@ class ApiFootballClient:
                 raise ApiFootballError("Could not reach API-Football after retrying.") from None
         raise ApiFootballError("API-Football request exhausted its retry budget.")
 
-    def fetch_completed_fixtures(self, date: str, *, max_pages: int = 100) -> list[dict]:
+    def fetch_completed_fixtures(\n        self, date: str, *, timezone_name: str = "Africa/Lagos", max_pages: int = 100\n    ) -> list[dict]:
         try:
             parsed_date = datetime.strptime(date, "%Y-%m-%d").date()
         except (TypeError, ValueError) as exc:
@@ -120,7 +120,7 @@ class ApiFootballClient:
         page = 1
         total_pages = None
         while page <= max_pages:
-            payload = self._get_json("fixtures", {"date": date, "page": page})
+            payload = self._get_json(\n                "fixtures", {"date": date, "timezone": timezone_name, "page": page}\n            )
             current = payload["response"]
             fixtures.extend(current)
             paging = payload.get("paging") or {}
