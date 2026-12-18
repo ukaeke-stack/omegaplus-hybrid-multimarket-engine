@@ -1,0 +1,106 @@
+from datetime import datetime, timezone
+import hashlib
+
+import pytest
+
+from omegaplus_engine.markets.discovery import DiscoveryPolicy, ProviderMarketOffer
+from omegaplus_engine.markets.observation_offer_processor import ObservationOfferProcessor
+from omegaplus_engine.markets.registry import MarketDiscoveryRegistry
+
+
+def _offer(provider="approved-feed", *, authorized=True):
+    return ProviderMarketOffer(
+        provider=provider,
+        external_market_id="market-42",
+        event_scope="fixture:42",
+        family="total_goals",
+        selection_schema=("over", "under"),
+        line="2.5",
+        period="full_time",
+        settlement_rules="official_full_time_score",
+        source_authorized=authorized,
+        data_coverage=0.95,
+        settlement_reliability=0.995,
+        sample_size=1200,
+        source_quality=0.95,
+        competition_coverage=0.8,
+        usefulness=0.9,
+        resource_cost=1.0,
+        source_observed_at=datetime(2026, 12, 18, tzinfo=timezone.utc),
+    )
+
+
+def _row(payload=b'{"record":"fixture-42"}'):
+    return {
+        "source_name": "approved-feed",
+        "source_record_id": "fixture-42",
+        "raw_payload": payload,
+        "payload_sha256": hashlib.sha256(payload).hexdigest(),
+        "approval_reference": "approval-7",
+        "rights_review_reference": "rights-7",
+        "authorization_valid_from_utc": "2026-12-01T00:00:00+00:00",
+        "authorization_valid_until_utc": "2027-01-01T00:00:00+00:00",
+    }
+
+
+def _processor(path, *, verifier=lambda row, offer: row["source_record_id"] == "fixture-42"):
+    policy = DiscoveryPolicy(
+        minimum_data_coverage=0.7,
+        minimum_settlement_reliability=0.98,
+        minimum_sample_size=500,
+        minimum_source_quality=0.8,
+        minimum_competition_coverage=0.3,
+        maximum_resource_cost=100,
+        authorized_providers=frozenset({"approved-feed"}),
+    )
+    return ObservationOfferProcessor(
+        MarketDiscoveryRegistry(path),
+        decoder=lambda _payload, _row: _offer(),
+        identity_verifier=verifier,
+        policy=policy,
+        approved_provider_ids=frozenset({"approved-feed"}),
+    )
+
+
+def test_processor_verifies_digest_identity_and_persists_contract_and_queue(tmp_path):
+    processor = _processor(tmp_path / "markets.sqlite")
+    contract_id = processor(_row())
+    registry = MarketDiscoveryRegistry(tmp_path / "markets.sqlite")
+    assert registry.list_markets(eligible_only=True)[0]["contract_id"] == contract_id
+    assert registry.pending_training() == (contract_id,)
+
+
+def test_replay_is_idempotent_after_registry_write_before_ledger_ack(tmp_path):
+    processor = _processor(tmp_path / "markets.sqlite")
+    row = _row()
+    first = processor(row)
+    second = processor(row)
+    registry = MarketDiscoveryRegistry(tmp_path / "markets.sqlite")
+    assert first == second
+    assert len(registry.list_markets()) == 1
+    assert registry.pending_training() == (first,)
+
+
+def test_processor_rejects_digest_mismatch(tmp_path):
+    processor = _processor(tmp_path / "markets.sqlite")
+    row = _row()
+    row["raw_payload"] = b'{"record":"tampered"}'
+    with pytest.raises(ValueError, match="digest_mismatch"):
+        processor(row)
+
+
+def test_processor_rejects_fixture_identity_mismatch(tmp_path):
+    processor = _processor(
+        tmp_path / "markets.sqlite",
+        verifier=lambda _row, _offer: False,
+    )
+    with pytest.raises(ValueError, match="record_identity_mismatch"):
+        processor(_row())
+
+
+def test_processor_rejects_unapproved_provider_before_decoding(tmp_path):
+    processor = _processor(tmp_path / "markets.sqlite")
+    row = _row()
+    row["source_name"] = "unknown-feed"
+    with pytest.raises(PermissionError, match="provider_not_approved"):
+        processor(row)
