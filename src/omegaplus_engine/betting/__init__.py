@@ -1,8 +1,5 @@
-"""User-scoped betting policy and execution safety contracts.
-
-No bookmaker execution adapter is enabled by this package.
-"""
-from .ledger import WagerLedger\nfrom .settings_store import UserBettingSettingsStore\nfrom .controls import (
+"""User-scoped betting policy, persistence, and execution safety contracts."""
+from .controls import (
     PlatformBettingLimits,
     UserBettingSettings,
     WagerAuthorization,
@@ -10,6 +7,8 @@ from .ledger import WagerLedger\nfrom .settings_store import UserBettingSettings
     WagerRequest,
     authorize_wager,
 )
+from .ledger import WagerLedger
+from .settings_store import UserBettingSettingsStore
 
 __all__ = [
     "PlatformBettingLimits",
@@ -17,5 +16,7 @@ __all__ = [
     "WagerAuthorization",
     "WagerDecision",
     "WagerRequest",
-    "authorize_wager",\n    "UserBettingSettingsStore",\n    "WagerLedger",
+    "authorize_wager",
+    "UserBettingSettingsStore",
+    "WagerLedger",
 ]
