@@ -75,3 +75,26 @@ def test_reconcile_rejects_pre_kickoff_retrieval_and_malformed_scores():
 def test_trust_policy_requires_at_least_two_sources():
     with pytest.raises(ValueError, match="at least 2"):
         ResultSourceTrustPolicy(frozenset({"provider-a"}), minimum_independent_sources=1)
+
+
+
+def test_reconcile_rejects_sources_in_the_same_independence_group():
+    grouped_policy = ResultSourceTrustPolicy(
+        trusted_source_ids=frozenset({"provider-a", "provider-b"}),
+        minimum_independent_sources=2,
+        source_independence_groups={"provider-a": "shared-group", "provider-b": "shared-group"},
+    )
+    with pytest.raises(ValueError, match="independent result source groups"):
+        reconcile_result_sources(
+            [result("provider-a"), result("provider-b")],
+            grouped_policy,
+        )
+
+
+def test_trust_policy_rejects_incomplete_independence_group_mapping():
+    with pytest.raises(ValueError, match="map every trusted source"):
+        ResultSourceTrustPolicy(
+            trusted_source_ids=frozenset({"provider-a", "provider-b"}),
+            minimum_independent_sources=2,
+            source_independence_groups={"provider-a": "group-a"},
+        )
