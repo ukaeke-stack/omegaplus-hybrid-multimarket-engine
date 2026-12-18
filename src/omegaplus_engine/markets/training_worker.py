@@ -9,6 +9,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import json
+import re
 from pathlib import Path
 import secrets
 import sqlite3
@@ -74,8 +75,6 @@ class SQLiteTrainingWorker:
                     occurred_at TEXT NOT NULL,
                     failure_code TEXT
                 );
-                CREATE INDEX IF NOT EXISTS training_jobs_claim_idx
-                    ON training_jobs(status, lease_expires_at, created_at);
                 CREATE INDEX IF NOT EXISTS training_job_events_job_idx
                     ON training_job_events(idempotency_key, event_id);
                 CREATE TRIGGER IF NOT EXISTS training_job_events_no_update
@@ -96,6 +95,10 @@ class SQLiteTrainingWorker:
             for name, definition in additions.items():
                 if name not in columns:
                     db.execute(f"ALTER TABLE training_jobs ADD COLUMN {name} {definition}")
+            db.execute(
+                """CREATE INDEX IF NOT EXISTS training_jobs_claim_idx
+                   ON training_jobs(status, lease_expires_at, created_at)"""
+            )
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=15, isolation_level=None)
@@ -211,8 +214,8 @@ class SQLiteTrainingWorker:
     ) -> str:
         if not isinstance(failure_code, str) or not failure_code.strip():
             raise ValueError("failure_code must be a non-empty sanitized code")
-        if any(ch.isspace() for ch in failure_code):
-            raise ValueError("failure_code must be a compact sanitized code")
+        if not re.fullmatch(r"[A-Z0-9_]{1,64}", failure_code):
+            raise ValueError("failure_code must be a 1-64 character uppercase code")
         if not isinstance(retryable, bool):
             raise ValueError("retryable must be boolean")
         if isinstance(max_attempts, bool) or not isinstance(max_attempts, int) or max_attempts <= 0:
