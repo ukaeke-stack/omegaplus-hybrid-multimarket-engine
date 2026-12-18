@@ -239,10 +239,15 @@ class FixtureRunLedger:
                     raise ValueError("decision does not exactly match the persisted plan")
                 if persisted_decisions[0]["status"] != "eligible":
                     raise ValueError("persisted plan did not mark this fixture eligible")
-                self._db.execute(
-                    "INSERT INTO fixture_run_claims VALUES (?,?,?,?,?,?)",
-                    (claim_id, current_fixture.match_id, plan_id, fingerprint, now.isoformat(), encoded),
-                )
+                try:
+                    self._db.execute(
+                        "INSERT INTO fixture_run_claims VALUES (?,?,?,?,?,?)",
+                        (claim_id, current_fixture.match_id, plan_id, fingerprint, now.isoformat(), encoded),
+                    )
+                except sqlite3.IntegrityError as exc:
+                    if "fixture_run_claims.fixture_id" in str(exc) or "UNIQUE constraint failed" in str(exc):
+                        raise ValueError("fixture already has an execution claim") from exc
+                    raise
                 self._event(
                     occurred_at_utc=now, event_type="claim_created",
                     fixture_id=current_fixture.match_id, status="claimed",
