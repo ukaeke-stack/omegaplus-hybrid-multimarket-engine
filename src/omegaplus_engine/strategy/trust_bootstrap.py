@@ -9,8 +9,8 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import hmac
 import json
-import sqlite3
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -81,7 +81,7 @@ def verify_trust_bootstrap(
     if len(public) != 32:
         raise ValueError("bootstrap Ed25519 public key must be 32 bytes")
     fingerprint = hashlib.sha256(public).hexdigest()
-    if not hashlib.compare_digest(fingerprint, pinned_bootstrap_key_sha256):
+    if not hmac.compare_digest(fingerprint, pinned_bootstrap_key_sha256):
         raise ValueError("bootstrap signer fingerprint mismatch")
     payload = _b64(wrapper["payload_b64"], "payload_b64")
     signature = _b64(wrapper["signature_b64"], "signature_b64")
