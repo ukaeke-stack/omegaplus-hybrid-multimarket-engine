@@ -171,6 +171,16 @@ def run_scheduled_discovery_cycle(
     """
     if now.tzinfo is None or now.utcoffset() is None:
         raise ValueError("scheduler clock must be timezone-aware")
+    if not callable(clock):
+        raise ValueError("clock must be callable")
+    if (isinstance(lease_heartbeat_interval_seconds, bool)
+            or not isinstance(lease_heartbeat_interval_seconds, (int, float))
+            or lease_heartbeat_interval_seconds <= 0
+            or lease_heartbeat_interval_seconds >= polling_registry.lease_seconds):
+        raise ValueError("lease heartbeat interval must be positive and shorter than the lease")
+    clock_now = clock()
+    if clock_now.tzinfo is None or clock_now.utcoffset() is None:
+        raise ValueError("heartbeat clock must return timezone-aware timestamps")
     for name, value in (("max_offer_age_seconds", max_offer_age_seconds),
                         ("maximum_future_skew_seconds", maximum_future_skew_seconds)):
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
@@ -225,7 +235,8 @@ def run_scheduled_discovery_cycle(
                 if observed.tzinfo is None or observed.utcoffset() is None:
                     raise ValueError("provider offer timestamp must be timezone-aware")
                 observed = observed.astimezone(timezone.utc)
-                age = (current - observed).total_seconds()
+                validation_now = fetch_completed_at.astimezone(timezone.utc)
+                age = (validation_now - observed).total_seconds()
                 if age > max_offer_age_seconds:
                     raise ValueError("provider offer is stale")
                 if age < -maximum_future_skew_seconds:
