@@ -67,20 +67,17 @@ def discover_and_record_provider_candidates(
 
     # One SQLite transaction prevents partial batches if another writer
     # changes an identity after discovery/preflight.
-    outcomes = registry.record_discoveries(
-        tuple(by_provider[key] for key in sorted(by_provider)),
-        discovered_at_utc=discovered_at_utc,
-    )
     fingerprints = {
         provider_id: hashlib.sha256(
             registry._candidate_payload(candidate).encode("utf-8")
         ).hexdigest()
         for provider_id, candidate in by_provider.items()
     }
-    registry.record_sightings(
-        discovery.observations,
+    outcomes = registry.record_discoveries(
+        tuple(by_provider[key] for key in sorted(by_provider)),
+        discovered_at_utc=discovered_at_utc,
+        observations=discovery.observations,
         candidate_fingerprints=fingerprints,
-        observed_at_utc=discovered_at_utc,
     )
     inserted = sum(outcomes)
     unchanged = len(outcomes) - inserted
