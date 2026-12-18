@@ -1,0 +1,101 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.results_verification import ResultSourceTrustPolicy
+from omegaplus_engine.strategy.contracts import StrategyCandidate
+from omegaplus_engine.strategy.shadow import ShadowForecastLedger
+from omegaplus_engine.strategy.verified_shadow_settlement import (
+    settle_shadow_from_verified_results,
+)
+
+UTC = timezone.utc
+NOW = datetime(2026, 12, 18, 10, tzinfo=UTC)
+
+
+def candidate(half_life):
+    return StrategyCandidate(
+        market_id="over_2_5",
+        strategy_family="poisson_decay",
+        parameters={"half_life_days": half_life, "prior_strength": 8},
+        code_version="git:model-39-test",
+        hypothesis="Verify result consensus before shadow settlement.",
+    )
+
+
+def make_records(score=(2, 1)):
+    kickoff = NOW + timedelta(days=1)
+    return [
+        MatchRecord("fixture-39", kickoff, "League A", "Home", "Away",
+                    score[0], score[1], source,
+                    kickoff + timedelta(hours=3, minutes=index))
+        for index, source in enumerate(("source-a", "source-b"))
+    ]
+
+
+def make_ledger():
+    ledger = ShadowForecastLedger()
+    item, benchmark = candidate(90), candidate(180)
+    kickoff = NOW + timedelta(days=1)
+    ledger.record_paired_forecast(
+        item, benchmark, match_id="fixture-39", competition="League A",
+        home_team="Home", away_team="Away", kickoff_utc=kickoff,
+        forecast_at_utc=kickoff - timedelta(hours=2),
+        candidate_frozen_at_utc=NOW,
+        research_dataset_fingerprint="sha256:" + "a" * 64,
+        candidate_probability=0.72, benchmark_probability=0.61,
+    )
+    return ledger, item
+
+
+def test_only_agreed_allowlisted_sources_reach_shadow_settlement():
+    ledger, item = make_ledger()
+    policy = ResultSourceTrustPolicy(frozenset({"source-a", "source-b"}))
+    result = settle_shadow_from_verified_results(
+        ledger, item.market_id, item.candidate_id, make_records(), policy
+    )
+    assert result.status == "settlement_recorded"
+    assert result.source_ids == ("source-a", "source-b")
+    assert result.policy_version == policy.policy_version
+    assert result.consensus_fingerprint.startswith("sha256:")
+    assert result.settlement_fingerprint.startswith("sha256:")
+    ledger.close()
+
+
+def test_source_disagreement_fails_before_any_settlement_is_written():
+    ledger, item = make_ledger()
+    records = make_records()
+    records[1] = MatchRecord(
+        records[1].match_id, records[1].kickoff_utc, records[1].competition,
+        records[1].home_team, records[1].away_team, 0, 0,
+        records[1].source, records[1].retrieved_at_utc,
+    )
+    policy = ResultSourceTrustPolicy(frozenset({"source-a", "source-b"}))
+    with pytest.raises(ValueError, match="disagree on full-time score"):
+        settle_shadow_from_verified_results(
+            ledger, item.market_id, item.candidate_id, records, policy
+        )
+    assert ledger.count_settled_forecasts(item.market_id, item.candidate_id) == 0
+    ledger.close()
+
+
+def test_untrusted_source_fails_closed():
+    ledger, item = make_ledger()
+    policy = ResultSourceTrustPolicy(frozenset({"source-a", "source-c"}))
+    with pytest.raises(ValueError, match="untrusted result source"):
+        settle_shadow_from_verified_results(
+            ledger, item.market_id, item.candidate_id, make_records(), policy
+        )
+    assert ledger.count_settled_forecasts(item.market_id, item.candidate_id) == 0
+    ledger.close()
+
+
+def test_missing_registered_forecast_does_not_create_settlement():
+    ledger = ShadowForecastLedger()
+    policy = ResultSourceTrustPolicy(frozenset({"source-a", "source-b"}))
+    with pytest.raises(KeyError, match="no prospective shadow forecast"):
+        settle_shadow_from_verified_results(
+            ledger, "over_2_5", "missing-candidate", make_records(), policy
+        )
+    ledger.close()
