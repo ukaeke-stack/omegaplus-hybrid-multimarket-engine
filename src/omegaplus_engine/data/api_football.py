@@ -331,37 +331,46 @@ def fixture_to_record(
         raise ValueError("fixture must be an object")
     try:
         info = fixture["fixture"]
-        record = FixtureRecord(
-            fixture_id=f"api-football:{info['id']}",
-            kickoff_utc=datetime.fromisoformat(str(info["date"]).replace("Z", "+00:00")),
-            competition=fixture["league"]["name"],
-            home_team=fixture["teams"]["home"]["name"],
-            away_team=fixture["teams"]["away"]["name"],
-            status=info["status"]["short"],
-            source="api-football",
-            retrieved_at_utc=retrieved_at_utc or datetime.now(timezone.utc),
-        )
+        league = fixture["league"]
+        teams = fixture["teams"]
+        status_info = info["status"]
+        fixture_id = info["id"]
+        kickoff = datetime.fromisoformat(str(info["date"]).replace("Z", "+00:00"))
+        competition = league["name"]
+        home_team = teams["home"]["name"]
+        away_team = teams["away"]["name"]
+        status = status_info["short"]
     except (KeyError, TypeError, ValueError) as exc:
         raise ApiFootballError("API-Football fixture is missing required fields.") from exc
-    if isinstance(info.get("id"), bool) or not isinstance(info.get("id"), int) or info["id"] <= 0:
+
+    if isinstance(fixture_id, bool) or not isinstance(fixture_id, int) or fixture_id <= 0:
         raise ApiFootballError("API-Football fixture has an invalid provider ID.")
-    if record.kickoff_utc.tzinfo is None or record.kickoff_utc.utcoffset() is None:
+    if kickoff.tzinfo is None or kickoff.utcoffset() is None:
         raise ApiFootballError("API-Football kickoff timestamp is missing timezone information.")
-    if record.retrieved_at_utc.tzinfo is None or record.retrieved_at_utc.utcoffset() is None:
-        raise ValueError("retrieved_at_utc must be timezone-aware")
-    if not all(isinstance(v, str) and v.strip() for v in (
-        record.competition, record.home_team, record.away_team, record.status
+    if not all(isinstance(value, str) and value.strip() for value in (
+        competition, home_team, away_team, status
     )):
         raise ApiFootballError("API-Football fixture has missing competition, team, or status data.")
+
+    retrieved = datetime.now(timezone.utc) if retrieved_at_utc is None else retrieved_at_utc
+    if not isinstance(retrieved, datetime):
+        raise ValueError("retrieved_at_utc must be a datetime")
+    if retrieved.tzinfo is None or retrieved.utcoffset() is None:
+        raise ValueError("retrieved_at_utc must be timezone-aware")
+    retrieved = retrieved.astimezone(timezone.utc)
+    kickoff = kickoff.astimezone(timezone.utc)
+    if retrieved < kickoff:
+        raise ValueError("retrieved_at_utc cannot precede fixture kickoff")
+
     return FixtureRecord(
-        fixture_id=record.fixture_id,
-        kickoff_utc=record.kickoff_utc.astimezone(timezone.utc),
-        competition=record.competition.strip(),
-        home_team=record.home_team.strip(),
-        away_team=record.away_team.strip(),
-        status=record.status.strip(),
-        source=record.source,
-        retrieved_at_utc=record.retrieved_at_utc.astimezone(timezone.utc),
+        fixture_id=f"api-football:{fixture_id}",
+        kickoff_utc=kickoff,
+        competition=competition.strip(),
+        home_team=home_team.strip(),
+        away_team=away_team.strip(),
+        status=status.strip(),
+        source="api-football",
+        retrieved_at_utc=retrieved,
     )
 
 
