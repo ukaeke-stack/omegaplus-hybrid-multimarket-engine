@@ -69,3 +69,15 @@ def test_failed_training_handoff_remains_pending_and_is_retryable(tmp_path):
     assert len(pending) == 1
     assert registry.list_markets(eligible_only=True)[0]["contract_id"] == pending[0]
     assert registry.record_training_dispatch_failure(pending[0], "retry requested") is None
+
+
+def test_failed_handoff_retries_when_contract_reappears(tmp_path):
+    registry = MarketDiscoveryRegistry(tmp_path / "markets.sqlite")
+    adapter = FakeAuthorizedAdapter()
+    import pytest
+    with pytest.raises(RuntimeError):
+        run_discovery_cycle([adapter], registry, training_dispatch=lambda _m: (_ for _ in ()).throw(RuntimeError()))
+    delivered = []
+    run_discovery_cycle([adapter], registry, training_dispatch=delivered.append)
+    assert len(delivered) == 1
+    assert registry.pending_training() == ()
