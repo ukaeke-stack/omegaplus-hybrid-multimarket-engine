@@ -136,6 +136,33 @@ class MarketEligibilityRegistry:
 
 
     @contextmanager
+    def forecast_guard(self, market_id: str):
+        """Hold eligibility stable while a shadow forecast is computed and recorded.
+
+        The SQLite writer reservation prevents another registry connection or
+        process from suspending/rejecting the market between the approval check
+        and the forecast ledger append. This guard is research/shadow-only.
+        """
+        if not isinstance(market_id, str) or not market_id.strip():
+            raise ValueError("market_id must be non-empty")
+        market = market_id.strip()
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._db.execute(
+                    "SELECT state FROM market_eligibility_events WHERE market_id = ? "
+                    "ORDER BY sequence_id DESC LIMIT 1", (market,),
+                ).fetchone()
+                if row is None or row["state"] != MarketEligibilityState.APPROVED.value:
+                    state = row["state"] if row is not None else MarketEligibilityState.BENCHMARK_BLOCKED.value
+                    raise PermissionError(f"market is not approved for forecasting: {state}")
+                yield dict(row)
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+
+    @contextmanager
     def promotion_guard(self, market_id: str, evidence_fingerprint: str):
         """Serialize champion promotion against eligibility changes.
 
