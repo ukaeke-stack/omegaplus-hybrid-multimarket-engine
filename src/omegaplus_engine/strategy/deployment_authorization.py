@@ -19,7 +19,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from .provider_signing_roots import ProviderSigningRootManager
 
 DEPLOYMENT_AUTHORIZATION_PURPOSE = "deployment_authorization"
-_DOMAIN = b"OMEGAPLUS-DEPLOYMENT-AUTHORIZATION-V1\\x00"
+_DOMAIN = b"OMEGAPLUS-DEPLOYMENT-AUTHORIZATION-V1\x00"
 _ENVELOPE_FIELDS = {"schema_version", "purpose", "key_id", "payload_b64", "signature_b64"}
 _PAYLOAD_FIELDS = {
     "schema_version", "authorization_id", "market_id", "artifact_digest",
