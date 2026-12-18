@@ -20,29 +20,32 @@ def offer(**changes):
 
 
 def test_equivalent_provider_offers_are_deduplicated():
-    rows = discover_markets([offer(), offer(provider="book-b", external_market_id="other")])
+    policy = DiscoveryPolicy(authorized_providers=frozenset({"book-a", "book-b"}))
+    rows = discover_markets([offer(), offer(provider="book-b", external_market_id="other")], policy=policy)
     assert len(rows) == 1
     assert len(rows[0].offers) == 2
     assert rows[0].eligible
 
 
 def test_distinct_settlement_contracts_remain_separate():
+    policy = DiscoveryPolicy(authorized_providers=frozenset({"book-a", "book-b"}))
     rows = discover_markets([
         offer(),
         offer(provider="book-b", settlement_rules="90 minutes plus extra time"),
-    ])
+    ], policy=policy)
     assert len(rows) == 2
 
 
 def test_unauthorized_or_weak_market_is_retained_but_rejected():
-    rows = discover_markets([offer(source_authorized=False, data_coverage=.2)])
+    policy = DiscoveryPolicy(authorized_providers=frozenset({"book-a"}))
+    rows = discover_markets([offer(source_authorized=False, data_coverage=.2)], policy=policy)
     assert not rows[0].eligible
-    assert "unauthorized_source" in rows[0].rejection_reasons
+    assert "provider_not_in_admin_allowlist" in rows[0].rejection_reasons
     assert "insufficient_data_coverage" in rows[0].rejection_reasons
 
 
 def test_policy_thresholds_are_configurable():
-    rows = discover_markets([offer()], policy=DiscoveryPolicy(minimum_sample_size=2000))
+    rows = discover_markets([offer()], policy=DiscoveryPolicy(minimum_sample_size=2000, authorized_providers=frozenset({"book-a"})))
     assert not rows[0].eligible
     assert "insufficient_sample_size" in rows[0].rejection_reasons
 
@@ -55,7 +58,8 @@ def test_untrusted_duplicate_offer_cannot_poison_authorized_contract():
         source_authorized=False, data_coverage=0.0, settlement_reliability=0.0,
         sample_size=0, source_quality=0.0, competition_coverage=0.0,
     )
-    result = discover_markets([trusted, untrusted])
+    policy = DiscoveryPolicy(authorized_providers=frozenset({"book-a"}))
+    result = discover_markets([trusted, untrusted], policy=policy)
     assert len(result) == 1
     assert result[0].eligible
     assert {offer.provider for offer in result[0].offers} == {"book-a", "unapproved-feed"}
@@ -64,7 +68,7 @@ def test_untrusted_duplicate_offer_cannot_poison_authorized_contract():
 def test_untrusted_only_offer_never_becomes_eligible():
     from dataclasses import replace
     untrusted = offer(source_authorized=False)
-    result = discover_markets([untrusted])
+    result = discover_markets([untrusted], policy=DiscoveryPolicy(authorized_providers=frozenset({"book-a"})))
     assert len(result) == 1
     assert not result[0].eligible
-    assert "unauthorized_source" in result[0].rejection_reasons
+    assert "provider_not_in_admin_allowlist" in result[0].rejection_reasons
