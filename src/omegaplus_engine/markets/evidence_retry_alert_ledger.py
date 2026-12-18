@@ -18,6 +18,11 @@ class EvidenceRetryAlertLedger:
             raise ValueError("durable file-backed SQLite storage is required")
         with closing(self._connect()) as db:
             db.executescript("""
+                CREATE TABLE IF NOT EXISTS evidence_retry_alert_evaluation_watermark (
+                    singleton_id INTEGER PRIMARY KEY CHECK(singleton_id=1),
+                    latest_snapshot_at_utc TEXT NOT NULL,
+                    latest_recorded_at_utc TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS evidence_retry_alert_events (
                     event_id INTEGER PRIMARY KEY AUTOINCREMENT,
                     alert_key TEXT NOT NULL,
@@ -127,9 +132,15 @@ class EvidenceRetryAlertLedger:
             details[key] = value
         return details
 
-    def record_evaluation(self, evaluation: dict, *, recorded_at_utc: datetime) -> dict:
-        """Append only alert state transitions; repeated identical evaluations are idempotent."""
+    def record_evaluation(
+        self, evaluation: dict, *, recorded_at_utc: datetime,
+        snapshot_generated_at_utc: datetime | None = None,
+    ) -> dict:
+        """Append transitions while rejecting snapshots older than the accepted watermark."""
         timestamp = self._utc(recorded_at_utc)
+        snapshot_timestamp = self._utc(snapshot_generated_at_utc or recorded_at_utc)
+        if snapshot_timestamp > timestamp:
+            raise ValueError("snapshot timestamp cannot be later than evaluation timestamp")
         if not isinstance(evaluation, dict) or not isinstance(evaluation.get("alerts"), (tuple, list)):
             raise ValueError("evaluation must contain an alerts sequence")
         incoming = {}
@@ -161,6 +172,16 @@ class EvidenceRetryAlertLedger:
         raised, updated, resolved = [], [], []
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
+            watermark = db.execute("""
+                SELECT latest_snapshot_at_utc, latest_recorded_at_utc
+                FROM evidence_retry_alert_evaluation_watermark WHERE singleton_id=1
+            """).fetchone()
+            if watermark and snapshot_timestamp < watermark["latest_snapshot_at_utc"]:
+                db.rollback()
+                raise ValueError("stale snapshot rejected: generated timestamp is older than the accepted watermark")
+            if watermark and timestamp < watermark["latest_recorded_at_utc"]:
+                db.rollback()
+                raise ValueError("out-of-order evaluation timestamp rejected")
             latest_rows = db.execute("""
                 SELECT e.* FROM evidence_retry_alert_events e
                 WHERE e.event_id=(SELECT MAX(x.event_id)
@@ -194,6 +215,14 @@ class EvidenceRetryAlertLedger:
                           previous["alert_code"],previous["severity"],
                           previous["details_json"],timestamp))
                     resolved.append(key)
+            db.execute("""
+                INSERT INTO evidence_retry_alert_evaluation_watermark
+                    (singleton_id,latest_snapshot_at_utc,latest_recorded_at_utc)
+                VALUES(1,?,?)
+                ON CONFLICT(singleton_id) DO UPDATE SET
+                    latest_snapshot_at_utc=excluded.latest_snapshot_at_utc,
+                    latest_recorded_at_utc=excluded.latest_recorded_at_utc
+            """, (snapshot_timestamp, timestamp))
             db.commit()
         return {"raised": tuple(sorted(raised)), "updated": tuple(sorted(updated)),
                 "resolved": tuple(sorted(resolved))}
