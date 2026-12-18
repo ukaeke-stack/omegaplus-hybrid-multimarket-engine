@@ -51,6 +51,7 @@ class MarketEligibilityRegistry:
         if not math.isfinite(lock_timeout_seconds) or lock_timeout_seconds < 0:
             raise ValueError("lock_timeout_seconds must be a finite non-negative number")
         self.lock_timeout_seconds = float(lock_timeout_seconds)
+        self.database = str(database)
         self._db = sqlite3.connect(
             database, timeout=self.lock_timeout_seconds,
             check_same_thread=False, isolation_level=None,
@@ -160,6 +161,7 @@ class MarketEligibilityRegistry:
         max_attempts: int = 3,
         initial_backoff_seconds: float = 0.05,
         max_backoff_seconds: float = 0.5,
+        incident_journal=None,
     ) -> dict:
         """Retry transient SQLite lock contention without changing event identity.
 
@@ -179,6 +181,29 @@ class MarketEligibilityRegistry:
         if max_backoff_seconds < initial_backoff_seconds:
             raise ValueError("max_backoff_seconds must be at least initial_backoff_seconds")
 
+        def record_unconfirmed(error: sqlite3.OperationalError, attempts: int) -> None:
+            if incident_journal is None:
+                return
+            try:
+                selected_state = MarketEligibilityState(state)
+            except (TypeError, ValueError):
+                return
+            if selected_state not in {MarketEligibilityState.SUSPENDED, MarketEligibilityState.REJECTED}:
+                return
+            try:
+                incident_journal.record_unconfirmed(
+                    market_id=market_id, requested_state=selected_state.value,
+                    reason=reason, actor=actor, source_database=self.database,
+                    error=error, attempt_count=attempts,
+                    occurred_at_utc=occurred_at_utc,
+                )
+            except Exception as journal_error:
+                if hasattr(error, "add_note"):
+                    error.add_note(
+                        "The separate safety incident journal also failed; "
+                        f"the safety state remains unconfirmed: {journal_error!r}"
+                    )
+
         for attempt in range(max_attempts):
             try:
                 return self.set_state(
@@ -189,6 +214,7 @@ class MarketEligibilityRegistry:
             except sqlite3.OperationalError as exc:
                 message = str(exc).casefold()
                 if not any(token in message for token in ("locked", "busy")) or attempt + 1 >= max_attempts:
+                    record_unconfirmed(exc, attempt + 1)
                     raise
                 delay = min(
                     max_backoff_seconds,
