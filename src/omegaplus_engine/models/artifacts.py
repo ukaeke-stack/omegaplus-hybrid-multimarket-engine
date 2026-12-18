@@ -1,0 +1,87 @@
+"""Deterministic, integrity-checked research model artifacts."""
+from __future__ import annotations
+import hashlib, json, os, tempfile
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+from omegaplus_engine.models.expected_goals import ExpectedGoalsModel
+from omegaplus_engine.models.serialization import model_to_dict
+from omegaplus_engine.models.verified_training import VerifiedTrainingRun
+from omegaplus_engine.strategy.runner import DecayedGoalRateModel
+
+ARTIFACT_SCHEMA = "omegaplus-research-model-artifact-v1"
+
+def _model_payload(model):
+    if isinstance(model, ExpectedGoalsModel):
+        return {"family": "expected_goals", "parameters": model_to_dict(model)}
+    if isinstance(model, DecayedGoalRateModel):
+        def stats(values):
+            return [{"competition": k[0], "team": k[1], **asdict(v)} for k, v in sorted(values.items())]
+        return {"family": "dixon_coles_decay" if model.rho else "poisson_decay", "parameters": {
+            "fit_cutoff_utc": model.fit_cutoff_utc.isoformat(), "half_life_days": model.half_life_days,
+            "prior_strength": model.prior_strength, "rho": model.rho,
+            "global_home_rate": model.global_home_rate, "global_away_rate": model.global_away_rate,
+            "competition_rates": [{"competition": k, "home_rate": v[0], "away_rate": v[1]} for k, v in sorted(model.competition_rates.items())],
+            "home_stats": stats(model.home_stats), "away_stats": stats(model.away_stats),
+            "training_rows": model.training_rows}}
+    raise TypeError("unsupported model type")
+
+def _canonical_bytes(value):
+    return (json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False) + "\n").encode()
+
+def create_research_model_artifact(run: VerifiedTrainingRun, path: str | Path) -> dict[str, str]:
+    if not isinstance(run, VerifiedTrainingRun):
+        raise TypeError("run must be a VerifiedTrainingRun")
+    provenance = asdict(run.provenance)
+    required = ("dataset_sha256", "dataset_schema_version", "fit_cutoff_utc", "model_family", "code_version")
+    if any(not isinstance(provenance.get(k), str) or not provenance[k].strip() for k in required):
+        raise ValueError("training provenance is incomplete")
+    if provenance["code_version"] == "unversioned":
+        raise ValueError("a concrete code_version is required for reproducible artifacts")
+    if not isinstance(provenance.get("dataset_record_count"), int) or provenance["dataset_record_count"] <= 0:
+        raise ValueError("invalid dataset record count")
+    model = _model_payload(run.model)
+    if model["family"] != provenance["model_family"]:
+        raise ValueError("model family does not match training provenance")
+    payload = {"artifact_schema": ARTIFACT_SCHEMA, "lifecycle_status": "research_only",
+        "promotion_eligible": False, "deployment_authorized": False,
+        "training_provenance": provenance, "model": model}
+    digest = hashlib.sha256(_canonical_bytes(payload)).hexdigest()
+    encoded = _canonical_bytes({"payload": payload, "artifact_sha256": digest})
+    destination = Path(path); destination.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix=".omegaplus-model-", dir=destination.parent)
+    temporary = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(encoded); handle.flush(); os.fsync(handle.fileno())
+        try:
+            os.link(temporary, destination)
+        except FileExistsError:
+            raise FileExistsError(f"refusing to overwrite model artifact: {destination}") from None
+        dfd = os.open(destination.parent, os.O_RDONLY)
+        try: os.fsync(dfd)
+        finally: os.close(dfd)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return {"path": str(destination), "artifact_sha256": digest, "lifecycle_status": "research_only"}
+
+def verify_research_model_artifact(path: str | Path) -> dict[str, Any]:
+    try: envelope = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc: raise ValueError("unable to read valid model artifact JSON") from exc
+    if not isinstance(envelope, dict) or set(envelope) != {"payload", "artifact_sha256"}:
+        raise ValueError("model artifact envelope is incomplete")
+    payload = envelope["payload"]
+    if not isinstance(payload, dict) or payload.get("artifact_schema") != ARTIFACT_SCHEMA:
+        raise ValueError("unsupported model artifact schema")
+    if hashlib.sha256(_canonical_bytes(payload)).hexdigest() != envelope["artifact_sha256"]:
+        raise ValueError("model artifact integrity verification failed")
+    if payload.get("lifecycle_status") != "research_only" or payload.get("promotion_eligible") is not False or payload.get("deployment_authorized") is not False:
+        raise ValueError("research artifact has unsafe lifecycle flags")
+    provenance, model = payload.get("training_provenance"), payload.get("model")
+    if not isinstance(provenance, dict) or not isinstance(model, dict):
+        raise ValueError("model artifact is missing provenance or parameters")
+    if provenance.get("model_family") != model.get("family"):
+        raise ValueError("model family does not match training provenance")
+    if not provenance.get("dataset_sha256") or not provenance.get("code_version") or provenance["code_version"] == "unversioned":
+        raise ValueError("model artifact lacks dataset or code provenance")
+    return payload
