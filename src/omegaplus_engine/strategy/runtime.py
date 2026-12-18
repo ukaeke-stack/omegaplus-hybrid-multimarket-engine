@@ -217,18 +217,18 @@ def run_candidate_shadow_forecast(
     )
     with eligibility_registry.forecast_guard(candidate.market_id):
         recorded = ledger.record_paired_forecast(
-            candidate, benchmark,
-        match_id=match_id,
-        competition=competition,
-        home_team=home_team,
-        away_team=away_team,
-        kickoff_utc=kickoff,
-        forecast_at_utc=forecast_at,
-        candidate_frozen_at_utc=frozen,
-        research_dataset_fingerprint=research_dataset_fingerprint,
-        candidate_probability=candidate_result["prediction"]["over_2_5_probability"],
-        benchmark_probability=benchmark_result["prediction"]["over_2_5_probability"],
-    )
+                candidate, benchmark,
+            match_id=match_id,
+            competition=competition,
+            home_team=home_team,
+            away_team=away_team,
+            kickoff_utc=kickoff,
+            forecast_at_utc=forecast_at,
+            candidate_frozen_at_utc=frozen,
+            research_dataset_fingerprint=research_dataset_fingerprint,
+            candidate_probability=candidate_result["prediction"]["over_2_5_probability"],
+            benchmark_probability=benchmark_result["prediction"]["over_2_5_probability"],
+        )
     return {
         "market_id": candidate.market_id,
         "match_id": match_id,
@@ -350,18 +350,18 @@ def run_active_champion_health_shadow_forecast(
     )
     with eligibility_registry.forecast_guard(market_id.strip()):
         recorded = ledger.record_paired_forecast(
-            current, previous,
-        match_id=match_id,
-        competition=competition,
-        home_team=home_team,
-        away_team=away_team,
-        kickoff_utc=kickoff,
-        forecast_at_utc=forecast_at,
-        candidate_frozen_at_utc=activated,
-        research_dataset_fingerprint=research_dataset_fingerprint,
-        candidate_probability=active_result["prediction"]["over_2_5_probability"],
-        benchmark_probability=previous_result["prediction"]["over_2_5_probability"],
-    )
+                current, previous,
+            match_id=match_id,
+            competition=competition,
+            home_team=home_team,
+            away_team=away_team,
+            kickoff_utc=kickoff,
+            forecast_at_utc=forecast_at,
+            candidate_frozen_at_utc=activated,
+            research_dataset_fingerprint=research_dataset_fingerprint,
+            candidate_probability=active_result["prediction"]["over_2_5_probability"],
+            benchmark_probability=previous_result["prediction"]["over_2_5_probability"],
+        )
     return {
         "market_id": market_id.strip(),
         "match_id": match_id,
