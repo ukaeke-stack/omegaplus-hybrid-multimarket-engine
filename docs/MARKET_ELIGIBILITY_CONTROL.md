@@ -46,8 +46,15 @@ as an exact retry.
 SQLite commits provide durable event history across registry close/reopen and
 process restart. An interrupted transaction that never commits is rolled back
 when the connection is recovered; its partial event is not treated as state.
-Callers must still handle sqlite3.OperationalError (including lock timeout)
-and retry safety-critical state changes with bounded backoff. The registry does
-not yet provide a durable out-of-process retry queue or guarantee that a caller
-will retry after a timeout. A suspension request is only confirmed once
-set_state returns its event.
+The registry accepts a configurable `lock_timeout_seconds` (default 5 seconds).
+It must be finite and non-negative; invalid values are rejected at construction.
+SQLite lock contention beyond this bound raises `sqlite3.OperationalError`.
+A failed state-change attempt does not create an event and must not be reported
+as a confirmed suspension or approval. The caller may retry the exact same
+request with bounded backoff after the competing transaction releases its lock;
+deterministic event IDs make a retry safe if the earlier commit succeeded but
+its response was lost. The registry does not provide a durable out-of-process
+retry queue or guarantee that a caller will retry after a timeout. A suspension
+request is only confirmed once `set_state` returns its committed event. The
+caller remains responsible for surfacing an unconfirmed safety action and
+escalating it rather than silently dropping it.
