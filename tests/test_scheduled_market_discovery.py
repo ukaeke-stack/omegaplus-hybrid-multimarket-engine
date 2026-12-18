@@ -183,8 +183,10 @@ def test_stale_timestamp_quarantines_provider_until_reviewed_recovery(tmp_path):
         "licensed-feed", reviewed_by="admin-review",
         reason="provider timestamp mapping corrected", now=NOW.replace(hour=9),
     )
+    fresh_offer = replace(offer(), source_observed_at=NOW.replace(hour=9))
     recovered = run_scheduled_discovery_cycle(
-        [Adapter()], market_registry, poll_registry, now=NOW.replace(hour=9),
+        [Adapter(response=[fresh_offer])], market_registry, poll_registry,
+        now=NOW.replace(hour=9),
         intervals_seconds={"licensed-feed": 60},
         policy=DiscoveryPolicy(authorized_providers=ALLOWED),
     )
