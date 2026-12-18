@@ -6,9 +6,7 @@ and never reads ambient environment variables or network resources.
 """
 from __future__ import annotations
 
-import json
-import os
-import stat
+import jsonimport stat
 from pathlib import Path
 
 from .provider_signing_roots import parse_signing_root_bundle
