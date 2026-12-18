@@ -20,23 +20,25 @@ after deployment is explicitly authorized.
 - Pre-match status changes and historical score corrections are retained as separate
   observations rather than overwriting previous evidence.
 
-## Local use: completed results
+## Local CLI use
 
-Set `APIFOOTBALL_KEY` in a local environment (never in source control), then:
+Set `APIFOOTBALL_KEY` in the local environment only (never in source control).
 
-    from omegaplus_engine.data.api_football import ApiFootballClient, import_completed_fixtures
-    from omegaplus_engine.data.match_store import CanonicalMatchStore
+Import completed results:
 
-    client = ApiFootballClient()
-    store = CanonicalMatchStore("omegaplus-matches.sqlite")
-    try:
-        report = import_completed_fixtures(client, store, "2026-12-18")
-    finally:
-        store.close()
+    omegaplus-api-football-import --date 2026-12-18
 
-The date parameter represents a Nigeria-local calendar date by default. The
-provider query uses `timezone=Africa/Lagos`. A different timezone can be supplied
-explicitly for other use cases.
+Import scheduled/live fixture observations:
+
+    omegaplus-api-football-fixtures --date 2026-12-18 --timezone Africa/Lagos
+
+The results command writes to `OMEGAPLUS_MATCH_DB` or
+`omegaplus-matches.sqlite`. The fixture command writes to
+`OMEGAPLUS_FIXTURE_DB` or `omegaplus-fixtures.sqlite`. Both commands print
+aggregate counts only, not credentials or raw provider payloads.
+
+The date parameter represents a local calendar date in the selected timezone.
+The provider query uses that timezone when requesting fixtures.
 
 All tests use mocked HTTP responses. No live provider request is made by the
 test suite. Before enabling scheduled ingestion, validate the user's API plan,
