@@ -4,6 +4,8 @@ from datetime import datetime, timezone
 from omegaplus_engine.markets.discovery import DiscoveryPolicy, ProviderMarketOffer
 from omegaplus_engine.markets.polling import ProviderPollingRegistry
 from omegaplus_engine.markets.registry import MarketDiscoveryRegistry
+from omegaplus_engine.markets.provider_sources import ProviderSourceCandidate
+from omegaplus_engine.markets.provider_candidate_registry import ProviderCandidateRegistry
 from omegaplus_engine.markets.service import (
     run_scheduled_discovery_cycle as _run_scheduled_discovery_cycle,
 )
@@ -228,3 +230,65 @@ def test_long_provider_fetch_renews_lease_until_completion(tmp_path):
     assert result.polled_providers == ("licensed-feed",)
     assert result.failures == ()
     assert len(result.discoveries) == 1
+
+def test_candidate_registry_blocks_unreviewed_provider_before_network_call(tmp_path):
+    market_registry, poll_registry = setup(tmp_path)
+    candidate_registry = ProviderCandidateRegistry(tmp_path / "candidates.sqlite")
+    candidate_registry.record_discovery(
+        ProviderSourceCandidate(
+            provider_id="licensed-feed", display_name="Licensed Feed",
+            discovery_reference="https://directory.example/feed",
+            official_api_documentation="https://feed.example/docs",
+            terms_reference="https://feed.example/terms",
+            api_access_verified=True, commercial_use_rights_confirmed=True,
+            retention_rights_confirmed=True, stable_record_ids=True,
+            timezone_aware_kickoff=True,
+        ),
+        discovered_at_utc=NOW,
+    )
+    adapter = Adapter()
+    result = run_scheduled_discovery_cycle(
+        [adapter], market_registry, poll_registry, now=NOW,
+        intervals_seconds={"licensed-feed": 60},
+        policy=DiscoveryPolicy(authorized_providers=ALLOWED),
+        provider_candidate_registry=candidate_registry,
+    )
+    assert adapter.calls == 0
+    assert result.polled_providers == ()
+    assert result.skipped_providers == ("licensed-feed",)
+
+
+def test_candidate_registry_blocks_expired_provider_approval(tmp_path):
+    from datetime import timedelta
+
+    market_registry, poll_registry = setup(tmp_path)
+    candidate_registry = ProviderCandidateRegistry(tmp_path / "candidates.sqlite")
+    candidate_registry.record_discovery(
+        ProviderSourceCandidate(
+            provider_id="licensed-feed", display_name="Licensed Feed",
+            discovery_reference="https://directory.example/feed",
+            official_api_documentation="https://feed.example/docs",
+            terms_reference="https://feed.example/terms",
+            api_access_verified=True, commercial_use_rights_confirmed=True,
+            retention_rights_confirmed=True, stable_record_ids=True,
+            timezone_aware_kickoff=True,
+        ),
+        discovered_at_utc=NOW - timedelta(days=2),
+    )
+    candidate_registry.review(
+        "licensed-feed", decision="approved", reviewer_id="reviewer",
+        reason="verified for a short window",
+        evidence_references=("https://feed.example/terms",),
+        reviewed_at_utc=NOW - timedelta(days=2),
+        valid_from_utc=NOW - timedelta(days=2),
+        valid_until_utc=NOW - timedelta(days=1),
+    )
+    adapter = Adapter()
+    result = run_scheduled_discovery_cycle(
+        [adapter], market_registry, poll_registry, now=NOW,
+        intervals_seconds={"licensed-feed": 60},
+        policy=DiscoveryPolicy(authorized_providers=ALLOWED),
+        provider_candidate_registry=candidate_registry,
+    )
+    assert adapter.calls == 0
+    assert result.skipped_providers == ("licensed-feed",)
