@@ -26,3 +26,14 @@ def test_ledger_requires_durable_storage(tmp_path):
     import pytest
     with pytest.raises(ValueError):
         WagerLedger(":memory:")
+
+
+def test_same_wager_id_with_changed_payload_is_rejected(tmp_path):
+    import pytest
+
+    ledger = WagerLedger(tmp_path / "wagers.sqlite")
+    assert ledger.reserve("alice", "bet-3", {"market": "over_2_5", "stake": "10"})
+    with pytest.raises(ValueError, match="wager_id_payload_conflict"):
+        ledger.reserve("alice", "bet-3", {"market": "home_win", "stake": "10"})
+    assert ledger.get_state("alice", "bet-3") == "reserved"
+    assert ledger.verify_audit_chain()
