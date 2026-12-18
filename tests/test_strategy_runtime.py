@@ -386,3 +386,86 @@ def test_shadow_runtime_fails_closed_when_market_is_not_approved(monkeypatch):
         )
     blocked.close()
     registry.close()
+
+
+
+def test_runtime_forecast_holds_eligibility_reservation_until_shadow_recording_finishes(monkeypatch, tmp_path):
+    import threading
+    import omegaplus_engine.strategy.runtime as runtime_module
+
+    champion_registry, _ = register_champion(monkeypatch)
+    database = str(tmp_path / "runtime-forecast-eligibility.sqlite")
+    forecasting = MarketEligibilityRegistry(database)
+    suspending = MarketEligibilityRegistry(database)
+    evidence = "sha256:" + "f" * 64
+    forecasting.set_state(
+        "over_2_5", "awaiting_human_approval",
+        reason="runtime evidence ready", actor="research-operator",
+        occurred_at_utc=NOW, evidence_fingerprint=evidence,
+    )
+    forecasting.set_state(
+        "over_2_5", "approved", reason="runtime evidence reviewed",
+        actor="named-reviewer", occurred_at_utc=NOW,
+        evidence_fingerprint=evidence,
+    )
+
+    forecast_started = threading.Event()
+    allow_forecast_to_finish = threading.Event()
+    suspension_attempted = threading.Event()
+    suspension_finished = threading.Event()
+    errors = []
+    original_runner = runtime_module.run_strategy_candidate
+
+    def paused_runner(*args, **kwargs):
+        forecast_started.set()
+        if not allow_forecast_to_finish.wait(timeout=3):
+            raise TimeoutError("test did not release the forecast runner")
+        return original_runner(*args, **kwargs)
+
+    monkeypatch.setattr(runtime_module, "run_strategy_candidate", paused_runner)
+
+    def run_forecast():
+        try:
+            runtime_module.run_champion_shadow_forecast(
+                champion_registry, "over_2_5", records(),
+                eligibility_registry=forecasting,
+                fit_cutoff_utc=NOW - timedelta(days=1),
+                forecast_at_utc=NOW + timedelta(days=1),
+                expected_code_version="git:runtime-test",
+                home_team="A", away_team="B", competition="League",
+            )
+        except Exception as exc:
+            errors.append(exc)
+
+    def suspend_market():
+        suspension_attempted.set()
+        try:
+            suspending.set_state(
+                "over_2_5", "suspended", reason="concurrent safety alert",
+                actor="safety-operator", occurred_at_utc=NOW + timedelta(minutes=1),
+            )
+        except Exception as exc:
+            errors.append(exc)
+        finally:
+            suspension_finished.set()
+
+    forecast_thread = threading.Thread(target=run_forecast)
+    suspension_thread = threading.Thread(target=suspend_market)
+    forecast_thread.start()
+    assert forecast_started.wait(timeout=2)
+    suspension_thread.start()
+    assert suspension_attempted.wait(timeout=1)
+    assert not suspension_finished.wait(timeout=0.15)
+
+    allow_forecast_to_finish.set()
+    forecast_thread.join(timeout=3)
+    suspension_thread.join(timeout=3)
+    assert not forecast_thread.is_alive()
+    assert not suspension_thread.is_alive()
+    assert not errors
+    assert suspension_finished.is_set()
+    assert forecasting.get_state("over_2_5")["state"] == "suspended"
+
+    forecasting.close()
+    suspending.close()
+    champion_registry.close()
