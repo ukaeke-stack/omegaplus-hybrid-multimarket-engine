@@ -92,6 +92,14 @@ CREATE TRIGGER IF NOT EXISTS observation_processing_failure_events_no_update
 BEFORE UPDATE ON observation_processing_failure_events BEGIN
     SELECT RAISE(ABORT, 'processing failure events are append-only');
 END;
+CREATE TRIGGER IF NOT EXISTS observation_processing_failure_events_validate_insert
+BEFORE INSERT ON observation_processing_failure_events
+WHEN length(NEW.failure_code) < 1
+  OR length(NEW.failure_code) > 64
+  OR NEW.failure_code GLOB '*[^A-Z0-9_]*'
+BEGIN
+    SELECT RAISE(ABORT, 'failure_code must be a short uppercase identifier');
+END;
 CREATE TRIGGER IF NOT EXISTS observation_processing_failure_events_no_delete
 BEFORE DELETE ON observation_processing_failure_events BEGIN
     SELECT RAISE(ABORT, 'processing failure events are append-only');
