@@ -18,9 +18,13 @@ from omegaplus_engine.data.results_ingestion_ledger import ResultsIngestionRunLe
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="omegaplus-api-football-import",
-        description="Import completed API-Football results for one UTC calendar date.",
+        description="Import completed API-Football results for one calendar date in a selected timezone.",
     )
     parser.add_argument("--date", required=True, help="Fixture date in YYYY-MM-DD format")
+    parser.add_argument(
+        "--timezone", default="Africa/Lagos",
+        help="IANA timezone used to interpret the requested date (default: Africa/Lagos)",
+    )
     parser.add_argument(
         "--database",
         default=os.getenv("OMEGAPLUS_MATCH_DB", "omegaplus-matches.sqlite"),
@@ -36,7 +40,9 @@ def main(argv: list[str] | None = None) -> int:
         client = ApiFootballClient()
         store = CanonicalMatchStore(args.database)
         ledger = ResultsIngestionRunLedger(args.database)
-        report = import_completed_fixtures(client, store, args.date, run_ledger=ledger)
+        report = import_completed_fixtures(
+            client, store, args.date, timezone_name=args.timezone, run_ledger=ledger
+        )
     except (ApiFootballError, OSError, ValueError) as exc:
         print(f"API-Football import failed: {exc}", file=sys.stderr)
         return 2

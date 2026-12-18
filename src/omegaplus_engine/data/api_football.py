@@ -235,10 +235,13 @@ def import_completed_fixtures(
     *,
     retrieved_at_utc: datetime | None = None,
     run_ledger=None,
+    timezone_name: str = "Africa/Lagos",
 ) -> dict[str, object]:
-    """Fetch completed results and optionally append an immutable ingestion-run summary."""
+    """Fetch completed results for an explicit timezone and optionally append an ingestion-run summary."""
+    if not isinstance(timezone_name, str) or not timezone_name.strip():
+        raise ValueError("timezone_name must be a non-empty IANA timezone name")
     started = datetime.now(timezone.utc)
-    fixtures = client.fetch_completed_fixtures(date)
+    fixtures = client.fetch_completed_fixtures(date, timezone_name=timezone_name)
     imported = skipped = new_count = reused_count = 0
     for fixture in fixtures:
         record = completed_fixture_to_match_record(
@@ -279,7 +282,7 @@ def import_completed_fixtures(
         run = {
             "run_id": str(uuid.uuid4()),
             "requested_date": date,
-            "timezone_name": "Africa/Lagos",
+            "timezone_name": timezone_name,
             "started_at_utc": started.isoformat().replace("+00:00", "Z"),
             "completed_at_utc": completed.isoformat().replace("+00:00", "Z"),
             "provider_fixtures_received": len(fixtures),
@@ -289,6 +292,7 @@ def import_completed_fixtures(
             "quality_findings": int(quality["finding_count"]),
             "quota": quota,
             "report": {
+                "quality_scope": "all_persisted_observations",
                 "quality_status": quality["status"],
                 "quality_finding_codes": quality["finding_codes"],
                 "observation_count": quality["observation_count"],
