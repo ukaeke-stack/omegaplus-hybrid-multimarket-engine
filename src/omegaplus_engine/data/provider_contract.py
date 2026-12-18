@@ -148,3 +148,17 @@ class ProviderContract:
     def is_eligible_for_ingestion(self) -> bool:
         """Eligibility is a configuration gate, not proof of provider authenticity."""
         return self.lifecycle is ProviderLifecycle.APPROVED and bool(self.approval_reference)
+
+    def require_adapter_eligibility(self, adapter: object) -> None:
+        """Fail closed unless an approved contract matches the adapter source ID.
+
+        This checks configuration consistency only. It does not establish that
+        an adapter's remote endpoint or upstream data is authentic.
+        """
+        if not self.is_eligible_for_ingestion:
+            raise PermissionError("provider contract is not approved for ingestion")
+        adapter_source_id = getattr(adapter, "source_id", None)
+        if not isinstance(adapter_source_id, str) or not adapter_source_id.strip():
+            raise ValueError("adapter must expose a non-empty source_id")
+        if adapter_source_id != self.provider_id:
+            raise PermissionError("adapter source_id does not match provider contract")
