@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
 
+import pytest
+
 from omegaplus_engine.strategy.signed_evidence_deployment import SignedEvidenceDeploymentGate
 
 
@@ -63,3 +65,15 @@ def test_invalid_or_untrusted_signed_evidence_never_reaches_deployment():
     assert result["decision"] == "blocked"
     assert result["reason"] == "signed_release_evidence_rejected"
     assert adapter.calls == []
+
+
+@pytest.mark.parametrize(
+    ("adapter", "verifier", "message"),
+    [
+        (object(), FakeManagedVerifier(), "adapter must provide deploy"),
+        (FakeAdapter(), object(), "verifier must provide verify"),
+    ],
+)
+def test_signed_gate_rejects_missing_dependency_contract(adapter, verifier, message):
+    with pytest.raises(TypeError, match=message):
+        SignedEvidenceDeploymentGate(adapter=adapter, evidence_verifier=verifier)
