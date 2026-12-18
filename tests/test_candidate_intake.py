@@ -131,6 +131,19 @@ def test_approved_candidate_remains_idempotently_rediscoverable(tmp_path):
     )
     assert result.inserted_count == 0
     assert result.unchanged_count == 1
+    assert registry.eligible_providers(purpose="live_capture", now_utc=NOW) == ()
+    registry.record_evidence_check(
+        "provider-a", evidence_kind="api_documentation",
+        evidence_url="https://provider.example/docs", outcome="verified_unchanged",
+        reviewer_id="reviewer-1", notes="Documentation manually checked.",
+        checked_at_utc=NOW,
+    )
+    registry.record_evidence_check(
+        "provider-a", evidence_kind="terms",
+        evidence_url="https://provider.example/terms", outcome="verified_unchanged",
+        reviewer_id="reviewer-1", notes="Terms manually checked.",
+        checked_at_utc=NOW,
+    )
     assert registry.eligible_providers(purpose="live_capture", now_utc=NOW) == ("provider-a",)
 
 
@@ -325,3 +338,76 @@ def test_identity_review_requires_both_registered_candidates_and_reviewer_eviden
             reviewer_id="reviewer-7", reason="Evidence checked.",
             evidence_references=(), reviewed_at_utc=NOW,
         )
+
+
+def test_evidence_freshness_stale_changed_and_unavailable_block_eligibility(tmp_path):
+    registry = ProviderCandidateRegistry(tmp_path / "providers.sqlite")
+    approved = candidate(
+        api_access_verified=True, commercial_use_rights_confirmed=True,
+        retention_rights_confirmed=True, stable_record_ids=True,
+        timezone_aware_kickoff=True,
+    )
+    registry.record_discovery(approved, discovered_at_utc=NOW)
+    registry.review(
+        "provider-a", decision="approved", reviewer_id="reviewer-1",
+        reason="Rights and access checked.",
+        evidence_references=("https://provider.example/terms",),
+        reviewed_at_utc=NOW, valid_from_utc=NOW,
+        valid_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
+    )
+    later = datetime(2026, 12, 19, 12, tzinfo=timezone.utc)
+    for kind, url in (
+        ("api_documentation", "https://provider.example/docs"),
+        ("terms", "https://provider.example/terms"),
+    ):
+        registry.record_evidence_check(
+            "provider-a", evidence_kind=kind, evidence_url=url,
+            outcome="verified_unchanged", reviewer_id="reviewer-1",
+            notes="Manually checked.", checked_at_utc=NOW,
+        )
+    assert registry.eligible_providers(purpose="live_capture", now_utc=later) == ("provider-a",)
+
+    registry.record_evidence_check(
+        "provider-a", evidence_kind="terms",
+        evidence_url="https://provider.example/terms", outcome="changed",
+        reviewer_id="reviewer-1", notes="Terms page changed; re-review required.",
+        checked_at_utc=later,
+    )
+    assert registry.eligible_providers(purpose="live_capture", now_utc=later) == ()
+    assert registry.get_candidate("provider-a")["current_decision"] == "approved_evidence_not_fresh"
+
+
+def test_evidence_check_rejects_wrong_url_future_date_and_invalid_outcome(tmp_path):
+    registry = ProviderCandidateRegistry(tmp_path / "providers.sqlite")
+    registry.record_discovery(candidate(), discovered_at_utc=NOW)
+    with pytest.raises(ValueError, match="registered candidate reference"):
+        registry.record_evidence_check(
+            "provider-a", evidence_kind="terms",
+            evidence_url="https://other.example/terms", outcome="verified_unchanged",
+            reviewer_id="reviewer", notes="checked", checked_at_utc=NOW,
+        )
+    registry.record_evidence_check(
+        "provider-a", evidence_kind="terms",
+        evidence_url="https://provider.example/terms", outcome="verified_unchanged",
+        reviewer_id="reviewer", notes="checked",
+        checked_at_utc=datetime(2026, 12, 20, tzinfo=timezone.utc),
+    )
+    freshness = registry.evidence_freshness("provider-a", now_utc=NOW)
+    assert freshness["terms"]["status"] == "invalid_future_timestamp"
+    assert freshness["eligible"] is False
+
+
+def test_evidence_check_history_is_append_only(tmp_path):
+    import sqlite3
+    registry = ProviderCandidateRegistry(tmp_path / "providers.sqlite")
+    registry.record_discovery(candidate(), discovered_at_utc=NOW)
+    registry.record_evidence_check(
+        "provider-a", evidence_kind="terms",
+        evidence_url="https://provider.example/terms", outcome="unavailable",
+        reviewer_id="reviewer", notes="Could not access terms.", checked_at_utc=NOW,
+    )
+    with sqlite3.connect(registry.path) as db:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            db.execute("UPDATE provider_evidence_checks SET outcome='verified_unchanged'")
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            db.execute("DELETE FROM provider_evidence_checks")
