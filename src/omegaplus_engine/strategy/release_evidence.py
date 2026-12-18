@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from .deployment_release_gate import ReleaseEvidence
 
-_DOMAIN = b"OMEGAPLUS-RELEASE-EVIDENCE-V1\\x00"
+_DOMAIN = b"OMEGAPLUS-RELEASE-EVIDENCE-V1\x00"
 _ENVELOPE_FIELDS = {"schema_version", "key_id", "payload_b64", "signature_b64"}
 _PAYLOAD_FIELDS = {
     "schema_version", "market_id", "artifact_digest", "generated_at",
