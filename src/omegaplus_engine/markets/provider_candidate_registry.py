@@ -168,6 +168,29 @@ class ProviderCandidateRegistry:
                 CREATE TRIGGER IF NOT EXISTS provider_evidence_retry_events_no_delete
                 BEFORE DELETE ON provider_evidence_retry_events
                 BEGIN SELECT RAISE(ABORT, 'provider evidence retry history is append-only'); END;
+                CREATE TABLE IF NOT EXISTS provider_evidence_retry_lease_events (
+                    lease_event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    retry_event_id INTEGER NOT NULL,
+                    provider_id TEXT NOT NULL,
+                    evidence_kind TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    lease_token TEXT,
+                    lease_owner TEXT NOT NULL,
+                    lease_expires_at_utc TEXT,
+                    reason_code TEXT NOT NULL,
+                    recorded_at_utc TEXT NOT NULL,
+                    FOREIGN KEY(retry_event_id) REFERENCES provider_evidence_retry_events(retry_event_id),
+                    CHECK(evidence_kind IN ('api_documentation','terms')),
+                    CHECK(event_type IN ('claimed','reclaimed','completed','released','blocked','worker_error'))
+                );
+                CREATE INDEX IF NOT EXISTS idx_evidence_retry_lease_latest
+                    ON provider_evidence_retry_lease_events(retry_event_id,lease_event_id);
+                CREATE TRIGGER IF NOT EXISTS provider_evidence_retry_lease_events_no_update
+                BEFORE UPDATE ON provider_evidence_retry_lease_events
+                BEGIN SELECT RAISE(ABORT, 'provider retry lease history is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS provider_evidence_retry_lease_events_no_delete
+                BEFORE DELETE ON provider_evidence_retry_lease_events
+                BEGIN SELECT RAISE(ABORT, 'provider retry lease history is append-only'); END;
                 CREATE TABLE IF NOT EXISTS provider_review_events (
                     event_id INTEGER PRIMARY KEY AUTOINCREMENT,
                     provider_id TEXT NOT NULL,
@@ -566,6 +589,186 @@ class ProviderCandidateRegistry:
                      AND e.retry_eligible_at_utc<=?
                    ORDER BY e.retry_eligible_at_utc,e.provider_id,e.evidence_kind""",
                 (now,),
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
+
+    def claim_due_evidence_retry(
+        self, *, now_utc: datetime, lease_owner: str,
+        lease_seconds: int = 120, max_attempts: int = 5,
+    ) -> dict | None:
+        """Atomically claim one due retry; current approval is rechecked under the write lock."""
+        from uuid import uuid4
+        if not isinstance(lease_owner, str) or not lease_owner.strip() or len(lease_owner) > 120:
+            raise ValueError("lease_owner must be a non-empty identifier of at most 120 characters")
+        if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or lease_seconds < 1:
+            raise ValueError("lease_seconds must be a positive integer")
+        if isinstance(max_attempts, bool) or not isinstance(max_attempts, int) or max_attempts < 1:
+            raise ValueError("max_attempts must be a positive integer")
+        now_text = self._utc(now_utc)
+        now = datetime.fromisoformat(now_text)
+        expires = self._utc(now + __import__("datetime").timedelta(seconds=lease_seconds))
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute(
+                """SELECT e.* FROM provider_evidence_retry_events e
+                   WHERE e.state='scheduled'
+                     AND e.retry_event_id=(SELECT MAX(x.retry_event_id)
+                       FROM provider_evidence_retry_events x
+                       WHERE x.provider_id=e.provider_id AND x.evidence_kind=e.evidence_kind)
+                     AND e.retry_eligible_at_utc<=?
+                   ORDER BY e.retry_eligible_at_utc,e.retry_event_id""", (now_text,)
+            ).fetchall()
+            for row in rows:
+                latest = db.execute(
+                    """SELECT * FROM provider_evidence_retry_lease_events
+                       WHERE retry_event_id=? ORDER BY lease_event_id DESC LIMIT 1""",
+                    (row["retry_event_id"],),
+                ).fetchone()
+                if latest is not None and latest["event_type"] in {"claimed","reclaimed"}:
+                    if latest["lease_expires_at_utc"] and latest["lease_expires_at_utc"] > now_text:
+                        continue
+                attempts = db.execute(
+                    """SELECT COUNT(*) FROM provider_evidence_retry_lease_events
+                       WHERE provider_id=? AND evidence_kind=? AND event_type IN ('claimed','reclaimed')""",
+                    (row["provider_id"], row["evidence_kind"]),
+                ).fetchone()[0]
+                if attempts >= max_attempts:
+                    candidate = db.execute(
+                        "SELECT candidate_json FROM provider_candidates WHERE provider_id=?",
+                        (row["provider_id"],),
+                    ).fetchone()
+                    db.execute(
+                        """INSERT INTO provider_evidence_retry_events
+                           (provider_id,evidence_kind,evidence_url,state,retry_eligible_at_utc,reason_code,recorded_at_utc)
+                           VALUES(?,?,?,'blocked',NULL,'maximum_attempts_reached',?)""",
+                        (row["provider_id"],row["evidence_kind"],row["evidence_url"],now_text),
+                    )
+                    continue
+                # Rights approval and evidence freshness are checked immediately before leasing.
+                review = db.execute(
+                    """SELECT decision,valid_from_utc,valid_until_utc FROM provider_review_events
+                       WHERE provider_id=? ORDER BY event_id DESC LIMIT 1""",
+                    (row["provider_id"],),
+                ).fetchone()
+                if (review is None or review["decision"] != "approved"
+                    or not review["valid_from_utc"] or not review["valid_until_utc"]
+                    or not (review["valid_from_utc"] <= now_text < review["valid_until_utc"])):
+                    continue
+                candidate_row = db.execute(
+                    "SELECT candidate_json FROM provider_candidates WHERE provider_id=?",
+                    (row["provider_id"],),
+                ).fetchone()
+                candidate = json.loads(candidate_row["candidate_json"])
+                expected_url = (candidate["official_api_documentation"]
+                                if row["evidence_kind"] == "api_documentation"
+                                else candidate["terms_reference"])
+                if expected_url != row["evidence_url"]:
+                    continue
+                latest_check = db.execute(
+                    """SELECT outcome,evidence_url,checked_at_utc FROM provider_evidence_checks
+                       WHERE provider_id=? AND evidence_kind=? ORDER BY check_id DESC LIMIT 1""",
+                    (row["provider_id"],row["evidence_kind"]),
+                ).fetchone()
+                # A failed latest evidence check cannot be retried as if the evidence were unchanged.
+                if latest_check is not None and latest_check["outcome"] in {"changed","invalid"}:
+                    continue
+                token = uuid4().hex
+                event_type = "reclaimed" if latest is not None else "claimed"
+                db.execute(
+                    """INSERT INTO provider_evidence_retry_lease_events
+                       (retry_event_id,provider_id,evidence_kind,event_type,lease_token,
+                        lease_owner,lease_expires_at_utc,reason_code,recorded_at_utc)
+                       VALUES(?,?,?,?,?,?,?,?,?)""",
+                    (row["retry_event_id"],row["provider_id"],row["evidence_kind"],
+                     event_type,token,lease_owner,expires,
+                     "expired_lease_reclaimed" if event_type == "reclaimed" else "due_retry_claimed",
+                     now_text),
+                )
+                db.commit()
+                return {**dict(row),"lease_token":token,"lease_owner":lease_owner,
+                        "lease_expires_at_utc":expires,"attempt_number":attempts+1}
+            db.commit()
+        return None
+
+    def finish_evidence_retry(
+        self, retry_event_id: int, *, lease_token: str, lease_owner: str,
+        outcome: str, finished_at_utc: datetime,
+    ) -> int:
+        """Close a lease with a safe terminal event; tokens are never returned in history."""
+        allowed = {"completed","released","blocked","worker_error"}
+        if outcome not in allowed:
+            raise ValueError("unsupported retry lease outcome")
+        timestamp = self._utc(finished_at_utc)
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            latest = db.execute(
+                """SELECT * FROM provider_evidence_retry_lease_events
+                   WHERE retry_event_id=? ORDER BY lease_event_id DESC LIMIT 1""",
+                (retry_event_id,),
+            ).fetchone()
+            if (latest is None or latest["event_type"] not in {"claimed","reclaimed"}
+                or latest["lease_token"] != lease_token or latest["lease_owner"] != lease_owner
+                or (latest["lease_expires_at_utc"] and latest["lease_expires_at_utc"] < timestamp)):
+                raise ValueError("retry lease is missing, expired, or not owned by this worker")
+            cursor = db.execute(
+                """INSERT INTO provider_evidence_retry_lease_events
+                   (retry_event_id,provider_id,evidence_kind,event_type,lease_token,
+                    lease_owner,lease_expires_at_utc,reason_code,recorded_at_utc)
+                   VALUES(?,?,?,?,NULL,?,NULL,?,?)""",
+                (retry_event_id,latest["provider_id"],latest["evidence_kind"],
+                 outcome,lease_owner,"worker_"+outcome,timestamp),
+            )
+            db.commit()
+            return int(cursor.lastrowid)
+
+    def run_one_evidence_retry(
+        self, *, now_utc: datetime, lease_owner: str, dispatch,
+        lease_seconds: int = 120, max_attempts: int = 5,
+    ) -> dict | None:
+        """Dispatch one claimed retry through an injected callback; no default network client."""
+        if not callable(dispatch):
+            raise ValueError("dispatch must be an injected callable")
+        claim = self.claim_due_evidence_retry(
+            now_utc=now_utc,lease_owner=lease_owner,
+            lease_seconds=lease_seconds,max_attempts=max_attempts,
+        )
+        if claim is None:
+            return None
+        try:
+            result = dispatch(claim["provider_id"],claim["evidence_kind"],claim["evidence_url"])
+            persisted = self.record_evidence_transport_result(
+                claim["provider_id"],evidence_kind=claim["evidence_kind"],
+                transport=result,checked_at_utc=now_utc,
+            )
+            terminal = ("completed" if persisted["outcome"] == "verified_unchanged"
+                        else "blocked" if persisted["retry_state"] == "blocked"
+                        else "released")
+            self.finish_evidence_retry(
+                claim["retry_event_id"],lease_token=claim["lease_token"],
+                lease_owner=lease_owner,outcome=terminal,finished_at_utc=now_utc,
+            )
+            return {"claim":{k:v for k,v in claim.items() if k != "lease_token"},
+                    "result":persisted,"lease_outcome":terminal}
+        except Exception as exc:
+            # Persist only the exception class, never its message or traceback.
+            try:
+                self.finish_evidence_retry(
+                    claim["retry_event_id"],lease_token=claim["lease_token"],
+                    lease_owner=lease_owner,outcome="worker_error",finished_at_utc=now_utc,
+                )
+            except ValueError:
+                pass
+            return {"claim":{k:v for k,v in claim.items() if k != "lease_token"},
+                    "result":None,"lease_outcome":"worker_error",
+                    "error_code":type(exc).__name__[:80]}
+
+    def evidence_retry_lease_history(self, provider_id: str) -> tuple[dict, ...]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                """SELECT lease_event_id,retry_event_id,provider_id,evidence_kind,event_type,
+                          lease_owner,lease_expires_at_utc,reason_code,recorded_at_utc
+                   FROM provider_evidence_retry_lease_events WHERE provider_id=?
+                   ORDER BY lease_event_id""",(provider_id,)
             ).fetchall()
         return tuple(dict(row) for row in rows)
 
