@@ -18,6 +18,7 @@ from omegaplus_engine.strategy.market_eligibility import MarketEligibilityRegist
 from omegaplus_engine.strategy.safety_incidents import SafetyIncidentJournal
 from omegaplus_engine.strategy.safety_operations import SafetyOperationOutbox
 from omegaplus_engine.strategy.safety_worker import SafetyOperationWorker
+from omegaplus_engine.strategy.supervisor import SafetySupervisor
 from omegaplus_engine.strategy.champion import AutoPromotionAuthorization, ChampionRegistry
 from omegaplus_engine.strategy.experiment import evaluate_registered_cohort, evaluate_registered_experiment
 from omegaplus_engine.strategy.evidence_partition import (
@@ -34,7 +35,7 @@ from omegaplus_engine.strategy.evaluation import (
 
 __all__ = [
     "MarketEligibilityRegistry", "MarketEligibilityState", "SafetyIncidentJournal",
-    "SafetyOperationOutbox", "SafetyOperationWorker", "AutoPromotionAuthorization", "ChampionHealthMonitor",
+    "SafetyOperationOutbox", "SafetyOperationWorker", "SafetySupervisor", "AutoPromotionAuthorization", "ChampionHealthMonitor",
     "ChampionHealthPolicy", "ChampionHealthWindow", "ChampionRegistry",
     "DecayedGoalRateModel", "EvaluationFold", "ExperimentManifest", "ExperimentRegistry",
     "FoldComparison", "StrategyCandidate", "IndependentValidationEvidence",
