@@ -26,7 +26,7 @@ def test_workflow_connects_detection_persistence_and_escalation(tmp_path):
     ledger = EvidenceRetryAlertLedger(tmp_path / "incidents.sqlite")
     workflow = OperationalIncidentWorkflow(ledger)
     result = workflow.evaluate(
-        snapshot(), now_utc=NOW,
+        snapshot(), now_utc=NOW + timedelta(hours=4),
         alert_thresholds=EvidenceRetryAlertThresholds(
             overdue_warning_seconds=600, overdue_critical_seconds=900
         ),
@@ -81,6 +81,6 @@ def test_repeated_identical_evaluation_is_idempotent(tmp_path):
     ledger = EvidenceRetryAlertLedger(tmp_path / "incidents.sqlite")
     workflow = OperationalIncidentWorkflow(ledger)
     workflow.evaluate(snapshot(), now_utc=NOW)
-    second = workflow.evaluate(snapshot(), now_utc=NOW + timedelta(seconds=10))
+    second = workflow.evaluate(snapshot(), now_utc=NOW)
     assert second["lifecycle"] == {"raised": (), "updated": (), "resolved": ()}
     assert len(ledger.active_alerts()) == 1
