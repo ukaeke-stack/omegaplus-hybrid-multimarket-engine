@@ -112,26 +112,27 @@ def capture_provider_observation_batch(
     if not start <= captured < end:
         raise PermissionError("provider authorization is not valid at capture time")
 
-    return tuple(
-        ledger.append_observation(
-            source_name=batch.provider_id,
-            source_record_id=record.source_record_id,
-            observed_at_utc=captured,
-            collector_version=batch.collector_version,
-            source_endpoint=batch.source_endpoint,
-            raw_payload=batch.raw_payload,
-            provider_revision=batch.provider_revision,
-            result_state=record.result_state,
-            kickoff_at_utc=record.kickoff_at_utc,
-            response_status=batch.response_status,
-            response_headers=batch.response_headers,
-            approval_reference=authorization.approval_reference,
-            rights_review_reference=authorization.rights_review_reference,
-            authorization_valid_from_utc=authorization.valid_from_utc,
-            authorization_valid_until_utc=authorization.valid_until_utc,
-        )
+    observations = tuple(
+        {
+            "source_name": batch.provider_id,
+            "source_record_id": record.source_record_id,
+            "observed_at_utc": captured,
+            "collector_version": batch.collector_version,
+            "source_endpoint": batch.source_endpoint,
+            "raw_payload": batch.raw_payload,
+            "provider_revision": batch.provider_revision,
+            "result_state": record.result_state,
+            "kickoff_at_utc": record.kickoff_at_utc,
+            "response_status": batch.response_status,
+            "response_headers": batch.response_headers,
+            "approval_reference": authorization.approval_reference,
+            "rights_review_reference": authorization.rights_review_reference,
+            "authorization_valid_from_utc": authorization.valid_from_utc,
+            "authorization_valid_until_utc": authorization.valid_until_utc,
+        }
         for record in batch.records
     )
+    return ledger.append_observations_batch(observations)
 
 
 @dataclass(frozen=True, slots=True)
