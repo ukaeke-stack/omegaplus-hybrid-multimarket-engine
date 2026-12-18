@@ -148,16 +148,25 @@ class ApiFootballClient:
                 "fixtures", {"date": date, "timezone": timezone_name, "page": page}
             )
             current = payload["response"]
+            if any(not isinstance(item, dict) for item in current):
+                raise ApiFootballError("API-Football returned a malformed fixture entry.")
             fixtures.extend(current)
-            paging = payload.get("paging") or {}
+            paging = payload.get("paging", {})
+            if not isinstance(paging, dict):
+                raise ApiFootballError("API-Football returned invalid pagination metadata.")
+            raw_current_page = paging.get("current", page)
             raw_total_pages = paging.get("total", page)
-            if isinstance(raw_total_pages, bool) or not isinstance(raw_total_pages, int):
-                raise ApiFootballError("API-Football returned invalid pagination metadata.")
+            if (
+                isinstance(raw_current_page, bool)
+                or not isinstance(raw_current_page, int)
+                or raw_current_page != page
+                or isinstance(raw_total_pages, bool)
+                or not isinstance(raw_total_pages, int)
+                or raw_total_pages < 1
+                or raw_total_pages < page
+            ):
+                raise ApiFootballError("API-Football returned inconsistent pagination metadata.")
             total_pages = raw_total_pages
-            if total_pages < 1:
-                raise ApiFootballError("API-Football returned invalid pagination metadata.")
-            if total_pages < page:
-                raise ApiFootballError("API-Football pagination metadata is inconsistent.")
             if page >= total_pages:
                 return fixtures
             page += 1
