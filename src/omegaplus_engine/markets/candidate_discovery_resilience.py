@@ -18,6 +18,13 @@ from .provider_sources import (
 
 
 @dataclass(frozen=True, slots=True)
+class ProviderCandidateObservation:
+    provider_id: str
+    adapter_id: str
+    query: str
+
+
+@dataclass(frozen=True, slots=True)
 class ProviderDiscoveryFailure:
     adapter_id: str
     query: str
@@ -29,6 +36,7 @@ class ProviderDiscoveryFailure:
 class ProviderDiscoveryBatch:
     candidates: tuple[ProviderSourceCandidate, ...]
     failures: tuple[ProviderDiscoveryFailure, ...]
+    observations: tuple[ProviderCandidateObservation, ...] = ()
 
 
 def discover_provider_candidates_resilient(
@@ -42,6 +50,7 @@ def discover_provider_candidates_resilient(
 
     collected: dict[str, ProviderSourceCandidate] = {}
     failures: list[ProviderDiscoveryFailure] = []
+    observations: list[ProviderCandidateObservation] = []
     seen_adapters: set[str] = set()
 
     for adapter in adapters:
@@ -79,8 +88,14 @@ def discover_provider_candidates_resilient(
                         "discovery returned conflicting evidence for one provider identity"
                     )
                 collected[candidate.provider_id] = candidate
+                observations.append(ProviderCandidateObservation(
+                    provider_id=candidate.provider_id,
+                    adapter_id=adapter_id,
+                    query=query,
+                ))
 
     return ProviderDiscoveryBatch(
         candidates=tuple(collected[key] for key in sorted(collected)),
         failures=tuple(failures),
+        observations=tuple(observations),
     )
