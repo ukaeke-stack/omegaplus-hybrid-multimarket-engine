@@ -6,11 +6,12 @@ publication metadata; this module never invents publication timestamps.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from collections.abc import Mapping, Sequence
 
 from omegaplus_engine.data.observation_ledger import ObservationLedger
+from .discovery import ProviderMarketOffer
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,16 +138,17 @@ def capture_provider_observation_batch(
 class ProviderMarketSnapshot:
     """Offers and raw evidence parsed from one and the same provider response."""
 
-    offers: tuple[object, ...]
+    offers: tuple[ProviderMarketOffer, ...]
     observation: ProviderObservationBatch
 
     def __post_init__(self) -> None:
         if not self.offers:
             raise ValueError("provider snapshot must contain market offers")
-        if any(getattr(offer, "provider", None) != self.observation.provider_id
-               for offer in self.offers):
+        if any(not isinstance(offer, ProviderMarketOffer) for offer in self.offers):
+            raise TypeError("snapshot offers must be ProviderMarketOffer instances")
+        if any(offer.provider != self.observation.provider_id for offer in self.offers):
             raise ValueError("snapshot offers must belong to the observation provider")
         source_ids = {record.source_record_id for record in self.observation.records}
-        offer_ids = {getattr(offer, "external_market_id", None) for offer in self.offers}
+        offer_ids = {offer.external_market_id for offer in self.offers}
         if not offer_ids.issubset(source_ids):
             raise ValueError("every offer must map to a source record in the captured response")
