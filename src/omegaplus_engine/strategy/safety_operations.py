@@ -68,6 +68,7 @@ class SafetyOperationOutbox:
                     lease_token TEXT,
                     lease_expires_at_utc TEXT,
                     last_error TEXT,
+                    eligibility_event_id TEXT,
                     created_at_utc TEXT NOT NULL,
                     updated_at_utc TEXT NOT NULL
                 );
@@ -137,14 +138,15 @@ class SafetyOperationOutbox:
             db = self.registry._db
             db.execute("BEGIN IMMEDIATE")
             try:
-                db.execute(
+                inserted = db.execute(
                     "INSERT OR IGNORE INTO safety_operations "
                     "(operation_id, market_id, target_state, reason, actor, occurred_at_utc, "
                     "status, attempts, created_at_utc, updated_at_utc) "
                     "VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)",
                     (operation_id, market, state.value, reason.strip(), actor.strip(), occurred, now, now),
                 )
-                self._append_audit(operation_id, "requested", actor.strip(), now, payload)
+                if inserted.rowcount == 1:
+                    self._append_audit(operation_id, "requested", actor.strip(), now, payload)
                 row = db.execute(
                     "SELECT * FROM safety_operations WHERE operation_id = ?", (operation_id,)
                 ).fetchone()
@@ -227,11 +229,7 @@ class SafetyOperationOutbox:
                     event = db.execute(
                         "SELECT event_id, market_id, state, reason, evidence_fingerprint, actor, occurred_at_utc "
                         "FROM market_eligibility_events WHERE event_id=?",
-                        (_event_id("market_eligibility", {
-                            "market_id": row["market_id"], "state": row["target_state"],
-                            "reason": row["reason"], "evidence_fingerprint": None,
-                            "actor": row["actor"], "occurred_at_utc": row["occurred_at_utc"],
-                        }),),
+                        (row["eligibility_event_id"],),
                     ).fetchone()
                     db.execute("COMMIT")
                     return dict(event) if event else {"operation_id": operation_id, "status": "committed"}
@@ -242,7 +240,7 @@ class SafetyOperationOutbox:
                 payload = {
                     "market_id": row["market_id"], "state": row["target_state"],
                     "reason": row["reason"], "evidence_fingerprint": None,
-                    "actor": row["actor"], "occurred_at_utc": row["occurred_at_utc"],
+                    "actor": row["actor"], "occurred_at_utc": completed_at,
                 }
                 eligibility_event_id = _event_id("market_eligibility", payload)
                 db.execute(
@@ -254,9 +252,9 @@ class SafetyOperationOutbox:
                 )
                 db.execute(
                     "UPDATE safety_operations SET status='committed', lease_owner=NULL, lease_token=NULL, "
-                    "lease_expires_at_utc=NULL, next_retry_at_utc=NULL, last_error=NULL, updated_at_utc=? "
-                    "WHERE operation_id=?",
-                    (completed_at, operation_id),
+                    "lease_expires_at_utc=NULL, next_retry_at_utc=NULL, last_error=NULL, "
+                    "eligibility_event_id=?, updated_at_utc=? WHERE operation_id=?",
+                    (eligibility_event_id, completed_at, operation_id),
                 )
                 self._append_audit(operation_id, "committed", row["actor"], completed_at,
                                    {"eligibility_event_id": eligibility_event_id})
