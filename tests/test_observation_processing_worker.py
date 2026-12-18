@@ -63,6 +63,13 @@ def test_worker_failure_leaves_observation_pending_for_lease_recovery(tmp_path):
     assert first.failed == 1
     assert first.processed == 0
     assert ledger.pending_processing()[0]["observation_id"] == observation_id
+    failure_events = ledger.processing_failure_events(observation_id)
+    assert len(failure_events) == 1
+    assert failure_events[0]["worker_id"] == "recovery-1"
+    assert failure_events[0]["failure_code"] == "PROCESSOR_FAILURE"
+    assert "private provider payload" not in str(failure_events)
+    restarted = ObservationLedger(tmp_path / "observations.sqlite")
+    assert restarted.processing_failure_events(observation_id) == failure_events
 
     second = process_pending_observations(
         ledger, lambda row: "canonical-contract-100",
