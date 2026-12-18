@@ -46,7 +46,7 @@ as an exact retry.
 SQLite commits provide durable event history across registry close/reopen and
 process restart. An interrupted transaction that never commits is rolled back
 when the connection is recovered; its partial event is not treated as state.
-The registry accepts a configurable `lock_timeout_seconds` (default 5 seconds).
+The registry accepts a configurable `lock_timeout_seconds` (default 5 seconds). `set_state_with_retry` adds an optional bounded in-process retry wrapper for transient SQLite `locked`/`busy` errors, with configurable attempt count and capped exponential backoff. It preserves the exact event payload across attempts, so the deterministic event ID remains stable. Non-lock operational errors are not retried. If attempts are exhausted, the SQLite error propagates and no suspension/approval is confirmed. This wrapper is not a durable out-of-process queue; callers still need escalation and operator visibility.
 It must be finite and non-negative; invalid values are rejected at construction.
 SQLite lock contention beyond this bound raises `sqlite3.OperationalError`.
 A failed state-change attempt does not create an event and must not be reported
