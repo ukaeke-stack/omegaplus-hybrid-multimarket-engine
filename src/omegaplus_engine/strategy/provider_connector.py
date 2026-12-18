@@ -69,17 +69,26 @@ class ControlledProviderConnector:
             envelope = self._transport(request)
             if not isinstance(envelope, ProviderResponseEnvelope):
                 return None
-            request_id, nonce = self._challenges.lookup(
+            issued = self._challenges.resolve(
                 market_id=market_id,
                 request_id=challenge.request_id,
                 provider_id=provider_id,
             )
+            if (
+                envelope.request_id != issued.request_id
+                or envelope.nonce != issued.nonce
+                or envelope.market_id != issued.market_id
+                or envelope.provider_id != issued.provider_id
+                or envelope.issued_at != issued.issued_at
+                or envelope.expires_at != issued.expires_at
+            ):
+                return None
             if not self._trust.verify_provider_response(
                 envelope,
-                expected_request_id=request_id,
-                expected_nonce=nonce,
-                expected_market_id=market_id,
-                expected_provider_id=provider_id,
+                expected_request_id=issued.request_id,
+                expected_nonce=issued.nonce,
+                expected_market_id=issued.market_id,
+                expected_provider_id=issued.provider_id,
             ):
                 return None
             return envelope.response_body
