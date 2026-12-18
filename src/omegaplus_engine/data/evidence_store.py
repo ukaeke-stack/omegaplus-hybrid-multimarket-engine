@@ -124,15 +124,16 @@ class SQLiteEvidenceStore:
 
     def load_trust_registry(self, version: str) -> tuple[TrustedSigningKey, ...]:
         with self._connect() as db:
-            if db.execute(
-                "SELECT 1 FROM trust_registry_versions WHERE version=?", (version,)
-            ).fetchone() is None:
+            registry = db.execute(
+                "SELECT snapshot_sha256 FROM trust_registry_versions WHERE version=?", (version,)
+            ).fetchone()
+            if registry is None:
                 raise KeyError(version)
             rows = db.execute(
                 "SELECT * FROM trusted_signing_keys WHERE registry_version=? ORDER BY provider_id,key_id",
                 (version,),
             ).fetchall()
-        return tuple(TrustedSigningKey(
+        keys = tuple(TrustedSigningKey(
             provider_id=row["provider_id"], key_id=row["key_id"],
             public_key_b64=row["public_key_b64"],
             valid_from_utc=datetime.fromisoformat(row["valid_from_utc"]),
@@ -141,6 +142,19 @@ class SQLiteEvidenceStore:
             provenance=row["provenance"],
             allowed_signature_scopes=tuple(json.loads(row["allowed_signature_scopes_json"])),
         ) for row in rows)
+        snapshot = [{
+            "provider_id": key.provider_id, "key_id": key.key_id,
+            "public_key_b64": key.public_key_b64,
+            "valid_from_utc": _utc_text(key.valid_from_utc),
+            "valid_until_utc": _utc_text(key.valid_until_utc),
+            "revoked_at_utc": _utc_text(key.revoked_at_utc) if key.revoked_at_utc else None,
+            "provenance": key.provenance,
+            "allowed_signature_scopes": list(key.allowed_signature_scopes),
+        } for key in keys]
+        actual_hash = hashlib.sha256(_canonical(snapshot).encode("utf-8")).hexdigest()
+        if actual_hash != registry["snapshot_sha256"]:
+            raise ValueError("trust registry snapshot integrity check failed")
+        return keys
 
     def list_trust_registry_versions(self) -> tuple[dict[str, object], ...]:
         with self._connect() as db:
