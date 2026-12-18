@@ -2,7 +2,7 @@
 
 **Authorization state:** Explicitly granted by the repository owner in ChatGPT on 2026-12-17.  
 **Scope:** All registered and future market-specific models in this repository.  
-**Wagering:** Not authorized. This grant does not permit placing bets, accessing bookmaker accounts, or moving funds.
+**Wagering:** Explicitly authorized by the repository owner on 2026-12-18 as an optional, per-user capability, subject to the controls and activation gates below. This is not permission to bypass applicable law, bookmaker terms, account-owner consent, or platform risk limits.
 
 ## Granted operating scope
 
@@ -62,13 +62,17 @@ Therefore, the authorization state is **granted**, while runtime enforcement and
 
 Routine training, evaluation, qualifying promotion, deployment, monitoring, rollback, and retraining are authorized to run without per-stage human approval once the safeguards above are operational.
 
-The system must retain an emergency stop that disables new promotions/deployments and can disable a faulty model. It must not erase prior evidence or silently rewrite historical decisions. Changes to the owner's authorization, external data permissions, financial activity, or wagering remain outside this grant.
+The system must retain an emergency stop that disables new promotions/deployments and can disable a faulty model. It must not erase prior evidence or silently rewrite historical decisions. Changes to the owner's authorization and external data permissions remain outside this grant. Wagering is authorized only through an independently enforced, user-opt-in execution service; it is never enabled by default.
 
 ## Implementation completion criteria
 
 This authorization is fully enforced only when all of the following are true:
 
 1. The authorization is represented in a trusted, auditable control plane and cannot be forged by repository content alone.
+2. Every user has an isolated betting profile, explicit opt-in, independent bookmaker connection, personal stake/budget/loss limits, market/competition filters, confidence threshold, pause control, and complete private transaction history.
+3. Platform-wide limits are hard ceilings; users may choose stricter settings but cannot raise limits beyond administrator policy. Every wager passes both platform and user risk checks.
+4. Duplicate prevention, atomic wager reservation, append-only transaction/audit records, settlement reconciliation, account disconnection, and global/user emergency stops are enforced.
+5. Live execution remains disabled until jurisdiction and bookmaker terms are reviewed, approved integrations are configured, user identity/account ownership is verified, and paper-trading plus live integration conformance tests pass.
 2. The model factory and lifecycle orchestrator can discover and train every registered market independently.
 3. The promotion service consumes verified registry-bound evidence and a versioned policy.
 4. The deployment controller deploys immutable artifacts and records the resulting release identity.
