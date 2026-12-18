@@ -401,3 +401,15 @@ def test_runtime_revalidates_clock_timezone_on_every_sample(tmp_path):
 
     with pytest.raises(ValueError, match="timezone-aware"):
         runtime.run_tick(now=now)
+
+
+
+def test_production_runtime_creates_supervisor_bound_to_gated_tick(tmp_path):
+    from omegaplus_engine.markets.supervisor import ScheduledDiscoverySupervisor
+
+    runtime = make_runtime(tmp_path)
+    supervisor = runtime.create_supervisor(interval_seconds=30)
+    assert isinstance(supervisor, ScheduledDiscoverySupervisor)
+    result = supervisor.tick()
+    assert result.discoveries == ()
+    assert result.polled_providers == ()
