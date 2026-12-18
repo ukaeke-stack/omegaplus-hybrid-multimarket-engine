@@ -154,3 +154,39 @@ def test_future_provider_timestamp_beyond_skew_is_rejected(tmp_path):
     )
     assert result.discoveries == ()
     assert result.failures[0].error_code == "ValueError"
+
+
+
+def test_stale_timestamp_quarantines_provider_until_reviewed_recovery(tmp_path):
+    market_registry, poll_registry = setup(tmp_path)
+    stale = replace(offer(), source_observed_at=NOW.replace(year=2025))
+    adapter = Adapter(response=[stale])
+    result = run_scheduled_discovery_cycle(
+        [adapter], market_registry, poll_registry, now=NOW,
+        intervals_seconds={"licensed-feed": 60},
+        policy=DiscoveryPolicy(authorized_providers=ALLOWED),
+    )
+    assert result.discoveries == ()
+    assert result.quarantined_providers == ("licensed-feed",)
+    assert result.failures[0].disposition == "quarantine"
+    assert poll_registry.health("licensed-feed")["quarantine_reason"] == "ValueError"
+
+    later = run_scheduled_discovery_cycle(
+        [Adapter()], market_registry, poll_registry, now=NOW.replace(hour=9),
+        intervals_seconds={"licensed-feed": 60},
+        policy=DiscoveryPolicy(authorized_providers=ALLOWED),
+    )
+    assert later.polled_providers == ()
+    assert later.skipped_providers == ("licensed-feed",)
+
+    poll_registry.clear_quarantine(
+        "licensed-feed", reviewed_by="admin-review",
+        reason="provider timestamp mapping corrected", now=NOW.replace(hour=9),
+    )
+    recovered = run_scheduled_discovery_cycle(
+        [Adapter()], market_registry, poll_registry, now=NOW.replace(hour=9),
+        intervals_seconds={"licensed-feed": 60},
+        policy=DiscoveryPolicy(authorized_providers=ALLOWED),
+    )
+    assert recovered.polled_providers == ("licensed-feed",)
+    assert recovered.discoveries[0].eligible
