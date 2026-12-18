@@ -150,10 +150,11 @@ def execute_claimed_shadow_run(
         raise ValueError("fixture identity does not match the durable claim")
     if claim.get("source_id") != fixture.source:
         raise ValueError("fixture source does not match the durable claim")
-    if claim.get("kickoff_utc") != fixture.kickoff_utc.isoformat():
-        claimed_kickoff = _parse_utc(claim.get("kickoff_utc"), "claim kickoff")
-        if fixture.kickoff_utc is None or _aware(fixture.kickoff_utc, "fixture kickoff") != claimed_kickoff:
-            raise ValueError("fixture kickoff does not match the durable claim")
+    if fixture.kickoff_utc is None:
+        raise ValueError("fixture kickoff is missing")
+    claimed_kickoff = _parse_utc(claim.get("kickoff_utc"), "claim kickoff")
+    if _aware(fixture.kickoff_utc, "fixture kickoff") != claimed_kickoff:
+        raise ValueError("fixture kickoff does not match the durable claim")
     if _fixture_fingerprint(fixture) != claim.get("fixture_fingerprint"):
         raise ValueError("fixture fingerprint changed after the claim")
     if fixture.date_precision != "timestamp" or fixture.kickoff_utc is None:
@@ -193,13 +194,15 @@ def execute_claimed_shadow_run(
         raise ValueError("model training dataset schema does not match verified snapshot")
     if tuple(sorted(provenance.get("source_ids", ()))) != tuple(sorted(snapshot.source_ids)):
         raise ValueError("model training source set does not match verified snapshot")
-    if provenance.get("source_approval_references") != approvals:
+    if dict(provenance.get("source_approval_references", ())) != approvals:
         raise ValueError("model approval references do not match the persisted dataset manifest")
     if not set(snapshot.source_ids).issubset(source_registry):
         raise PermissionError("one or more training sources are absent from the supplied source registry")
     for source_id in snapshot.source_ids:
         require_source_permission(source_registry[source_id], "model_training")
     snapshot_created = _parse_utc(snapshot.created_at_utc, "snapshot created_at_utc")
+    if provenance.get("dataset_created_at_utc") != snapshot.created_at_utc:
+        raise ValueError("model dataset creation timestamp does not match verified snapshot")
     if snapshot_created > model.fit_cutoff_utc:
         raise ValueError("verified dataset snapshot was created after the model fit cutoff")
     if provenance.get("model_family") != model_payload["model"]["family"]:
