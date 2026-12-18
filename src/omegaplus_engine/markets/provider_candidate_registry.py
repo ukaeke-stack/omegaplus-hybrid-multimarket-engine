@@ -617,6 +617,9 @@ class ProviderCandidateRegistry:
                    WHERE l.lease_event_id=(SELECT MAX(x.lease_event_id)
                      FROM provider_evidence_retry_lease_events x
                      WHERE x.retry_event_id=l.retry_event_id)
+                     AND l.retry_event_id=(SELECT MAX(e.retry_event_id)
+                       FROM provider_evidence_retry_events e
+                       WHERE e.provider_id=l.provider_id AND e.evidence_kind=l.evidence_kind)
                    ORDER BY l.provider_id,l.evidence_kind"""
             ).fetchall()
             attempt_rows = db.execute(
