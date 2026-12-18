@@ -255,3 +255,42 @@ def test_registry_reopens_with_committed_history_and_discards_uncommitted_write(
     assert reopened.get_state("btts")["state"] == "benchmark_blocked"
     assert reopened.list_events("over_2_5") == [committed]
     reopened.close()
+
+
+def test_sqlite_lock_timeout_fails_closed_then_exact_retry_commits(tmp_path):
+    database = str(tmp_path / "eligibility-lock-timeout.sqlite")
+    registry = MarketEligibilityRegistry(database, lock_timeout_seconds=0.05)
+    blocker = sqlite3.connect(database, timeout=0, isolation_level=None)
+    blocker.execute("BEGIN IMMEDIATE")
+
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        registry.set_state(
+            "over_2_5", "suspended", reason="integrity alert",
+            actor="safety-operator", occurred_at_utc=NOW,
+        )
+
+    # The failed BEGIN/commit attempt must not create or expose a partial event.
+    assert registry.get_state("over_2_5")["state"] == "benchmark_blocked"
+    assert registry.list_events("over_2_5") == []
+
+    blocker.execute("ROLLBACK")
+    committed = registry.set_state(
+        "over_2_5", "suspended", reason="integrity alert",
+        actor="safety-operator", occurred_at_utc=NOW,
+    )
+    retried = registry.set_state(
+        "over_2_5", "suspended", reason="integrity alert",
+        actor="safety-operator", occurred_at_utc=NOW,
+    )
+    assert retried == committed
+    assert len(registry.list_events("over_2_5")) == 1
+    assert registry.get_state("over_2_5")["state"] == "suspended"
+
+    blocker.close()
+    registry.close()
+
+
+@pytest.mark.parametrize("timeout", [-0.1, float("inf"), float("nan"), True, "1"])
+def test_sqlite_lock_timeout_rejects_invalid_configuration(timeout):
+    with pytest.raises(ValueError, match="finite non-negative"):
+        MarketEligibilityRegistry(lock_timeout_seconds=timeout)
