@@ -39,9 +39,13 @@ class SQLiteProviderChallengeRegistry:
                 market_id TEXT NOT NULL,
                 provider_id TEXT NOT NULL,
                 issued_at TEXT NOT NULL,
-                expires_at TEXT NOT NULL
+                expires_at TEXT NOT NULL,
+                consumed_at TEXT
             )
         """)
+        columns = {row[1] for row in self._db.execute("PRAGMA table_info(provider_challenges)")}
+        if "consumed_at" not in columns:
+            self._db.execute("ALTER TABLE provider_challenges ADD COLUMN consumed_at TEXT")
         self._db.commit()
 
     @property
@@ -97,11 +101,13 @@ class SQLiteProviderChallengeRegistry:
                 raise ValueError(f"{name} must be non-empty")
         current = self._utc(now or datetime.now(timezone.utc), "now")
         row = self._db.execute(
-            """SELECT request_id,nonce,market_id,provider_id,issued_at,expires_at
+            """SELECT request_id,nonce,market_id,provider_id,issued_at,expires_at,consumed_at
             FROM provider_challenges WHERE request_id=?""", (request_id,)
         ).fetchone()
         if row is None or row[2] != market_id or row[3] != provider_id:
             raise ValueError("provider challenge context mismatch")
+        if row[6] is not None:
+            raise ValueError("provider challenge has already been consumed")
         issued = datetime.fromisoformat(row[4])
         expires = datetime.fromisoformat(row[5])
         if current >= expires:
@@ -119,6 +125,35 @@ class SQLiteProviderChallengeRegistry:
             provider_id=provider_id, now=now,
         )
         return challenge.request_id, challenge.nonce
+
+    def consume(
+        self, *, request_id: str, nonce: str, market_id: str, provider_id: str,
+        issued_at: datetime, expires_at: datetime, now: datetime | None = None,
+    ) -> bool:
+        """Atomically consume the exact issued challenge in its owning database."""
+        current = self._utc(now or datetime.now(timezone.utc), "now")
+        issued = self._utc(issued_at, "issued_at")
+        expires = self._utc(expires_at, "expires_at")
+        if expires <= issued or expires - issued > timedelta(minutes=2):
+            raise ValueError("challenge lifetime is invalid")
+        try:
+            self._db.execute("BEGIN IMMEDIATE")
+            cursor = self._db.execute(
+                """UPDATE provider_challenges SET consumed_at=?
+                WHERE request_id=? AND nonce=? AND market_id=? AND provider_id=?
+                AND issued_at=? AND expires_at=? AND consumed_at IS NULL""",
+                (current.isoformat(), request_id, nonce, market_id, provider_id,
+                 issued.isoformat(), expires.isoformat()),
+            )
+            accepted = cursor.rowcount == 1 and current < expires
+            if accepted:
+                self._db.commit()
+                return True
+            self._db.rollback()
+            return False
+        except Exception:
+            self._db.rollback()
+            raise
 
     def close(self) -> None:
         self._db.close()
