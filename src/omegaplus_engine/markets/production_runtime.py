@@ -83,6 +83,23 @@ class ProductionProviderDiscoveryRuntime:
             raise ValueError("production clock must return timezone-aware datetimes")
         return current
 
+    def create_supervisor(
+        self,
+        *,
+        interval_seconds: float,
+        maximum_error_backoff_seconds: float = 900.0,
+        on_failure: Callable[[object], None] | None = None,
+    ):
+        """Build the supervised loop around this fully gated runtime."""
+        from .supervisor import ScheduledDiscoverySupervisor
+
+        return ScheduledDiscoverySupervisor(
+            lambda: self.run_tick(now=self._read_clock()),
+            interval_seconds=interval_seconds,
+            maximum_error_backoff_seconds=maximum_error_backoff_seconds,
+            on_failure=on_failure,
+        )
+
     def run_tick(self, *, now: datetime) -> ScheduledDiscoveryResult:
         """Execute one tick with registry gating and raw observation capture forced."""
         return run_scheduled_discovery_cycle(
