@@ -1,7 +1,8 @@
 """Scheduled market-discovery cycle with an injected training handoff."""
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Protocol
+from collections.abc import Callable, Iterable
+from typing import Protocol
 from .discovery import DiscoveryPolicy, DiscoveredMarket, ProviderMarketOffer, discover_markets
 from .registry import MarketDiscoveryRegistry
 
