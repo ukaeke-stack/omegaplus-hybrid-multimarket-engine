@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol
+from typing import Callable, Protocol
 
 from .provider_replay_protection import ReplayProtectionStore
 
@@ -39,9 +39,11 @@ class ProviderResponseTrustBoundary:
     def __init__(
         self, *, authenticator: ProviderResponseAuthenticator | None,
         replay_store: ReplayProtectionStore,
+        challenge_consumer: Callable[..., bool] | None = None,
     ) -> None:
         self.authenticator = authenticator
         self.replay_store = replay_store
+        self.challenge_consumer = challenge_consumer
 
     def accept(
         self, envelope: ProviderResponseEnvelope, *, expected_request_id: str,
@@ -72,7 +74,8 @@ class ProviderResponseTrustBoundary:
         if verified is not True:
             return False
         try:
-            return self.replay_store.consume(
+            consumer = self.challenge_consumer or self.replay_store.consume
+            return consumer(
                 request_id=envelope.request_id, nonce=envelope.nonce,
                 market_id=envelope.market_id, provider_id=envelope.provider_id,
                 issued_at=envelope.issued_at, expires_at=envelope.expires_at, now=now,
