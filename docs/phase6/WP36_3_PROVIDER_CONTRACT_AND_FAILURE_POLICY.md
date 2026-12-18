@@ -22,6 +22,10 @@ Only an approved contract with an approval reference is marked eligible for inge
 
 Authentication/permission failures, invalid signatures, unknown keys, schema drift, chronology errors, source conflicts and malformed responses are non-retryable. These should be surfaced to the caller for configuration correction or quarantine; retrying them would hide persistent integrity failures. The policy returns a decision and does not sleep, make requests, or silently switch providers.
 
+## Adapter boundary gate
+
+The contract exposes `require_adapter_eligibility(adapter)`. It refuses adapters unless the contract is approved with an operator reference, and then requires an exact adapter `source_id` match. This prevents accidental use of a pending or differently named adapter. It does not prove the adapter's remote endpoint, credentials, TLS session or upstream data are authentic; those checks remain the responsibility of a future provider-specific implementation.
+
 ## Remaining integration
 
 The policy is intentionally separate from the existing `HistoricalMatchAdapter` protocol until a real provider contract is selected and reviewed. A subsequent adapter must connect these decisions to its HTTP client, persist request/response evidence, enforce provider-specific pagination and rate limits, and route integrity failures to quarantine. No real provider is currently approved or connected.
