@@ -33,6 +33,49 @@ def _aware_utc(value: Any, field: str) -> datetime:
     return parsed.astimezone(timezone.utc)
 
 
+def candidate_registry_authorization_verifier(registry: Any) -> CurrentAuthorizationVerifier:
+    """Build a recovery-time gate backed by the durable candidate review registry.
+
+    The latest review must still authorize live capture now, its bounded validity
+    window must match the captured provenance, and both cited approval/rights
+    references must appear in that review's evidence references.
+    """
+    if not callable(getattr(registry, "eligible_providers", None)) or not callable(
+        getattr(registry, "review_history", None)
+    ):
+        raise ValueError("registry must expose eligible_providers and review_history")
+
+    def verify(row: Mapping[str, Any]) -> bool:
+        provider_id = row.get("source_name")
+        now = datetime.now(timezone.utc)
+        if provider_id not in registry.eligible_providers(
+            purpose="live_capture", now_utc=now
+        ):
+            return False
+        history = registry.review_history(provider_id)
+        if not history:
+            return False
+        latest = history[-1]
+        if latest.get("decision") != "approved":
+            return False
+        references = set(latest.get("evidence_references", ()))
+        if row.get("approval_reference") not in references:
+            return False
+        if row.get("rights_review_reference") not in references:
+            return False
+        try:
+            return (
+                _aware_utc(latest.get("valid_from_utc"), "review_valid_from")
+                == _aware_utc(row.get("authorization_valid_from_utc"), "authorization_valid_from_utc")
+                and _aware_utc(latest.get("valid_until_utc"), "review_valid_until")
+                == _aware_utc(row.get("authorization_valid_until_utc"), "authorization_valid_until_utc")
+            )
+        except ValueError:
+            return False
+
+    return verify
+
+
 class ObservationOfferProcessor:
     """Validate one ledger observation and persist its canonical contract.
 
