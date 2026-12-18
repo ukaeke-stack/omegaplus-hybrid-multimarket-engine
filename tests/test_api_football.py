@@ -91,7 +91,8 @@ def test_rejects_naive_kickoff():
 
 def test_import_persists_completed_and_skips_live():
     class Client:
-        def fetch_completed_fixtures(self, date):
+        def fetch_completed_fixtures(self, date, *, timezone_name="Africa/Lagos"):
+            self.timezone_name = timezone_name
             return [fixture(), fixture(status="NS", fixture_id=988)]
 
     store = CanonicalMatchStore()
@@ -237,6 +238,8 @@ def test_results_import_records_immutable_run_and_quality_report():
         assert result["completed_results_reused"] == 0
         assert result["quality_report"]["status"] == "clean"
         assert result["ingestion_run"]["timezone_name"] == "Africa/Lagos"
+        assert result["quality_report"]["observation_count"] == 1
+        assert result["ingestion_run"]["report"]["quality_scope"] == "all_persisted_observations"
         rows = ledger.recent()
         assert len(rows) == 1
         assert rows[0]["quota"] == {"x-ratelimit-requests-remaining": "80"}
@@ -269,4 +272,40 @@ def test_repeated_results_import_reuses_observation_but_records_new_run():
         assert len(ledger.recent()) == 2
     finally:
         ledger.close()
+        store.close()
+
+
+def test_completed_results_import_passes_explicit_timezone_to_provider():
+    class Client:
+        def __init__(self):
+            self.requested_timezone = None
+
+        def fetch_completed_fixtures(self, date, *, timezone_name="Africa/Lagos"):
+            self.requested_timezone = timezone_name
+            return []
+
+    client = Client()
+    store = CanonicalMatchStore()
+    try:
+        result = import_completed_fixtures(
+            client, store, "2026-12-18", timezone_name="Europe/London"
+        )
+        assert client.requested_timezone == "Europe/London"
+        assert result["provider_fixtures_received"] == 0
+    finally:
+        store.close()
+
+
+def test_completed_results_import_rejects_empty_timezone():
+    class Client:
+        def fetch_completed_fixtures(self, date, *, timezone_name="Africa/Lagos"):
+            raise AssertionError("provider must not be called")
+
+    store = CanonicalMatchStore()
+    try:
+        with pytest.raises(ValueError, match="timezone_name"):
+            import_completed_fixtures(
+                Client(), store, "2026-12-18", timezone_name=" "
+            )
+    finally:
         store.close()
