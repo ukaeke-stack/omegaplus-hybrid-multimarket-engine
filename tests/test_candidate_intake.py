@@ -106,3 +106,23 @@ def test_discovery_requires_timezone_aware_intake_time(tmp_path):
             discovered_at_utc=datetime(2026, 12, 18, 12),
         )
     assert registry.get_candidate("provider-a") is None
+
+
+def test_approved_candidate_remains_idempotently_rediscoverable(tmp_path):
+    registry = ProviderCandidateRegistry(tmp_path / "providers.sqlite")
+    original = candidate()
+    registry.record_discovery(original, discovered_at_utc=NOW)
+    registry.review(
+        "provider-a", decision="approved", reviewer_id="reviewer-1",
+        reason="rights and API access verified",
+        evidence_references=("https://provider.example/terms",),
+        reviewed_at_utc=NOW, valid_from_utc=NOW,
+        valid_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
+    )
+    result = discover_and_record_provider_candidates(
+        [SearchAdapter([original])], registry,
+        queries=("football data API",), discovered_at_utc=NOW,
+    )
+    assert result.inserted_count == 0
+    assert result.unchanged_count == 1
+    assert registry.eligible_providers(purpose="live_capture", now_utc=NOW) == ("provider-a",)
