@@ -155,6 +155,14 @@ class CanonicalMatchStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def all_observations(self) -> list[dict[str, object]]:
+        """Return a stable snapshot for read-only results quality auditing."""
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT * FROM match_observations ORDER BY match_id, retrieved_at_utc, observation_id"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def observation_count(self) -> int:
         with self._lock:
             row = self._connection.execute(
