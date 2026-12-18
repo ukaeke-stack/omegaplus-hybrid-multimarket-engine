@@ -236,6 +236,15 @@ def run_scheduled_discovery_cycle(
         if reviewed_live_providers is not None and provider_id not in reviewed_live_providers:
             skipped.append(provider_id)
             continue
+        if observation_ledger is not None:
+            authorization = (capture_authorizations or {}).get(provider_id)
+            if authorization is None or authorization.provider_id != provider_id:
+                skipped.append(provider_id)
+                continue
+            authorization_now = clock().astimezone(timezone.utc)
+            if not authorization.valid_from_utc.astimezone(timezone.utc) <= authorization_now < authorization.valid_until_utc.astimezone(timezone.utc):
+                skipped.append(provider_id)
+                continue
         interval = intervals_seconds.get(provider_id)
         if interval is None:
             skipped.append(provider_id)
