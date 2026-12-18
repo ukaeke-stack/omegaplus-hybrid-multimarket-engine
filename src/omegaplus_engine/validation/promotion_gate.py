@@ -5,7 +5,7 @@ promotion, model serving, wagering, or source activation.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 import hashlib
 import json
 import math
@@ -32,7 +32,7 @@ def _window_bounds(window: Mapping[str, Any]) -> tuple[datetime, datetime]:
         raise ValueError("each window requires ISO-8601 UTC start and end") from exc
     if start.tzinfo is None or end.tzinfo is None or start.utcoffset() is None or end.utcoffset() is None:
         raise ValueError("evaluation window bounds must be timezone-aware")
-    start, end = start.astimezone().astimezone(start.tzinfo), end.astimezone(end.tzinfo)
+    start, end = start.astimezone(timezone.utc), end.astimezone(timezone.utc)
     if start >= end:
         raise ValueError("evaluation window must have start before end")
     return start, end
