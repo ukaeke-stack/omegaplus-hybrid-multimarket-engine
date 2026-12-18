@@ -29,7 +29,7 @@ class SignedAuditCheckpoint:
     signature_b64: str
 
     def __post_init__(self) -> None:
-        if self.schema_version != 1:
+        if isinstance(self.schema_version, bool) or not isinstance(self.schema_version, int) or self.schema_version != 1:
             raise ValueError("unsupported checkpoint schema_version")
         for name in ("ledger_id", "head_hash", "algorithm", "key_id", "signature_b64"):
             value = getattr(self, name)
@@ -37,7 +37,12 @@ class SignedAuditCheckpoint:
                 raise ValueError(f"{name} must be non-empty")
         if isinstance(self.sequence, bool) or not isinstance(self.sequence, int) or self.sequence < 0:
             raise ValueError("sequence must be a non-negative integer")
-        parsed = datetime.fromisoformat(self.issued_at_utc.replace("Z", "+00:00"))
+        if not isinstance(self.issued_at_utc, str) or not self.issued_at_utc.strip():
+            raise ValueError("issued_at_utc must be a non-empty ISO-8601 string")
+        try:
+            parsed = datetime.fromisoformat(self.issued_at_utc.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError("issued_at_utc must be a valid ISO-8601 timestamp") from exc
         if parsed.tzinfo is None or parsed.utcoffset() is None:
             raise ValueError("issued_at_utc must be timezone-aware")
         try:
@@ -102,7 +107,9 @@ def create_signed_checkpoint(
         raise ValueError("ledger must be a valid IntegrityAuditLedger")
     if not callable(sign):
         raise TypeError("sign must be callable")
-    issued = issued_at_utc or datetime.now(timezone.utc)
+    issued = datetime.now(timezone.utc) if issued_at_utc is None else issued_at_utc
+    if not isinstance(issued, datetime):
+        raise TypeError("issued_at_utc must be a datetime")
     if issued.tzinfo is None or issued.utcoffset() is None:
         raise ValueError("issued_at_utc must be timezone-aware")
     normalized = issued.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
