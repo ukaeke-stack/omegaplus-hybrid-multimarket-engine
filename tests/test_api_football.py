@@ -10,6 +10,7 @@ from omegaplus_engine.data.api_football import (
     ApiFootballError,
     completed_fixture_to_match_record,
     import_completed_fixtures,
+    fixture_to_record,
 )
 from omegaplus_engine.data.match_store import CanonicalMatchStore
 
@@ -430,3 +431,41 @@ def test_rejects_non_datetime_retrieval_timestamp(bad_retrieval_time):
         completed_fixture_to_match_record(
             fixture(), retrieved_at_utc=bad_retrieval_time
         )
+
+
+
+def test_fixture_to_record_normalizes_timestamps_and_metadata():
+    record = fixture_to_record(fixture(status="NS"), retrieved_at_utc=NOW)
+    assert record.fixture_id == "api-football:987"
+    assert record.kickoff_utc == datetime(2026, 12, 18, 15, tzinfo=timezone.utc)
+    assert record.retrieved_at_utc == NOW
+    assert record.status == "NS"
+
+
+@pytest.mark.parametrize("bad_retrieval_time", ["2026-12-18T20:00:00Z", 0, False, []])
+def test_fixture_to_record_rejects_non_datetime_retrieval_time(bad_retrieval_time):
+    with pytest.raises(ValueError, match="must be a datetime"):
+        fixture_to_record(fixture(status="NS"), retrieved_at_utc=bad_retrieval_time)
+
+
+def test_fixture_to_record_accepts_pre_kickoff_metadata_retrieval():
+    before_kickoff = datetime(2026, 12, 18, 10, 0, tzinfo=timezone.utc)
+    record = fixture_to_record(fixture(status="NS"), retrieved_at_utc=before_kickoff)
+    assert record.retrieved_at_utc == before_kickoff
+    assert record.retrieved_at_utc < record.kickoff_utc
+
+
+@pytest.mark.parametrize("bad_status", [None, [], {}, 7, " "])
+def test_fixture_to_record_rejects_malformed_status(bad_status):
+    bad = fixture(status="NS")
+    bad["fixture"]["status"]["short"] = bad_status
+    with pytest.raises(ApiFootballError, match="status data"):
+        fixture_to_record(bad, retrieved_at_utc=NOW)
+
+
+@pytest.mark.parametrize("bad_fixture_id", [True, 0, -1, "987"])
+def test_fixture_to_record_rejects_malformed_fixture_id(bad_fixture_id):
+    bad = fixture(status="NS")
+    bad["fixture"]["id"] = bad_fixture_id
+    with pytest.raises(ApiFootballError, match="provider ID"):
+        fixture_to_record(bad, retrieved_at_utc=NOW)
