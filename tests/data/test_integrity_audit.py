@@ -12,15 +12,20 @@ NOW = datetime(2026, 12, 18, 12, tzinfo=timezone.utc)
 
 
 def event(event_id="event-1", **kwargs):
-    return AuditEvent(
-        event_id=event_id, event_type=AuditEventType.CROSS_SOURCE_ANOMALY,
-        occurred_at_utc=NOW, source_id="provider-a",
-        retrieval_ids=("retrieval-a", "retrieval-b"),
-        incident_ids=("incident-1",), fixture_ids=("fixture-1",),
-        reconciliation_ref="reconciliation:sha256:abc",
-        anomaly_fingerprint="sha256:def", evidence_refs=("evidence:case-1",),
-        **kwargs,
-    )
+    values = {
+        "event_id": event_id,
+        "event_type": AuditEventType.CROSS_SOURCE_ANOMALY,
+        "occurred_at_utc": NOW,
+        "source_id": "provider-a",
+        "retrieval_ids": ("retrieval-a", "retrieval-b"),
+        "incident_ids": ("incident-1",),
+        "fixture_ids": ("fixture-1",),
+        "reconciliation_ref": "reconciliation:sha256:abc",
+        "anomaly_fingerprint": "sha256:def",
+        "evidence_refs": ("evidence:case-1",),
+    }
+    values.update(kwargs)
+    return AuditEvent(**values)
 
 
 def test_append_creates_new_ledger_and_preserves_prior_snapshot():
