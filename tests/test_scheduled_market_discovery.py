@@ -53,7 +53,10 @@ class Adapter:
 def setup(tmp_path):
     return (
         MarketDiscoveryRegistry(tmp_path / "markets.sqlite"),
-        ProviderPollingRegistry(tmp_path / "polling.sqlite"),
+        ProviderPollingRegistry(
+            tmp_path / "polling.sqlite",
+            reviewer_authorizer=lambda reviewer: reviewer == "admin-review",
+        ),
     )
 
 
