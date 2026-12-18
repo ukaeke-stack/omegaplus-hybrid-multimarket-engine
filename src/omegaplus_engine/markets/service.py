@@ -16,6 +16,7 @@ from .discovery import (
 from .registry import MarketDiscoveryRegistry
 from .polling import ProviderPollingRegistry
 from .provider_sources import FailureDisposition, classify_provider_failure
+from .provider_candidate_registry import ProviderCandidateRegistry
 from omegaplus_engine.data.observation_ledger import ObservationLedger
 from .capture import (
     CaptureAuthorization,
@@ -180,6 +181,7 @@ def run_scheduled_discovery_cycle(
     clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     observation_ledger: ObservationLedger | None = None,
     capture_authorizations: dict[str, CaptureAuthorization] | None = None,
+    provider_candidate_registry: ProviderCandidateRegistry | None = None,
 ) -> ScheduledDiscoveryResult:
     """Poll due, allowlisted adapters; quarantine integrity failures.
 
@@ -209,6 +211,11 @@ def run_scheduled_discovery_cycle(
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
             raise ValueError(f"{name} must be a non-negative integer")
     current = now.astimezone(timezone.utc)
+    reviewed_live_providers = None
+    if provider_candidate_registry is not None:
+        reviewed_live_providers = set(provider_candidate_registry.eligible_providers(
+            purpose="live_capture", now_utc=current
+        ))
     offers: list[ProviderMarketOffer] = []
     polled: list[str] = []
     skipped: list[str] = []
@@ -224,6 +231,9 @@ def run_scheduled_discovery_cycle(
             raise ValueError("duplicate provider adapter in scheduled cycle")
         seen.add(provider_id)
         if provider_id not in policy.authorized_providers:
+            skipped.append(provider_id)
+            continue
+        if reviewed_live_providers is not None and provider_id not in reviewed_live_providers:
             skipped.append(provider_id)
             continue
         interval = intervals_seconds.get(provider_id)
