@@ -88,12 +88,12 @@ def test_tampered_payload_is_rejected():
         ({"artifact_digest": "b" * 64}, "artifact mismatch"),
         ({"holdout_samples": True}, "holdout_samples"),
         ({"evidence": {"chronological_holdout": 1}}, "evidence must map"),
-        ({"brier_score": float("nan")}, "Out of range float values"),
+        ({"brier_score": "nan"}, "brier_score must be a finite number"),
     ],
 )
 def test_invalid_signed_claims_are_rejected(changes, message):
     raw, keys, _ = make_envelope(**changes)
-    with pytest.raises((ValueError, ValueError), match=message):
+    with pytest.raises(ValueError, match=message):
         verify(raw, keys)
 
 
