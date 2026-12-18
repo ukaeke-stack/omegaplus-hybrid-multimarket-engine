@@ -112,3 +112,14 @@ def test_single_publisher_cannot_be_adjudicated_as_confirmed(tmp_path):
             confirmed_home_goals=2, confirmed_away_goals=1,
         ))
     assert shadow.summary()["pending_fixtures"] == 1
+
+    
+def test_adjudication_cannot_settle_a_different_fixture(tmp_path):
+    shadow, forecast, evidence_ledger, journal = setup(tmp_path)
+    decision(evidence_ledger)
+    with pytest.raises(ValueError, match="does not match"):
+        settle_from_adjudicated_evidence(
+            shadow, evidence_ledger, journal, forecast_id=forecast,
+            discrepancy_id="another-fixture", settled_at_utc=NOW, run_id="run-4",
+        )
+    assert shadow.summary()["pending_fixtures"] == 1
