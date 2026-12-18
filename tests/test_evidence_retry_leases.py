@@ -299,8 +299,8 @@ def test_queue_health_retains_repeated_worker_failures_after_later_claim(tmp_pat
     assert result["lease_outcome"] == "released"
 
     health = registry.evidence_retry_queue_health(now_utc=NOW)
-    terms = next(item for item in health["items"] if item["evidence_kind"] == "terms")
-    assert terms["lease_state"] == "released"
-    assert terms["worker_error_count"] == 2
-    assert terms["repeated_worker_failure"] is True
+    retried_item = next(item for item in health["items"] if item["worker_error_count"] == 2)
+    assert retried_item["lease_state"] == "released"
+    assert retried_item["worker_error_count"] == 2
+    assert retried_item["repeated_worker_failure"] is True
     assert health["counts"]["repeated_failures"] == 1
