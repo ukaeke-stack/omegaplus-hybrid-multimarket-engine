@@ -14,6 +14,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from omegaplus_engine.data.provider_endpoint_policy import ProviderEndpointPolicy
+from omegaplus_engine.data.source_registry import DataSource, require_source_permission
 from omegaplus_engine.data.raw_adapters import RawProviderResponse
 
 
@@ -86,18 +87,19 @@ class RetryingProviderHttpClient:
     def __init__(
         self,
         *,
-        source_id: str,
+        source: DataSource,
         endpoint_policy: ProviderEndpointPolicy,
         transport: HttpTransport | None = None,
         config: ProviderHttpConfig | None = None,
         sleep: Callable[[float], None] = time.sleep,
         now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     ) -> None:
-        if not source_id or not source_id.strip():
-            raise ValueError("source_id must be non-empty")
+        if not isinstance(source, DataSource):
+            raise TypeError("source must be a registered DataSource")
+        require_source_permission(source, "acquisition")
         if not isinstance(endpoint_policy, ProviderEndpointPolicy):
             raise TypeError("endpoint_policy must be a ProviderEndpointPolicy")
-        self.source_id = source_id.strip()
+        self.source_id = source.source_id
         self.endpoint_policy = endpoint_policy
         self.transport = transport or UrllibHttpTransport()
         self.config = config or ProviderHttpConfig()
