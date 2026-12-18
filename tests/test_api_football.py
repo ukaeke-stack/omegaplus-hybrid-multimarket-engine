@@ -115,3 +115,25 @@ def test_auth_failure_is_sanitized():
     with pytest.raises(ApiFootballError) as error:
         client.fetch_completed_fixtures("2026-12-18")
     assert "do-not-leak" not in str(error.value)
+
+
+def test_quota_headers_are_exposed_without_raw_response_or_key():
+    class QuotaResponse(FakeResponse):
+        headers = {
+            "x-ratelimit-requests-limit": "100",
+            "x-ratelimit-requests-remaining": "87",
+            "set-cookie": "must-not-be-exposed",
+        }
+
+    client = ApiFootballClient(
+        "private-test-key",
+        opener=lambda request, timeout: QuotaResponse({"errors": [], "response": [], "paging": {"total": 1}}),
+    )
+    client.fetch_completed_fixtures("2026-12-18")
+    assert client.last_quota == {
+        "x-ratelimit-requests-limit": "100",
+        "x-ratelimit-requests-remaining": "87",
+    }
+    snapshot = client.last_quota
+    snapshot["x-ratelimit-requests-remaining"] = "0"
+    assert client.last_quota["x-ratelimit-requests-remaining"] == "87"
