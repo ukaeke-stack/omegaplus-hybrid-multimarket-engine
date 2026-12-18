@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import date, datetime, timezone, timedelta
 
 import pytest
@@ -102,7 +103,6 @@ def test_rejects_unregistered_source():
 
 def test_rejects_date_only_rows():
     rows = [record("provider_a", "a-1"), record("provider_b", "b-1")]
-    from dataclasses import replace
     date_only = replace(rows[0], kickoff_utc=None, date_precision="date")
     rows[0] = date_only
     report = clean_report(rows)
