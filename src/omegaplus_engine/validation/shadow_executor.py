@@ -10,7 +10,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
-from typing import Mapping
+from typing import Callable, Mapping
 
 from omegaplus_engine.data.persistent_snapshot import load_verified_snapshot
 from omegaplus_engine.data.schema_v2 import CanonicalMatchV2
@@ -170,6 +170,8 @@ def execute_claimed_shadow_run(
                 or receipt.get("fixture_id") != fixture.match_id
                 or receipt.get("source_id") != fixture.source):
             raise ValueError("execution receipt does not match the current claimed fixture")
+        if lease_guard is not None:
+            lease_guard()
         operations_journal.record_once(
             event_key="shadow-execution:" + claim_id,
             occurred_at_utc=_parse_utc(receipt["issued_at_utc"], "receipt issued_at_utc"),
@@ -252,6 +254,8 @@ def execute_claimed_shadow_run(
     execution_fingerprint = hashlib.sha256(
         json.dumps(execution_payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
     ).hexdigest()
+    if lease_guard is not None:
+        lease_guard()
     receipt = shadow_ledger.record_forecast_with_execution_receipt(
         claim_id=claim_id, execution_fingerprint=execution_fingerprint,
         fixture_fingerprint=fixture_fingerprint, run_id=run_id, source_id=source.source_id,
@@ -260,6 +264,8 @@ def execute_claimed_shadow_run(
         over25_probability=float(probability), model_sha256=model_sha,
         dataset_sha256=snapshot.content_sha256,
     )
+    if lease_guard is not None:
+        lease_guard()
     operations_journal.record_once(
         event_key="shadow-execution:" + claim_id,
         occurred_at_utc=now, run_id=run_id, event_type="forecast_recorded",
