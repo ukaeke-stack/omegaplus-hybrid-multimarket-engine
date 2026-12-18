@@ -175,3 +175,46 @@ def test_quarantine_cannot_be_cleared_without_reviewer_reason(tmp_path):
             "provider-a", reviewed_by="", reason="",
             now=NOW,
         )
+
+
+
+def test_quarantine_and_event_history_survive_process_restart(tmp_path):
+    path = tmp_path / "polling.sqlite"
+    first_process = ProviderPollingRegistry(path, lease_seconds=10)
+    first_process.register("licensed-feed", 60, authorized_providers=ALLOWED, now=NOW)
+    token = first_process.claim_due("licensed-feed", authorized_providers=ALLOWED, now=NOW)
+    assert token
+    first_process.quarantine(
+        "licensed-feed", lease_token=token, reason_code="rights_review_required",
+        actor="runtime", now=NOW,
+    )
+
+    restarted_process = ProviderPollingRegistry(path, lease_seconds=10)
+    assert restarted_process.health("licensed-feed")["quarantined_at"] == NOW.isoformat()
+    assert restarted_process.claim_due(
+        "licensed-feed", authorized_providers=ALLOWED, now=NOW + timedelta(days=1)
+    ) is None
+    assert restarted_process.events("licensed-feed")[0]["reason_code"] == "rights_review_required"
+
+
+def test_restart_recovers_expired_lease_without_reusing_old_token(tmp_path):
+    path = tmp_path / "polling.sqlite"
+    first_process = ProviderPollingRegistry(path, lease_seconds=10)
+    first_process.register("licensed-feed", 60, authorized_providers=ALLOWED, now=NOW)
+    old_token = first_process.claim_due("licensed-feed", authorized_providers=ALLOWED, now=NOW)
+    assert old_token
+
+    restarted_process = ProviderPollingRegistry(path, lease_seconds=10)
+    new_token = restarted_process.claim_due(
+        "licensed-feed", authorized_providers=ALLOWED, now=NOW + timedelta(seconds=11)
+    )
+    assert new_token and new_token != old_token
+    with pytest.raises(RuntimeError, match="lease"):
+        restarted_process.finish(
+            "licensed-feed", lease_token=old_token, success=True,
+            now=NOW + timedelta(seconds=12),
+        )
+    restarted_process.finish(
+        "licensed-feed", lease_token=new_token, success=True,
+        now=NOW + timedelta(seconds=12),
+    )
