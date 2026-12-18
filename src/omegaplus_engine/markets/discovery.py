@@ -74,6 +74,7 @@ class DiscoveryPolicy:
     minimum_source_quality: float = 0.80
     minimum_competition_coverage: float = 0.30
     maximum_resource_cost: float = 100.0
+    authorized_providers: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         for name in ("minimum_data_coverage", "minimum_settlement_reliability", "minimum_source_quality", "minimum_competition_coverage"):
@@ -82,6 +83,8 @@ class DiscoveryPolicy:
                 raise ValueError(f"{name} must be between 0 and 1")
         if self.minimum_sample_size < 1 or self.maximum_resource_cost < 0:
             raise ValueError("invalid discovery resource/sample threshold")
+        if any(not provider.strip() for provider in self.authorized_providers):
+            raise ValueError("authorized provider identifiers must be non-empty")
 
 
 def canonical_contract(offer: ProviderMarketOffer) -> str:
@@ -120,9 +123,12 @@ def discover_markets(
         reasons: list[str] = []
         # Unapproved listings cannot poison or improve the evidence of an
         # otherwise valid contract. Only authorized feeds contribute to gates.
-        trusted_rows = [row for row in rows if row.source_authorized]
+        trusted_rows = [
+            row for row in rows
+            if row.source_authorized and row.provider in policy.authorized_providers
+        ]
         if not trusted_rows:
-            reasons.append("unauthorized_source")
+            reasons.append("provider_not_in_admin_allowlist")
         evidence_rows = trusted_rows or rows
         # Conservative aggregation: weakest authorized-provider evidence governs
         # quality gates; sample size uses the strongest independently verified
