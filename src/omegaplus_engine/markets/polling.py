@@ -73,7 +73,7 @@ class ProviderPollingRegistry:
     def claim_due(self, provider_id: str, *, authorized_providers: frozenset[str],
                   now: datetime) -> str | None:
         if provider_id not in authorized_providers:
-            return False
+            return None
         current = _utc(now)
         stamp = current.isoformat()
         lease_until = (current + timedelta(seconds=self.lease_seconds)).isoformat()
@@ -110,7 +110,11 @@ class ProviderPollingRegistry:
             if row is None:
                 db.rollback()
                 raise KeyError(provider_id)
-            if (row["lease_until"] is None or row["lease_until"] <= stamp\n                    or not secrets.compare_digest(row["lease_token"] or "", lease_token)):\n                db.rollback()\n                raise RuntimeError("provider poll lease is missing or expired")\n            failures = 0 if success else row["consecutive_failures"] + 1
+            if (row["lease_until"] is None or row["lease_until"] <= stamp
+                    or not secrets.compare_digest(row["lease_token"] or "", lease_token)):
+                db.rollback()
+                raise RuntimeError("provider poll lease is missing or expired")
+            failures = 0 if success else row["consecutive_failures"] + 1
             delay = row["interval_seconds"] if success else min(
                 row["interval_seconds"] * (2 ** min(failures, 20)),
                 self.maximum_backoff_seconds,
