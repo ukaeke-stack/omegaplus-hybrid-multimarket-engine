@@ -185,3 +185,31 @@ def test_pending_training_handoff_survives_process_restart_with_stable_idempoten
     assert len(delivered) == 1
     assert delivered[0].contract_id == stable_contract_id
     assert restarted_process.pending_training() == ()
+
+
+def test_pending_training_handoff_rehydrates_without_a_new_provider_poll(tmp_path):
+    database = tmp_path / "markets.sqlite"
+    first_process = MarketDiscoveryRegistry(database)
+    import pytest
+
+    with pytest.raises(RuntimeError):
+        run_discovery_cycle(
+            [FakeAuthorizedAdapter()], first_process,
+            policy=DiscoveryPolicy(authorized_providers=frozenset({"licensed-feed"})),
+            training_dispatch=lambda _market: (_ for _ in ()).throw(RuntimeError("worker stopped")),
+        )
+    contract_id = first_process.pending_training()[0]
+
+    restarted_process = MarketDiscoveryRegistry(database)
+    delivered = []
+    result = run_discovery_cycle(
+        [], restarted_process,
+        policy=DiscoveryPolicy(authorized_providers=frozenset({"licensed-feed"})),
+        training_dispatch=delivered.append,
+    )
+
+    assert result == ()
+    assert len(delivered) == 1
+    assert delivered[0].contract_id == contract_id
+    assert delivered[0].offers[0].settlement_rules == "90 minutes only"
+    assert restarted_process.pending_training() == ()
