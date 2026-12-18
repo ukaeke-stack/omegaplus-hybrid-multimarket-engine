@@ -85,3 +85,19 @@ the attempt budget and appends an immutable `operator_requeued` audit event.
 This is an explicit operator action, not automatic retry or proof that the
 underlying fault is resolved. A recovered request remains pending until a
 worker claims it; no background worker or alert channel is included.
+
+
+## Persisted worker heartbeat visibility
+
+The outbox can append worker heartbeat observations and report the latest persisted
+observation per worker, including its status, age, and whether it exceeds a
+configured staleness threshold. Heartbeat history is append-only and exact
+retries are idempotent. A missing heartbeat is reported as monitoring not
+configured; it is not treated as proof that a worker is stopped.
+
+This is persisted telemetry only. A supervisor must explicitly emit heartbeats
+on a schedule and deliver alerts based on successive health summaries. The
+database cannot prove a process is alive between observations, and this
+implementation does not install a supervisor, schedule heartbeat emission,
+or send external alerts. A worker that cannot reach the database cannot
+persist its heartbeat; external monitoring remains necessary for that failure.
