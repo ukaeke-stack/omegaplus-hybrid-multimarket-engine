@@ -177,11 +177,14 @@ class ProviderPollingRegistry:
         )
 
     def finish(self, provider_id: str, *, lease_token: str, success: bool,
-               now: datetime, error_code: str | None = None) -> None:
+               now: datetime, error_code: str | None = None,
+               actor: str = "scheduler") -> None:
         if not isinstance(lease_token, str) or not lease_token:
             raise ValueError("lease_token must be non-empty")
         if not isinstance(success, bool):
             raise ValueError("success must be boolean")
+        if not isinstance(actor, str) or not actor.strip():
+            raise ValueError("actor must be a non-empty string")
         current = _utc(now)
         stamp = current.isoformat()
         with closing(self._connect()) as db:
@@ -204,6 +207,7 @@ class ProviderPollingRegistry:
                 self.maximum_backoff_seconds,
             )
             next_poll = (current + timedelta(seconds=delay)).isoformat()
+            safe_error_code = None if success else (error_code or "provider_poll_failed")[:120]
             db.execute("""
                 UPDATE provider_poll_state SET
                     next_poll_at=?, lease_until=NULL, lease_token=NULL, consecutive_failures=?,
@@ -211,8 +215,15 @@ class ProviderPollingRegistry:
                     last_error=?, updated_at=?
                 WHERE provider_id=?
             """, (next_poll, failures, int(success), stamp,
-                  None if success else (error_code or "provider_poll_failed")[:120],
-                  stamp, provider_id))
+                  safe_error_code, stamp, provider_id))
+            # Keep every retryable outcome in the append-only audit stream;
+            # health state alone only retains the latest failure.
+            db.execute("""
+                INSERT INTO provider_poll_events
+                    (provider_id, event_type, reason_code, actor, occurred_at)
+                VALUES (?, ?, ?, ?, ?)
+            """, (provider_id, "poll_succeeded" if success else "poll_failed",
+                  "ok" if success else safe_error_code, actor.strip()[:120], stamp))
             db.commit()
 
     def quarantine(self, provider_id: str, *, lease_token: str, reason_code: str,
