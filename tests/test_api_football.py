@@ -1,0 +1,117 @@
+from datetime import datetime, timezone
+import json
+from urllib.error import HTTPError
+from io import BytesIO
+
+import pytest
+
+from omegaplus_engine.data.api_football import (
+    ApiFootballClient,
+    ApiFootballError,
+    completed_fixture_to_match_record,
+    import_completed_fixtures,
+)
+from omegaplus_engine.data.match_store import CanonicalMatchStore
+
+
+NOW = datetime(2026, 12, 18, 20, tzinfo=timezone.utc)
+
+
+def fixture(status="FT", home=2, away=1, fixture_id=987):
+    return {
+        "fixture": {
+            "id": fixture_id,
+            "date": "2026-12-18T15:00:00+00:00",
+            "status": {"short": status},
+        },
+        "league": {"name": "Example League"},
+        "teams": {"home": {"name": "Home FC"}, "away": {"name": "Away FC"}},
+        "goals": {"home": home, "away": away},
+    }
+
+
+class FakeResponse:
+    status = 200
+
+    def __init__(self, payload):
+        self.payload = json.dumps(payload).encode()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self):
+        return self.payload
+
+
+def test_requires_key_without_disclosing_it():
+    with pytest.raises(ApiFootballError, match="APIFOOTBALL_KEY"):
+        ApiFootballClient(api_key="")
+
+
+def test_request_uses_provider_header_and_paginates():
+    requests = []
+
+    def opener(request, timeout):
+        requests.append(request)
+        page = int(request.full_url.split("page=")[1])
+        return FakeResponse({
+            "errors": [],
+            "paging": {"current": page, "total": 2},
+            "response": [fixture(fixture_id=page)],
+        })
+
+    client = ApiFootballClient("test-secret", opener=opener, sleep=lambda _: None)
+    rows = client.fetch_completed_fixtures("2026-12-18")
+    assert len(rows) == 2
+    assert requests[0].get_header("X-apisports-key") == "test-secret"
+    assert "page=2" in requests[1].full_url
+
+
+def test_maps_completed_fixture_to_canonical_match():
+    record = completed_fixture_to_match_record(fixture(), retrieved_at_utc=NOW)
+    assert record.match_id == "api-football:987"
+    assert record.kickoff_utc == datetime(2026, 12, 18, 15, tzinfo=timezone.utc)
+    assert record.over_2_5 is True
+
+
+def test_skips_live_fixture_and_null_score():
+    assert completed_fixture_to_match_record(fixture(status="1H"), retrieved_at_utc=NOW) is None
+    assert completed_fixture_to_match_record(fixture(home=None), retrieved_at_utc=NOW) is None
+
+
+def test_rejects_naive_kickoff():
+    bad = fixture()
+    bad["fixture"]["date"] = "2026-12-18T15:00:00"
+    with pytest.raises(ApiFootballError, match="timezone"):
+        completed_fixture_to_match_record(bad, retrieved_at_utc=NOW)
+
+
+def test_import_persists_completed_and_skips_live():
+    class Client:
+        def fetch_completed_fixtures(self, date):
+            return [fixture(), fixture(status="NS", fixture_id=988)]
+
+    store = CanonicalMatchStore()
+    try:
+        counts = import_completed_fixtures(Client(), store, "2026-12-18", retrieved_at_utc=NOW)
+        assert counts == {
+            "provider_fixtures_received": 2,
+            "completed_results_persisted_or_reused": 1,
+            "non_final_or_unsettled_skipped": 1,
+        }
+        assert store.observation_count() == 1
+    finally:
+        store.close()
+
+
+def test_auth_failure_is_sanitized():
+    def opener(request, timeout):
+        raise HTTPError(request.full_url, 401, "Unauthorized", {}, BytesIO(b"secret"))
+
+    client = ApiFootballClient("do-not-leak", opener=opener)
+    with pytest.raises(ApiFootballError) as error:
+        client.fetch_completed_fixtures("2026-12-18")
+    assert "do-not-leak" not in str(error.value)
