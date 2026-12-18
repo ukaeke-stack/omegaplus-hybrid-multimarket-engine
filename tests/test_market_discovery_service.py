@@ -154,3 +154,34 @@ def test_adapter_cannot_claim_another_providers_allowlist_entry(tmp_path):
             policy=DiscoveryPolicy(authorized_providers=frozenset({"licensed-feed"})),
         )
     assert registry.list_markets() == ()
+
+
+
+def test_pending_training_handoff_survives_process_restart_with_stable_idempotency_key(tmp_path):
+    database = tmp_path / "markets.sqlite"
+    first_process = MarketDiscoveryRegistry(database)
+    adapter = FakeAuthorizedAdapter()
+
+    import pytest
+    with pytest.raises(RuntimeError):
+        run_discovery_cycle(
+            [adapter], first_process,
+            policy=DiscoveryPolicy(authorized_providers=frozenset({"licensed-feed"})),
+            training_dispatch=lambda _market: (_ for _ in ()).throw(RuntimeError("worker stopped")),
+        )
+
+    pending_before_restart = first_process.pending_training()
+    assert len(pending_before_restart) == 1
+    stable_contract_id = pending_before_restart[0]
+
+    restarted_process = MarketDiscoveryRegistry(database)
+    assert restarted_process.pending_training() == (stable_contract_id,)
+    delivered = []
+    run_discovery_cycle(
+        [adapter], restarted_process,
+        policy=DiscoveryPolicy(authorized_providers=frozenset({"licensed-feed"})),
+        training_dispatch=delivered.append,
+    )
+    assert len(delivered) == 1
+    assert delivered[0].contract_id == stable_contract_id
+    assert restarted_process.pending_training() == ()
