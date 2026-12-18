@@ -70,6 +70,7 @@ def test_tampered_persisted_payload_fails_closed(tmp_path):
     store = SQLiteIntegrityAuditStore(path)
     store.append(make_event("event-1"))
     with sqlite3.connect(path) as connection:
+        connection.execute("DROP TRIGGER integrity_audit_no_update")
         connection.execute(
             "UPDATE integrity_audit_entries SET event_json=? WHERE sequence=1",
             ('{"event_id":"forged"}',),
