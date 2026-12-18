@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 from contextlib import closing
+from datetime import datetime
 
 import json
 import sqlite3
 from pathlib import Path
-from .discovery import DiscoveredMarket
+from .discovery import DiscoveredMarket, ProviderMarketOffer
 
 
 class MarketDiscoveryRegistry:
@@ -53,7 +54,24 @@ class MarketDiscoveryRegistry:
                     offers.append({
                         "provider": offer.provider,
                         "external_market_id": offer.external_market_id,
+                        "event_scope": offer.event_scope,
+                        "family": offer.family,
+                        "selection_schema": list(offer.selection_schema),
+                        "line": offer.line,
+                        "period": offer.period,
+                        "settlement_rules": offer.settlement_rules,
                         "source_authorized": offer.source_authorized,
+                        "data_coverage": offer.data_coverage,
+                        "settlement_reliability": offer.settlement_reliability,
+                        "sample_size": offer.sample_size,
+                        "source_quality": offer.source_quality,
+                        "competition_coverage": offer.competition_coverage,
+                        "usefulness": offer.usefulness,
+                        "resource_cost": offer.resource_cost,
+                        "source_observed_at": (
+                            offer.source_observed_at.isoformat()
+                            if offer.source_observed_at is not None else None
+                        ),
                     })
                 db.execute(
                     """INSERT INTO discovered_markets
@@ -104,6 +122,64 @@ class MarketDiscoveryRegistry:
                 (limit,),
             ).fetchall()
         return tuple(row["contract_id"] for row in rows)
+
+    def pending_training_markets(self, *, limit: int = 100) -> tuple[DiscoveredMarket, ...]:
+        """Rehydrate queued contracts from durable snapshots, independent of a new poll.
+
+        Legacy/incomplete snapshots are skipped until a fresh discovery rewrites them;
+        the queue entry remains pending and is never dispatched from partial metadata.
+        """
+        if limit < 1:
+            raise ValueError("limit must be positive")
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                """SELECT m.* FROM training_dispatch_queue q
+                   JOIN discovered_markets m USING(contract_id)
+                   WHERE q.status='pending' ORDER BY q.created_at,q.contract_id LIMIT ?""",
+                (limit,),
+            ).fetchall()
+        restored: list[DiscoveredMarket] = []
+        required = {
+            "event_scope", "family", "selection_schema", "period",
+            "settlement_rules", "data_coverage", "settlement_reliability",
+            "sample_size", "source_quality", "competition_coverage",
+            "usefulness", "resource_cost",
+        }
+        for row in rows:
+            raw_offers = json.loads(row["offers_json"])
+            if not raw_offers or any(not required.issubset(offer) for offer in raw_offers):
+                continue
+            offers = []
+            for raw in raw_offers:
+                observed = raw.get("source_observed_at")
+                offers.append(ProviderMarketOffer(
+                    provider=raw["provider"],
+                    external_market_id=raw["external_market_id"],
+                    event_scope=raw["event_scope"],
+                    family=raw["family"],
+                    selection_schema=tuple(raw["selection_schema"]),
+                    line=raw.get("line"),
+                    period=raw["period"],
+                    settlement_rules=raw["settlement_rules"],
+                    source_authorized=raw["source_authorized"],
+                    data_coverage=raw["data_coverage"],
+                    settlement_reliability=raw["settlement_reliability"],
+                    sample_size=raw["sample_size"],
+                    source_quality=raw["source_quality"],
+                    competition_coverage=raw["competition_coverage"],
+                    usefulness=raw["usefulness"],
+                    resource_cost=raw["resource_cost"],
+                    source_observed_at=datetime.fromisoformat(observed) if observed else None,
+                ))
+            restored.append(DiscoveredMarket(
+                contract_id=row["contract_id"],
+                canonical_contract=row["canonical_contract"],
+                offers=tuple(offers),
+                score=row["score"],
+                eligible=bool(row["eligible"]),
+                rejection_reasons=tuple(json.loads(row["rejection_reasons_json"])),
+            ))
+        return tuple(restored)
 
     def mark_training_dispatched(self, contract_id: str) -> bool:
         with closing(self._connect()) as db:
