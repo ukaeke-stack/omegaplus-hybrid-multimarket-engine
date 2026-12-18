@@ -111,3 +111,34 @@ def test_invalid_attempt_and_retry_after_are_rejected():
         policy.decide(ProviderFailure.TIMEOUT, attempt=0)
     with pytest.raises(ValueError, match="cannot be negative"):
         policy.decide(ProviderFailure.RATE_LIMITED, attempt=1, retry_after_seconds=-1)
+
+
+
+def test_adapter_boundary_requires_approved_contract_and_matching_source_id():
+    class Adapter:
+        source_id = "synthetic-demo"
+
+    pending = contract()
+    with pytest.raises(PermissionError, match="not approved"):
+        pending.require_adapter_eligibility(Adapter())
+
+    approved = contract(
+        lifecycle=ProviderLifecycle.APPROVED,
+        approval_reference="operator-review-2026-001",
+    )
+    approved.require_adapter_eligibility(Adapter())
+
+    class WrongAdapter:
+        source_id = "different-provider"
+
+    with pytest.raises(PermissionError, match="does not match"):
+        approved.require_adapter_eligibility(WrongAdapter())
+
+
+def test_adapter_boundary_rejects_adapter_without_source_id():
+    approved = contract(
+        lifecycle=ProviderLifecycle.APPROVED,
+        approval_reference="operator-review-2026-001",
+    )
+    with pytest.raises(ValueError, match="source_id"):
+        approved.require_adapter_eligibility(object())
