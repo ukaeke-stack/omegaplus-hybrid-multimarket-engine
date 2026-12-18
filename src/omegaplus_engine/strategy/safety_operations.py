@@ -312,6 +312,84 @@ class SafetyOperationOutbox:
                 raise
         return dict(result)
 
+    def status_summary(self, *, now: datetime) -> dict:
+        """Return queue health counts without mutating or claiming operations."""
+        timestamp = _utc(now, "now")
+        with self.registry._lock:
+            rows = self.registry._db.execute(
+                "SELECT status, COUNT(*) AS count FROM safety_operations GROUP BY status"
+            ).fetchall()
+            expired = self.registry._db.execute(
+                "SELECT COUNT(*) AS count FROM safety_operations "
+                "WHERE status='leased' AND lease_expires_at_utc <= ?", (timestamp,)
+            ).fetchone()["count"]
+            oldest = self.registry._db.execute(
+                "SELECT MIN(created_at_utc) AS created FROM safety_operations "
+                "WHERE status IN ('pending', 'retry_wait', 'leased', 'dead_letter')"
+            ).fetchone()["created"]
+        counts = {name: 0 for name in
+                  ("pending", "leased", "retry_wait", "committed", "dead_letter")}
+        counts.update({row["status"]: int(row["count"]) for row in rows})
+        oldest_age = None
+        if oldest is not None:
+            oldest_age = max(
+                0.0,
+                (datetime.fromisoformat(timestamp.replace("Z", "+00:00")) -
+                 datetime.fromisoformat(oldest.replace("Z", "+00:00"))).total_seconds(),
+            )
+        return {
+            "counts": counts,
+            "expired_leases": int(expired),
+            "oldest_unresolved_age_seconds": oldest_age,
+            "observed_at_utc": timestamp,
+        }
+
+    def requeue_dead_letter(
+        self, operation_id: str, *, actor: str, reason: str,
+        evidence_reference: str, occurred_at_utc: datetime,
+    ) -> dict:
+        """Explicitly reopen a dead letter with accountable operator evidence."""
+        if not isinstance(actor, str) or not actor.strip() or actor.strip().casefold() in {
+            "system", "automated", "anonymous", "ci", "workflow",
+        }:
+            raise ValueError("dead-letter recovery requires an accountable actor")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("requeue reason must be non-empty")
+        if not isinstance(evidence_reference, str) or not evidence_reference.strip():
+            raise ValueError("evidence_reference must be non-empty")
+        timestamp = _utc(occurred_at_utc, "occurred_at_utc")
+        with self.registry._lock:
+            db = self.registry._db
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                row = db.execute(
+                    "SELECT * FROM safety_operations WHERE operation_id=?", (operation_id,)
+                ).fetchone()
+                if row is None:
+                    raise KeyError("unknown safety operation")
+                if row["status"] != "dead_letter":
+                    raise ValueError("only dead-letter operations can be requeued")
+                db.execute(
+                    "UPDATE safety_operations SET status='pending', attempts=0, "
+                    "next_retry_at_utc=NULL, lease_owner=NULL, lease_token=NULL, "
+                    "lease_expires_at_utc=NULL, last_error=NULL, updated_at_utc=? "
+                    "WHERE operation_id=?",
+                    (timestamp, operation_id),
+                )
+                self._append_audit(
+                    operation_id, "operator_requeued", actor.strip(), timestamp,
+                    {"reason": reason.strip(),
+                     "evidence_reference": evidence_reference.strip()},
+                )
+                result = db.execute(
+                    "SELECT * FROM safety_operations WHERE operation_id=?", (operation_id,)
+                ).fetchone()
+                db.execute("COMMIT")
+            except BaseException:
+                db.execute("ROLLBACK")
+                raise
+        return dict(result)
+
     def get(self, operation_id: str) -> dict:
         with self.registry._lock:
             row = self.registry._db.execute(
