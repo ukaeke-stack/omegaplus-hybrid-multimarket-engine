@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
-import sqlite3
 import secrets
+import sqlite3
 from pathlib import Path
 
 
@@ -15,7 +15,7 @@ def _utc(value: datetime) -> datetime:
 
 
 class ProviderPollingRegistry:
-    """Single-host durable scheduler; leases prevent overlapping local polls."""
+    """Single-host durable scheduler with leases, backoff, and quarantine."""
 
     def __init__(self, database_path: str | Path, *, lease_seconds: int = 120,
                  maximum_backoff_seconds: int = 3600) -> None:
@@ -41,8 +41,39 @@ class ProviderPollingRegistry:
                     last_attempt_at TEXT,
                     last_success_at TEXT,
                     last_error TEXT,
-                    updated_at TEXT NOT NULL
+                    updated_at TEXT NOT NULL,
+                    quarantined_at TEXT,
+                    quarantine_reason TEXT
                 )
+            """)
+            columns = {row["name"] for row in db.execute(
+                "PRAGMA table_info(provider_poll_state)"
+            )}
+            for name, declaration in (
+                ("quarantined_at", "TEXT"),
+                ("quarantine_reason", "TEXT"),
+            ):
+                if name not in columns:
+                    db.execute(f"ALTER TABLE provider_poll_state ADD COLUMN {name} {declaration}")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS provider_poll_events (
+                    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    provider_id TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    reason_code TEXT NOT NULL,
+                    actor TEXT NOT NULL,
+                    occurred_at TEXT NOT NULL
+                )
+            """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS provider_poll_events_no_update
+                BEFORE UPDATE ON provider_poll_events
+                BEGIN SELECT RAISE(ABORT, 'provider poll events are append-only'); END
+            """)
+            db.execute("""
+                CREATE TRIGGER IF NOT EXISTS provider_poll_events_no_delete
+                BEFORE DELETE ON provider_poll_events
+                BEGIN SELECT RAISE(ABORT, 'provider poll events are append-only'); END
             """)
 
     def _connect(self) -> sqlite3.Connection:
@@ -85,10 +116,11 @@ class ProviderPollingRegistry:
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
-                "SELECT next_poll_at, lease_until FROM provider_poll_state WHERE provider_id=?",
+                """SELECT next_poll_at, lease_until, quarantined_at
+                   FROM provider_poll_state WHERE provider_id=?""",
                 (provider_id,),
             ).fetchone()
-            if row is None or row["next_poll_at"] > stamp or (
+            if row is None or row["quarantined_at"] is not None or row["next_poll_at"] > stamp or (
                 row["lease_until"] is not None and row["lease_until"] > stamp
             ):
                 db.rollback()
@@ -139,7 +171,8 @@ class ProviderPollingRegistry:
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
-                "SELECT interval_seconds, consecutive_failures, lease_until, lease_token FROM provider_poll_state WHERE provider_id=?",
+                """SELECT interval_seconds, consecutive_failures, lease_until, lease_token
+                   FROM provider_poll_state WHERE provider_id=?""",
                 (provider_id,),
             ).fetchone()
             if row is None:
@@ -165,6 +198,76 @@ class ProviderPollingRegistry:
                   None if success else (error_code or "provider_poll_failed")[:120],
                   stamp, provider_id))
             db.commit()
+
+    def quarantine(self, provider_id: str, *, lease_token: str, reason_code: str,
+                   actor: str, now: datetime) -> None:
+        """Stop polling after an integrity, authorization, or schema failure."""
+        if not lease_token or not actor.strip() or not reason_code.strip():
+            raise ValueError("lease token, actor, and reason code are required")
+        stamp = _utc(now).isoformat()
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT lease_until, lease_token FROM provider_poll_state WHERE provider_id=?",
+                (provider_id,),
+            ).fetchone()
+            if row is None:
+                db.rollback()
+                raise KeyError(provider_id)
+            if (row["lease_until"] is None or row["lease_until"] <= stamp
+                    or not secrets.compare_digest(row["lease_token"] or "", lease_token)):
+                db.rollback()
+                raise RuntimeError("provider poll lease is missing or expired")
+            db.execute("""
+                UPDATE provider_poll_state SET
+                    quarantined_at=?, quarantine_reason=?, last_error=?,
+                    lease_until=NULL, lease_token=NULL, updated_at=?
+                WHERE provider_id=?
+            """, (stamp, reason_code[:120], reason_code[:120], stamp, provider_id))
+            db.execute("""
+                INSERT INTO provider_poll_events
+                    (provider_id, event_type, reason_code, actor, occurred_at)
+                VALUES (?, 'quarantined', ?, ?, ?)
+            """, (provider_id, reason_code[:120], actor, stamp))
+            db.commit()
+
+    def clear_quarantine(self, provider_id: str, *, reviewed_by: str,
+                         reason: str, now: datetime) -> None:
+        """Explicitly re-enable a feed after an identified review; never automatic."""
+        if not reviewed_by.strip() or not reason.strip():
+            raise ValueError("reviewer and review reason are required")
+        stamp = _utc(now).isoformat()
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT quarantined_at FROM provider_poll_state WHERE provider_id=?",
+                (provider_id,),
+            ).fetchone()
+            if row is None:
+                db.rollback()
+                raise KeyError(provider_id)
+            if row["quarantined_at"] is None:
+                db.rollback()
+                raise RuntimeError("provider is not quarantined")
+            db.execute("""
+                UPDATE provider_poll_state SET quarantined_at=NULL, quarantine_reason=NULL,
+                    consecutive_failures=0, last_error=NULL, next_poll_at=?,
+                    updated_at=? WHERE provider_id=?
+            """, (stamp, stamp, provider_id))
+            db.execute("""
+                INSERT INTO provider_poll_events
+                    (provider_id, event_type, reason_code, actor, occurred_at)
+                VALUES (?, 'quarantine_cleared', ?, ?, ?)
+            """, (provider_id, reason[:120], reviewed_by, stamp))
+            db.commit()
+
+    def events(self, provider_id: str) -> list[dict]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT * FROM provider_poll_events WHERE provider_id=? ORDER BY event_id",
+                (provider_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def health(self, provider_id: str) -> dict | None:
         with closing(self._connect()) as db:
