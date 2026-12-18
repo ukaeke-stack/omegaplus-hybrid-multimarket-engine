@@ -4,9 +4,9 @@
 
 The discovery layer accepts normalized offers from explicitly authorized provider adapters. Each offer must identify the event scope, market family, selection schema, line, period, and exact settlement rules. The canonical contract fingerprint excludes provider names and provider-specific market IDs but includes every settlement-defining field.
 
-Equivalent offers from different bookmakers are deduplicated into one market contract. Offers with different settlement rules remain separate contracts. Discovery ranks contracts using data coverage, settlement reliability, sample size, source quality, competition coverage, usefulness, and resource cost. Unlicensed sources and offers below any configured threshold remain visible as rejected discoveries with explicit reasons; they cannot enter training.
+Equivalent offers from different bookmakers are deduplicated into one market contract. Offers with different settlement rules remain separate contracts. Discovery ranks contracts using data coverage, settlement reliability, sample size, source quality, competition coverage, usefulness, and resource cost. Provider authorization is not accepted from a feed's self-reported flag alone: the administrator must also include the provider identifier in a versioned allowlist. The allowlist defaults to empty, so no provider is trusted until explicitly configured. Unapproved listings cannot improve or poison the evidence metrics of an otherwise authorized equivalent contract. Offers below any configured threshold remain visible as rejected discoveries with explicit reasons; they cannot enter training.
 
-The current discover_markets implementation is a deterministic normalization/ranking primitive. A production provider adapter, scheduled feed polling, persistent discovery registry, admin policy service, data-readiness connector, and automatic handoff into per-market training are still required. The function does not scrape bookmakers or invent market availability.
+The current implementation includes deterministic normalization/ranking, a persistent discovery registry, and a durable idempotent training-dispatch queue. Failed dispatches remain pending and can be retried when the eligible contract is rediscovered. The receiver must deduplicate on canonical contract ID because delivery is at-least-once across process failures. Production provider adapters, scheduled polling, an administrator policy service, data-readiness integration, and the actual per-market training orchestrator remain outstanding. The function does not scrape bookmakers or invent market availability.
 
 ## User-level automatic betting
 
@@ -29,4 +29,4 @@ Before live activation, the deployment must implement and independently test:
 - paper trading, integration conformance, operational monitoring, reconciliation and recovery drills;
 - protected admin policy configuration and immutable remote audit.
 
-No credentials, account access, deposits, withdrawals, or real wagers are activated by this repository change.
+No bookmaker credentials or accounts are connected and no live wagers are executed by this repository change. The wagering authorization covers placing approved wagers from a user's explicitly connected account after every gate passes; it does not authorize deposits, withdrawals, or transfers unrelated to placing those wagers.
