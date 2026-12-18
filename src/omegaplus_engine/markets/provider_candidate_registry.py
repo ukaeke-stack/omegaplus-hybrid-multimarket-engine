@@ -129,11 +129,12 @@ class ProviderCandidateRegistry:
                 raise ValueError("discovery intake accepts only unreviewed candidates")
             payload = self._candidate_payload(candidate)
             prior = seen.get(candidate.provider_id)
-            if prior is not None and prior != payload:
-                raise ValueError("batch contains conflicting evidence for one provider identity")
-            if prior is None:
-                seen[candidate.provider_id] = payload
-                prepared.append((candidate, payload))
+            if prior is not None:
+                if prior != payload:
+                    raise ValueError("batch contains conflicting evidence for one provider identity")
+                raise ValueError("batch contains duplicate provider identity")
+            seen[candidate.provider_id] = payload
+            prepared.append((candidate, payload))
 
         outcomes: list[bool] = []
         with closing(self._connect()) as db:
