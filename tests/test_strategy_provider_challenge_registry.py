@@ -101,8 +101,6 @@ def test_atomic_consumption_has_one_winner_across_independent_connections(tmp_pa
 
     path = str(tmp_path / "shared-challenges.sqlite")
     issuer = SQLiteProviderChallengeRegistry(path)
-    first = SQLiteProviderChallengeRegistry(path)
-    second = SQLiteProviderChallengeRegistry(path)
     item = issuer.issue(market_id="draw", provider_id="provider-a", now=NOW)
     args = {
         "request_id": item.request_id, "nonce": item.nonce,
@@ -112,13 +110,18 @@ def test_atomic_consumption_has_one_winner_across_independent_connections(tmp_pa
     }
     barrier = Barrier(2)
 
-    def consume(registry):
-        barrier.wait(timeout=5)
-        return registry.consume(**args)
+    def consume():
+        # Each connection is created and used within its owning worker thread.
+        registry = SQLiteProviderChallengeRegistry(path)
+        try:
+            barrier.wait(timeout=5)
+            return registry.consume(**args)
+        finally:
+            registry.close()
 
     try:
         with ThreadPoolExecutor(max_workers=2) as pool:
-            results = list(pool.map(consume, (first, second)))
+            results = list(pool.map(lambda _: consume(), range(2)))
         assert sorted(results) == [False, True]
         with pytest.raises(ValueError, match="already been consumed"):
             issuer.resolve(
@@ -126,6 +129,4 @@ def test_atomic_consumption_has_one_winner_across_independent_connections(tmp_pa
                 provider_id="provider-a", now=NOW + timedelta(seconds=2),
             )
     finally:
-        first.close()
-        second.close()
         issuer.close()
