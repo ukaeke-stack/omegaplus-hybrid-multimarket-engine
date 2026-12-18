@@ -39,9 +39,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         client = ApiFootballClient()
         store = CanonicalFixtureStore(args.database)
-        report = import_fixture_observations(
+        ingestion = import_fixture_observations(
             client, store, args.date, timezone_name=args.timezone
         )
+        report = {
+            "ingestion": ingestion,
+            "quality_audit": store.quality_report(),
+        }
     except (ApiFootballError, OSError, ValueError) as exc:
         print(f"API-Football fixture import failed: {exc}", file=sys.stderr)
         return 2
