@@ -1,0 +1,79 @@
+"""Deployment runtime contract tests."""
+from __future__ import annotations
+
+import base64
+import json
+from wsgiref.util import setup_testing_defaults
+
+from omegaplus_engine.serve import create_app
+
+
+def request(app, path="/api/v1/health", authorization=None, method="GET"):
+    environ = {}
+    setup_testing_defaults(environ)
+    environ.update({"REQUEST_METHOD": method, "PATH_INFO": path})
+    if authorization:
+        environ["HTTP_AUTHORIZATION"] = authorization
+    captured = {}
+
+    def start_response(status, headers):
+        captured["status"] = status
+        captured["headers"] = dict(headers)
+
+    body = b"".join(app(environ, start_response))
+    return captured, json.loads(body)
+
+
+def basic_auth(username="operator", password="long-test-password"):
+    token = base64.b64encode(f"{username}:{password}".encode()).decode()
+    return f"Basic {token}"
+
+
+def test_health_is_public_and_never_claims_prediction_readiness():
+    response, body = request(create_app({}), "/api/v1/health")
+    assert response["status"] == "200 OK"
+    assert body["status"] == "running"
+    assert body["readiness"] == "not_ready"
+    assert body["prediction_serving"] is False
+
+
+def test_healthz_alias_is_available():
+    response, body = request(create_app({}), "/healthz")
+    assert response["status"] == "200 OK"
+    assert body["service"] == "omegaplus-hybrid-engine"
+
+
+def test_api_requires_configured_authentication():
+    app = create_app(
+        {"OMEGAPLUS_ACCESS_USER": "operator", "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password"}
+    )
+    response, body = request(app, "/api/v1/predictions")
+    assert response["status"] == "401 Unauthorized"
+    assert body["error"] == "unauthorized"
+    assert "WWW-Authenticate" in response["headers"]
+
+
+def test_predictions_remain_disabled_even_for_authenticated_user():
+    app = create_app(
+        {"OMEGAPLUS_ACCESS_USER": "operator", "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password"}
+    )
+    response, body = request(
+        app, "/api/v1/predictions", authorization=basic_auth()
+    )
+    assert response["status"] == "503 Service Unavailable"
+    assert body["error"] == "prediction_serving_not_enabled"
+
+
+def test_unknown_route_is_not_found_after_authentication():
+    app = create_app(
+        {"OMEGAPLUS_ACCESS_USER": "operator", "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password"}
+    )
+    response, body = request(app, "/api/v1/unknown", authorization=basic_auth())
+    assert response["status"] == "404 Not Found"
+    assert body["error"] == "not_found"
+
+
+def test_non_get_methods_are_rejected():
+    response, body = request(create_app({}), "/api/v1/health", method="POST")
+    assert response["status"] == "405 Method Not Allowed"
+    assert body["error"] == "method_not_allowed"
