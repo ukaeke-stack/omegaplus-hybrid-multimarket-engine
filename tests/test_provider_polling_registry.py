@@ -22,9 +22,9 @@ def test_claim_is_durable_and_prevents_overlapping_poll(tmp_path):
     registry.register("licensed-feed", 60, authorized_providers=ALLOWED, now=NOW)
     assert registry.claim_due("licensed-feed", authorized_providers=ALLOWED, now=NOW)
     reopened = ProviderPollingRegistry(path, lease_seconds=30)
-    assert not reopened.claim_due(
+    assert reopened.claim_due(
         "licensed-feed", authorized_providers=ALLOWED, now=NOW + timedelta(seconds=5)
-    )
+    ) is None
     assert reopened.claim_due(
         "licensed-feed", authorized_providers=ALLOWED, now=NOW + timedelta(seconds=31)
     )
