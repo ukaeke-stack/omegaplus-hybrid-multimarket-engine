@@ -27,7 +27,7 @@ def approved_registry(path):
     registry.review(
         "provider-a", decision="approved", reviewer_id="reviewer-1",
         reason="Rights verified.", evidence_references=(DOCS, TERMS),
-        reviewed_at_utc=NOW, valid_from_utc=NOW-timedelta(days=1),
+        reviewed_at_utc=NOW, valid_from_utc=NOW,
         valid_until_utc=NOW+timedelta(days=90),
     )
     for kind, url in (("api_documentation", DOCS), ("terms", TERMS)):
