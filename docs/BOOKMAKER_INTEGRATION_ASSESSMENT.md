@@ -77,3 +77,68 @@ A provider adapter remains disabled until:
 - Altenar, sportsbook solutions for Nigeria: https://altenar.com/services/business/nigeria/
 
 Third-party API articles were used only as discovery signals, not as proof of bookmaker authorization. Vendor marketing claims are not treated as verified capabilities. This assessment is a technical screening, not legal advice or a final regulatory opinion.
+
+
+## Follow-up review of the three B2B integration leads (18 December 2026)
+
+This review checks public vendor material only. It does not establish contractual entitlement, regulatory approval, or production readiness.
+
+### SBT Capital — strongest locally relevant lead; API scope still unproven
+
+Public material presents SBT Capital as a Nigerian-founded sportsbook technology supplier. Its website includes a clearly labelled **mock sandbox** API explorer with an event/market read example and an illustrative SDK snippet. The page explicitly says SDK names and code are illustrative and that actual availability/endpoints depend on the project. The white-label product page describes bet slips, player account management, cashier, risk controls and a vendor-provided sandbox during onboarding. It also distinguishes a white-label arrangement from a turnkey arrangement where the operator holds its own licence. Its custom-development page says SBT does not itself provide a gambling licence.
+
+**What this establishes:** a plausible Nigeria-focused B2B sportsbook/platform discussion, and public examples of market/event data and a mock sandbox.
+
+**What it does not establish:** a published production API specification, a working external bet-placement API, end-user delegated account access into existing retail bookmakers, sandbox credentials, an OMEGAPLUS integration entitlement, or a licence covering OMEGAPLUS. The public $4,000 starting figure is vendor marketing for a white-label integration, not a quote for the proposed OMEGAPLUS use case.
+
+Official references:
+- https://www.sbtcapital.ng/
+- https://www.sbtcapital.ng/products/white-label-sportsbook
+- https://www.sbtcapital.ng/products/custom-platform-development
+- https://www.sbtcapital.ng/markets/nigeria-west-africa
+
+**Status: shortlist for a technical discovery call; not approved.**
+
+### B2B Games — promising modular/API-first operator infrastructure; API evidence incomplete
+
+Its public site describes infrastructure for **licensed operators**, including sportsbook, player-account management, payments, wallet/ledger, bet management and settlement, odds/data feeds, trading/risk integrations and third-party APIs. It explicitly says availability is subject to regulation and provider agreements, and its regulatory notice says products are offered only where permitted and subject to licensing, approvals and operator eligibility.
+
+**What this establishes:** the product category is a closer architectural fit if OMEGAPLUS eventually becomes part of a licensed sportsbook operator stack or integrates with one.
+
+**What it does not establish:** public API reference/specification, endpoint-level wager acceptance contract, a developer sandbox, a Nigerian operator licence or approved local operating arrangement, commercial terms, or support for linking individual users' pre-existing retail bookmaker accounts.
+
+Official reference: https://b2bgames.co/
+
+**Status: shortlist for technical and regulatory due diligence; not approved.**
+
+### Altenar — established operator-platform route; not a retail account connector
+
+Altenar markets managed, turnkey and white-label sportsbook technology for Nigerian operators. Its Nigeria page describes PAM, risk management, data feeds, payments and licensing/compliance assistance. Its broader sportsbook material says the platform can integrate with existing PAM systems, front ends, payment providers and third-party services through APIs.
+
+**What this establishes:** a plausible platform supplier for an operator that wants to run a branded sportsbook or integrate sportsbook capability into its own operator stack.
+
+**What it does not establish:** public endpoint-level bet-placement API documentation, sandbox access, an agreement for OMEGAPLUS to place bets into each user's separate retail bookmaker account, or licensing coverage for an OMEGAPLUS-run consumer betting service.
+
+Official references:
+- https://altenar.com/services/business/nigeria/
+- https://altenar.com/en-us/services/sportsbook/
+
+**Status: shortlist only if the business model changes toward a licensed sportsbook/operator integration; lower fit for personal-account automation.**
+
+## Important architecture and business-model distinction
+
+These three vendors are **sportsbook platform suppliers**, not verified connectors that let OMEGAPLUS place bets inside a user's existing SportyBet/Bet9ja/BetKing/1xBet account. Their advertised workflows generally imply an operator platform with its own player accounts, wallet, KYC, compliance and settlement arrangements.
+
+Therefore keep two integration tracks separate:
+
+1. **Personal bookmaker account connector:** requires each retail bookmaker to explicitly authorize delegated third-party access and automated wager placement into that user's own account. None of the three B2B leads has demonstrated this capability publicly.
+2. **Licensed sportsbook/operator integration:** OMEGAPLUS (or a separate licensed operating entity/partner) integrates with a B2B supplier's sportsbook, player accounts and settlement stack. This is a different commercial and regulatory undertaking; do not assume the software supplier's licence or contracts automatically authorize OMEGAPLUS.
+
+## Updated recommendation
+
+1. Contact **SBT Capital** first for a Nigeria-specific technical discovery, because it is locally focused and publicly exposes a mock API explorer and onboarding sandbox claims.
+2. Contact **B2B Games** in parallel for a modular API-first architecture proposal and written confirmation of Nigerian market/operator eligibility.
+3. Keep **Altenar** as a comparison vendor if OMEGAPLUS evaluates a full licensed-operator platform route.
+4. Do not select a vendor, pay setup fees, collect user bookmaker credentials, or enable live betting based on marketing pages. Obtain written answers to the mandatory due-diligence questions above, plus a real sandbox, API specification and a legal review of the proposed operating model.
+
+No vendor has been contacted or endorsed by OMEGAPLUS. No account, API key, sandbox credential or live wagering connection has been created.
