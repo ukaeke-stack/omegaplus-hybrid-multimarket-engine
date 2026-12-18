@@ -66,7 +66,7 @@ def test_rejects_nonchronological_rows_and_overlapping_cluster_intervals():
     with pytest.raises(ValueError, match="strictly chronological"):
         evaluate(rows, assignments)
     rows, assignments = rows_and_assignments()
-    assignments["fixture-1-0"] = "round-0"
+    assignments["fixture-1-2"] = "round-0"
     with pytest.raises(ValueError, match="overlap or have ambiguous"):
         evaluate(rows, assignments)
 
