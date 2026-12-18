@@ -14,7 +14,7 @@ from omegaplus_engine.strategy.shadow import ShadowForecastLedger
 
 
 def _forecast_eligibility_guard(market_argument: str):
-    """Serialize the full shadow-forecast operation against market suspension."""
+    """Check eligibility at forecast boundaries without delaying suspension."""
     def decorate(function):
         @wraps(function)
         def guarded(*args, **kwargs):
