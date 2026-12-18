@@ -228,6 +228,8 @@ def completed_fixture_to_match_record(
     if retrieved.tzinfo is None or retrieved.utcoffset() is None:
         raise ValueError("retrieved_at_utc must be timezone-aware")
     retrieved = retrieved.astimezone(timezone.utc)
+    if retrieved < kickoff:
+        raise ValueError("retrieved_at_utc cannot precede fixture kickoff")
     return MatchRecord(
         match_id=f"api-football:{fixture_id}",
         kickoff_utc=kickoff,
