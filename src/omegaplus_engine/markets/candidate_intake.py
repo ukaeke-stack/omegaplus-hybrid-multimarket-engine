@@ -6,6 +6,7 @@ candidates and never changes the provider allowlist or feed authorization.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 from datetime import datetime
 from typing import Iterable
 
@@ -69,6 +70,17 @@ def discover_and_record_provider_candidates(
     outcomes = registry.record_discoveries(
         tuple(by_provider[key] for key in sorted(by_provider)),
         discovered_at_utc=discovered_at_utc,
+    )
+    fingerprints = {
+        provider_id: hashlib.sha256(
+            registry._candidate_payload(candidate).encode("utf-8")
+        ).hexdigest()
+        for provider_id, candidate in by_provider.items()
+    }
+    registry.record_sightings(
+        discovery.observations,
+        candidate_fingerprints=fingerprints,
+        observed_at_utc=discovered_at_utc,
     )
     inserted = sum(outcomes)
     unchanged = len(outcomes) - inserted
