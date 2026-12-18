@@ -50,33 +50,34 @@ def discover_competitions(
     page = 1
     while page <= max_pages:
         payload = client._get_json("leagues", {**params, "page": page})
-        rows = payload["response"]
+        rows = payload.get("response")
+        if not isinstance(rows, list):
+            raise ApiFootballError("API-Football returned an invalid competition list.")
         for row in rows:
-            try:
-                league = row["league"]
-                country_info = row.get("country") or {}
-                seasons_data = row.get("seasons") or []
-                league_id = league["id"]
-                name = league["name"]
-                kind = league["type"]
-                country_name = country_info.get("name") or "Unknown"
-                country_code = country_info.get("code")
-                years = tuple(sorted({
-                    item["year"] for item in seasons_data
-                    if isinstance(item, dict)
-                    and isinstance(item.get("year"), int)
-                    and not isinstance(item.get("year"), bool)
-                }))
-                current = next((
-                    item["year"] for item in seasons_data
-                    if isinstance(item, dict) and item.get("current") is True
-                    and isinstance(item.get("year"), int)
-                    and not isinstance(item.get("year"), bool)
-                ), None)
-            except (KeyError, TypeError) as exc:
-                raise ApiFootballError(
-                    "API-Football returned a malformed competition catalogue entry."
-                ) from exc
+            if not isinstance(row, dict):
+                raise ApiFootballError("API-Football returned a malformed competition catalogue entry.")
+            league = row.get("league")
+            country_info = row.get("country") or {}
+            seasons_data = row.get("seasons") or []
+            if not isinstance(league, dict) or not isinstance(country_info, dict) or not isinstance(seasons_data, list):
+                raise ApiFootballError("API-Football returned a malformed competition catalogue entry.")
+            league_id = league.get("id")
+            name = league.get("name")
+            kind = league.get("type")
+            country_name = country_info.get("name") or "Unknown"
+            country_code = country_info.get("code")
+            years = tuple(sorted({
+                item["year"] for item in seasons_data
+                if isinstance(item, dict)
+                and isinstance(item.get("year"), int)
+                and not isinstance(item.get("year"), bool)
+            }))
+            current = next((
+                item["year"] for item in seasons_data
+                if isinstance(item, dict) and item.get("current") is True
+                and isinstance(item.get("year"), int)
+                and not isinstance(item.get("year"), bool)
+            ), None)
             if isinstance(league_id, bool) or not isinstance(league_id, int) or league_id <= 0:
                 raise ApiFootballError("API-Football returned an invalid competition ID.")
             if not all(isinstance(value, str) and value.strip() for value in (name, kind, country_name)):
@@ -92,11 +93,16 @@ def discover_competitions(
             ))
 
         paging = payload.get("paging") or {}
+        if not isinstance(paging, dict):
+            raise ApiFootballError("API-Football returned invalid catalogue pagination.")
+        raw_total = paging.get("total", page)
+        if isinstance(raw_total, bool):
+            raise ApiFootballError("API-Football returned invalid catalogue pagination.")
         try:
-            total = int(paging.get("total", page))
+            total = int(raw_total)
         except (TypeError, ValueError) as exc:
             raise ApiFootballError("API-Football returned invalid catalogue pagination.") from exc
-        if total < page:
+        if total < 1 or total < page or str(total) != str(raw_total):
             raise ApiFootballError("API-Football catalogue pagination is inconsistent.")
         if page >= total:
             return found
