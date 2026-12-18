@@ -1,8 +1,7 @@
 """Detached signed checkpoints for independently retained audit-chain anchors.
 
-Cryptographic signing is deliberately injected: production callers should use
-an independently controlled KMS/HSM or Ed25519 service, not store private keys
-beside the SQLite database. This module defines canonical bytes and verification.
+Cryptographic signing is injected: production callers should use an independently
+controlled KMS/HSM or signing service, never store private keys beside SQLite.
 """
 from __future__ import annotations
 
@@ -10,10 +9,9 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import base64
 import json
-from typing import Callable
+from typing import Callable, Iterable
 
 from .integrity_audit import IntegrityAuditLedger
-
 
 SignBytes = Callable[[bytes], bytes]
 VerifySignature = Callable[[str, str, bytes, bytes], bool]
@@ -66,13 +64,8 @@ class SignedAuditCheckpoint:
 
 
 def create_signed_checkpoint(
-    ledger: IntegrityAuditLedger,
-    *,
-    ledger_id: str,
-    key_id: str,
-    algorithm: str,
-    sign: SignBytes,
-    issued_at_utc: datetime | None = None,
+    ledger: IntegrityAuditLedger, *, ledger_id: str, key_id: str, algorithm: str,
+    sign: SignBytes, issued_at_utc: datetime | None = None,
 ) -> SignedAuditCheckpoint:
     """Create a signed anchor; private-key custody remains with the signer."""
     if not isinstance(ledger, IntegrityAuditLedger) or not ledger.verify():
@@ -97,13 +90,10 @@ def create_signed_checkpoint(
 
 
 def verify_signed_checkpoint(
-    checkpoint: SignedAuditCheckpoint,
-    ledger: IntegrityAuditLedger,
-    *,
-    ledger_id: str,
-    verify_signature: VerifySignature,
+    checkpoint: SignedAuditCheckpoint, ledger: IntegrityAuditLedger, *,
+    ledger_id: str, verify_signature: VerifySignature,
 ) -> bool:
-    """Verify signature and prove the checkpoint is an exact prefix anchor."""
+    """Verify signature and prove checkpoint is an exact prefix anchor."""
     if not isinstance(checkpoint, SignedAuditCheckpoint):
         raise TypeError("checkpoint must be SignedAuditCheckpoint")
     if not isinstance(ledger, IntegrityAuditLedger) or not ledger.verify():
@@ -117,8 +107,42 @@ def verify_signed_checkpoint(
         return False
     try:
         signature = base64.b64decode(checkpoint.signature_b64, validate=True)
-        return verify_signature(
-            checkpoint.key_id, checkpoint.algorithm, checkpoint.signing_bytes(), signature
-        ) is True
+        return verify_signature(checkpoint.key_id, checkpoint.algorithm, checkpoint.signing_bytes(), signature) is True
     except Exception:
         return False
+
+
+@dataclass(frozen=True, slots=True)
+class CheckpointSeriesReport:
+    valid: bool
+    checkpoint_count: int
+    issues: tuple[str, ...]
+
+
+def verify_checkpoint_series(
+    checkpoints: Iterable[SignedAuditCheckpoint], ledger: IntegrityAuditLedger, *,
+    ledger_id: str, verify_signature: VerifySignature,
+) -> CheckpointSeriesReport:
+    """Reject rollback, duplicate anchors, timestamp regression and forked history."""
+    ordered = tuple(checkpoints)
+    issues: list[str] = []
+    if not isinstance(ledger, IntegrityAuditLedger) or not ledger.verify():
+        return CheckpointSeriesReport(False, len(ordered), ("audit_ledger_invalid",))
+    previous_sequence = -1
+    previous_issued: datetime | None = None
+    for index, checkpoint in enumerate(ordered):
+        if not isinstance(checkpoint, SignedAuditCheckpoint):
+            issues.append("checkpoint_type_invalid")
+            continue
+        issued = datetime.fromisoformat(checkpoint.issued_at_utc.replace("Z", "+00:00"))
+        if checkpoint.sequence <= previous_sequence:
+            issues.append("checkpoint_sequence_not_increasing")
+        if previous_issued is not None and issued < previous_issued:
+            issues.append("checkpoint_timestamp_regressed")
+        if not verify_signed_checkpoint(
+            checkpoint, ledger, ledger_id=ledger_id, verify_signature=verify_signature
+        ):
+            issues.append("checkpoint_signature_or_anchor_invalid")
+        previous_sequence = checkpoint.sequence
+        previous_issued = issued
+    return CheckpointSeriesReport(not issues, len(ordered), tuple(dict.fromkeys(issues)))
