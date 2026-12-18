@@ -123,8 +123,18 @@ def test_provider_bound_signature_cannot_be_replayed_for_another_provider():
         published_at_utc=original.published_at_utc,
         signature_scope="provider-bound-json-v1",
     )
-    result = EvidenceVerifier([trusted_key(public)]).verify(altered, now_utc=NOW)
-    assert result.reason_code == "unknown_signing_key"
+    altered_provider = EvidenceEnvelope(
+        evidence_id="ev-altered", provider_id=original.provider_id, payload=original.payload,
+        payload_sha256=original.payload_sha256, key_id=original.key_id,
+        signature_b64=original.signature_b64, algorithm=original.algorithm,
+        retrieved_at_utc=original.retrieved_at_utc,
+        published_at_utc=original.published_at_utc,
+        schema_version="2", signature_scope="provider-bound-json-v1",
+    )
+    result = EvidenceVerifier([trusted_key(public, scopes=("provider-bound-json-v1",))]).verify(
+        altered_provider, now_utc=NOW
+    )
+    assert result.reason_code == "invalid_signature"
 
 
 def test_audit_rows_cannot_be_updated_or_deleted(tmp_path):
@@ -139,3 +149,30 @@ def test_audit_rows_cannot_be_updated_or_deleted(tmp_path):
     with sqlite3.connect(store.database) as db:
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
             db.execute("DELETE FROM verification_audit")
+
+
+def test_audit_hash_chain_detects_out_of_band_tampering(tmp_path):
+    private, public = key_material()
+    store = SQLiteEvidenceStore(tmp_path / "evidence.sqlite")
+    store.save_trust_registry("registry-1", [trusted_key(public)], created_at_utc=NOW)
+    engine = EvidenceVerifier(
+        store.load_trust_registry("registry-1"), audit_sink=store,
+        trust_registry_version="registry-1",
+    )
+    engine.verify(envelope(private), now_utc=NOW)
+    assert store.verify_audit_chain() is True
+    with sqlite3.connect(store.database) as db:
+        db.execute("DROP TRIGGER audit_no_update")
+        db.execute("UPDATE verification_audit SET reason_code='tampered' WHERE sequence=1")
+    assert store.verify_audit_chain() is False
+
+
+def test_registry_loader_detects_out_of_band_snapshot_tampering(tmp_path):
+    _, public = key_material()
+    store = SQLiteEvidenceStore(tmp_path / "evidence.sqlite")
+    store.save_trust_registry("registry-1", [trusted_key(public)], created_at_utc=NOW)
+    with sqlite3.connect(store.database) as db:
+        db.execute("DROP TRIGGER trusted_keys_no_update")
+        db.execute("UPDATE trusted_signing_keys SET provenance='altered' WHERE registry_version='registry-1'")
+    with pytest.raises(ValueError, match="snapshot integrity"):
+        store.load_trust_registry("registry-1")
