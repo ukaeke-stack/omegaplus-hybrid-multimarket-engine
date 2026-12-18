@@ -158,7 +158,8 @@ def test_production_runtime_rejects_naive_clock_before_startup(tmp_path):
 
 
 def test_approved_runtime_capture_and_authorization_survive_process_restart(tmp_path):
-    now = datetime(2026, 12, 18, 12, tzinfo=timezone.utc)
+    # Use a real UTC instant: the capture boundary correctly rejects future timestamps.
+    now = datetime.now(timezone.utc)
     paths = {
         "candidate": tmp_path / "candidates.sqlite",
         "market": tmp_path / "markets.sqlite",
