@@ -52,3 +52,18 @@ alternative disposition. The outbox and incident journal are complementary:
 the outbox retries durable queued operations when the eligibility database is
 available; the separate incident journal records failed/unconfirmed attempts
 when it is not.
+
+## Explicit safety worker cycle
+
+`SafetyOperationWorker.process_one()` performs at most one claim-and-apply
+cycle when explicitly invoked by an operator-managed supervisor. It returns
+an inspectable committed, retry-wait, dead-letter, or idle outcome. Only
+SQLite lock/busy contention is classified as retryable; unexpected schema,
+validation, and programming errors are terminal. If completion confirmation
+is interrupted after a successful commit, the worker inspects the durable
+outbox state before attempting failure handling.
+
+The worker does not run continuously, create its own schedule, or emit
+external alerts. A production supervisor still needs process lifecycle
+management, heartbeat/lease monitoring, alert delivery, and operator
+dead-letter recovery procedures. No worker service is deployed by this code.
