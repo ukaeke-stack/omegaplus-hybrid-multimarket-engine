@@ -33,6 +33,10 @@ def settle_from_adjudicated_evidence(
     if settled_at_utc.tzinfo is None or settled_at_utc.utcoffset() is None:
         raise ValueError("settled_at_utc must be timezone-aware")
 
+    forecast = shadow_ledger.get_forecast(forecast_id)
+    if forecast.get("fixture_id") != discrepancy_id:
+        raise ValueError("adjudication discrepancy_id does not match the forecast fixture_id")
+
     # read_events verifies every event hash and previous_hash link.
     events = evidence_ledger.read_events()
     decisions = [
