@@ -39,6 +39,28 @@ CREATE TABLE IF NOT EXISTS provider_observations (
 );
 CREATE INDEX IF NOT EXISTS idx_observation_record_time
     ON provider_observations(source_name, source_record_id, observed_at_utc);
+CREATE TABLE IF NOT EXISTS observation_processing (
+    observation_id INTEGER PRIMARY KEY REFERENCES provider_observations(observation_id),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','processed')),
+    contract_id TEXT,
+    updated_at_utc TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS observation_processing_events (
+    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    observation_id INTEGER NOT NULL,
+    event_type TEXT NOT NULL CHECK(event_type IN ('queued','processed')),
+    contract_id TEXT,
+    event_at_utc TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS observation_processing_events_no_update
+BEFORE UPDATE ON observation_processing_events BEGIN
+    SELECT RAISE(ABORT, 'processing events are append-only');
+END;
+CREATE TRIGGER IF NOT EXISTS observation_processing_events_no_delete
+BEFORE DELETE ON observation_processing_events BEGIN
+    SELECT RAISE(ABORT, 'processing events are append-only');
+END;
+
 CREATE TRIGGER IF NOT EXISTS provider_observations_no_update
 BEFORE UPDATE ON provider_observations
 BEGIN
@@ -207,6 +229,17 @@ class ObservationLedger:
                 """,
                 (source_name, source_record_id, observed, digest),
             ).fetchone()
+            inserted = connection.execute(
+                "INSERT OR IGNORE INTO observation_processing "
+                "(observation_id, status, updated_at_utc) VALUES (?, 'pending', ?)",
+                (row["observation_id"], datetime.now(timezone.utc).isoformat()),
+            ).rowcount
+            if inserted:
+                connection.execute(
+                    "INSERT INTO observation_processing_events "
+                    "(observation_id, event_type, event_at_utc) VALUES (?, 'queued', ?)",
+                    (row["observation_id"], datetime.now(timezone.utc).isoformat()),
+                )
             expected_provenance = (approval_reference, rights_review_reference, valid_from, valid_until)
             stored_provenance = (
                 row["approval_reference"], row["rights_review_reference"],
@@ -234,6 +267,65 @@ class ObservationLedger:
                 self.append_observation(**dict(item), _connection=connection)
                 for item in observations
             )
+
+
+    def pending_processing(self, *, limit: int = 500) -> tuple[dict, ...]:
+        """Return durable observations awaiting downstream processing."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise ValueError("limit must be a positive integer")
+        with self._connect() as connection:
+            rows = connection.execute(
+                """SELECT o.observation_id, o.source_name, o.source_record_id,
+                          o.observed_at_utc, o.payload_sha256, p.status
+                   FROM observation_processing AS p
+                   JOIN provider_observations AS o USING(observation_id)
+                   WHERE p.status='pending'
+                   ORDER BY o.observation_id LIMIT ?""",
+                (limit,),
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
+
+    def mark_observation_processed(
+        self, observation_id: int, contract_id: str, *, processed_at_utc: datetime
+    ) -> bool:
+        """Acknowledge an observation; same-contract retries are idempotent."""
+        if isinstance(observation_id, bool) or not isinstance(observation_id, int) or observation_id < 1:
+            raise ValueError("observation_id must be a positive integer")
+        if not isinstance(contract_id, str) or not contract_id.strip():
+            raise ValueError("contract_id cannot be empty")
+        processed_at = _utc_iso(processed_at_utc, "processed_at_utc")
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT status, contract_id FROM observation_processing WHERE observation_id=?",
+                (observation_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError(f"unknown observation_id: {observation_id}")
+            if row["status"] == "processed":
+                if row["contract_id"] != contract_id:
+                    raise ValueError("observation already reconciled to a different contract")
+                return False
+            connection.execute(
+                "UPDATE observation_processing SET status='processed', contract_id=?, updated_at_utc=? "
+                "WHERE observation_id=? AND status='pending'",
+                (contract_id, processed_at, observation_id),
+            )
+            connection.execute(
+                "INSERT INTO observation_processing_events "
+                "(observation_id, event_type, contract_id, event_at_utc) "
+                "VALUES (?, 'processed', ?, ?)",
+                (observation_id, contract_id, processed_at),
+            )
+        return True
+
+    def processing_events(self, observation_id: int) -> tuple[dict, ...]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM observation_processing_events WHERE observation_id=? ORDER BY event_id",
+                (observation_id,),
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
 
     def observations_as_of(
         self, cutoff_utc: datetime, *, source_name: str | None = None
