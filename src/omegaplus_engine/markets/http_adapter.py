@@ -1,8 +1,4 @@
-"""Scheduled market-feed adapter backed by the bounded HTTPS JSON transport.
-
-Endpoint selection, credentials, rights review, and provider-specific parsing remain
-the responsibility of the explicitly approved deployment configuration.
-"""
+"""Scheduled feed adapter preserving raw bytes for authorized snapshot capture."""
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
@@ -11,12 +7,12 @@ from typing import Any
 
 from .capture import ProviderMarketSnapshot
 from .discovery import ProviderMarketOffer
-from .http_transport import fetch_https_json
+from .http_transport import ProviderJSONResponse, fetch_https_json
 
 
 JSONFetcher = Callable[..., Any]
 OffersParser = Callable[[Any], Iterable[ProviderMarketOffer]]
-SnapshotParser = Callable[[Any], ProviderMarketSnapshot]
+SnapshotParser = Callable[[ProviderJSONResponse], ProviderMarketSnapshot]
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,23 +43,27 @@ class HTTPSJSONMarketFeedAdapter:
         if not isinstance(self.headers, Mapping):
             raise TypeError("headers must be a mapping")
 
-    def _fetch(self, url: str, timeout_seconds: float) -> Any:
+    def _fetch(self, url: str, timeout_seconds: float, *, preserve_response: bool = False) -> Any:
         return self.json_fetcher(
             url,
             timeout_seconds=timeout_seconds,
             headers=dict(self.headers),
+            return_response=preserve_response,
         )
 
-    def fetch_market_offers(
-        self, *, timeout_seconds: float
-    ) -> Iterable[ProviderMarketOffer]:
+    def fetch_market_offers(self, *, timeout_seconds: float) -> Iterable[ProviderMarketOffer]:
         payload = self._fetch(self.offers_url, timeout_seconds)
         return self.parse_offers(payload)
 
-    def fetch_market_snapshot(
-        self, *, timeout_seconds: float
-    ) -> ProviderMarketSnapshot:
+    def fetch_market_snapshot(self, *, timeout_seconds: float) -> ProviderMarketSnapshot:
         if self.snapshot_url is None or self.parse_snapshot is None:
             raise TypeError("provider adapter has no authorized snapshot endpoint/parser")
-        payload = self._fetch(self.snapshot_url, timeout_seconds)
-        return self.parse_snapshot(payload)
+        response = self._fetch(self.snapshot_url, timeout_seconds, preserve_response=True)
+        if not isinstance(response, ProviderJSONResponse):
+            raise TypeError("snapshot transport must return raw response evidence")
+        snapshot = self.parse_snapshot(response)
+        if snapshot.observation.raw_payload != response.raw_body:
+            raise ValueError("snapshot parser must preserve exact provider response bytes")
+        if snapshot.observation.response_status != response.status_code:
+            raise ValueError("snapshot status must match exact provider response")
+        return snapshot
