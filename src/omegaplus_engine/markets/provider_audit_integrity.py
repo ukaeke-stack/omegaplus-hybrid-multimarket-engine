@@ -33,20 +33,24 @@ def _utc(value: datetime) -> str:
 
 
 def _ensure_checkpoint_table(db: sqlite3.Connection) -> None:
-    db.executescript("""
+    db.execute("""
         CREATE TABLE IF NOT EXISTS provider_audit_integrity_checkpoints (
             checkpoint_id INTEGER PRIMARY KEY AUTOINCREMENT,
             reviewer_id TEXT NOT NULL,
             reason TEXT NOT NULL,
             created_at_utc TEXT NOT NULL,
             ledger_manifest_json TEXT NOT NULL
-        );
+        )
+    """)
+    db.execute("""
         CREATE TRIGGER IF NOT EXISTS provider_audit_integrity_checkpoints_no_update
         BEFORE UPDATE ON provider_audit_integrity_checkpoints
-        BEGIN SELECT RAISE(ABORT, 'integrity checkpoint history is append-only'); END;
+        BEGIN SELECT RAISE(ABORT, 'integrity checkpoint history is append-only'); END
+    """)
+    db.execute("""
         CREATE TRIGGER IF NOT EXISTS provider_audit_integrity_checkpoints_no_delete
         BEFORE DELETE ON provider_audit_integrity_checkpoints
-        BEGIN SELECT RAISE(ABORT, 'integrity checkpoint history is append-only'); END;
+        BEGIN SELECT RAISE(ABORT, 'integrity checkpoint history is append-only'); END
     """)
 
 
@@ -120,7 +124,7 @@ def verify_provider_audit_integrity(registry) -> dict:
                     "tables": {}, "message": "No human-approved integrity checkpoint exists."}
         try:
             anchored = json.loads(row["ledger_manifest_json"])
-            if set(anchored) != set(_AUDIT_TABLES):
+            if not isinstance(anchored, dict) or set(anchored) != set(_AUDIT_TABLES):
                 raise ValueError("checkpoint manifest table set is invalid")
         except (TypeError, ValueError, json.JSONDecodeError):
             db.rollback()
@@ -133,6 +137,8 @@ def verify_provider_audit_integrity(registry) -> dict:
         additions = False
         for table in _AUDIT_TABLES:
             expected = anchored[table]
+            if not isinstance(expected, dict):
+                expected = {}
             expected_count = expected.get("row_count")
             expected_hash = expected.get("sha256")
             actual_count = current[table]["row_count"]
