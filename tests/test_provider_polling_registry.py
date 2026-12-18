@@ -94,3 +94,43 @@ def test_expired_worker_cannot_complete_reclaimed_lease(tmp_path):
                         now=NOW + timedelta(seconds=12))
     registry.finish("licensed-feed", lease_token=current, success=True,
                     now=NOW + timedelta(seconds=12))
+
+
+def test_live_lease_can_be_renewed_and_persists_across_registry_instances(tmp_path):
+    path = tmp_path / "polling.sqlite"
+    registry = ProviderPollingRegistry(path, lease_seconds=10)
+    registry.register("licensed-feed", 60, authorized_providers=ALLOWED, now=NOW)
+    token = registry.claim_due("licensed-feed", authorized_providers=ALLOWED, now=NOW)
+    assert token
+    renewed_until = registry.renew(
+        "licensed-feed", lease_token=token, now=NOW + timedelta(seconds=8)
+    )
+    reopened = ProviderPollingRegistry(path, lease_seconds=10)
+    assert reopened.claim_due(
+        "licensed-feed", authorized_providers=ALLOWED,
+        now=NOW + timedelta(seconds=15),
+    ) is None
+    assert reopened.claim_due(
+        "licensed-feed", authorized_providers=ALLOWED,
+        now=renewed_until + timedelta(seconds=1),
+    )
+
+
+def test_expired_lease_cannot_be_renewed(tmp_path):
+    registry = ProviderPollingRegistry(tmp_path / "polling.sqlite", lease_seconds=10)
+    registry.register("licensed-feed", 60, authorized_providers=ALLOWED, now=NOW)
+    token = registry.claim_due("licensed-feed", authorized_providers=ALLOWED, now=NOW)
+    assert token
+    with pytest.raises(RuntimeError, match="lease"):
+        registry.renew(
+            "licensed-feed", lease_token=token, now=NOW + timedelta(seconds=11)
+        )
+
+
+def test_wrong_worker_cannot_renew_another_workers_lease(tmp_path):
+    registry = ProviderPollingRegistry(tmp_path / "polling.sqlite", lease_seconds=10)
+    registry.register("licensed-feed", 60, authorized_providers=ALLOWED, now=NOW)
+    token = registry.claim_due("licensed-feed", authorized_providers=ALLOWED, now=NOW)
+    assert token
+    with pytest.raises(RuntimeError, match="lease"):
+        registry.renew("licensed-feed", lease_token="not-the-token", now=NOW)
