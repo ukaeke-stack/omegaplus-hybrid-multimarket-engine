@@ -248,7 +248,7 @@ class SafetyOperationOutbox:
                     "(event_id, market_id, state, reason, evidence_fingerprint, actor, occurred_at_utc) "
                     "VALUES (?, ?, ?, ?, NULL, ?, ?)",
                     (eligibility_event_id, row["market_id"], row["target_state"],
-                     row["reason"], row["actor"], row["occurred_at_utc"]),
+                     row["reason"], row["actor"], completed_at),
                 )
                 db.execute(
                     "UPDATE safety_operations SET status='committed', lease_owner=NULL, lease_token=NULL, "
