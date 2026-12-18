@@ -1,13 +1,16 @@
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import sqlite3
 
+from omegaplus_engine.strategy.market_eligibility import MarketEligibilityRegistry
+from omegaplus_engine.strategy.safety_operations import SafetyOperationOutbox
 from omegaplus_engine.strategy.safety_worker import SafetyOperationWorker
 
-from test_safety_operations import make_outbox, NOW
+NOW = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
 
 
 def test_worker_processes_one_request_and_returns_idle_when_empty(tmp_path):
-    registry, queue = make_outbox(tmp_path)
+    registry = MarketEligibilityRegistry(str(tmp_path / "worker.sqlite"))
+    queue = SafetyOperationOutbox(registry)
     request = queue.enqueue("over_2_5", "suspended", reason="integrity alert",
                             actor="safety-operator", occurred_at_utc=NOW)
     worker = SafetyOperationWorker(queue, worker_id="worker-a")
