@@ -28,7 +28,7 @@ def test_discovery_is_durable_and_idempotent(tmp_path):
     assert not registry.record_discovery(candidate(), discovered_at_utc=NOW)
     restored = ProviderCandidateRegistry(path).get_candidate("feed-a")
     assert restored["current_decision"] == "unreviewed"
-    assert registry.eligible_providers(purpose="live_capture") == ()
+    assert registry.eligible_providers(purpose="live_capture", now_utc=NOW) == ()
 
 
 def test_discovery_cannot_insert_preapproved_candidate(tmp_path):
@@ -67,10 +67,10 @@ def test_approval_is_separate_from_historical_benchmark_eligibility(tmp_path):
         "feed-a", decision="approved", reviewer_id="reviewer-7",
         reason="API access and commercial retention rights verified",
         evidence_references=("https://feed.example/docs", "https://feed.example/terms"),
-        reviewed_at_utc=NOW,
+        reviewed_at_utc=NOW, valid_from_utc=NOW, valid_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
     )
     assert registry.eligible_providers(purpose="live_capture") == ("feed-a",)
-    assert registry.eligible_providers(purpose="historical_benchmark") == ()
+    assert registry.eligible_providers(purpose="historical_benchmark", now_utc=NOW) == ()
 
 
 def test_revocation_supersedes_approval_and_preserves_history(tmp_path):
@@ -84,6 +84,7 @@ def test_revocation_supersedes_approval_and_preserves_history(tmp_path):
     common = dict(
         provider_id="feed-a", reviewer_id="reviewer-7",
         evidence_references=("https://evidence.example/rights",), reviewed_at_utc=NOW,
+        valid_from_utc=NOW, valid_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
     )
     registry.review(
         decision="approved", reason="rights verified", **common
