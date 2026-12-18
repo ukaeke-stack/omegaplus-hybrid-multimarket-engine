@@ -27,6 +27,7 @@ class SQLiteProviderChallengeRegistry:
     def __init__(self, database: str = ":memory:") -> None:
         if not isinstance(database, str) or not database.strip():
             raise ValueError("database must be a non-empty path")
+        self._durable = database != ":memory:"
         self._db = sqlite3.connect(database, timeout=10.0)
         if database != ":memory:":
             self._db.execute("PRAGMA journal_mode=WAL")
@@ -42,6 +43,10 @@ class SQLiteProviderChallengeRegistry:
             )
         """)
         self._db.commit()
+
+    @property
+    def is_durable(self) -> bool:
+        return self._durable
 
     @staticmethod
     def _utc(value: datetime, name: str) -> datetime:
