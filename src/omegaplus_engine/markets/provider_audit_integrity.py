@@ -113,7 +113,14 @@ def verify_provider_audit_integrity(registry) -> dict:
     """Verify the latest checkpoint's exact row prefixes without changing the DB."""
     with closing(registry._connect()) as db:
         db.execute("BEGIN")
-        _ensure_checkpoint_table(db)
+        exists = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+            ("provider_audit_integrity_checkpoints",),
+        ).fetchone()
+        if exists is None:
+            db.rollback()
+            return {"status": "unanchored", "checkpoint_id": None,
+                    "tables": {}, "message": "No human-approved integrity checkpoint exists."}
         row = db.execute(
             """SELECT * FROM provider_audit_integrity_checkpoints
                ORDER BY checkpoint_id DESC LIMIT 1"""
