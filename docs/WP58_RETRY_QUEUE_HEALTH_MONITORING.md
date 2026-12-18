@@ -12,8 +12,9 @@ write occurs.
 - Latest lease state: active, expired, completed, released, blocked, worker error, or none.
 - Attempt count and configurable attempt exhaustion threshold.
 - Evidence freshness status from the existing freshness policy.
-- Repeated worker failures, represented as a countable signal rather than an
-  inferred provider-quality verdict.
+- Cumulative worker-error count and a repeated-failure signal that remains visible
+  after a later successful claim or deferred retry; it is not inferred from only
+  the latest lease event and is not a provider-quality verdict.
 
 The report includes provider IDs, evidence kinds, safe reason codes, and UTC
 timestamps. It excludes lease tokens, credentials, response bodies, and exception
@@ -26,5 +27,6 @@ or wagering. A queue-health signal is not an authorization decision.
 
 ## Validation
 Unit tests cover deterministic repeated snapshots, read-only behavior, due work,
-fresh evidence, and active-to-expired lease classification. GitHub Actions remains
-the authoritative integrated test result.
+fresh evidence, active-to-expired lease classification, and repeated worker errors
+that remain visible after a subsequent claim. GitHub Actions remains the authoritative
+integrated test result.
