@@ -81,7 +81,10 @@ def test_fixture_importer_persists_all_statuses():
         def fetch_fixtures(self, date, *, timezone_name):
             assert date == "2026-12-18"
             assert timezone_name == "Africa/Lagos"
-            return [payload("NS"), payload("1H")]
+            started = payload("1H")
+            started["fixture"]["id"] = 12346
+            started["fixture"]["date"] = "2026-12-18T10:30:00+01:00"
+            return [payload("NS"), started]
 
     store = CanonicalFixtureStore()
     try:
@@ -107,7 +110,7 @@ def test_store_quality_report_audits_persisted_observations():
     first = fixture_to_record(payload("NS"), retrieved_at_utc=NOW)
     second = fixture_to_record(
         payload("1H"),
-        retrieved_at_utc=datetime(2026, 12, 18, 17, tzinfo=timezone.utc),
+        retrieved_at_utc=datetime(2026, 12, 18, 18, tzinfo=timezone.utc),
     )
     store = CanonicalFixtureStore()
     try:
