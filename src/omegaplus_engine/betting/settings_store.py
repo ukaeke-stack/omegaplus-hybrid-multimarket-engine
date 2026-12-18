@@ -5,6 +5,8 @@ secret manager or the bookmaker's delegated authorization flow.
 """
 from __future__ import annotations
 
+from contextlib import closing
+
 import hashlib
 import json
 import sqlite3
@@ -20,7 +22,7 @@ class UserBettingSettingsStore:
         self.path = str(database_path)
         if self.path == ":memory:":
             raise ValueError("durable file-backed SQLite storage is required")
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS user_betting_settings (
                     user_id TEXT PRIMARY KEY,
@@ -66,7 +68,7 @@ class UserBettingSettingsStore:
     def save(self, settings: UserBettingSettings) -> None:
         serialized = self._serialize(settings)
         digest = hashlib.sha256(serialized.encode()).hexdigest()
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 "SELECT event_hash FROM user_betting_audit ORDER BY sequence DESC LIMIT 1"
@@ -90,7 +92,7 @@ class UserBettingSettingsStore:
             db.commit()
 
     def get(self, user_id: str) -> UserBettingSettings | None:
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             row = db.execute(
                 "SELECT settings_json FROM user_betting_settings WHERE user_id=?",
                 (user_id,),
@@ -106,7 +108,7 @@ class UserBettingSettingsStore:
         return UserBettingSettings(**payload)
 
     def verify_audit_chain(self) -> bool:
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             rows = db.execute(
                 """SELECT user_id,event_type,payload_sha256,previous_hash,event_hash
                    FROM user_betting_audit ORDER BY sequence"""
