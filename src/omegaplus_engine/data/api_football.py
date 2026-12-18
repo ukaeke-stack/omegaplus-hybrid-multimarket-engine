@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 import json
 import os
 import time
+import uuid
 from typing import Callable
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -304,11 +305,56 @@ def import_fixture_observations(
     retrieved_at_utc: datetime | None = None,
 ) -> dict[str, int]:
     """Persist every fixture status for a Nigeria-local calendar date."""
+    started = datetime.now(timezone.utc)
     fixtures = client.fetch_fixtures(date, timezone_name=timezone_name)
-    stored = 0
+    new_count = reused_count = 0
     for fixture in fixtures:
-        store.record_observation(
+        result = store.record_observation(
             fixture_to_record(fixture, retrieved_at_utc=retrieved_at_utc)
         )
-        stored += 1
-    return {"provider_fixtures_received": len(fixtures), "fixture_observations_persisted_or_reused": stored}
+        if result.get("status") == "observation_recorded":
+            new_count += 1
+        elif result.get("status") == "existing_observation_reused":
+            reused_count += 1
+        else:
+            raise ApiFootballError("Fixture store returned an unknown persistence status.")
+
+    quality = store.quality_report()
+    completed = datetime.now(timezone.utc)
+    allowed_quota_names = {
+        "x-ratelimit-requests-limit", "x-ratelimit-requests-remaining",
+        "x-ratelimit-limit", "x-ratelimit-remaining",
+    }
+    quota_value = getattr(client, "last_quota", {})
+    quota = {
+        str(key).lower(): str(value)
+        for key, value in quota_value.items()
+        if str(key).lower() in allowed_quota_names
+    } if isinstance(quota_value, dict) else {}
+    run = {
+        "run_id": str(uuid.uuid4()),
+        "requested_date": date,
+        "timezone_name": timezone_name,
+        "started_at_utc": started.isoformat().replace("+00:00", "Z"),
+        "completed_at_utc": completed.isoformat().replace("+00:00", "Z"),
+        "provider_fixtures_received": len(fixtures),
+        "observations_new": new_count,
+        "observations_reused": reused_count,
+        "quality_findings": int(quality["finding_count"]),
+        "quota": quota,
+        "report": {
+            "quality_status": quality["status"],
+            "quality_finding_codes": sorted({
+                item["code"] for item in quality["findings"]
+            }),
+        },
+    }
+    ledger_result = store.record_ingestion_run(run)
+    return {
+        "provider_fixtures_received": len(fixtures),
+        "fixture_observations_persisted_or_reused": new_count + reused_count,
+        "fixture_observations_new": new_count,
+        "fixture_observations_reused": reused_count,
+        "quality_findings": int(quality["finding_count"]),
+        "ingestion_run": {**run, **ledger_result},
+    }
