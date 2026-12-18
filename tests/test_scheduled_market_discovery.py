@@ -4,7 +4,15 @@ from datetime import datetime, timezone
 from omegaplus_engine.markets.discovery import DiscoveryPolicy, ProviderMarketOffer
 from omegaplus_engine.markets.polling import ProviderPollingRegistry
 from omegaplus_engine.markets.registry import MarketDiscoveryRegistry
-from omegaplus_engine.markets.service import run_scheduled_discovery_cycle
+from omegaplus_engine.markets.service import (
+    run_scheduled_discovery_cycle as _run_scheduled_discovery_cycle,
+)
+
+
+def run_scheduled_discovery_cycle(*args, **kwargs):
+    tick_now = kwargs["now"]
+    kwargs.setdefault("clock", lambda: tick_now)
+    return _run_scheduled_discovery_cycle(*args, **kwargs)
 
 
 NOW = datetime(2026, 12, 18, 7, 0, tzinfo=timezone.utc)
@@ -192,3 +200,31 @@ def test_stale_timestamp_quarantines_provider_until_reviewed_recovery(tmp_path):
     )
     assert recovered.polled_providers == ("licensed-feed",)
     assert recovered.discoveries[0].eligible
+
+
+
+def test_long_provider_fetch_renews_lease_until_completion(tmp_path):
+    import time
+
+    now = datetime.now(timezone.utc)
+    market_registry = MarketDiscoveryRegistry(tmp_path / "markets.sqlite")
+    poll_registry = ProviderPollingRegistry(
+        tmp_path / "polling.sqlite", lease_seconds=1
+    )
+    fresh = replace(offer(), source_observed_at=now)
+
+    class SlowAdapter(Adapter):
+        def fetch_market_offers(self):
+            time.sleep(1.3)
+            return [fresh]
+
+    result = _run_scheduled_discovery_cycle(
+        [SlowAdapter()], market_registry, poll_registry, now=now,
+        intervals_seconds={"licensed-feed": 60},
+        policy=DiscoveryPolicy(authorized_providers=ALLOWED),
+        lease_heartbeat_interval_seconds=0.2,
+        clock=lambda: datetime.now(timezone.utc),
+    )
+    assert result.polled_providers == ("licensed-feed",)
+    assert result.failures == ()
+    assert len(result.discoveries) == 1
