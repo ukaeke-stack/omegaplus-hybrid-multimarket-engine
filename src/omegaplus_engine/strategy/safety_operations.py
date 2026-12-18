@@ -14,7 +14,7 @@ import math
 import secrets
 import sqlite3
 
-from .market_eligibility import MarketEligibilityState, _fingerprint
+from .market_eligibility import MarketEligibilityState
 
 
 def _utc(value: datetime, field: str) -> str:
@@ -237,6 +237,8 @@ class SafetyOperationOutbox:
                     return dict(event) if event else {"operation_id": operation_id, "status": "committed"}
                 if row["status"] != "leased" or not lease_token or row["lease_token"] != lease_token:
                     raise PermissionError("safety operation lease is not owned by this worker")
+                if row["lease_expires_at_utc"] <= completed_at:
+                    raise PermissionError("safety operation lease has expired")
                 payload = {
                     "market_id": row["market_id"], "state": row["target_state"],
                     "reason": row["reason"], "evidence_fingerprint": None,
@@ -287,6 +289,8 @@ class SafetyOperationOutbox:
                     raise KeyError("unknown safety operation")
                 if row["status"] != "leased" or not lease_token or row["lease_token"] != lease_token:
                     raise PermissionError("safety operation lease is not owned by this worker")
+                if row["lease_expires_at_utc"] <= timestamp:
+                    raise PermissionError("safety operation lease has expired")
                 can_retry = retryable and int(row["attempts"]) < self.max_attempts
                 status = "retry_wait" if can_retry else "dead_letter"
                 delay = min(self.max_backoff_seconds,
