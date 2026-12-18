@@ -158,25 +158,25 @@ class MarketDiscoveryRegistry:
                     continue
                 offers = []
                 for raw in raw_offers:
-                observed = raw.get("source_observed_at")
-                offers.append(ProviderMarketOffer(
-                    provider=raw["provider"],
-                    external_market_id=raw["external_market_id"],
-                    event_scope=raw["event_scope"],
-                    family=raw["family"],
-                    selection_schema=tuple(raw["selection_schema"]),
-                    line=raw.get("line"),
-                    period=raw["period"],
-                    settlement_rules=raw["settlement_rules"],
-                    source_authorized=raw["source_authorized"],
-                    data_coverage=raw["data_coverage"],
-                    settlement_reliability=raw["settlement_reliability"],
-                    sample_size=raw["sample_size"],
-                    source_quality=raw["source_quality"],
-                    competition_coverage=raw["competition_coverage"],
-                    usefulness=raw["usefulness"],
-                    resource_cost=raw["resource_cost"],
-                    source_observed_at=datetime.fromisoformat(observed) if observed else None,
+                    observed = raw.get("source_observed_at")
+                    offers.append(ProviderMarketOffer(
+                        provider=raw["provider"],
+                        external_market_id=raw["external_market_id"],
+                        event_scope=raw["event_scope"],
+                        family=raw["family"],
+                        selection_schema=tuple(raw["selection_schema"]),
+                        line=raw.get("line"),
+                        period=raw["period"],
+                        settlement_rules=raw["settlement_rules"],
+                        source_authorized=raw["source_authorized"],
+                        data_coverage=raw["data_coverage"],
+                        settlement_reliability=raw["settlement_reliability"],
+                        sample_size=raw["sample_size"],
+                        source_quality=raw["source_quality"],
+                        competition_coverage=raw["competition_coverage"],
+                        usefulness=raw["usefulness"],
+                        resource_cost=raw["resource_cost"],
+                        source_observed_at=datetime.fromisoformat(observed) if observed else None,
                     ))
                 restored.append(DiscoveredMarket(
                     contract_id=row["contract_id"],
