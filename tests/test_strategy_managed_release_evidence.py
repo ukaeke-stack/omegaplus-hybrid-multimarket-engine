@@ -76,18 +76,22 @@ def test_store_identity_and_purpose_are_mandatory(tmp_path):
         manager.close()
 
 
-def test_revoked_and_expired_signing_roots_are_rejected(tmp_path):
-    private, manager = setup_manager(tmp_path)
+def test_expired_signing_root_is_rejected_before_signature_acceptance(tmp_path):
+    private = Ed25519PrivateKey.generate()
+    public = private.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw
+    )
+    manager = ProviderSigningRootManager(
+        SigningRootSnapshot("release-evidence-authority", 1,
+                            (SigningRoot("release-key", public, not_after="2026-12-18T11:00:00Z"),)),
+        database=str(tmp_path / "expired-roots.sqlite3"),
+    )
     try:
         verifier = ManagedReleaseEvidenceVerifier(
             signing_roots=manager, expected_store_id="release-evidence-authority"
         )
-        current = manager.snapshot()
-        manager.replace_signed  # root lifecycle remains managed by its signed update API
-        # Expiry is enforced by resolve() before signature verification.
-        with pytest.raises(ValueError, match="identity mismatch"):
-            ManagedReleaseEvidenceVerifier(signing_roots=manager,
-                                            expected_store_id="wrong-authority")
-        assert current.version == 1
+        with pytest.raises(ValueError, match="expired"):
+            verifier.verify(envelope(private), expected_market_id="over_2_5",
+                            expected_artifact_digest="a" * 64, now=NOW)
     finally:
         manager.close()
