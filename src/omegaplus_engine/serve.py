@@ -1,0 +1,144 @@
+"""Minimal authenticated HTTP runtime for deployment smoke tests.
+
+This runtime deliberately exposes health only. Prediction endpoints remain unavailable
+until independently validated market models and the prediction ledger are connected.
+"""
+from __future__ import annotations
+
+import base64
+import binascii
+import hmac
+import json
+import os
+from typing import Callable, Iterable, Mapping
+from wsgiref.simple_server import make_server
+
+
+StartResponse = Callable[[str, list[tuple[str, str]]], object]
+Environ = Mapping[str, object]
+
+
+def _json_response(
+    start_response: StartResponse,
+    status: str,
+    payload: dict[str, object],
+) -> list[bytes]:
+    body = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    start_response(
+        status,
+        [
+            ("Content-Type", "application/json; charset=utf-8"),
+            ("Content-Length", str(len(body))),
+            ("Cache-Control", "no-store"),
+            ("X-Content-Type-Options", "nosniff"),
+        ],
+    )
+    return [body]
+
+
+def _authorized(environ: Environ, username: str, password: str) -> bool:
+    header = str(environ.get("HTTP_AUTHORIZATION", ""))
+    scheme, separator, token = header.partition(" ")
+    if not separator or scheme.lower() != "basic" or not token:
+        return False
+    try:
+        decoded = base64.b64decode(token, validate=True).decode("utf-8")
+    except (binascii.Error, UnicodeDecodeError, ValueError):
+        return False
+    supplied_user, colon, supplied_password = decoded.partition(":")
+    if not colon:
+        return False
+    return hmac.compare_digest(supplied_user, username) and hmac.compare_digest(
+        supplied_password, password
+    )
+
+
+def create_app(
+    environ: Mapping[str, str] | None = None,
+) -> Callable[[Environ, StartResponse], Iterable[bytes]]:
+    """Build the WSGI app from an explicit environment mapping."""
+    settings = os.environ if environ is None else environ
+    username = settings.get("OMEGAPLUS_ACCESS_USER", "")
+    password = settings.get("OMEGAPLUS_ACCESS_PASSWORD", "")
+
+    def app(wsgi_environ: Environ, start_response: StartResponse) -> Iterable[bytes]:
+        method = str(wsgi_environ.get("REQUEST_METHOD", "GET")).upper()
+        path = str(wsgi_environ.get("PATH_INFO", "/"))
+
+        if method != "GET":
+            return _json_response(
+                start_response, "405 Method Not Allowed", {"error": "method_not_allowed"}
+            )
+
+        if path in {"/healthz", "/api/v1/health"}:
+            return _json_response(
+                start_response,
+                "200 OK",
+                {
+                    "service": "omegaplus-hybrid-engine",
+                    "status": "running",
+                    "readiness": "not_ready",
+                    "prediction_serving": False,
+                },
+            )
+
+        if not username or not password:
+            return _json_response(
+                start_response,
+                "503 Service Unavailable",
+                {"error": "service_authentication_not_configured"},
+            )
+
+        if not _authorized(wsgi_environ, username, password):
+            start_response(
+                "401 Unauthorized",
+                [
+                    ("Content-Type", "application/json; charset=utf-8"),
+                    ("WWW-Authenticate", 'Basic realm="OMEGAPLUS API", charset="UTF-8"'),
+                    ("Cache-Control", "no-store"),
+                ],
+            )
+            return [b'{"error":"unauthorized"}']
+
+        if path == "/api/v1/predictions":
+            return _json_response(
+                start_response,
+                "503 Service Unavailable",
+                {
+                    "error": "prediction_serving_not_enabled",
+                    "detail": "No market model has passed the release gates.",
+                },
+            )
+
+        return _json_response(start_response, "404 Not Found", {"error": "not_found"})
+
+    return app
+
+
+def main() -> int:
+    host = os.environ.get("OMEGAPLUS_HOST", "0.0.0.0")
+    port_text = os.environ.get("PORT", "8000")
+    username = os.environ.get("OMEGAPLUS_ACCESS_USER", "")
+    password = os.environ.get("OMEGAPLUS_ACCESS_PASSWORD", "")
+    if not username or not password:
+        raise SystemExit(
+            "OMEGAPLUS_ACCESS_USER and OMEGAPLUS_ACCESS_PASSWORD must be configured."
+        )
+    try:
+        port = int(port_text)
+    except ValueError as exc:
+        raise SystemExit("PORT must be an integer.") from exc
+    if not 1 <= port <= 65535:
+        raise SystemExit("PORT must be between 1 and 65535.")
+
+    with make_server(host, port, create_app()) as server:
+        print(f"OMEGAPLUS API listening on {host}:{port}", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            return 0
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
