@@ -699,12 +699,12 @@ class ProviderCandidateRegistry:
             raise ValueError("identity decision must be same_entity, distinct_entities, or inconclusive")
         if not left_provider_id.strip() or not right_provider_id.strip():
             raise ValueError("both provider IDs are required")
-        if left_provider_id == right_provider_id:
-            raise ValueError("identity review requires two distinct provider IDs")
         if not reviewer_id.strip() or not reason.strip():
             raise ValueError("reviewer identity and reason are required")
         if not evidence_references or any(not ref.strip() for ref in evidence_references):
             raise ValueError("at least one evidence reference is required")
+        if left_provider_id == right_provider_id:
+            raise ValueError("identity review requires two distinct provider IDs")
         left, right = sorted((left_provider_id, right_provider_id))
         timestamp = self._utc(reviewed_at_utc)
         with closing(self._connect()) as db:
