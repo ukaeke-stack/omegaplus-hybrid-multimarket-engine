@@ -5,7 +5,7 @@ candidates and never changes the provider allowlist or feed authorization.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import datetime
 from typing import Iterable
 
@@ -26,15 +26,15 @@ class ProviderCandidateIntakeResult:
     provider_ids: tuple[str, ...]
 
 
-def _candidate_from_registry(record: dict) -> ProviderSourceCandidate:
-    values = {
-        field: record[field]
-        for field in ProviderSourceCandidate.__dataclass_fields__
-    }
-    values["rights_status"] = RightsStatus(values["rights_status"])
-    if values["reviewed_at"] is not None:
-        values["reviewed_at"] = datetime.fromisoformat(values["reviewed_at"])
-    return ProviderSourceCandidate(**values)
+def _same_discovery_evidence(record: dict, candidate: ProviderSourceCandidate) -> bool:
+    # Review state is stored separately from immutable discovery evidence.
+    # An approved candidate must remain idempotently rediscoverable.
+    review_fields = {"rights_status", "approved_by", "reviewed_at"}
+    return all(
+        record.get(field.name) == getattr(candidate, field.name)
+        for field in fields(ProviderSourceCandidate)
+        if field.name not in review_fields
+    )
 
 
 def discover_and_record_provider_candidates(
@@ -47,9 +47,9 @@ def discover_and_record_provider_candidates(
     """Discover leads and persist them idempotently for explicit human review.
 
     The complete result is checked for conflicting identities before the first
-    write. Existing provider IDs are immutable: changed evidence is rejected
-    rather than silently replacing the original candidate. Re-running the same
-    search is safe and does not create duplicate review records.
+    write. Existing provider IDs are immutable: changed discovery evidence is
+    rejected rather than silently replacing the original candidate. Re-running
+    the same search is safe and does not create duplicate review records.
     """
     if not isinstance(registry, ProviderCandidateRegistry):
         raise TypeError("registry must be ProviderCandidateRegistry")
@@ -73,7 +73,7 @@ def discover_and_record_provider_candidates(
     # Preflight all known identities before writing any new candidate.
     for provider_id, candidate in by_provider.items():
         existing = registry.get_candidate(provider_id)
-        if existing is not None and _candidate_from_registry(existing) != candidate:
+        if existing is not None and not _same_discovery_evidence(existing, candidate):
             raise ValueError(
                 "provider candidate identity already exists with different evidence"
             )
