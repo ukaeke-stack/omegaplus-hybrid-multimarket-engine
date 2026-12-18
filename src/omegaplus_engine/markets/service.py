@@ -267,24 +267,8 @@ def run_scheduled_discovery_cycle(
                 clock=clock, initial_now=now,
                 require_snapshot=observation_ledger is not None,
             )
-            if observation_ledger is not None:
-                authorization = capture_authorizations.get(provider_id)
-                if authorization is None:
-                    raise PermissionError("provider has no active capture authorization")
-                if snapshot is None:
-                    raise TypeError("ledger-enabled provider fetch returned no observation snapshot")
-                # Stamp the response at the local post-fetch capture boundary.
-                # Never trust an adapter-supplied timestamp to extend expired rights.
-                capture_instant = fetch_completed_at.astimezone(timezone.utc)
-                captured_observation = replace(
-                    snapshot.observation, observed_at_utc=capture_instant
-                )
-                capture_provider_observation_batch(
-                    captured_observation, observation_ledger,
-                    authorization=authorization,
-                    authorized_providers=policy.authorized_providers,
-                    captured_at_utc=capture_instant,
-                )
+            if observation_ledger is not None and snapshot is None:
+                raise TypeError("ledger-enabled provider fetch returned no observation snapshot")
             if any(offer.provider != provider_id for offer in provider_offers):
                 raise ValueError("market adapter returned an offer for a different provider")
             if any(not offer.source_authorized for offer in provider_offers):
@@ -302,6 +286,25 @@ def run_scheduled_discovery_cycle(
                     raise ValueError("provider offer is stale")
                 if age < -maximum_future_skew_seconds:
                     raise ValueError("provider offer timestamp is in the future")
+            # Commit evidence only after every offer in this response has passed
+            # identity, authorization, and timestamp checks. Invalid batches must
+            # not enter the observation ledger even when their raw payload exists.
+            if observation_ledger is not None:
+                authorization = capture_authorizations.get(provider_id)
+                if authorization is None:
+                    raise PermissionError("provider has no active capture authorization")
+                if snapshot is None:
+                    raise TypeError("ledger-enabled provider fetch returned no observation snapshot")
+                capture_instant = fetch_completed_at.astimezone(timezone.utc)
+                captured_observation = replace(
+                    snapshot.observation, observed_at_utc=capture_instant
+                )
+                capture_provider_observation_batch(
+                    captured_observation, observation_ledger,
+                    authorization=authorization,
+                    authorized_providers=policy.authorized_providers,
+                    captured_at_utc=capture_instant,
+                )
         except Exception as exc:
             decision = classify_provider_failure(exc)
             lease_still_owned = polling_registry.owns_active_lease(
