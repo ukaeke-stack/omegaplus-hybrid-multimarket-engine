@@ -342,3 +342,23 @@ def test_bounded_state_retry_exhaustion_is_not_a_confirmed_suspension(tmp_path):
 def test_sqlite_lock_timeout_rejects_invalid_configuration(timeout):
     with pytest.raises(ValueError, match="finite non-negative"):
         MarketEligibilityRegistry(lock_timeout_seconds=timeout)
+
+
+def test_bounded_state_retry_does_not_retry_non_lock_operational_errors(monkeypatch):
+    registry = MarketEligibilityRegistry()
+    calls = []
+
+    def fail_with_io_error(*args, **kwargs):
+        calls.append((args, kwargs))
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(registry, "set_state", fail_with_io_error)
+    with pytest.raises(sqlite3.OperationalError, match="disk I/O error"):
+        registry.set_state_with_retry(
+            "over_2_5", "suspended", reason="integrity alert",
+            actor="safety-operator", occurred_at_utc=NOW,
+            max_attempts=5, initial_backoff_seconds=0,
+            max_backoff_seconds=0,
+        )
+    assert len(calls) == 1
+    registry.close()
