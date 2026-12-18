@@ -9,9 +9,9 @@ from omegaplus_engine.markets.operational_incident_workflow import OperationalIn
 NOW = datetime(2026, 12, 18, 16, 0, tzinfo=timezone.utc)
 
 
-def snapshot(*, due_minutes=40):
+def snapshot(*, due_minutes=40, generated_at=NOW):
     return {
-        "generated_at_utc": NOW.isoformat(),
+        "generated_at_utc": generated_at.isoformat(),
         "items": [{
             "provider_id": "provider-a", "evidence_kind": "terms",
             "retry_state": "scheduled",
@@ -84,7 +84,10 @@ def test_reappearing_incident_is_raised_again_after_resolution(tmp_path):
         {"generated_at_utc": (NOW + timedelta(minutes=1)).isoformat(), "items": []},
         now_utc=NOW + timedelta(minutes=1)
     )
-    again = workflow.evaluate(snapshot(), now_utc=NOW + timedelta(minutes=2))
+    again = workflow.evaluate(
+        snapshot(generated_at=NOW + timedelta(minutes=2)),
+        now_utc=NOW + timedelta(minutes=2),
+    )
     assert again["lifecycle"]["raised"] == (key,)
     assert [event["state"] for event in ledger.event_history(key)] == [
         "active", "resolved", "active"
