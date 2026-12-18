@@ -105,6 +105,10 @@ def audit_league_season_payload(
                 feature: _nested_value(raw_coverage, path)
                 for feature, path in FEATURE_PATHS.items()
             }
+            # The provider's fixtures field is a nested feature object, not a
+            # boolean assertion that fixture coverage is complete.
+            if isinstance(flags.get("fixtures"), dict):
+                flags["fixtures"] = None
             for feature, flag in flags.items():
                 if flag not in (True, False, None):
                     raise ValueError(f"invalid provider coverage flag for {feature}")
