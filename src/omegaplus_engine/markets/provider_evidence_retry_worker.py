@@ -196,6 +196,19 @@ class EvidenceRetryWorker:
             counts["claimed"] += 1
             provider_id = retry["provider_id"]
             kind = retry["evidence_kind"]
+            # A different worker may have completed this retry after our due snapshot
+            # was read. Recheck that this exact event is still the latest due event.
+            still_due = {
+                int(item["retry_event_id"])
+                for item in self.registry.due_evidence_retries(now_utc=now)
+            }
+            if int(retry["retry_event_id"]) not in still_due:
+                self._finish(
+                    retry,token,attempt,now=now,event_type="superseded",
+                    safe_code="retry_event_no_longer_current",terminal=True,
+                )
+                counts["skipped"] += 1
+                continue
             candidate = self.registry.get_candidate(provider_id)
             allowed = self.registry.eligible_providers(purpose="live_capture", now_utc=now)
             expected_url = None
