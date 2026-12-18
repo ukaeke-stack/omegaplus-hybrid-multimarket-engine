@@ -30,12 +30,14 @@ def run_discovery_cycle(
         offers.extend(adapter.fetch_market_offers())
     discoveries = discover_markets(offers, policy=policy)
     registry.record(discoveries)
-    newly_queued = registry.enqueue_training(
+    registry.enqueue_training(
         tuple(market.contract_id for market in discoveries if market.eligible)
     )
     if training_dispatch is not None:
         by_id = {market.contract_id: market for market in discoveries}
-        for contract_id in newly_queued:
+        # Retry pending contracts only when the current authorized feed confirms
+        # the same eligible contract is still present.
+        for contract_id in registry.pending_training():
             market = by_id[contract_id]
             try:
                 # The receiver must be idempotent on contract_id: delivery is
