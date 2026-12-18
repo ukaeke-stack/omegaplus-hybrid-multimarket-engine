@@ -49,6 +49,12 @@ class ApiFootballClient:
         self._max_retries = max_retries
         self._opener = opener
         self._sleep = sleep
+        self._last_quota: dict[str, str] = {}
+
+    @property
+    def last_quota(self) -> dict[str, str]:
+        """Return the latest allowlisted provider quota headers, if supplied."""
+        return dict(self._last_quota)
 
     def _get_json(self, path: str, params: dict[str, str | int]) -> dict:
         url = f"{self._base_url}/{path.lstrip('/')}?{urlencode(params)}"
@@ -66,6 +72,19 @@ class ApiFootballClient:
                 with self._opener(request, timeout=self._timeout) as response:
                     status = getattr(response, "status", 200)
                     raw = response.read()
+                    headers = getattr(response, "headers", None)
+                    allowed_quota_headers = (
+                        "x-ratelimit-requests-limit",
+                        "x-ratelimit-requests-remaining",
+                        "x-ratelimit-limit",
+                        "x-ratelimit-remaining",
+                    )
+                    if headers is not None:
+                        self._last_quota = {
+                            name: str(headers.get(name))
+                            for name in allowed_quota_headers
+                            if headers.get(name) is not None
+                        }
                 if status != 200:
                     raise ApiFootballError(f"API-Football returned HTTP {status}.")
                 try:
