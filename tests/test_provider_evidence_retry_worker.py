@@ -132,5 +132,5 @@ def test_worker_reclaims_expired_lease_and_caps_attempts(tmp_path):
     assert [event["event_type"] for event in history] == ["lease_reclaimed","completed"]
     assert history[0]["attempt_number"] == 2
 
-    # A subsequent retry event has a new ID; this completed event cannot be replayed.
-    assert worker.run_due_once()["skipped"] == 1
+    # The registry has closed the due event; no duplicate dispatch is available.
+    assert worker.run_due_once()["claimed"] == 0
