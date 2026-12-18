@@ -212,12 +212,20 @@ class SQLiteTrainingWorker:
                 "SELECT * FROM training_jobs WHERE idempotency_key=?",
                 (claim.idempotency_key,),
             ).fetchone()
-            if row is None or row["lease_token"] != claim.lease_token:
+            if row is None:
                 db.rollback()
                 raise TrainingLeaseLost("training lease is no longer current")
+            # A completion receipt is idempotent only for the exact lease that
+            # committed it. Older/reclaimed workers remain fenced out.
             if row["status"] == "completed":
-                db.commit()
-                return False
+                if row["lease_token"] == claim.lease_token:
+                    db.commit()
+                    return False
+                db.rollback()
+                raise TrainingLeaseLost("training lease is no longer current")
+            if row["lease_token"] != claim.lease_token:
+                db.rollback()
+                raise TrainingLeaseLost("training lease is no longer current")
             if row["status"] != "processing" or row["lease_owner"] != claim.worker_id:
                 db.rollback()
                 raise TrainingLeaseLost("training lease is no longer current")
@@ -226,7 +234,7 @@ class SQLiteTrainingWorker:
                 raise TrainingLeaseLost("training lease expired before completion")
             db.execute(
                 """UPDATE training_jobs SET status='completed',completed_at=?,
-                   updated_at=?,lease_owner=NULL,lease_token=NULL,lease_expires_at=NULL
+                   updated_at=?,lease_owner=NULL,lease_expires_at=NULL
                    WHERE idempotency_key=?""",
                 (current_text, current_text, claim.idempotency_key),
             )
