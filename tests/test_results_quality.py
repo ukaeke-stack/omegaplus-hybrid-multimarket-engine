@@ -102,3 +102,35 @@ def test_equivalent_offset_kickoffs_do_not_create_false_match_identity_conflict(
         ),
     ])
     assert "conflicting_match_identity" not in report["finding_codes"]
+
+
+
+def test_flags_whitespace_only_identity_fields():
+    report = audit_result_observations([
+        observation(home_team="   "),
+    ])
+    assert "invalid_identity_fields" in report["finding_codes"]
+    finding = next(
+        item for item in report["findings"]
+        if item["code"] == "invalid_identity_fields"
+    )
+    assert finding["fields"] == ["home_team"]
+
+
+def test_flags_non_string_identity_fields():
+    report = audit_result_observations([
+        observation(competition=123),
+    ])
+    assert "invalid_identity_fields" in report["finding_codes"]
+
+
+def test_malformed_identity_does_not_create_false_cross_provider_conflict():
+    report = audit_result_observations([
+        observation(match_id="provider-a:12", source="provider-a"),
+        observation(
+            match_id="   ", source="provider-b", home_goals=4,
+            observation_fingerprint="sha256:other",
+        ),
+    ])
+    assert "invalid_identity_fields" in report["finding_codes"]
+    assert "cross_provider_fixture_score_conflict" not in report["finding_codes"]

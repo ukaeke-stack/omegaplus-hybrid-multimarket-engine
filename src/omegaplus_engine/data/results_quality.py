@@ -27,13 +27,29 @@ def audit_result_observations(
         "observation_fingerprint",
     )
     for index, row in enumerate(observations):
-        missing = [key for key in required if row.get(key) in (None, "")]
+        missing = [key for key in required if row.get(key) is None or row.get(key) == ""]
         if missing:
             findings.append({
                 "code": "missing_required_fields",
                 "observation_index": index,
                 "fields": missing,
             })
+            continue
+        text_fields = (
+            "match_id", "competition", "home_team", "away_team", "source",
+            "observation_fingerprint",
+        )
+        invalid_text = [
+            key for key in text_fields
+            if not isinstance(row.get(key), str) or not row[key].strip()
+        ]
+        if invalid_text:
+            findings.append({
+                "code": "invalid_identity_fields",
+                "observation_index": index,
+                "fields": invalid_text,
+            })
+            # Do not let malformed identities participate in conflict grouping.
             continue
         try:
             kickoff = datetime.fromisoformat(str(row["kickoff_utc"]).replace("Z", "+00:00"))
@@ -89,7 +105,14 @@ def audit_result_observations(
             })
 
     by_fixture: dict[tuple[str, str, str, str], list[dict[str, object]]] = {}
+    fixture_identity_fields = ("match_id", "competition", "home_team", "away_team", "source")
     for row in observations:
+        # Rows rejected above must not re-enter cross-provider grouping here.
+        if any(
+            not isinstance(row.get(field), str) or not row[field].strip()
+            for field in fixture_identity_fields
+        ):
+            continue
         identity = (
             " ".join(str(row.get("competition", "")).casefold().split()),
             _canonical_kickoff(row.get("kickoff_utc", "")),
