@@ -11,6 +11,7 @@ from enum import Enum
 import hashlib
 import json
 import math
+import os
 import sqlite3
 import threading
 
@@ -165,8 +166,9 @@ class MarketEligibilityRegistry:
     ) -> dict:
         """Retry transient SQLite lock contention without changing event identity.
 
-        This is an in-process bounded retry, not a durable queue. Callers must
-        treat exhaustion as an unconfirmed state change and escalate it.
+        This is an in-process bounded retry, not a durable queue. For failed
+        suspension/rejection writes, an optional independent incident journal
+        records the request as unconfirmed while the original error propagates.
         """
         import time
 
@@ -191,6 +193,9 @@ class MarketEligibilityRegistry:
             if selected_state not in {MarketEligibilityState.SUSPENDED, MarketEligibilityState.REJECTED}:
                 return
             try:
+                journal_database = getattr(incident_journal, "database", None)
+                if journal_database is not None and os.path.abspath(str(journal_database)) == os.path.abspath(self.database):
+                    raise ValueError("safety incident journal must use a separate database file")
                 incident_journal.record_unconfirmed(
                     market_id=market_id, requested_state=selected_state.value,
                     reason=reason, actor=actor, source_database=self.database,
