@@ -46,7 +46,7 @@ def ordered_temporal_cluster_ids(
         fixture_ids.add(fixture_id)
         cluster_id = assignments.get(fixture_id)
         if not isinstance(cluster_id, str) or not cluster_id.strip():
-            raise ValueError("every fixture must have a non-empty cluster assignment")
+            raise ValueError("every fixture must have a non-empty cluster assignment; assignments must exactly cover manifest fixtures")
         kickoff = _parse_time(row.get("kickoff_at_utc"))
         intervals.setdefault(cluster_id.strip(), []).append(kickoff)
 
@@ -84,8 +84,8 @@ def resample_paired_temporal_cluster_deltas(
     ids = list(ordered_cluster_ids)
     if len(ids) < 2 or len(ids) != len(set(ids)):
         raise ValueError("ordered_cluster_ids must contain at least two unique IDs")
-    if set(earlier) != set(ids) or set(later) != set(ids):
-        raise ValueError("both holdout windows must contain the exact ordered cluster IDs")
+    if (tuple(earlier) != tuple(ids) or tuple(later) != tuple(ids)):
+        raise ValueError("both holdout windows must contain the exact ordered cluster IDs in insertion order")
     if (isinstance(block_length, bool) or not isinstance(block_length, int)
             or block_length < 2 or block_length > len(ids)):
         raise ValueError("block_length must be an integer from 2 through cluster count")
