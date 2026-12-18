@@ -176,6 +176,11 @@ class ObservationOfferProcessor:
         if offer.provider not in self._policy.authorized_providers:
             raise PermissionError("decoded_offer_provider_not_in_discovery_allowlist")
         if offer.source_observed_at is not None:
+            if (
+                offer.source_observed_at.tzinfo is None
+                or offer.source_observed_at.utcoffset() is None
+            ):
+                raise ValueError("provider_source_timestamp_must_be_timezone_aware")
             source_observed = offer.source_observed_at.astimezone(timezone.utc)
             if source_observed > observed_at:
                 raise ValueError("provider_source_timestamp_after_capture")
