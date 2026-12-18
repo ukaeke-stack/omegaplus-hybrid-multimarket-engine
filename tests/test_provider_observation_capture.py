@@ -115,3 +115,71 @@ def test_capture_keeps_multiple_record_ids_tied_to_same_response(tmp_path):
     observed = ledger.observations_as_of(NOW)
     assert [row["source_record_id"] for row in observed] == ["m-1", "m-2"]
     assert len({row["payload_sha256"] for row in observed}) == 1
+
+
+def test_scheduled_cycle_captures_same_response_snapshot_before_discovery(tmp_path):
+    from omegaplus_engine.data.observation_ledger import ObservationLedger
+    from omegaplus_engine.markets.capture import (
+        CaptureAuthorization, ProviderMarketSnapshot, ProviderObservationBatch,
+        ProviderObservationRecord,
+    )
+
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    authorization = CaptureAuthorization(
+        "licensed-feed", "approval:feed", "rights:feed",
+        NOW.replace(year=2026, month=1), NOW.replace(year=2027, month=1),
+    )
+    response = b'{"id":"total-2.5","status":"active"}'
+    captured_at = NOW
+
+    class SnapshotAdapter(Adapter):
+        def fetch_market_snapshot(self):
+            observed_offer = replace(offer(), external_market_id="total-2.5")
+            observation = ProviderObservationBatch(
+                provider_id="licensed-feed",
+                source_endpoint="https://feed.example.test/markets",
+                observed_at_utc=captured_at,
+                raw_payload=response,
+                records=(ProviderObservationRecord("total-2.5"),),
+                collector_version="test-collector",
+                response_status=200,
+                response_headers={"content-type": "application/json"},
+            )
+            return ProviderMarketSnapshot((observed_offer,), observation)
+
+        def fetch_market_offers(self):
+            raise AssertionError("must not make a second provider request")
+
+    result = _run_scheduled_discovery_cycle(
+        [SnapshotAdapter()], *setup(tmp_path),
+        now=NOW, intervals_seconds={"licensed-feed": 60},
+        policy=DiscoveryPolicy(authorized_providers=ALLOWED),
+        observation_ledger=ledger,
+        capture_authorizations={"licensed-feed": authorization},
+        clock=lambda: NOW,
+    )
+    assert len(result.discoveries) == 1
+    rows = ledger.observations_as_of(NOW)
+    assert len(rows) == 1
+    assert rows[0]["raw_payload"] == response
+    assert rows[0]["source_record_id"] == "total-2.5"
+
+
+def test_ledger_enabled_cycle_rejects_adapter_without_snapshot_contract(tmp_path):
+    from omegaplus_engine.data.observation_ledger import ObservationLedger
+    from omegaplus_engine.markets.capture import CaptureAuthorization
+
+    authorization = CaptureAuthorization(
+        "licensed-feed", "approval:feed", "rights:feed",
+        NOW.replace(year=2026, month=1), NOW.replace(year=2027, month=1),
+    )
+    result = _run_scheduled_discovery_cycle(
+        [Adapter()], *setup(tmp_path), now=NOW,
+        intervals_seconds={"licensed-feed": 60},
+        policy=DiscoveryPolicy(authorized_providers=ALLOWED),
+        observation_ledger=ObservationLedger(tmp_path / "observations.sqlite"),
+        capture_authorizations={"licensed-feed": authorization},
+        clock=lambda: NOW,
+    )
+    assert result.discoveries == ()
+    assert result.failures[0].error_code == "TypeError"
