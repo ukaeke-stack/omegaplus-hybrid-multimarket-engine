@@ -41,10 +41,10 @@ def fixture_records():
     return records
 
 
-def audit(records):
+def audit(records, cutoff="2026-01-01T00:00:00+00:00"):
     return audit_over25_holdout_provenance(
         records, dataset_id="dataset-2026-a",
-        collection_cutoff_at="2026-01-01T00:00:00+00:00",
+        collection_cutoff_at=cutoff,
         frozen_artifacts=ARTIFACTS,
     )
 
@@ -83,7 +83,7 @@ def test_detects_post_kickoff_and_post_prediction_features():
 def test_detects_prediction_timestamp_after_kickoff_and_late_cutoff():
     records = fixture_records()
     records[0]["prediction_at"] = "2026-01-04T00:00:00+00:00"
-    report = audit(records)
+    report = audit(records, cutoff="2026-01-05T00:00:00+00:00")
     assert any(item["code"] == "prediction_not_pre_match"
                for item in report["findings"])
     assert any(item["code"] == "collection_cutoff_after_prediction"
