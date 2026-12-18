@@ -414,3 +414,19 @@ def test_rejects_malformed_fixture_entry_before_import():
     )
     with pytest.raises(ApiFootballError, match="malformed fixture entry"):
         client.fetch_completed_fixtures("2026-12-18")
+
+
+@pytest.mark.parametrize("bad_status", [None, [], {}, 7])
+def test_rejects_malformed_completed_result_status(bad_status):
+    bad = fixture()
+    bad["fixture"]["status"]["short"] = bad_status
+    with pytest.raises(ApiFootballError, match="invalid status"):
+        completed_fixture_to_match_record(bad, retrieved_at_utc=NOW)
+
+
+@pytest.mark.parametrize("bad_retrieval_time", ["2026-12-18T20:00:00Z", 0, False])
+def test_rejects_non_datetime_retrieval_timestamp(bad_retrieval_time):
+    with pytest.raises(ValueError, match="must be a datetime"):
+        completed_fixture_to_match_record(
+            fixture(), retrieved_at_utc=bad_retrieval_time
+        )
