@@ -15,7 +15,7 @@ def test_constant_series_does_not_claim_an_effective_sample_size():
     result = temporal_dependence_profile([0.25] * 8)
     assert result["status"] == "constant_series_no_variation"
     assert result["effective_sample_size"] is None
-    assert result["autocorrelations"] == [None] * 8
+    assert result["autocorrelations"] == [None] * 7
 
 
 def test_max_lag_is_capped_at_n_minus_one():
