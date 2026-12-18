@@ -12,7 +12,7 @@ import sqlite3
 import secrets
 from contextlib import nullcontext
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -310,7 +310,7 @@ class ObservationLedger:
             raise ValueError("lease_seconds must be a positive integer")
         if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
             raise ValueError("limit must be a positive integer")
-        expires = (datetime.fromisoformat(now) + __import__("datetime").timedelta(seconds=lease_seconds)).isoformat()
+        expires = (datetime.fromisoformat(now) + timedelta(seconds=lease_seconds)).isoformat()
         claimed = []
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -327,14 +327,14 @@ class ObservationLedger:
                     (observation_id,),
                 ).fetchone()["lease_token"]
                 token = secrets.token_urlsafe(32)
-                connection.execute(
+                cursor = connection.execute(
                     """UPDATE observation_processing
                        SET lease_token=?, lease_owner=?, lease_expires_at_utc=?, updated_at_utc=?
                        WHERE observation_id=? AND status='pending'
                          AND (lease_token IS NULL OR lease_expires_at_utc <= ?)""",
                     (token, worker_id, expires, now, observation_id, now),
                 )
-                if connection.total_changes:
+                if cursor.rowcount == 1:
                     connection.execute(
                         """INSERT INTO observation_processing_lease_events
                            (observation_id,event_type,worker_id,lease_expires_at_utc,event_at_utc)
