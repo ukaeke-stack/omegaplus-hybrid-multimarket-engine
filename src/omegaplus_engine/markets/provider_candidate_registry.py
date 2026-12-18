@@ -61,6 +61,26 @@ class ProviderCandidateRegistry:
                 CREATE TRIGGER IF NOT EXISTS provider_discovery_failures_no_delete
                 BEFORE DELETE ON provider_discovery_failures
                 BEGIN SELECT RAISE(ABORT, 'provider discovery failure history is append-only'); END;
+                CREATE TABLE IF NOT EXISTS provider_identity_review_events (
+                    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    left_provider_id TEXT NOT NULL,
+                    right_provider_id TEXT NOT NULL,
+                    decision TEXT NOT NULL,
+                    reviewer_id TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    evidence_references_json TEXT NOT NULL,
+                    reviewed_at_utc TEXT NOT NULL,
+                    FOREIGN KEY(left_provider_id) REFERENCES provider_candidates(provider_id),
+                    FOREIGN KEY(right_provider_id) REFERENCES provider_candidates(provider_id),
+                    CHECK(left_provider_id < right_provider_id),
+                    CHECK(decision IN ('same_entity','distinct_entities','inconclusive'))
+                );
+                CREATE TRIGGER IF NOT EXISTS provider_identity_review_events_no_update
+                BEFORE UPDATE ON provider_identity_review_events
+                BEGIN SELECT RAISE(ABORT, 'provider identity review history is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS provider_identity_review_events_no_delete
+                BEFORE DELETE ON provider_identity_review_events
+                BEGIN SELECT RAISE(ABORT, 'provider identity review history is append-only'); END;
                 CREATE TABLE IF NOT EXISTS provider_review_events (
                     event_id INTEGER PRIMARY KEY AUTOINCREMENT,
                     provider_id TEXT NOT NULL,
@@ -320,6 +340,71 @@ class ProviderCandidateRegistry:
             )
             db.commit()
             return int(cursor.lastrowid)
+
+    def review_identity_match(
+        self, left_provider_id: str, right_provider_id: str, *, decision: str,
+        reviewer_id: str, reason: str, evidence_references: tuple[str, ...],
+        reviewed_at_utc: datetime,
+    ) -> int:
+        """Append a human identity decision; never merge or authorize either feed."""
+        allowed = {"same_entity", "distinct_entities", "inconclusive"}
+        if decision not in allowed:
+            raise ValueError("identity decision must be same_entity, distinct_entities, or inconclusive")
+        if not left_provider_id.strip() or not right_provider_id.strip():
+            raise ValueError("both provider IDs are required")
+        if left_provider_id == right_provider_id:
+            raise ValueError("identity review requires two distinct provider IDs")
+        if not reviewer_id.strip() or not reason.strip():
+            raise ValueError("reviewer identity and reason are required")
+        if not evidence_references or any(not ref.strip() for ref in evidence_references):
+            raise ValueError("at least one evidence reference is required")
+        left, right = sorted((left_provider_id, right_provider_id))
+        timestamp = self._utc(reviewed_at_utc)
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            for provider_id in (left, right):
+                if db.execute(
+                    "SELECT 1 FROM provider_candidates WHERE provider_id=?", (provider_id,)
+                ).fetchone() is None:
+                    raise KeyError("both provider candidates must already exist")
+            cursor = db.execute(
+                """INSERT INTO provider_identity_review_events
+                   (left_provider_id,right_provider_id,decision,reviewer_id,reason,
+                    evidence_references_json,reviewed_at_utc)
+                   VALUES(?,?,?,?,?,?,?)""",
+                (left, right, decision, reviewer_id, reason,
+                 json.dumps(evidence_references, separators=(",", ":")), timestamp),
+            )
+            db.commit()
+            return int(cursor.lastrowid)
+
+    def identity_review_history(
+        self, left_provider_id: str | None = None, right_provider_id: str | None = None,
+    ) -> tuple[dict, ...]:
+        with closing(self._connect()) as db:
+            if left_provider_id is None and right_provider_id is None:
+                rows = db.execute(
+                    "SELECT * FROM provider_identity_review_events ORDER BY event_id"
+                ).fetchall()
+            else:
+                rows = db.execute(
+                    """SELECT * FROM provider_identity_review_events
+                       WHERE (? IS NULL OR left_provider_id=? OR right_provider_id=?)
+                         AND (? IS NULL OR left_provider_id=? OR right_provider_id=?)
+                       ORDER BY event_id""",
+                    (left_provider_id, left_provider_id, left_provider_id,
+                     right_provider_id, right_provider_id, right_provider_id),
+                ).fetchall()
+        return tuple({
+            "event_id": row["event_id"],
+            "left_provider_id": row["left_provider_id"],
+            "right_provider_id": row["right_provider_id"],
+            "decision": row["decision"],
+            "reviewer_id": row["reviewer_id"],
+            "reason": row["reason"],
+            "evidence_references": tuple(json.loads(row["evidence_references_json"])),
+            "reviewed_at_utc": row["reviewed_at_utc"],
+        } for row in rows)
 
     def get_candidate(self, provider_id: str) -> dict | None:
         with closing(self._connect()) as db:
