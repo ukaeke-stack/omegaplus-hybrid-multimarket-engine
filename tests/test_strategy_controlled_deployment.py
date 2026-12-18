@@ -172,6 +172,7 @@ def test_idempotency_key_is_bound_to_expected_prior_artifact_digest():
     target = FakeTarget()
     adapter, candidate, _ = setup(target=target)
     args = {
+        "authorization_id": "test-authorization",
         "policy_evidence": candidate, "release_id": "release-2",
         "expected_current_release_id": None, "expected_current_digest": None,
         "idempotency_key": "stable-key", "now": NOW,
@@ -202,6 +203,7 @@ def test_ambiguous_target_failure_is_not_silently_retried():
     target = FakeTarget(fail=True)
     adapter, candidate, _ = setup(target=target)
     args = {
+        "authorization_id": "test-authorization",
         "policy_evidence": candidate, "release_id": "release-2",
         "expected_current_release_id": None, "idempotency_key": "deploy-2", "now": NOW,
     }
