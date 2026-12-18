@@ -39,7 +39,7 @@ def test_evaluator_detects_dead_letters_expired_leases_and_old_queue_age(tmp_pat
                   occurred_at_utc=NOW - timedelta(minutes=10))
     queue.enqueue("market-expired", "rejected", reason="bad provenance", actor="operator",
                   occurred_at_utc=NOW - timedelta(minutes=10))
-    dead_claim = queue.claim("worker", now=NOW - timedelta(minutes=9))
+    dead_claim = queue.claim("worker", now=NOW - timedelta(minutes=9), lease_seconds=600)
     queue.fail(dead_claim["operation_id"], dead_claim["lease_token"],
                error="permanent", retryable=False, now=NOW - timedelta(minutes=8))
     queue.claim("worker-expire", now=NOW - timedelta(minutes=7), lease_seconds=1)
