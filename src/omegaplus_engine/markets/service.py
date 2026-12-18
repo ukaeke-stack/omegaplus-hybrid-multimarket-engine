@@ -65,18 +65,18 @@ def run_discovery_cycle(
         tuple(market.contract_id for market in discoveries if market.eligible)
     )
     if training_dispatch is not None:
-        by_id = {market.contract_id: market for market in discoveries}
-        for contract_id in registry.pending_training():
-            market = by_id.get(contract_id)
-            if market is None or not market.eligible:
+        for market in registry.pending_training_markets():
+            if not market.eligible:
                 continue
             try:
                 training_dispatch(market)
             except Exception as exc:
-                registry.record_training_dispatch_failure(contract_id, type(exc).__name__)
+                registry.record_training_dispatch_failure(
+                    market.contract_id, type(exc).__name__
+                )
                 raise
             else:
-                registry.mark_training_dispatched(contract_id)
+                registry.mark_training_dispatched(market.contract_id)
     return discoveries
 
 
@@ -343,18 +343,18 @@ def run_scheduled_discovery_cycle(
         tuple(market.contract_id for market in discoveries if market.eligible)
     )
     if training_dispatch is not None:
-        by_id = {market.contract_id: market for market in discoveries}
-        for contract_id in registry.pending_training():
-            market = by_id.get(contract_id)
-            if market is None or not market.eligible:
+        for market in registry.pending_training_markets():
+            if not market.eligible:
                 continue
             try:
                 training_dispatch(market)
             except Exception as exc:
-                registry.record_training_dispatch_failure(contract_id, type(exc).__name__)
+                registry.record_training_dispatch_failure(
+                    market.contract_id, type(exc).__name__
+                )
                 raise
             else:
-                registry.mark_training_dispatched(contract_id)
+                registry.mark_training_dispatched(market.contract_id)
     return ScheduledDiscoveryResult(
         tuple(discoveries), tuple(polled), tuple(skipped), tuple(failures),
         tuple(quarantined),
