@@ -1,0 +1,87 @@
+[
+  {
+    "provider_id": "api_football",
+    "display_name": "API-Football",
+    "category": "commercial_api",
+    "website_url": "https://www.api-football.com/",
+    "documentation_url": "https://www.api-football.com/documentation",
+    "coverage_url": "https://www.api-football.com/coverage",
+    "evidence_summary": "Public coverage page lists Nigeria NPFL and Federation Cup, and international CAF competitions. Public pricing page advertises a free tier with 100 requests/day and paid tiers; free plan has season limitations.",
+    "evidence_checked_at": "2026-12-18",
+    "claims": [
+      "Nigeria NPFL and Federation Cup appear in the published competition catalogue",
+      "Africa Cup of Nations competitions appear in the published international catalogue",
+      "Published pricing advertises 100 requests/day on the free tier; historical season access is limited on free tier",
+      "Coverage may vary by season and fixture; per-season field depth still requires endpoint-level verification"
+    ],
+    "review_status": "candidate"
+  },
+  {
+    "provider_id": "sportmonks",
+    "display_name": "Sportmonks Football API",
+    "category": "commercial_api",
+    "website_url": "https://www.sportmonks.com/football-api/",
+    "documentation_url": "https://docs.sportmonks.com/football/",
+    "coverage_url": "https://www.sportmonks.com/football-api/",
+    "evidence_summary": "Provider describes coverage of more than 2,200 leagues and cups and a free plan limited to two named European leagues. Exact Nigeria/NPFL season and field coverage must be checked in its coverage catalogue before selection.",
+    "evidence_checked_at": "2026-12-18",
+    "claims": [
+      "Provider advertises more than 2,200 leagues and cups",
+      "Provider describes a free plan with Danish Superliga and Scottish Premiership",
+      "Provider states that event data is checked through internal data operations and automated cross-checks",
+      "Exact NPFL coverage, historical depth, commercial rights and costs remain unverified"
+    ],
+    "review_status": "candidate"
+  },
+  {
+    "provider_id": "goalserve",
+    "display_name": "Goalserve Soccer API",
+    "category": "commercial_api",
+    "website_url": "https://www.goalserve.com/en/sport-data-feeds/football-api/",
+    "documentation_url": "https://www.goalserve.com/en/sport-data-feeds/football-api/description",
+    "coverage_url": "https://www.goalserve.com/en/sport-data-feeds/football-api/coverage",
+    "evidence_summary": "Provider advertises more than 1,000 competitions, historical results back to 2006 and detailed player/team statistics from 2016. Competition-by-competition Nigeria coverage, price and contract terms require direct verification.",
+    "evidence_checked_at": "2026-12-18",
+    "claims": [
+      "Provider advertises more than 1,000 competitions",
+      "Provider advertises historical results back to 2006",
+      "Provider advertises detailed player and team statistics from 2016",
+      "Nigeria NPFL coverage and training/redistribution permissions are not yet verified"
+    ],
+    "review_status": "candidate"
+  },
+  {
+    "provider_id": "the_stats_api",
+    "display_name": "TheStatsAPI",
+    "category": "commercial_api",
+    "website_url": "https://www.thestatsapi.com/",
+    "documentation_url": "https://www.thestatsapi.com/docs",
+    "coverage_url": "https://www.thestatsapi.com/coverage",
+    "evidence_summary": "Public coverage page advertises 150 default competitions with expansion on request, results/fixtures/season history and per-competition data flags. Exact NPFL availability and contractual permissions need direct confirmation.",
+    "evidence_checked_at": "2026-12-18",
+    "claims": [
+      "Provider advertises 150 default competitions and up to 1,196 on request",
+      "Provider advertises match results, fixtures and season history for listed competitions",
+      "Provider shows data-depth flags for odds and expected goals by competition",
+      "NPFL availability, exact historical seasons, licence and price remain unverified"
+    ],
+    "review_status": "candidate"
+  },
+  {
+    "provider_id": "entity_sport",
+    "display_name": "Entity Sport Football API",
+    "category": "commercial_api",
+    "website_url": "https://www.entitysport.com/football-api/",
+    "documentation_url": "https://www.entitysport.com/football-api/",
+    "coverage_url": "https://www.entitysport.com/football-api/",
+    "evidence_summary": "Provider advertises 100+ leagues and 100+ countries, REST/JSON and WebSocket. Its page describes current and previous season data on paid plans and full multi-year archives on Enterprise; exact Africa/NPFL depth remains unverified.",
+    "evidence_checked_at": "2026-12-18",
+    "claims": [
+      "Provider advertises 100+ leagues across 100+ countries",
+      "Provider describes current and previous season data on paid plans",
+      "Provider describes multi-year historical archives on Enterprise",
+      "NPFL coverage, exact data fields, rate limits and training rights remain unverified"
+    ],
+    "review_status": "candidate"
+  }
+]
