@@ -471,3 +471,96 @@ def test_suspension_remains_responsive_and_blocks_midflight_forecast_result(monk
     forecasting.close()
     suspending.close()
     champion_registry.close()
+
+
+
+def test_candidate_pair_suspension_during_fit_prevents_shadow_ledger_append(monkeypatch, tmp_path):
+    import threading
+    import omegaplus_engine.strategy.runtime as runtime_module
+
+    champion_registry, active_champion = register_champion(monkeypatch)
+    research_candidate = candidate(180)
+    database = str(tmp_path / "candidate-suspension.sqlite")
+    forecasting = MarketEligibilityRegistry(database)
+    suspending = MarketEligibilityRegistry(database)
+    evidence = "sha256:" + "f" * 64
+    forecasting.set_state(
+        "over_2_5", "awaiting_human_approval",
+        reason="candidate runtime evidence ready", actor="research-operator",
+        occurred_at_utc=NOW, evidence_fingerprint=evidence,
+    )
+    forecasting.set_state(
+        "over_2_5", "approved", reason="candidate runtime evidence reviewed",
+        actor="named-reviewer", occurred_at_utc=NOW,
+        evidence_fingerprint=evidence,
+    )
+
+    ledger = ShadowForecastLedger()
+    fit_started = threading.Event()
+    release_fit = threading.Event()
+    suspension_finished = threading.Event()
+    errors = []
+    results = []
+    original_runner = runtime_module.run_strategy_candidate
+
+    def paused_runner(*args, **kwargs):
+        fit_started.set()
+        if not release_fit.wait(timeout=3):
+            raise TimeoutError("test did not release candidate fitting")
+        return original_runner(*args, **kwargs)
+
+    monkeypatch.setattr(runtime_module, "run_strategy_candidate", paused_runner)
+
+    def run_candidate():
+        try:
+            results.append(run_candidate_shadow_forecast(
+                champion_registry, research_candidate, active_champion, records(),
+                eligibility_registry=forecasting, ledger=ledger,
+                match_id="candidate-suspension-fixture",
+                competition="League",
+                kickoff_utc=NOW + timedelta(days=2),
+                fit_cutoff_utc=NOW - timedelta(days=1),
+                forecast_at_utc=NOW + timedelta(days=1),
+                candidate_frozen_at_utc=NOW,
+                research_dataset_fingerprint="sha256:" + "a" * 64,
+                expected_candidate_code_version="git:runtime-test",
+                expected_benchmark_code_version="git:runtime-test",
+                home_team="A", away_team="B",
+            ))
+        except Exception as exc:
+            errors.append(exc)
+
+    def suspend():
+        try:
+            suspending.set_state(
+                "over_2_5", "suspended", reason="candidate safety alert",
+                actor="safety-operator", occurred_at_utc=NOW + timedelta(minutes=1),
+            )
+        except Exception as exc:
+            errors.append(exc)
+        finally:
+            suspension_finished.set()
+
+    forecast_thread = threading.Thread(target=run_candidate)
+    suspension_thread = threading.Thread(target=suspend)
+    forecast_thread.start()
+    assert fit_started.wait(timeout=2)
+    suspension_thread.start()
+    assert suspension_finished.wait(timeout=1), "suspension must not wait for candidate fitting"
+    release_fit.set()
+    forecast_thread.join(timeout=3)
+    suspension_thread.join(timeout=3)
+
+    assert not forecast_thread.is_alive()
+    assert not suspension_thread.is_alive()
+    assert len(errors) == 1
+    assert isinstance(errors[0], PermissionError)
+    assert "suspended" in str(errors[0])
+    assert results == []
+    assert ledger.list_forecasts("over_2_5", research_candidate.candidate_id) == []
+    assert forecasting.get_state("over_2_5")["state"] == "suspended"
+
+    ledger.close()
+    forecasting.close()
+    suspending.close()
+    champion_registry.close()
