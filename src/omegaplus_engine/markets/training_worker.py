@@ -84,21 +84,34 @@ class SQLiteTrainingWorker:
                     BEFORE DELETE ON training_job_events
                     BEGIN SELECT RAISE(ABORT, 'training job events are append-only'); END;
             """)
-            # Upgrade databases created by SQLiteTrainingInbox.
-            columns = {row["name"] for row in db.execute("PRAGMA table_info(training_jobs)")}
-            additions = {
-                "lease_owner": "TEXT", "lease_token": "TEXT",
-                "lease_expires_at": "TEXT",
-                "attempts": "INTEGER NOT NULL DEFAULT 0",
-                "completed_at": "TEXT", "failure_code": "TEXT",
-            }
-            for name, definition in additions.items():
-                if name not in columns:
-                    db.execute(f"ALTER TABLE training_jobs ADD COLUMN {name} {definition}")
-            db.execute(
-                """CREATE INDEX IF NOT EXISTS training_jobs_claim_idx
-                   ON training_jobs(status, lease_expires_at, created_at)"""
-            )
+            # Serialize schema inspection and migration. Without this lock, two
+            # first-time workers can both observe a missing column and race the
+            # same ALTER TABLE, causing a duplicate-column failure.
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                # Upgrade databases created by SQLiteTrainingInbox.
+                columns = {
+                    row["name"] for row in db.execute("PRAGMA table_info(training_jobs)")
+                }
+                additions = {
+                    "lease_owner": "TEXT", "lease_token": "TEXT",
+                    "lease_expires_at": "TEXT",
+                    "attempts": "INTEGER NOT NULL DEFAULT 0",
+                    "completed_at": "TEXT", "failure_code": "TEXT",
+                }
+                for name, definition in additions.items():
+                    if name not in columns:
+                        db.execute(
+                            f"ALTER TABLE training_jobs ADD COLUMN {name} {definition}"
+                        )
+                db.execute(
+                    """CREATE INDEX IF NOT EXISTS training_jobs_claim_idx
+                       ON training_jobs(status, lease_expires_at, created_at)"""
+                )
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=15, isolation_level=None)
