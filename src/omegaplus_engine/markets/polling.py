@@ -21,8 +21,11 @@ class ProviderPollingRegistry:
                  maximum_backoff_seconds: int = 3600) -> None:
         if str(database_path) == ":memory:":
             raise ValueError("durable file-backed SQLite storage is required")
-        if lease_seconds < 1 or maximum_backoff_seconds < 1:
-            raise ValueError("lease and backoff limits must be positive")
+        if (isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int)
+                or isinstance(maximum_backoff_seconds, bool)
+                or not isinstance(maximum_backoff_seconds, int)
+                or lease_seconds < 1 or maximum_backoff_seconds < 1):
+            raise ValueError("lease and backoff limits must be positive integers")
         self.path = str(database_path)
         self.lease_seconds = lease_seconds
         self.maximum_backoff_seconds = maximum_backoff_seconds
@@ -55,8 +58,9 @@ class ProviderPollingRegistry:
             raise ValueError("provider_id must be non-empty")
         if provider_id not in authorized_providers:
             raise PermissionError("provider is not in the explicit allowlist")
-        if isinstance(interval_seconds, bool) or interval_seconds < 1:
-            raise ValueError("interval_seconds must be positive")
+        if (isinstance(interval_seconds, bool) or not isinstance(interval_seconds, int)
+                or interval_seconds < 1):
+            raise ValueError("interval_seconds must be a positive integer")
         stamp = _utc(now).isoformat()
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
@@ -99,6 +103,10 @@ class ProviderPollingRegistry:
 
     def finish(self, provider_id: str, *, lease_token: str, success: bool,
                now: datetime, error_code: str | None = None) -> None:
+        if not isinstance(lease_token, str) or not lease_token:
+            raise ValueError("lease_token must be non-empty")
+        if not isinstance(success, bool):
+            raise ValueError("success must be boolean")
         current = _utc(now)
         stamp = current.isoformat()
         with closing(self._connect()) as db:
