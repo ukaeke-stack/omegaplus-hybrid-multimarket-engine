@@ -181,7 +181,7 @@ def test_cross_store_integrity_verifier_detects_settlement_payload_tampering():
     )
     ledger._connection.execute("DROP TRIGGER shadow_settlements_no_update")
     ledger._connection.execute(
-        "UPDATE shadow_settlements SET payload_json='{}' "
+        "UPDATE shadow_settlements SET payload_json='{ }' "
         "WHERE market_id=? AND candidate_id=? AND match_id=?",
         (item.market_id, item.candidate_id, "fixture-39"),
     )
