@@ -102,6 +102,8 @@ def authorize_wager(
 
     if request.user_id != settings.user_id:
         reasons.append("account_scope_mismatch")
+    if not request.wager_id.strip():
+        reasons.append("wager_id_required")
     if not settings.enabled:
         reasons.append("user_opt_in_required")
     if not platform.live_execution_enabled:
@@ -128,7 +130,8 @@ def authorize_wager(
         reasons.append("per_wager_stake_limit_exceeded")
     if exposure + stake > min(settings.daily_budget, platform.maximum_daily_exposure):
         reasons.append("daily_exposure_limit_exceeded")
-    if loss > min(settings.daily_loss_limit, platform.maximum_daily_loss):
+    # Treat the full stake as the maximum possible loss for a single wager.
+    if loss + stake > min(settings.daily_loss_limit, platform.maximum_daily_loss):
         reasons.append("daily_loss_limit_exceeded")
     return WagerAuthorization(
         decision=WagerDecision.DENY if reasons else WagerDecision.ALLOW,
