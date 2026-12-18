@@ -248,6 +248,48 @@ def test_ledger_enabled_cycle_rejects_adapter_without_snapshot_contract(tmp_path
 
 
 
+def test_authorization_expiring_during_fetch_blocks_capture(tmp_path):
+    import time
+
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    start = datetime.now(timezone.utc)
+    authorization = CaptureAuthorization(
+        "licensed-feed", "approval:short", "rights:short",
+        start - timedelta(seconds=1), start + timedelta(milliseconds=10),
+    )
+
+    class SlowSnapshotAdapter:
+        provider_id = "licensed-feed"
+
+        def fetch_market_snapshot(self):
+            time.sleep(0.03)
+            observed_offer = replace(offer(), external_market_id="total-2.5")
+            observation = ProviderObservationBatch(
+                provider_id="licensed-feed",
+                source_endpoint="https://feed.example.test/markets",
+                observed_at_utc=start,
+                raw_payload=b'{"id":"total-2.5","status":"active"}',
+                records=(ProviderObservationRecord("total-2.5"),),
+                collector_version="test-collector",
+                response_status=200,
+                response_headers={"content-type": "application/json"},
+            )
+            return ProviderMarketSnapshot((observed_offer,), observation)
+
+    adapter = SlowSnapshotAdapter()
+    result = _run_scheduled_discovery_cycle(
+        [adapter], *setup(tmp_path), now=start,
+        intervals_seconds={"licensed-feed": 60},
+        policy=DiscoveryPolicy(authorized_providers=ALLOWED),
+        observation_ledger=ledger,
+        capture_authorizations={"licensed-feed": authorization},
+        clock=lambda: datetime.now(timezone.utc),
+    )
+    assert result.discoveries == ()
+    assert result.quarantined_providers == ("licensed-feed",)
+    assert ledger.observations_as_of(datetime.now(timezone.utc)) == []
+
+
 @pytest.mark.parametrize("valid_from,valid_until", [
     (NOW - timedelta(days=2), NOW - timedelta(seconds=1)),
     (NOW + timedelta(seconds=1), NOW + timedelta(days=2)),
