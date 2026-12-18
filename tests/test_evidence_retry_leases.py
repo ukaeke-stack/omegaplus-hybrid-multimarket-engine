@@ -227,3 +227,22 @@ def test_retry_after_worker_error_is_a_new_claim_not_a_lease_reclaim(tmp_path):
         event["event_type"]
         for event in registry.evidence_retry_lease_history("provider-a")
     ] == ["claimed", "worker_error", "claimed", "released"]
+
+
+def test_lease_is_expired_at_exact_expiry_timestamp(tmp_path):
+    registry = approved_registry(tmp_path / "registry.sqlite")
+    claim = registry.claim_due_evidence_retry(
+        now_utc=NOW, lease_owner="worker-a", lease_seconds=10,
+    )
+    assert claim is not None
+    with pytest.raises(ValueError, match="missing, expired, or not owned"):
+        registry.finish_evidence_retry(
+            claim["retry_event_id"], lease_token=claim["lease_token"],
+            lease_owner="worker-a", outcome="completed",
+            finished_at_utc=NOW + timedelta(seconds=10),
+        )
+    recovered = registry.claim_due_evidence_retry(
+        now_utc=NOW + timedelta(seconds=10), lease_owner="worker-b",
+    )
+    assert recovered is not None
+    assert recovered["attempt_number"] == 2
