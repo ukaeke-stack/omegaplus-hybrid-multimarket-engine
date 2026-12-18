@@ -5,6 +5,10 @@ from omegaplus_engine.data.results_verification import ResultSourceTrustPolicy
 
 class AccountSettlementAuditVerifier:
     def __init__(self, *, ledger, policy: ResultSourceTrustPolicy):
+        if not isinstance(policy, ResultSourceTrustPolicy):
+            raise ValueError("policy must be a ResultSourceTrustPolicy")
+        if policy.source_independence_groups is None:
+            raise ValueError("account settlement audit requires explicit source independence groups")
         self.ledger, self.policy = ledger, policy
 
     def verify_account_settlements(self, *, account_id: str, market_id: str, candidate_id: str, settlement_evidence):
