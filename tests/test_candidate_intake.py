@@ -110,7 +110,13 @@ def test_discovery_requires_timezone_aware_intake_time(tmp_path):
 
 def test_approved_candidate_remains_idempotently_rediscoverable(tmp_path):
     registry = ProviderCandidateRegistry(tmp_path / "providers.sqlite")
-    original = candidate()
+    original = candidate(
+        api_access_verified=True,
+        commercial_use_rights_confirmed=True,
+        retention_rights_confirmed=True,
+        stable_record_ids=True,
+        timezone_aware_kickoff=True,
+    )
     registry.record_discovery(original, discovered_at_utc=NOW)
     registry.review(
         "provider-a", decision="approved", reviewer_id="reviewer-1",
