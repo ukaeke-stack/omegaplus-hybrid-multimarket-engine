@@ -77,3 +77,27 @@ def test_non_get_methods_are_rejected():
     response, body = request(create_app({}), "/api/v1/health", method="POST")
     assert response["status"] == "405 Method Not Allowed"
     assert body["error"] == "method_not_allowed"
+
+
+
+def test_protected_api_fails_closed_when_credentials_are_not_configured():
+    response, body = request(create_app({}), "/api/v1/predictions")
+    assert response["status"] == "503 Service Unavailable"
+    assert body["error"] == "service_authentication_not_configured"
+
+
+def test_malformed_basic_auth_token_is_rejected():
+    app = create_app(
+        {"OMEGAPLUS_ACCESS_USER": "operator", "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password"}
+    )
+    response, body = request(
+        app, "/api/v1/predictions", authorization="Basic not-valid-base64!"
+    )
+    assert response["status"] == "401 Unauthorized"
+    assert body["error"] == "unauthorized"
+
+
+def test_health_response_disables_caching():
+    response, _ = request(create_app({}), "/healthz")
+    assert response["headers"]["Cache-Control"] == "no-store"
+    assert response["headers"]["X-Content-Type-Options"] == "nosniff"
