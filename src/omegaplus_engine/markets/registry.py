@@ -1,0 +1,143 @@
+"""Durable registry for discovered canonical market contracts."""
+from __future__ import annotations
+
+from contextlib import closing
+
+import json
+import sqlite3
+from pathlib import Path
+from .discovery import DiscoveredMarket
+
+
+class MarketDiscoveryRegistry:
+    def __init__(self, database_path: str | Path) -> None:
+        self.path = str(database_path)
+        if self.path == ":memory:":
+            raise ValueError("durable file-backed SQLite storage is required")
+        with closing(self._connect()) as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS discovered_markets (
+                    contract_id TEXT PRIMARY KEY,
+                    canonical_contract TEXT NOT NULL,
+                    score REAL NOT NULL,
+                    eligible INTEGER NOT NULL,
+                    rejection_reasons_json TEXT NOT NULL,
+                    offers_json TEXT NOT NULL,
+                    first_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE TABLE IF NOT EXISTS training_dispatch_queue (
+                    contract_id TEXT PRIMARY KEY,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    last_error TEXT,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY(contract_id) REFERENCES discovered_markets(contract_id)
+                );
+            """)
+
+    def _connect(self) -> sqlite3.Connection:
+        db = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA synchronous=FULL")
+        return db
+
+    def record(self, discoveries: tuple[DiscoveredMarket, ...]) -> None:
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            for item in discoveries:
+                offers = []
+                for offer in item.offers:
+                    offers.append({
+                        "provider": offer.provider,
+                        "external_market_id": offer.external_market_id,
+                        "source_authorized": offer.source_authorized,
+                    })
+                db.execute(
+                    """INSERT INTO discovered_markets
+                       (contract_id,canonical_contract,score,eligible,rejection_reasons_json,offers_json)
+                       VALUES(?,?,?,?,?,?)
+                       ON CONFLICT(contract_id) DO UPDATE SET
+                       canonical_contract=excluded.canonical_contract,
+                       score=excluded.score, eligible=excluded.eligible,
+                       rejection_reasons_json=excluded.rejection_reasons_json,
+                       offers_json=excluded.offers_json,last_seen_at=CURRENT_TIMESTAMP""",
+                    (
+                        item.contract_id, item.canonical_contract, item.score,
+                        int(item.eligible),
+                        json.dumps(item.rejection_reasons, separators=(",", ":")),
+                        json.dumps(offers, sort_keys=True, separators=(",", ":")),
+                    ),
+                )
+            db.commit()
+
+    def enqueue_training(self, contract_ids: tuple[str, ...]) -> tuple[str, ...]:
+        """Insert eligible contract IDs once; return only newly queued IDs."""
+        created: list[str] = []
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            for contract_id in contract_ids:
+                eligible = db.execute(
+                    "SELECT eligible FROM discovered_markets WHERE contract_id=?",
+                    (contract_id,),
+                ).fetchone()
+                if eligible is None or not eligible["eligible"]:
+                    continue
+                cursor = db.execute(
+                    "INSERT OR IGNORE INTO training_dispatch_queue(contract_id) VALUES(?)",
+                    (contract_id,),
+                )
+                if cursor.rowcount == 1:
+                    created.append(contract_id)
+            db.commit()
+        return tuple(created)
+
+    def pending_training(self, *, limit: int = 100) -> tuple[str, ...]:
+        if limit < 1:
+            raise ValueError("limit must be positive")
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                """SELECT contract_id FROM training_dispatch_queue
+                   WHERE status='pending' ORDER BY created_at,contract_id LIMIT ?""",
+                (limit,),
+            ).fetchall()
+        return tuple(row["contract_id"] for row in rows)
+
+    def mark_training_dispatched(self, contract_id: str) -> bool:
+        with closing(self._connect()) as db:
+            cursor = db.execute(
+                """UPDATE training_dispatch_queue
+                   SET status='dispatched',attempts=attempts+1,last_error=NULL,
+                       updated_at=CURRENT_TIMESTAMP
+                   WHERE contract_id=? AND status='pending'""",
+                (contract_id,),
+            )
+        return cursor.rowcount == 1
+
+    def record_training_dispatch_failure(self, contract_id: str, error: str) -> None:
+        safe_error = error[:500]
+        with closing(self._connect()) as db:
+            db.execute(
+                """UPDATE training_dispatch_queue
+                   SET attempts=attempts+1,last_error=?,updated_at=CURRENT_TIMESTAMP
+                   WHERE contract_id=? AND status='pending'""",
+                (safe_error, contract_id),
+            )
+
+    def list_markets(self, *, eligible_only: bool = False) -> tuple[dict, ...]:
+        query = "SELECT * FROM discovered_markets"
+        if eligible_only:
+            query += " WHERE eligible=1"
+        query += " ORDER BY eligible DESC, score DESC, contract_id"
+        with closing(self._connect()) as db:
+            rows = db.execute(query).fetchall()
+        return tuple({
+            "contract_id": row["contract_id"],
+            "canonical_contract": row["canonical_contract"],
+            "score": row["score"],
+            "eligible": bool(row["eligible"]),
+            "rejection_reasons": tuple(json.loads(row["rejection_reasons_json"])),
+            "offers": tuple(json.loads(row["offers_json"])),
+        } for row in rows)
