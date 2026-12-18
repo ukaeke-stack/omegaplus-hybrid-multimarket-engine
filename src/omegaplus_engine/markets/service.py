@@ -31,6 +31,14 @@ class MarketFeedAdapter(Protocol):
 
     provider_id: str
 
+    def fetch_market_offers(self) -> Iterable[ProviderMarketOffer]: ...
+
+
+class ScheduledMarketFeedAdapter(Protocol):
+    """Scheduled adapter whose transport must honor the supplied finite timeout."""
+
+    provider_id: str
+
     def fetch_market_offers(self, *, timeout_seconds: float) -> Iterable[ProviderMarketOffer]: ...
 
     def fetch_market_snapshot(self, *, timeout_seconds: float) -> ProviderMarketSnapshot: ...
@@ -106,7 +114,7 @@ class LeaseHeartbeatError(RuntimeError):
 
 
 def _fetch_with_lease_heartbeat(
-    adapter: MarketFeedAdapter,
+    adapter: ScheduledMarketFeedAdapter,
     polling_registry: ProviderPollingRegistry,
     provider_id: str,
     lease_token: str,
@@ -171,7 +179,7 @@ def _fetch_with_lease_heartbeat(
     return offers, completion_time, heartbeat_count > 0, snapshot
 
 def run_scheduled_discovery_cycle(
-    adapters: Iterable[MarketFeedAdapter],
+    adapters: Iterable[ScheduledMarketFeedAdapter],
     registry: MarketDiscoveryRegistry,
     polling_registry: ProviderPollingRegistry,
     *,
