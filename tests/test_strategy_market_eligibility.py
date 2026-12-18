@@ -362,3 +362,23 @@ def test_bounded_state_retry_does_not_retry_non_lock_operational_errors(monkeypa
         )
     assert len(calls) == 1
     registry.close()
+
+
+def test_bounded_state_retry_stops_after_configured_attempt_count(monkeypatch):
+    registry = MarketEligibilityRegistry()
+    attempts = []
+
+    def always_locked(*args, **kwargs):
+        attempts.append(1)
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(registry, "set_state", always_locked)
+    with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+        registry.set_state_with_retry(
+            "over_2_5", "suspended", reason="integrity alert",
+            actor="safety-operator", occurred_at_utc=NOW,
+            max_attempts=4, initial_backoff_seconds=0,
+            max_backoff_seconds=0,
+        )
+    assert len(attempts) == 4
+    registry.close()
