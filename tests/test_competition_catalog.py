@@ -152,3 +152,22 @@ def test_historical_season_audit_validates_required_years():
 
     with pytest.raises(ValueError):
         audit_historical_season_coverage([], required_seasons=(2025, True))
+
+
+def test_cli_can_emit_historical_season_audit(monkeypatch, capsys):
+    import json
+    from omegaplus_engine.data import competition_cli
+
+    sample = Competition(55, "Nigeria Premier League", "League", "Nigeria", "NG", (2024, 2025), 2025)
+    monkeypatch.setattr(competition_cli, "ApiFootballClient", lambda: object())
+    monkeypatch.setattr(competition_cli, "discover_competitions", lambda *a, **k: [sample])
+    result = competition_cli.main([
+        "--country", "Nigeria",
+        "--required-seasons", "2023,2024,2025",
+        "--target-country", "Nigeria",
+        "--target-name-term", "Premier League",
+    ])
+    payload = json.loads(capsys.readouterr().out)
+    assert result == 0
+    assert payload["historical_season_audit"]["coverage_status"] == "incomplete"
+    assert payload["historical_season_audit"]["matches"][0]["missing_required_seasons"] == [2023]
