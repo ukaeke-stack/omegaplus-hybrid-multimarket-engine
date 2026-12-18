@@ -368,3 +368,59 @@ def test_human_recovery_cannot_bypass_revoked_approval_or_retry_ceiling(tmp_path
             now_utc=NOW + timedelta(seconds=2),
             retry_eligible_at_utc=NOW + timedelta(minutes=5),
         )
+
+
+def test_human_recovery_cannot_reset_cumulative_attempt_ceiling(tmp_path):
+    registry = approved_registry(tmp_path / "registry.sqlite")
+    claim = registry.claim_due_evidence_retry(
+        now_utc=NOW, lease_owner="worker-a", max_attempts=1,
+    )
+    assert claim is not None
+    registry.finish_evidence_retry(
+        claim["retry_event_id"], lease_token=claim["lease_token"],
+        lease_owner="worker-a", outcome="blocked", finished_at_utc=NOW,
+    )
+
+    class Rejected:
+        probe = None
+        disposition = "rejected"
+        retry_eligible_at_utc = None
+        safe_code = "policy_rejected"
+
+    registry.record_evidence_transport_result(
+        "provider-a", evidence_kind="terms", transport=Rejected(),
+        checked_at_utc=NOW,
+    )
+    with pytest.raises(ValueError, match="attempt ceiling reached"):
+        registry.recover_blocked_evidence_retry(
+            "provider-a", evidence_kind="terms", reviewer_id="reviewer-2",
+            reason="Attempt recovery after reviewing evidence.",
+            evidence_references=(TERMS,), now_utc=NOW,
+            retry_eligible_at_utc=NOW + timedelta(minutes=5), max_attempts=1,
+        )
+
+
+def test_human_recovery_rejects_an_active_retry_lease(tmp_path):
+    registry = approved_registry(tmp_path / "registry.sqlite")
+    claim = registry.claim_due_evidence_retry(
+        now_utc=NOW, lease_owner="worker-a", lease_seconds=300,
+    )
+    assert claim is not None
+
+    class Rejected:
+        probe = None
+        disposition = "rejected"
+        retry_eligible_at_utc = None
+        safe_code = "policy_rejected"
+
+    registry.record_evidence_transport_result(
+        "provider-a", evidence_kind="terms", transport=Rejected(),
+        checked_at_utc=NOW,
+    )
+    with pytest.raises(ValueError, match="active retry lease"):
+        registry.recover_blocked_evidence_retry(
+            "provider-a", evidence_kind="terms", reviewer_id="reviewer-2",
+            reason="Attempt recovery while prior worker still owns lease.",
+            evidence_references=(TERMS,), now_utc=NOW,
+            retry_eligible_at_utc=NOW + timedelta(minutes=5),
+        )
