@@ -296,7 +296,7 @@ def test_bounded_state_retry_succeeds_after_transient_lock_is_released(tmp_path)
 
     database = str(tmp_path / "eligibility-bounded-retry.sqlite")
     registry = MarketEligibilityRegistry(database, lock_timeout_seconds=0.01)
-    blocker = sqlite3.connect(database, timeout=0, isolation_level=None)
+    blocker = sqlite3.connect(database, timeout=0, isolation_level=None, check_same_thread=False)
     blocker.execute("BEGIN IMMEDIATE")
 
     def release_lock():
