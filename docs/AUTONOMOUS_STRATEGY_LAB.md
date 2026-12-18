@@ -375,3 +375,12 @@ Audited the complete Python application source tree at the WP43.37 head (`74d067
 The remaining integration is an explicit blocker, not a successful migration: a production provider configuration/update service must be added and wired to the actual provider request/readback runtime. It must receive the pinned provider trust-store ID and signing-root store ID from protected deployment configuration, initialize durable stores from independently provisioned bootstrap material, expose only the managed signed-update operation, and keep legacy mapping-based updates out of production. The application serving/deployment runtime and external secret/audit infrastructure are still absent. No live provider credentials, secrets, production environment, or deployment settings were changed by this audit.
 
 Audit scope was application Python source, not a proof about external infrastructure or dynamically loaded code. CI validates the repository test suite; it does not prove production wiring or live provider conformance.
+
+
+## WP43.39 — Managed provider-trust runtime integration
+
+Added `ManagedProviderTrustRuntime` as the production-facing owner of the durable provider trust manager and signing-root manager. Construction requires independently supplied bootstrap snapshots, two distinct durable SQLite file paths, and pinned provider/signing-root store identities. Startup checks both persisted identities and both audit chains; startup fails closed on identity mismatch or audit-integrity failure. The runtime exposes signed provider trust updates only through `replace_signed_managed`, always passing both pinned identities. It does not expose the legacy caller-supplied signing-key mapping path.
+
+Added runtime tests for an accepted signed update through the pinned managed root, invalid signature rejection without trust-state advancement, bootstrap identity mismatch, and rejection of in-memory/non-durable database configuration. Test signing keys are generated only in test code.
+
+This is a runtime integration primitive, not deployment activation. The caller must still securely load bootstrap snapshots and database paths from protected deployment configuration and wire this runtime into an actual provider update/request service. No secret manager, remote immutable audit sink, multi-host database, real provider key, provider-side signing, live transport authentication, or production deployment target was provisioned. CI for the runtime commits is pending/unreported; no pass is claimed.
