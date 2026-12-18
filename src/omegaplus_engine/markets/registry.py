@@ -15,16 +15,7 @@ class MarketDiscoveryRegistry:
         if self.path == ":memory:":
             raise ValueError("durable file-backed SQLite storage is required")
         with closing(self._connect()) as db:
-            db.execute("""
-                CREATE TABLE IF NOT EXISTS training_dispatch_queue (
-                    contract_id TEXT PRIMARY KEY,
-                    status TEXT NOT NULL DEFAULT 'pending',
-                    attempts INTEGER NOT NULL DEFAULT 0,
-                    last_error TEXT,
-                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    FOREIGN KEY(contract_id) REFERENCES discovered_markets(contract_id)
-                );
+            db.executescript("""
                 CREATE TABLE IF NOT EXISTS discovered_markets (
                     contract_id TEXT PRIMARY KEY,
                     canonical_contract TEXT NOT NULL,
@@ -34,7 +25,16 @@ class MarketDiscoveryRegistry:
                     offers_json TEXT NOT NULL,
                     first_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-                )
+                );
+                CREATE TABLE IF NOT EXISTS training_dispatch_queue (
+                    contract_id TEXT PRIMARY KEY,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    last_error TEXT,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY(contract_id) REFERENCES discovered_markets(contract_id)
+                );
             """)
 
     def _connect(self) -> sqlite3.Connection:
