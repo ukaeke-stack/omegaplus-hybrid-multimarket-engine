@@ -215,3 +215,59 @@ def test_rejects_non_object_provider_json():
     )
     with pytest.raises(ApiFootballError, match="response shape"):
         client.fetch_completed_fixtures("2026-12-18")
+
+
+
+def test_results_import_records_immutable_run_and_quality_report():
+    from omegaplus_engine.data.results_ingestion_ledger import ResultsIngestionRunLedger
+
+    class Client:
+        last_quota = {"x-ratelimit-requests-remaining": "80", "set-cookie": "ignored"}
+
+        def fetch_completed_fixtures(self, date):
+            return [fixture(), fixture(status="NS", fixture_id=988)]
+
+    store = CanonicalMatchStore()
+    ledger = ResultsIngestionRunLedger()
+    try:
+        result = import_completed_fixtures(
+            Client(), store, "2026-12-18",
+            retrieved_at_utc=NOW, run_ledger=ledger,
+        )
+        assert result["completed_results_new"] == 1
+        assert result["completed_results_reused"] == 0
+        assert result["quality_report"]["status"] == "clean"
+        assert result["ingestion_run"]["timezone_name"] == "Africa/Lagos"
+        rows = ledger.recent()
+        assert len(rows) == 1
+        assert rows[0]["quota"] == {"x-ratelimit-requests-remaining": "80"}
+    finally:
+        ledger.close()
+        store.close()
+
+
+def test_repeated_results_import_reuses_observation_but_records_new_run():
+    from omegaplus_engine.data.results_ingestion_ledger import ResultsIngestionRunLedger
+
+    class Client:
+        def fetch_completed_fixtures(self, date):
+            return [fixture()]
+
+    store = CanonicalMatchStore()
+    ledger = ResultsIngestionRunLedger()
+    try:
+        first = import_completed_fixtures(
+            Client(), store, "2026-12-18",
+            retrieved_at_utc=NOW, run_ledger=ledger,
+        )
+        second = import_completed_fixtures(
+            Client(), store, "2026-12-18",
+            retrieved_at_utc=NOW, run_ledger=ledger,
+        )
+        assert first["completed_results_new"] == 1
+        assert second["completed_results_reused"] == 1
+        assert store.observation_count() == 1
+        assert len(ledger.recent()) == 2
+    finally:
+        ledger.close()
+        store.close()
