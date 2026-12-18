@@ -38,7 +38,13 @@ def run_discovery_cycle(
         # Retry pending contracts only when the current authorized feed confirms
         # the same eligible contract is still present.
         for contract_id in registry.pending_training():
-            market = by_id[contract_id]
+            # A queued item is not a standing authorization. The current cycle
+            # must rediscover the exact contract and still find it eligible.
+            # Missing or newly rejected contracts remain pending for a later
+            # independently authorized rediscovery; they are never dispatched.
+            market = by_id.get(contract_id)
+            if market is None or not market.eligible:
+                continue
             try:
                 # The receiver must be idempotent on contract_id: delivery is
                 # at-least-once if a process fails after enqueue but before ack.
