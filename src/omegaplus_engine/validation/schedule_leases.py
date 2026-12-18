@@ -150,19 +150,18 @@ class ShadowScheduleLeaseStore:
                 now_utc: datetime) -> None:
         scheduler, owner = _required(scheduler_id, "scheduler_id"), _required(owner_id, "owner_id")
         now = _utc(now_utc, "now_utc")
+        if isinstance(fencing_token, bool) or not isinstance(fencing_token, int) or fencing_token < 1:
+            raise ValueError("fencing_token must be a positive integer")
         with self._lock:
-            row = self._db.execute(
-                "SELECT * FROM shadow_scheduler_leases WHERE scheduler_id=?", (scheduler,)
-            ).fetchone()
-            if (row is None or row["owner_id"] != owner
-                    or row["fencing_token"] != fencing_token
-                    or datetime.fromisoformat(row["expires_at_utc"].replace("Z", "+00:00")) <= now):
-                raise PermissionError("only the current unexpired lease holder may release")
-            # Expire rather than delete so the fencing counter is never reset.
-            self._db.execute(
-                "UPDATE shadow_scheduler_leases SET expires_at_utc=? WHERE scheduler_id=?",
-                (_iso(now), scheduler),
+            # A single conditional UPDATE closes the read/replace race: an old
+            # owner cannot expire a lease acquired by a newer fencing token.
+            cursor = self._db.execute(
+                """UPDATE shadow_scheduler_leases SET expires_at_utc=?
+                   WHERE scheduler_id=? AND owner_id=? AND fencing_token=? AND expires_at_utc>?""",
+                (_iso(now), scheduler, owner, fencing_token, _iso(now)),
             )
+            if cursor.rowcount != 1:
+                raise PermissionError("only the current unexpired lease holder may release")
 
     def record_run_slot(self, scheduler_id: str, owner_id: str, fencing_token: int, *,
                         slot_key: str, run_id: str, input_fingerprint: str,
