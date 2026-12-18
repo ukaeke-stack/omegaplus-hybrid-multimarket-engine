@@ -234,10 +234,12 @@ def import_completed_fixtures(
     date: str,
     *,
     retrieved_at_utc: datetime | None = None,
-) -> dict[str, int]:
-    """Fetch one date, persist completed results, and report auditable counts."""
+    run_ledger=None,
+) -> dict[str, object]:
+    """Fetch completed results and optionally append an immutable ingestion-run summary."""
+    started = datetime.now(timezone.utc)
     fixtures = client.fetch_completed_fixtures(date)
-    imported = skipped = 0
+    imported = skipped = new_count = reused_count = 0
     for fixture in fixtures:
         record = completed_fixture_to_match_record(
             fixture, retrieved_at_utc=retrieved_at_utc
@@ -245,13 +247,59 @@ def import_completed_fixtures(
         if record is None:
             skipped += 1
             continue
-        store.record_observation(record)
+        persisted = store.record_observation(record)
         imported += 1
-    return {
+        if persisted.get("status") == "observation_recorded":
+            new_count += 1
+        elif persisted.get("status") == "existing_observation_reused":
+            reused_count += 1
+        else:
+            raise ApiFootballError("Results store returned an unknown persistence status.")
+
+    counts: dict[str, object] = {
         "provider_fixtures_received": len(fixtures),
         "completed_results_persisted_or_reused": imported,
         "non_final_or_unsettled_skipped": skipped,
     }
+    if run_ledger is not None:
+        from omegaplus_engine.data.results_quality import audit_result_observations
+
+        quality = audit_result_observations(store.all_observations())
+        completed = datetime.now(timezone.utc)
+        allowed_quota_names = {
+            "x-ratelimit-requests-limit", "x-ratelimit-requests-remaining",
+            "x-ratelimit-limit", "x-ratelimit-remaining",
+        }
+        quota_value = getattr(client, "last_quota", {})
+        quota = {
+            str(key).lower(): str(value)
+            for key, value in quota_value.items()
+            if str(key).lower() in allowed_quota_names
+        } if isinstance(quota_value, dict) else {}
+        run = {
+            "run_id": str(uuid.uuid4()),
+            "requested_date": date,
+            "timezone_name": "Africa/Lagos",
+            "started_at_utc": started.isoformat().replace("+00:00", "Z"),
+            "completed_at_utc": completed.isoformat().replace("+00:00", "Z"),
+            "provider_fixtures_received": len(fixtures),
+            "completed_results_new": new_count,
+            "completed_results_reused": reused_count,
+            "non_final_or_unsettled_skipped": skipped,
+            "quality_findings": int(quality["finding_count"]),
+            "quota": quota,
+            "report": {
+                "quality_status": quality["status"],
+                "quality_finding_codes": quality["finding_codes"],
+                "observation_count": quality["observation_count"],
+                "mutations_performed": quality["mutations_performed"],
+            },
+        }
+        counts["ingestion_run"] = {**run, **run_ledger.record(run)}
+        counts["quality_report"] = quality
+        counts["completed_results_new"] = new_count
+        counts["completed_results_reused"] = reused_count
+    return counts
 
 
 def fixture_to_record(
