@@ -6,6 +6,8 @@ import pytest
 from omegaplus_engine.markets.discovery import DiscoveryPolicy, ProviderMarketOffer
 from omegaplus_engine.markets.observation_offer_processor import ObservationOfferProcessor
 from omegaplus_engine.markets.registry import MarketDiscoveryRegistry
+from omegaplus_engine.data.observation_ledger import ObservationLedger
+from omegaplus_engine.markets.observation_recovery import process_pending_observations
 
 
 def _offer(provider="approved-feed", *, authorized=True):
@@ -168,3 +170,35 @@ def test_processor_rejects_provider_timestamp_after_local_capture(tmp_path):
     )
     with pytest.raises(ValueError, match="timestamp_after_capture"):
         processor(_row())
+
+
+
+def test_real_ledger_claim_flows_through_processor_before_ack(tmp_path):
+    now = datetime.now(timezone.utc)
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    market_db = tmp_path / "markets.sqlite"
+    payload = b'{"record":"fixture-42"}'
+    observation_id = ledger.append_observation(
+        source_name="approved-feed",
+        source_record_id="fixture-42",
+        observed_at_utc=now,
+        collector_version="collector/1.0",
+        source_endpoint="https://api.approved-feed.example/v1/markets",
+        raw_payload=payload,
+        response_status=200,
+        approval_reference="approval-7",
+        rights_review_reference="rights-7",
+        authorization_valid_from_utc=now - timedelta(hours=1),
+        authorization_valid_until_utc=now + timedelta(hours=1),
+    )
+    processor = _processor(market_db)
+    result = process_pending_observations(
+        ledger, processor, worker_id="integration-worker", clock=lambda: now
+    )
+    assert result.claimed == 1
+    assert result.processed == (observation_id,)
+    assert result.failed == ()
+    assert ledger.pending_processing() == ()
+    registry = MarketDiscoveryRegistry(market_db)
+    assert len(registry.list_markets(eligible_only=True)) == 1
+    assert len(registry.pending_training()) == 1
