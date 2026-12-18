@@ -11,7 +11,8 @@ import json
 import sqlite3
 import secrets
 from contextlib import nullcontext
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlparse
@@ -347,6 +348,10 @@ class ObservationLedger:
                 rows = connection.execute(
                     f"""SELECT o.observation_id,o.source_name,o.source_record_id,
                                o.observed_at_utc,o.payload_sha256,o.raw_payload,
+                               o.collector_version,o.source_endpoint,o.provider_revision,
+                               o.approval_reference,o.rights_review_reference,
+                               o.authorization_valid_from_utc,o.authorization_valid_until_utc,
+                               o.response_status,o.response_headers_json,
                                p.lease_token,p.lease_owner,p.lease_expires_at_utc
                         FROM provider_observations o JOIN observation_processing p USING(observation_id)
                         WHERE o.observation_id IN ({placeholders}) ORDER BY o.observation_id""",
@@ -483,3 +488,74 @@ class ObservationLedger:
         with self._connect() as connection:
             rows = connection.execute(query, (cutoff,)).fetchall()
         return [dict(row) for row in rows]
+
+
+
+@dataclass(frozen=True, slots=True)
+class ObservationProcessingResult:
+    """Sanitized outcome of one bounded pending-observation recovery pass."""
+
+    claimed: int
+    processed: int
+    failed: int
+    lease_lost: int
+    observation_ids: tuple[int, ...]
+
+
+def process_pending_observations(
+    ledger: ObservationLedger,
+    processor: Callable[[Mapping], str],
+    *,
+    worker_id: str,
+    now_utc: datetime,
+    lease_seconds: int = 120,
+    limit: int = 100,
+    clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+) -> ObservationProcessingResult:
+    """Replay exact captured observations through an idempotent processor.
+
+    The processor must durably persist the canonical contract and any
+    idempotent downstream enqueue before returning its stable contract ID.
+    Ledger acknowledgement is a separate transaction: a crash between those
+    writes causes safe at-least-once replay, not an exactly-once guarantee.
+    Exceptions are reduced to class names; the claim remains pending until
+    its lease expires and can be reclaimed by a later worker.
+    """
+    if not isinstance(ledger, ObservationLedger):
+        raise TypeError("ledger must be an ObservationLedger")
+    if not callable(processor):
+        raise TypeError("processor must be callable")
+    if not callable(clock):
+        raise ValueError("clock must be callable")
+    _utc_iso(now_utc, "now_utc")
+    claimed = ledger.claim_pending_processing(
+        worker_id=worker_id, now_utc=now_utc,
+        lease_seconds=lease_seconds, limit=limit,
+    )
+    processed = failed = lease_lost = 0
+    observation_ids: list[int] = []
+    for observation in claimed:
+        observation_id = int(observation["observation_id"])
+        observation_ids.append(observation_id)
+        try:
+            contract_id = processor(observation)
+            if not isinstance(contract_id, str) or not contract_id.strip():
+                raise ValueError("processor must return a stable contract ID")
+        except Exception:
+            failed += 1
+            continue
+        completed_at = clock()
+        _utc_iso(completed_at, "clock timestamp")
+        acknowledged = ledger.complete_processing_claim(
+            observation_id, contract_id,
+            lease_token=observation["lease_token"],
+            processed_at_utc=completed_at,
+        )
+        if acknowledged:
+            processed += 1
+        else:
+            lease_lost += 1
+    return ObservationProcessingResult(
+        claimed=len(claimed), processed=processed, failed=failed,
+        lease_lost=lease_lost, observation_ids=tuple(observation_ids),
+    )
