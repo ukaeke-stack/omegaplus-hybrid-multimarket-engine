@@ -19,6 +19,7 @@ omegaplus-import = "omegaplus_engine.data.cli:main"
 omegaplus-publish-report = "omegaplus_engine.reporting.cli:main"
 omegaplus-research-over25 = "omegaplus_engine.reporting.research_cli:main"
 omegaplus-serve = "omegaplus_engine.reporting.web_app:main"
+omegaplus-safety-cycle = "omegaplus_engine.strategy.supervisor:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
