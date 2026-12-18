@@ -54,3 +54,8 @@ This is a durable single-host SQLite scheduling primitive, not yet an always-run
 `run_scheduled_discovery_cycle` connects the durable polling registry to the existing discovery and training-handoff boundary. Each tick requires an explicit allowlist, provider-specific positive polling interval, timezone-aware clock value, and injected adapter. It contacts only due providers, rejects mismatched provider identities and unauthorized offers, records bounded failure codes/backoff, and excludes failed feeds from that tick's discovery evidence. Pending training handoffs are still revalidated against the current tick's eligible discoveries.
 
 The function is a scheduler tick, not a daemon. It requires an external supervised process to invoke it; no timer, background worker, provider credentials, provider adapter implementation, or live feed has been configured. The polling registry is single-host SQLite and must not be treated as a multi-host coordination service.
+
+
+### Poll-lease renewal boundary
+
+The durable polling registry now exposes token-bound lease renewal for long-running provider requests. Renewal is accepted only while the caller's exact lease is still live; expired or superseded workers cannot revive or extend it. The renewal primitive is covered by persistence, wrong-token, and expiry tests. The current scheduled discovery tick does not run a heartbeat thread or automatically renew leases while an adapter call is blocked. A supervised runner must integrate periodic renewal before it is used with feeds whose response time can exceed the configured lease. This is not a distributed lease service.
