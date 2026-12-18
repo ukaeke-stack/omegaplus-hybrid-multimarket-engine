@@ -45,3 +45,26 @@ def test_policy_thresholds_are_configurable():
     rows = discover_markets([offer()], policy=DiscoveryPolicy(minimum_sample_size=2000))
     assert not rows[0].eligible
     assert "insufficient_sample_size" in rows[0].rejection_reasons
+
+
+def test_untrusted_duplicate_offer_cannot_poison_authorized_contract():
+    from dataclasses import replace
+    trusted = make_offer()
+    untrusted = replace(
+        trusted, provider="unapproved-feed", external_market_id="other-id",
+        source_authorized=False, data_coverage=0.0, settlement_reliability=0.0,
+        sample_size=0, source_quality=0.0, competition_coverage=0.0,
+    )
+    result = discover_markets([trusted, untrusted])
+    assert len(result) == 1
+    assert result[0].eligible
+    assert {offer.provider for offer in result[0].offers} == {"licensed-feed", "unapproved-feed"}
+
+
+def test_untrusted_only_offer_never_becomes_eligible():
+    from dataclasses import replace
+    untrusted = replace(make_offer(), source_authorized=False)
+    result = discover_markets([untrusted])
+    assert len(result) == 1
+    assert not result[0].eligible
+    assert "unauthorized_source" in result[0].rejection_reasons
