@@ -54,6 +54,8 @@ def test_rights_and_live_capabilities_do_not_imply_historical_eligibility():
 def test_historical_source_requires_publication_snapshot_and_correction_evidence():
     source = candidate(
         rights_status=RightsStatus.APPROVED,
+        api_access_verified=True,
+        commercial_use_rights_confirmed=True,
         retention_rights_confirmed=True,
         stable_record_ids=True,
         timezone_aware_kickoff=True,
