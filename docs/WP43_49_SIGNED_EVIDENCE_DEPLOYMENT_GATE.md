@@ -11,4 +11,4 @@
 This adds a safer deployment entry point; it does not enable deployment. The underlying adapter remains disabled by default and still requires a separately configured target and deployment authorization. The existing lower-level adapter API remains available for compatibility and must not be exposed to untrusted callers. Production bootstrap, protected key custody, independently generated evidence, authenticated provider readback and multi-host verification remain separate requirements.
 
 ## Validation
-Regression tests cover exact market/artifact binding propagation and prove rejected evidence never reaches the adapter. CI is required before this change is considered validated.
+Regression tests cover exact market/artifact binding propagation, reject invalid dependency contracts, and prove rejected evidence never reaches the adapter. The first CI run exposed a concrete test-double compatibility defect; the gate now uses structural dependency contracts. The corrected revision still requires a fresh passing CI run before this change is considered validated.
