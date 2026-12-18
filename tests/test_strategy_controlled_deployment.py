@@ -87,10 +87,16 @@ def setup(*, enabled=True, target=None, database=":memory:", verifier=True):
     return adapter, candidate, manifest
 
 
+def test_adapter_has_no_public_unsigned_deployment_entrypoint():
+    adapter, _, _ = setup()
+    assert not hasattr(adapter, "deploy")
+    assert callable(getattr(adapter, "_deploy_verified_evidence", None))
+
+
 def test_deployment_is_disabled_by_default_and_never_calls_target():
     target = FakeTarget()
     adapter, candidate, _ = setup(enabled=False, target=target)
-    result = adapter.deploy(
+    result = adapter._deploy_verified_evidence(
         policy_evidence=candidate, release_id="release-2",
         expected_current_release_id=None, idempotency_key="deploy-2", now=NOW,
     )
@@ -107,7 +113,7 @@ def test_release_gates_block_activation_before_target_call():
         generated_at=NOW, evidence={"holdout": True, "shadow": False, "data_rights": True},
         holdout_samples=1000, brier_score=0.17, calibration_error=0.02,
     )
-    result = adapter.deploy(
+    result = adapter._deploy_verified_evidence(
         policy_evidence=candidate, release_id="release-2",
         expected_current_release_id=None, idempotency_key="deploy-2", now=NOW,
     )
@@ -118,7 +124,7 @@ def test_release_gates_block_activation_before_target_call():
 def test_verified_release_is_activated_and_market_state_advances():
     target = FakeTarget()
     adapter, candidate, _ = setup(target=target)
-    result = adapter.deploy(
+    result = adapter._deploy_verified_evidence(
         policy_evidence=candidate, release_id="release-2",
         expected_current_release_id=None, idempotency_key="deploy-2", now=NOW,
     )
@@ -134,20 +140,20 @@ def test_idempotent_replay_does_not_call_target_twice():
         "policy_evidence": candidate, "release_id": "release-2",
         "expected_current_release_id": None, "idempotency_key": "deploy-2", "now": NOW,
     }
-    assert adapter.deploy(**args)["decision"] == "applied"
-    assert adapter.deploy(**args)["decision"] == "already_applied"
+    assert adapter._deploy_verified_evidence(**args)["decision"] == "applied"
+    assert adapter._deploy_verified_evidence(**args)["decision"] == "already_applied"
     assert len(target.calls) == 1
 
 
 def test_idempotency_key_cannot_be_reused_for_different_release():
     target = FakeTarget()
     adapter, candidate, _ = setup(target=target)
-    adapter.deploy(
+    adapter._deploy_verified_evidence(
         policy_evidence=candidate, release_id="release-2",
         expected_current_release_id=None, idempotency_key="same-key", now=NOW,
     )
     with pytest.raises(ValueError, match="already bound"):
-        adapter.deploy(
+        adapter._deploy_verified_evidence(
             policy_evidence=candidate, release_id="release-3",
             expected_current_release_id="release-2",
             expected_current_digest=candidate.artifact_digest,
@@ -164,19 +170,19 @@ def test_idempotency_key_is_bound_to_expected_prior_artifact_digest():
         "expected_current_release_id": None, "expected_current_digest": None,
         "idempotency_key": "stable-key", "now": NOW,
     }
-    assert adapter.deploy(**args)["decision"] == "applied"
+    assert adapter._deploy_verified_evidence(**args)["decision"] == "applied"
     changed = dict(args)
     changed["expected_current_release_id"] = "release-2"
     changed["expected_current_digest"] = "0" * 64
     with pytest.raises(ValueError, match="already bound"):
-        adapter.deploy(**changed)
+        adapter._deploy_verified_evidence(**changed)
     assert len(target.calls) == 1
 
 def test_compare_and_swap_rejects_stale_expected_current_release():
     target = FakeTarget()
     adapter, candidate, _ = setup(target=target)
     with pytest.raises(RuntimeError, match="compare-and-swap"):
-        adapter.deploy(
+        adapter._deploy_verified_evidence(
             policy_evidence=candidate, release_id="release-2",
             expected_current_release_id="release-old",
             expected_current_digest=candidate.artifact_digest,
@@ -192,8 +198,8 @@ def test_ambiguous_target_failure_is_not_silently_retried():
         "policy_evidence": candidate, "release_id": "release-2",
         "expected_current_release_id": None, "idempotency_key": "deploy-2", "now": NOW,
     }
-    first = adapter.deploy(**args)
-    second = adapter.deploy(**args)
+    first = adapter._deploy_verified_evidence(**args)
+    second = adapter._deploy_verified_evidence(**args)
     assert first["decision"] == "outcome_unknown_requires_reconciliation"
     assert second["decision"] == "blocked"
     assert second["status"] == "outcome_unknown"
@@ -221,7 +227,7 @@ def test_rollback_requires_authorization_and_verified_market_artifact():
 def test_ambiguous_deployment_is_reconciled_from_provider_readback_without_retry():
     target = FakeTarget(fail=True)
     adapter, candidate, _ = setup(target=target)
-    result = adapter.deploy(
+    result = adapter._deploy_verified_evidence(
         policy_evidence=candidate, release_id="release-2",
         expected_current_release_id=None, idempotency_key="deploy-ambiguous", now=NOW,
     )
@@ -238,7 +244,7 @@ def test_ambiguous_deployment_is_reconciled_from_provider_readback_without_retry
 def test_reconciliation_records_not_applied_and_does_not_advance_state():
     target = FakeTarget(fail_before_apply=True)
     adapter, candidate, _ = setup(target=target)
-    result = adapter.deploy(
+    result = adapter._deploy_verified_evidence(
         policy_evidence=candidate, release_id="release-2",
         expected_current_release_id=None, idempotency_key="deploy-not-applied", now=NOW,
     )
@@ -253,7 +259,7 @@ def test_reconciliation_survives_adapter_restart(tmp_path):
     database = str(tmp_path / "deployment.sqlite")
     target = FakeTarget(fail=True)
     adapter, candidate, _ = setup(target=target, database=database)
-    adapter.deploy(
+    adapter._deploy_verified_evidence(
         policy_evidence=candidate, release_id="release-2",
         expected_current_release_id=None, idempotency_key="deploy-restart", now=NOW,
     )
@@ -271,12 +277,12 @@ def test_reconciliation_survives_adapter_restart(tmp_path):
 def test_reconciliation_rejects_prior_release_id_with_wrong_digest():
     target = FakeTarget()
     adapter, candidate, _ = setup(target=target)
-    adapter.deploy(
+    adapter._deploy_verified_evidence(
         policy_evidence=candidate, release_id="release-current",
         expected_current_release_id=None, idempotency_key="deploy-base", now=NOW,
     )
     target.fail_before_apply = True
-    ambiguous = adapter.deploy(
+    ambiguous = adapter._deploy_verified_evidence(
         policy_evidence=candidate, release_id="release-next",
         expected_current_release_id="release-current",
         expected_current_digest=candidate.artifact_digest,
@@ -291,7 +297,7 @@ def test_reconciliation_rejects_prior_release_id_with_wrong_digest():
 def test_verified_rollback_uses_compare_and_swap_and_target_confirmation():
     target = FakeTarget()
     adapter, candidate, manifest = setup(target=target)
-    deployed = adapter.deploy(
+    deployed = adapter._deploy_verified_evidence(
         policy_evidence=candidate, release_id="release-current",
         expected_current_release_id=None, idempotency_key="deploy-current", now=NOW,
     )
@@ -311,7 +317,7 @@ def test_verified_rollback_uses_compare_and_swap_and_target_confirmation():
 def test_reconciliation_fails_closed_when_no_trusted_readback_verifier_is_configured():
     target = FakeTarget(fail=True)
     adapter, candidate, _ = setup(target=target, verifier=False)
-    result = adapter.deploy(
+    result = adapter._deploy_verified_evidence(
         policy_evidence=candidate, release_id="release-untrusted",
         expected_current_release_id=None, idempotency_key="untrusted-no-verifier", now=NOW,
     )
@@ -328,7 +334,7 @@ def test_reconciliation_rejects_readback_when_trust_verifier_returns_false():
     adapter, candidate, _ = setup(
         target=target, verifier=FakeReadbackVerifier(accept=False)
     )
-    adapter.deploy(
+    adapter._deploy_verified_evidence(
         policy_evidence=candidate, release_id="release-untrusted",
         expected_current_release_id=None, idempotency_key="untrusted-false", now=NOW,
     )
@@ -342,7 +348,7 @@ def test_reconciliation_rejects_readback_when_trust_verifier_returns_false():
 def test_reconciliation_fails_closed_when_trust_verifier_raises():
     target = FakeTarget(fail=True)
     adapter, candidate, _ = setup(target=target, verifier=RaisingReadbackVerifier())
-    adapter.deploy(
+    adapter._deploy_verified_evidence(
         policy_evidence=candidate, release_id="release-untrusted",
         expected_current_release_id=None, idempotency_key="untrusted-error", now=NOW,
     )
@@ -405,7 +411,7 @@ def test_controlled_reconciliation_uses_real_ed25519_readback_verifier():
         replay_store=ReplayProtectionStore(), provider_id="provider-a",
         challenge_lookup=lambda market, request_id: (expected_request, expected_nonce))
     adapter, candidate, _ = setup(target=target, verifier=verifier)
-    result = adapter.deploy(
+    result = adapter._deploy_verified_evidence(
         policy_evidence=candidate, release_id="release-2",
         expected_current_release_id=None, idempotency_key="signed-reconcile", now=NOW)
     assert result["decision"] == "outcome_unknown_requires_reconciliation"
