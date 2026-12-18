@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from functools import wraps
 from typing import Iterable
 
 from omegaplus_engine.data.ingest import MatchRecord
@@ -12,6 +13,26 @@ from omegaplus_engine.strategy.runner import run_strategy_candidate
 from omegaplus_engine.strategy.shadow import ShadowForecastLedger
 
 
+def _forecast_eligibility_guard(market_argument: str):
+    """Serialize the full shadow-forecast operation against market suspension."""
+    def decorate(function):
+        @wraps(function)
+        def guarded(*args, **kwargs):
+            eligibility_registry = kwargs.get("eligibility_registry")
+            if not isinstance(eligibility_registry, MarketEligibilityRegistry):
+                return function(*args, **kwargs)
+            market = kwargs.get(market_argument)
+            if market is None and len(args) > 1:
+                market = args[1]
+            if isinstance(market, StrategyCandidate):
+                market = market.market_id
+            with eligibility_registry.forecast_guard(market):
+                return function(*args, **kwargs)
+        return guarded
+    return decorate
+
+
+@_forecast_eligibility_guard("market_id")
 def run_champion_shadow_forecast(
     registry: ChampionRegistry,
     market_id: str,
@@ -100,6 +121,7 @@ def run_champion_shadow_forecast(
 
 
 
+@_forecast_eligibility_guard("candidate")
 def run_candidate_shadow_forecast(
     champion_registry: ChampionRegistry,
     candidate: StrategyCandidate,
@@ -218,6 +240,7 @@ def run_candidate_shadow_forecast(
     }
 
 
+@_forecast_eligibility_guard("market_id")
 def run_active_champion_health_shadow_forecast(
     registry: ChampionRegistry,
     market_id: str,
