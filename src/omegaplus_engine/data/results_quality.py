@@ -92,7 +92,7 @@ def audit_result_observations(
     for row in observations:
         identity = (
             " ".join(str(row.get("competition", "")).casefold().split()),
-            str(row.get("kickoff_utc", "")),
+            _canonical_kickoff(row.get("kickoff_utc", "")),
             " ".join(str(row.get("home_team", "")).casefold().split()),
             " ".join(str(row.get("away_team", "")).casefold().split()),
         )
