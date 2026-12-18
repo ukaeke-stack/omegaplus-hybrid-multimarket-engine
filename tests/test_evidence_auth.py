@@ -24,13 +24,15 @@ def signing_material():
 
 
 def make_envelope(private, *, payload=None, key_id="key-a", evidence_id="ev-1",
-                  published=None, retrieved=None, signature_payload=None):
+                  published=None, retrieved=None, signature_payload=None, digest_payload=None):
     payload = {"fixture": "match-1", "status": "scheduled"} if payload is None else payload
     signed = payload if signature_payload is None else signature_payload
+    digest_source = payload if digest_payload is None else digest_payload
     raw = canonical_payload_bytes(signed)
+    digest_raw = canonical_payload_bytes(digest_source)
     return EvidenceEnvelope(
         evidence_id=evidence_id, provider_id="provider-a", payload=payload,
-        payload_sha256=hashlib.sha256(raw).hexdigest(), key_id=key_id,
+        payload_sha256=hashlib.sha256(digest_raw).hexdigest(), key_id=key_id,
         signature_b64=base64.b64encode(private.sign(raw)).decode("ascii"),
         algorithm="Ed25519", retrieved_at_utc=retrieved or NOW - timedelta(seconds=5),
         published_at_utc=published or NOW - timedelta(seconds=10),
@@ -59,7 +61,7 @@ def test_valid_signature_digest_and_chronology_pass():
 
 def test_payload_tampering_fails_digest_check():
     private, public = signing_material()
-    envelope = make_envelope(private, payload={"fixture": "tampered"})
+    envelope = make_envelope(private, payload={"fixture": "tampered"}, signature_payload={"fixture": "original"}, digest_payload={"fixture": "original"})
     engine = verifier(public)
     result = engine.verify(envelope, now_utc=NOW)
     assert result.reason_code == "payload_digest_mismatch"
@@ -69,7 +71,7 @@ def test_payload_tampering_fails_digest_check():
 def test_signature_from_different_payload_is_rejected():
     private, public = signing_material()
     envelope = make_envelope(private, payload={"fixture": "one"},
-                             signature_payload={"fixture": "two"})
+                             signature_payload={"fixture": "two"}, digest_payload={"fixture": "one"})
     result = verifier(public).verify(envelope, now_utc=NOW)
     assert result.reason_code == "invalid_signature"
 
