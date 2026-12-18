@@ -389,7 +389,7 @@ def test_shadow_runtime_fails_closed_when_market_is_not_approved(monkeypatch):
 
 
 
-def test_runtime_forecast_holds_eligibility_reservation_until_shadow_recording_finishes(monkeypatch, tmp_path):
+def test_suspension_remains_responsive_and_blocks_midflight_forecast_result(monkeypatch, tmp_path):
     import threading
     import omegaplus_engine.strategy.runtime as runtime_module
 
@@ -411,9 +411,9 @@ def test_runtime_forecast_holds_eligibility_reservation_until_shadow_recording_f
 
     forecast_started = threading.Event()
     allow_forecast_to_finish = threading.Event()
-    suspension_attempted = threading.Event()
     suspension_finished = threading.Event()
     errors = []
+    results = []
     original_runner = runtime_module.run_strategy_candidate
 
     def paused_runner(*args, **kwargs):
@@ -426,19 +426,18 @@ def test_runtime_forecast_holds_eligibility_reservation_until_shadow_recording_f
 
     def run_forecast():
         try:
-            runtime_module.run_champion_shadow_forecast(
+            results.append(runtime_module.run_champion_shadow_forecast(
                 champion_registry, "over_2_5", records(),
                 eligibility_registry=forecasting,
                 fit_cutoff_utc=NOW - timedelta(days=1),
                 forecast_at_utc=NOW + timedelta(days=1),
                 expected_code_version="git:runtime-test",
                 home_team="A", away_team="B", competition="League",
-            )
+            ))
         except Exception as exc:
             errors.append(exc)
 
     def suspend_market():
-        suspension_attempted.set()
         try:
             suspending.set_state(
                 "over_2_5", "suspended", reason="concurrent safety alert",
@@ -454,16 +453,19 @@ def test_runtime_forecast_holds_eligibility_reservation_until_shadow_recording_f
     forecast_thread.start()
     assert forecast_started.wait(timeout=2)
     suspension_thread.start()
-    assert suspension_attempted.wait(timeout=1)
-    assert not suspension_finished.wait(timeout=0.15)
 
+    # Safety suspension must not wait for the model-fitting operation.
+    assert suspension_finished.wait(timeout=1)
     allow_forecast_to_finish.set()
     forecast_thread.join(timeout=3)
     suspension_thread.join(timeout=3)
+
     assert not forecast_thread.is_alive()
     assert not suspension_thread.is_alive()
-    assert not errors
-    assert suspension_finished.is_set()
+    assert len(errors) == 1
+    assert isinstance(errors[0], PermissionError)
+    assert "suspended" in str(errors[0])
+    assert results == []
     assert forecasting.get_state("over_2_5")["state"] == "suspended"
 
     forecasting.close()
