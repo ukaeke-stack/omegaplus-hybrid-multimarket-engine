@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 
 import pytest
@@ -31,15 +31,20 @@ def _offer(provider="approved-feed", *, authorized=True):
 
 
 def _row(payload=b'{"record":"fixture-42"}'):
+    now = datetime.now(timezone.utc)
     return {
         "source_name": "approved-feed",
         "source_record_id": "fixture-42",
         "raw_payload": payload,
         "payload_sha256": hashlib.sha256(payload).hexdigest(),
+        "observed_at_utc": now.isoformat(),
+        "source_endpoint": "https://api.approved-feed.example/v1/markets",
+        "collector_version": "test-collector/1.0",
+        "response_status": 200,
         "approval_reference": "approval-7",
         "rights_review_reference": "rights-7",
-        "authorization_valid_from_utc": "2026-12-01T00:00:00+00:00",
-        "authorization_valid_until_utc": "2027-01-01T00:00:00+00:00",
+        "authorization_valid_from_utc": (now - timedelta(days=1)).isoformat(),
+        "authorization_valid_until_utc": (now + timedelta(days=1)).isoformat(),
     }
 
 
@@ -104,3 +109,62 @@ def test_processor_rejects_unapproved_provider_before_decoding(tmp_path):
     row["source_name"] = "unknown-feed"
     with pytest.raises(PermissionError, match="provider_not_approved"):
         processor(row)
+
+
+
+def test_processor_rejects_observation_outside_authorization_window(tmp_path):
+    processor = _processor(tmp_path / "markets.sqlite")
+    row = _row()
+    row["authorization_valid_until_utc"] = (
+        datetime.now(timezone.utc) - timedelta(seconds=1)
+    ).isoformat()
+    with pytest.raises(PermissionError, match="outside_authorization_window"):
+        processor(row)
+
+
+def test_processor_rejects_naive_capture_timestamp(tmp_path):
+    processor = _processor(tmp_path / "markets.sqlite")
+    row = _row()
+    row["observed_at_utc"] = "2026-12-18T10:00:00"
+    with pytest.raises(ValueError, match="timezone_aware"):
+        processor(row)
+
+
+def test_processor_rejects_non_https_endpoint(tmp_path):
+    processor = _processor(tmp_path / "markets.sqlite")
+    row = _row()
+    row["source_endpoint"] = "http://api.approved-feed.example/markets"
+    with pytest.raises(ValueError, match="must_be_https"):
+        processor(row)
+
+
+def test_processor_rejects_unsuccessful_http_response(tmp_path):
+    processor = _processor(tmp_path / "markets.sqlite")
+    row = _row()
+    row["response_status"] = 503
+    with pytest.raises(ValueError, match="not_successful"):
+        processor(row)
+
+
+def test_processor_rejects_provider_timestamp_after_local_capture(tmp_path):
+    from dataclasses import replace
+    offer = _offer()
+    future = datetime.now(timezone.utc) + timedelta(minutes=5)
+    policy = DiscoveryPolicy(
+        minimum_data_coverage=0.7,
+        minimum_settlement_reliability=0.98,
+        minimum_sample_size=500,
+        minimum_source_quality=0.8,
+        minimum_competition_coverage=0.3,
+        maximum_resource_cost=100,
+        authorized_providers=frozenset({"approved-feed"}),
+    )
+    processor = ObservationOfferProcessor(
+        MarketDiscoveryRegistry(tmp_path / "future.sqlite"),
+        decoder=lambda _payload, _row: replace(offer, source_observed_at=future),
+        identity_verifier=lambda _row, _offer: True,
+        policy=policy,
+        approved_provider_ids=frozenset({"approved-feed"}),
+    )
+    with pytest.raises(ValueError, match="timestamp_after_capture"):
+        processor(_row())
