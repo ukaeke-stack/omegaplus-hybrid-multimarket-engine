@@ -9,7 +9,7 @@ description = "Evidence-first football data and multimarket modelling engine"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "Proprietary" }
-dependencies = []
+dependencies = ["cryptography>=42.0"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
