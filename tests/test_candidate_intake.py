@@ -126,3 +126,19 @@ def test_approved_candidate_remains_idempotently_rediscoverable(tmp_path):
     assert result.inserted_count == 0
     assert result.unchanged_count == 1
     assert registry.eligible_providers(purpose="live_capture", now_utc=NOW) == ("provider-a",)
+
+
+def test_batch_conflict_with_existing_identity_rolls_back_all_new_candidates(tmp_path):
+    registry = ProviderCandidateRegistry(tmp_path / "providers.sqlite")
+    registry.record_discovery(candidate("provider-z"), discovered_at_utc=NOW)
+    changed_existing = candidate("provider-z", display_name="Changed existing claim")
+    new_candidate = candidate("provider-a")
+
+    with pytest.raises(ValueError, match="different evidence"):
+        discover_and_record_provider_candidates(
+            [SearchAdapter([new_candidate, changed_existing])], registry,
+            queries=("football data API",), discovered_at_utc=NOW,
+        )
+
+    assert registry.get_candidate("provider-a") is None
+    assert registry.get_candidate("provider-z")["display_name"] == "Provider A"
