@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from omegaplus_engine.markets.provider_sources import ProviderSourceCandidate
+from omegaplus_engine.markets.provider_sources import ProviderSourceCandidate, RightsStatus
 from omegaplus_engine.markets.provider_candidate_registry import ProviderCandidateRegistry
 
 
@@ -35,7 +35,7 @@ def test_discovery_cannot_insert_preapproved_candidate(tmp_path):
     registry = ProviderCandidateRegistry(tmp_path / "providers.sqlite")
     with pytest.raises(ValueError, match="unreviewed"):
         registry.record_discovery(
-            candidate(rights_status="approved", approved_by="admin", reviewed_at=NOW),
+            candidate(rights_status=RightsStatus.APPROVED, approved_by="admin", reviewed_at=NOW),
             discovered_at_utc=NOW,
         )
 
