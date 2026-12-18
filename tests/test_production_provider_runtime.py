@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -300,3 +300,104 @@ def test_revoked_provider_remains_blocked_after_runtime_restart(tmp_path):
     assert ProviderCandidateRegistry(candidate_path).eligible_providers(
         purpose="live_capture", now_utc=now
     ) == ()
+
+
+def _approved_live_candidate(registry, now):
+    registry.record_discovery(
+        ProviderSourceCandidate(
+            provider_id="licensed-feed", display_name="Licensed feed",
+            discovery_reference="https://directory.example/feed",
+            official_api_documentation="https://feed.example/docs",
+            terms_reference="https://feed.example/terms",
+            api_access_verified=True, commercial_use_rights_confirmed=True,
+            retention_rights_confirmed=True, stable_record_ids=True,
+            timezone_aware_kickoff=True,
+        ),
+        discovered_at_utc=now,
+    )
+    registry.review(
+        "licensed-feed", decision="approved", reviewer_id="reviewer-1",
+        reason="rights verified",
+        evidence_references=("https://feed.example/docs", "https://feed.example/terms"),
+        reviewed_at_utc=now - timedelta(hours=1),
+        valid_from_utc=now - timedelta(hours=1),
+        valid_until_utc=now + timedelta(days=1),
+    )
+
+
+@pytest.mark.parametrize("window", ["expired", "not_yet_valid"])
+def test_runtime_rejects_inactive_capture_authorization_before_network_contact(tmp_path, window):
+    now = datetime.now(timezone.utc)
+    candidate_registry = ProviderCandidateRegistry(tmp_path / "candidates.sqlite")
+    _approved_live_candidate(candidate_registry, now)
+
+    if window == "expired":
+        valid_from = now - timedelta(hours=2)
+        valid_until = now - timedelta(hours=1)
+    else:
+        valid_from = now + timedelta(hours=1)
+        valid_until = now + timedelta(hours=2)
+
+    class MustNotBeContacted:
+        provider_id = "licensed-feed"
+
+        def __init__(self):
+            self.calls = 0
+
+        def fetch_market_snapshot(self):
+            self.calls += 1
+            raise RuntimeError("adapter should not be called")
+
+    adapter = MustNotBeContacted()
+    runtime = ProductionProviderDiscoveryRuntime(
+        candidate_registry=candidate_registry,
+        market_registry=MarketDiscoveryRegistry(tmp_path / "markets.sqlite"),
+        polling_registry=ProviderPollingRegistry(tmp_path / "polling.sqlite"),
+        adapters=(adapter,), intervals_seconds={"licensed-feed": 60},
+        policy=DiscoveryPolicy(authorized_providers=frozenset({"licensed-feed"})),
+        observation_ledger=ObservationLedger(tmp_path / "observations.sqlite"),
+        capture_authorizations={
+            "licensed-feed": CaptureAuthorization(
+                "licensed-feed", "approval:1", "rights:1", valid_from, valid_until,
+            )
+        },
+        clock=lambda: now,
+    )
+
+    result = runtime.run_tick(now=now)
+    assert adapter.calls == 0
+    assert result.polled_providers == ()
+    assert result.skipped_providers == ("licensed-feed",)
+
+
+def test_runtime_revalidates_clock_timezone_on_every_sample(tmp_path):
+    now = datetime.now(timezone.utc)
+    naive = datetime.now()
+    samples = iter((now, naive))
+    candidate_registry = ProviderCandidateRegistry(tmp_path / "candidates.sqlite")
+    _approved_live_candidate(candidate_registry, now)
+
+    class MustNotBeContacted:
+        provider_id = "licensed-feed"
+
+        def fetch_market_snapshot(self):
+            raise AssertionError("invalid clock must fail before network contact")
+
+    runtime = ProductionProviderDiscoveryRuntime(
+        candidate_registry=candidate_registry,
+        market_registry=MarketDiscoveryRegistry(tmp_path / "markets.sqlite"),
+        polling_registry=ProviderPollingRegistry(tmp_path / "polling.sqlite"),
+        adapters=(MustNotBeContacted(),), intervals_seconds={"licensed-feed": 60},
+        policy=DiscoveryPolicy(authorized_providers=frozenset({"licensed-feed"})),
+        observation_ledger=ObservationLedger(tmp_path / "observations.sqlite"),
+        capture_authorizations={
+            "licensed-feed": CaptureAuthorization(
+                "licensed-feed", "approval:1", "rights:1",
+                now - timedelta(hours=1), now + timedelta(days=1),
+            )
+        },
+        clock=lambda: next(samples),
+    )
+
+    with pytest.raises(ValueError, match="timezone-aware"):
+        runtime.run_tick(now=now)
