@@ -81,8 +81,10 @@ def capture_raw_response(
         raise ValueError(QuarantineReason.EMPTY_RAW_RESPONSE.value)
     safe_headers = []
     for name, value in (response_headers or {}).items():
+        if not isinstance(name, str) or not isinstance(value, str):
+            continue
         normalized = name.strip().lower()
-        if normalized in _ALLOWED_HEADERS and isinstance(value, str):
+        if normalized in _ALLOWED_HEADERS:
             safe_headers.append((normalized, value[:512]))
     return RawResponseEvidence(
         evidence_id=str(uuid4()),
@@ -152,15 +154,21 @@ def validate_event_chronology(
     if published_at is not None:
         if not isinstance(published_at.value, datetime):
             return ChronologyDecision(False, QuarantineReason.INVALID_PROVIDER_TIMESTAMP)
-        published = _as_utc(published_at.value, "published_at")
+        try:
+            published = _as_utc(published_at.value, "published_at")
+        except ValueError:
+            return ChronologyDecision(False, QuarantineReason.INVALID_PROVIDER_TIMESTAMP)
         if published > retrieved:
             return ChronologyDecision(False, QuarantineReason.PUBLICATION_AFTER_RETRIEVAL)
 
     if final_observed_at_utc is not None and kickoff_at is not None:
         if not isinstance(kickoff_at.value, datetime):
             return ChronologyDecision(False, QuarantineReason.INVALID_PROVIDER_TIMESTAMP)
-        observed = _as_utc(final_observed_at_utc, "final_observed_at_utc")
-        kickoff = _as_utc(kickoff_at.value, "kickoff_at")
+        try:
+            observed = _as_utc(final_observed_at_utc, "final_observed_at_utc")
+            kickoff = _as_utc(kickoff_at.value, "kickoff_at")
+        except ValueError:
+            return ChronologyDecision(False, QuarantineReason.INVALID_PROVIDER_TIMESTAMP)
         if kickoff > observed:
             return ChronologyDecision(False, QuarantineReason.KICKOFF_AFTER_FINAL_OBSERVATION)
 
