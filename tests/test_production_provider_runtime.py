@@ -173,6 +173,8 @@ def test_approved_runtime_capture_and_authorization_survive_process_restart(tmp_
             official_api_documentation="https://feed.example/docs",
             terms_reference="https://feed.example/terms",
             api_access_verified=True, commercial_use_rights_confirmed=True,
+            retention_rights_confirmed=True, stable_record_ids=True,
+            timezone_aware_kickoff=True,
         ),
         discovered_at_utc=now,
     )
