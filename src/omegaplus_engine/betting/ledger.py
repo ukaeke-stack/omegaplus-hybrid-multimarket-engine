@@ -92,7 +92,13 @@ class WagerLedger:
                 (user_id, wager_id, encoded),
             )
             if cursor.rowcount != 1:
+                existing = db.execute(
+                    "SELECT payload_json FROM wager_ledger WHERE user_id=? AND wager_id=?",
+                    (user_id, wager_id),
+                ).fetchone()
                 db.rollback()
+                if existing is not None and existing["payload_json"] != encoded:
+                    raise ValueError("wager_id_payload_conflict")
                 return False
             self._append_audit(db, user_id, wager_id, "reserved", encoded)
             db.commit()
