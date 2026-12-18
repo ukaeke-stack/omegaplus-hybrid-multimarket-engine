@@ -81,14 +81,26 @@ def validate_forecast_evidence_report(report_json: str) -> ForecastEvidenceRepor
             errors.append(f"{field} must be genesis or a lowercase SHA-256 digest")
 
     unresolved = data["unresolved_audit_event_ids"]
-    if (
-        not isinstance(unresolved, list)
-        or any(not isinstance(item, str) or not item.strip() for item in unresolved)
-        or unresolved != sorted(set(unresolved)) if isinstance(unresolved, list) and all(isinstance(x, str) for x in unresolved) else True
-    ):
+    unresolved_is_valid = (
+        isinstance(unresolved, list)
+        and all(isinstance(item, str) and item.strip() for item in unresolved)
+        and unresolved == sorted(set(unresolved))
+    )
+    if not unresolved_is_valid:
         errors.append("unresolved_audit_event_ids must be a sorted unique list of non-empty strings")
-    elif data["verified"] is not (len(unresolved) == 0):
+    elif type(data["verified"]) is bool and data["verified"] is not (len(unresolved) == 0):
         errors.append("verified must be true exactly when unresolved references are empty")
+
+    for count_field, head_field in (
+        ("audit_event_count", "audit_head_hash"),
+        ("trace_count", "trace_head_hash"),
+    ):
+        count = data[count_field]
+        head = data[head_field]
+        if type(count) is int and count == 0 and head != "genesis":
+            errors.append(f"{head_field} must be genesis when {count_field} is zero")
+        elif type(count) is int and count > 0 and head == "genesis":
+            errors.append(f"{head_field} cannot be genesis when {count_field} is positive")
 
     supplied_digest = data["report_sha256"]
     if not isinstance(supplied_digest, str) or not _HASH_RE.fullmatch(supplied_digest):
