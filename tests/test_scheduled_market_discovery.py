@@ -5,6 +5,7 @@ from omegaplus_engine.markets.discovery import DiscoveryPolicy, ProviderMarketOf
 from omegaplus_engine.markets.polling import ProviderPollingRegistry
 from omegaplus_engine.markets.registry import MarketDiscoveryRegistry
 from omegaplus_engine.markets.provider_sources import ProviderSourceCandidate
+from omegaplus_engine.markets.http_transport import ProviderHTTPError
 from omegaplus_engine.markets.provider_candidate_registry import ProviderCandidateRegistry
 from omegaplus_engine.markets.service import (
     run_scheduled_discovery_cycle as _run_scheduled_discovery_cycle,
@@ -307,3 +308,47 @@ def test_invalid_provider_request_timeout_is_rejected_before_fetch(tmp_path):
             provider_request_timeout_seconds=float("inf"),
         )
     assert adapter.calls == 0
+
+
+import pytest
+
+
+@pytest.mark.parametrize(
+    ("status_code", "disposition", "quarantined"),
+    [
+        (408, "retry", False),
+        (425, "retry", False),
+        (429, "retry", False),
+        (503, "retry", False),
+        (401, "stop_and_review", True),
+        (403, "stop_and_review", True),
+        (404, "quarantine", True),
+        (422, "quarantine", True),
+    ],
+)
+def test_http_transport_failures_follow_poll_recovery_policy(
+    tmp_path, status_code, disposition, quarantined
+):
+    market_registry, poll_registry = setup(tmp_path)
+    adapter = Adapter(error=ProviderHTTPError(status_code))
+    dispatched = []
+
+    result = run_scheduled_discovery_cycle(
+        [adapter], market_registry, poll_registry, now=NOW,
+        intervals_seconds={"licensed-feed": 60},
+        policy=DiscoveryPolicy(authorized_providers=ALLOWED),
+        training_dispatch=dispatched.append,
+    )
+
+    assert adapter.calls == 1
+    assert result.discoveries == ()
+    assert result.failures[0].error_code == f"http_{status_code}"
+    assert result.failures[0].disposition == disposition
+    assert ("licensed-feed" in result.quarantined_providers) is quarantined
+    assert market_registry.list_markets() == ()
+    assert dispatched == []
+    health = poll_registry.health("licensed-feed")
+    if quarantined:
+        assert health["quarantine_reason"] == f"http_{status_code}"
+    else:
+        assert health["consecutive_failures"] == 1
