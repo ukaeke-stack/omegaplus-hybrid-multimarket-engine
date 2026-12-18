@@ -95,3 +95,47 @@ def test_fixture_importer_persists_all_statuses():
         assert store.observation_count() == 2
     finally:
         store.close()
+
+
+def test_store_quality_report_audits_persisted_observations():
+    first = fixture_to_record(payload("NS"), retrieved_at_utc=NOW)
+    second = fixture_to_record(
+        payload("1H"),
+        retrieved_at_utc=datetime(2026, 12, 18, 17, tzinfo=timezone.utc),
+    )
+    store = CanonicalFixtureStore()
+    try:
+        store.record_observation(first)
+        store.record_observation(second)
+        snapshot = store.all_observations()
+        report = store.quality_report()
+        assert len(snapshot) == 2
+        assert report["observations_audited"] == 2
+        assert report["fixture_ids_observed"] == 1
+        assert report["status"] == "clean"
+        assert report["mutations_performed"] == 0
+        assert store.observation_count() == 2
+    finally:
+        store.close()
+
+
+def test_quality_report_flags_kickoff_conflict_in_database():
+    first = fixture_to_record(payload("NS"), retrieved_at_utc=NOW)
+    changed = payload("NS")
+    changed["fixture"]["date"] = "2026-12-18T20:30:00+01:00"
+    second = fixture_to_record(
+        changed,
+        retrieved_at_utc=datetime(2026, 12, 18, 10, 5, tzinfo=timezone.utc),
+    )
+    store = CanonicalFixtureStore()
+    try:
+        store.record_observation(first)
+        store.record_observation(second)
+        report = store.quality_report()
+        assert report["status"] == "review_required"
+        assert any(
+            finding["code"] == "kickoff_time_conflict"
+            for finding in report["findings"]
+        )
+    finally:
+        store.close()
