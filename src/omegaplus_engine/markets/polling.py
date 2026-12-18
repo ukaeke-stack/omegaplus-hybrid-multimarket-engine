@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import sqlite3
+import secrets
 from pathlib import Path
 
 
@@ -32,6 +33,7 @@ class ProviderPollingRegistry:
                     interval_seconds INTEGER NOT NULL CHECK(interval_seconds > 0),
                     next_poll_at TEXT NOT NULL,
                     lease_until TEXT,
+                    lease_token TEXT,
                     consecutive_failures INTEGER NOT NULL DEFAULT 0,
                     last_attempt_at TEXT,
                     last_success_at TEXT,
@@ -69,12 +71,13 @@ class ProviderPollingRegistry:
             db.commit()
 
     def claim_due(self, provider_id: str, *, authorized_providers: frozenset[str],
-                  now: datetime) -> bool:
+                  now: datetime) -> str | None:
         if provider_id not in authorized_providers:
             return False
         current = _utc(now)
         stamp = current.isoformat()
         lease_until = (current + timedelta(seconds=self.lease_seconds)).isoformat()
+        lease_token = secrets.token_urlsafe(24)
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
@@ -85,29 +88,29 @@ class ProviderPollingRegistry:
                 row["lease_until"] is not None and row["lease_until"] > stamp
             ):
                 db.rollback()
-                return False
+                return None
             db.execute("""
                 UPDATE provider_poll_state
-                SET lease_until=?, last_attempt_at=?, updated_at=?
+                SET lease_until=?, lease_token=?, last_attempt_at=?, updated_at=?
                 WHERE provider_id=?
-            """, (lease_until, stamp, stamp, provider_id))
+            """, (lease_until, lease_token, stamp, stamp, provider_id))
             db.commit()
-            return True
+            return lease_token
 
-    def finish(self, provider_id: str, *, success: bool, now: datetime,
-               error_code: str | None = None) -> None:
+    def finish(self, provider_id: str, *, lease_token: str, success: bool,
+               now: datetime, error_code: str | None = None) -> None:
         current = _utc(now)
         stamp = current.isoformat()
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
-                "SELECT interval_seconds, consecutive_failures, lease_until FROM provider_poll_state WHERE provider_id=?",
+                "SELECT interval_seconds, consecutive_failures, lease_until, lease_token FROM provider_poll_state WHERE provider_id=?",
                 (provider_id,),
             ).fetchone()
             if row is None:
                 db.rollback()
                 raise KeyError(provider_id)
-            if row["lease_until"] is None or row["lease_until"] <= stamp:\n                db.rollback()\n                raise RuntimeError("provider poll lease is missing or expired")\n            failures = 0 if success else row["consecutive_failures"] + 1
+            if (row["lease_until"] is None or row["lease_until"] <= stamp\n                    or not secrets.compare_digest(row["lease_token"] or "", lease_token)):\n                db.rollback()\n                raise RuntimeError("provider poll lease is missing or expired")\n            failures = 0 if success else row["consecutive_failures"] + 1
             delay = row["interval_seconds"] if success else min(
                 row["interval_seconds"] * (2 ** min(failures, 20)),
                 self.maximum_backoff_seconds,
@@ -115,7 +118,7 @@ class ProviderPollingRegistry:
             next_poll = (current + timedelta(seconds=delay)).isoformat()
             db.execute("""
                 UPDATE provider_poll_state SET
-                    next_poll_at=?, lease_until=NULL, consecutive_failures=?,
+                    next_poll_at=?, lease_until=NULL, lease_token=NULL, consecutive_failures=?,
                     last_success_at=CASE WHEN ? THEN ? ELSE last_success_at END,
                     last_error=?, updated_at=?
                 WHERE provider_id=?
