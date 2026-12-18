@@ -1,0 +1,219 @@
+"""API-Football v3 adapter with bounded retries and canonical result mapping.
+
+The adapter reads its credential from the environment and never includes the
+credential in exceptions or logs. It fetches completed fixture results only.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import json
+import os
+import time
+from typing import Callable
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.match_store import CanonicalMatchStore
+
+DEFAULT_BASE_URL = "https://v3.football.api-sports.io"
+COMPLETED_STATUSES = frozenset({"FT", "AET", "PEN"})
+
+
+class ApiFootballError(RuntimeError):
+    """Safe-to-display provider integration error."""
+
+
+class ApiFootballClient:
+    def __init__(
+        self,
+        api_key: str | None = None,
+        *,
+        base_url: str = DEFAULT_BASE_URL,
+        timeout: float = 20.0,
+        max_retries: int = 2,
+        opener: Callable = urlopen,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        key = api_key if api_key is not None else os.getenv("APIFOOTBALL_KEY")
+        if not isinstance(key, str) or not key.strip():
+            raise ApiFootballError(
+                "API-Football key is missing. Set APIFOOTBALL_KEY in the service environment."
+            )
+        if timeout <= 0 or max_retries < 0:
+            raise ValueError("timeout must be positive and max_retries cannot be negative")
+        self._api_key = key.strip()
+        self._base_url = base_url.rstrip("/")
+        self._timeout = timeout
+        self._max_retries = max_retries
+        self._opener = opener
+        self._sleep = sleep
+
+    def _get_json(self, path: str, params: dict[str, str | int]) -> dict:
+        url = f"{self._base_url}/{path.lstrip('/')}?{urlencode(params)}"
+        request = Request(
+            url,
+            headers={
+                "x-apisports-key": self._api_key,
+                "Accept": "application/json",
+                "User-Agent": "OMEGAPLUS-Hybrid-Engine/0.1",
+            },
+            method="GET",
+        )
+        for attempt in range(self._max_retries + 1):
+            try:
+                with self._opener(request, timeout=self._timeout) as response:
+                    status = getattr(response, "status", 200)
+                    raw = response.read()
+                if status != 200:
+                    raise ApiFootballError(f"API-Football returned HTTP {status}.")
+                try:
+                    payload = json.loads(raw.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    raise ApiFootballError("API-Football returned invalid JSON.") from exc
+                if not isinstance(payload, dict):
+                    raise ApiFootballError("API-Football returned an unexpected response shape.")
+                errors = payload.get("errors")
+                if errors:
+                    # Do not echo provider payloads: they can contain sensitive metadata.
+                    raise ApiFootballError("API-Football rejected the request; check key, plan and parameters.")
+                if not isinstance(payload.get("response"), list):
+                    raise ApiFootballError("API-Football response is missing its result list.")
+                return payload
+            except HTTPError as exc:
+                code = exc.code
+                if code in (401, 403):
+                    raise ApiFootballError(
+                        f"API-Football authentication/permission failed (HTTP {code}); verify the key and subscription."
+                    ) from None
+                if code == 429 and attempt < self._max_retries:
+                    retry_after = exc.headers.get("Retry-After") if exc.headers else None
+                    try:
+                        delay = min(max(float(retry_after), 1.0), 30.0) if retry_after else min(2 ** attempt, 8)
+                    except ValueError:
+                        delay = min(2 ** attempt, 8)
+                    self._sleep(delay)
+                    continue
+                if 500 <= code <= 599 and attempt < self._max_retries:
+                    self._sleep(min(2 ** attempt, 8))
+                    continue
+                raise ApiFootballError(f"API-Football request failed with HTTP {code}.") from None
+            except URLError as exc:
+                if attempt < self._max_retries:
+                    self._sleep(min(2 ** attempt, 8))
+                    continue
+                raise ApiFootballError("Could not reach API-Football after retrying.") from None
+        raise ApiFootballError("API-Football request exhausted its retry budget.")
+
+    def fetch_completed_fixtures(self, date: str, *, max_pages: int = 100) -> list[dict]:
+        try:
+            parsed_date = datetime.strptime(date, "%Y-%m-%d").date()
+        except (TypeError, ValueError) as exc:
+            raise ValueError("date must use YYYY-MM-DD format") from exc
+        if parsed_date.isoformat() != date:
+            raise ValueError("date must use YYYY-MM-DD format")
+        if isinstance(max_pages, bool) or not isinstance(max_pages, int) or max_pages < 1:
+            raise ValueError("max_pages must be a positive integer")
+
+        fixtures: list[dict] = []
+        page = 1
+        total_pages = None
+        while page <= max_pages:
+            payload = self._get_json("fixtures", {"date": date, "page": page})
+            current = payload["response"]
+            fixtures.extend(current)
+            paging = payload.get("paging") or {}
+            try:
+                total_pages = int(paging.get("total", page))
+            except (TypeError, ValueError) as exc:
+                raise ApiFootballError("API-Football returned invalid pagination metadata.") from exc
+            if total_pages < page:
+                raise ApiFootballError("API-Football pagination metadata is inconsistent.")
+            if page >= total_pages:
+                return fixtures
+            page += 1
+        raise ApiFootballError(
+            f"API-Football pagination exceeded the configured {max_pages}-page safety limit."
+        )
+
+
+def completed_fixture_to_match_record(
+    fixture: dict, *, retrieved_at_utc: datetime | None = None
+) -> MatchRecord | None:
+    """Convert one completed API-Football fixture; ignore non-final or invalid scores."""
+    if not isinstance(fixture, dict):
+        raise ValueError("fixture must be an object")
+    try:
+        fixture_info = fixture["fixture"]
+        league = fixture["league"]
+        teams = fixture["teams"]
+        goals = fixture["goals"]
+        fixture_id = fixture_info["id"]
+        status = fixture_info["status"]["short"]
+        kickoff = datetime.fromisoformat(
+            str(fixture_info["date"]).replace("Z", "+00:00")
+        )
+        competition = league["name"]
+        home_team = teams["home"]["name"]
+        away_team = teams["away"]["name"]
+        home_goals = goals["home"]
+        away_goals = goals["away"]
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ApiFootballError("API-Football fixture is missing required fields.") from exc
+
+    if status not in COMPLETED_STATUSES:
+        return None
+    if isinstance(fixture_id, bool) or not isinstance(fixture_id, int) or fixture_id <= 0:
+        raise ApiFootballError("API-Football fixture has an invalid provider ID.")
+    if not all(isinstance(value, str) and value.strip() for value in (competition, home_team, away_team)):
+        raise ApiFootballError("API-Football fixture has missing competition or team names.")
+    if any(isinstance(value, bool) or not isinstance(value, int) or value < 0 for value in (home_goals, away_goals)):
+        # Null scores and malformed values are not treated as settled results.
+        return None
+    if kickoff.tzinfo is None or kickoff.utcoffset() is None:
+        raise ApiFootballError("API-Football kickoff timestamp is missing timezone information.")
+    kickoff = kickoff.astimezone(timezone.utc)
+    retrieved = retrieved_at_utc or datetime.now(timezone.utc)
+    if retrieved.tzinfo is None or retrieved.utcoffset() is None:
+        raise ValueError("retrieved_at_utc must be timezone-aware")
+    retrieved = retrieved.astimezone(timezone.utc)
+    if retrieved < kickoff:
+        raise ValueError("retrieved_at_utc cannot precede fixture kickoff")
+    return MatchRecord(
+        match_id=f"api-football:{fixture_id}",
+        kickoff_utc=kickoff,
+        competition=competition.strip(),
+        home_team=home_team.strip(),
+        away_team=away_team.strip(),
+        home_goals=home_goals,
+        away_goals=away_goals,
+        source="api-football",
+        retrieved_at_utc=retrieved,
+    )
+
+
+def import_completed_fixtures(
+    client: ApiFootballClient,
+    store: CanonicalMatchStore,
+    date: str,
+    *,
+    retrieved_at_utc: datetime | None = None,
+) -> dict[str, int]:
+    """Fetch one date, persist completed results, and report auditable counts."""
+    fixtures = client.fetch_completed_fixtures(date)
+    imported = skipped = 0
+    for fixture in fixtures:
+        record = completed_fixture_to_match_record(
+            fixture, retrieved_at_utc=retrieved_at_utc
+        )
+        if record is None:
+            skipped += 1
+            continue
+        store.record_observation(record)
+        imported += 1
+    return {
+        "provider_fixtures_received": len(fixtures),
+        "completed_results_persisted_or_reused": imported,
+        "non_final_or_unsettled_skipped": skipped,
+    }
