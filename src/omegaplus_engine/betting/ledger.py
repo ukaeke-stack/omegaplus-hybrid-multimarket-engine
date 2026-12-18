@@ -1,6 +1,8 @@
 """Durable user-scoped wager idempotency ledger; no external execution is performed."""
 from __future__ import annotations
 
+from contextlib import closing
+
 import hashlib
 import json
 import sqlite3
@@ -23,7 +25,7 @@ class WagerLedger:
         self.path = str(database_path)
         if self.path == ":memory:":
             raise ValueError("durable file-backed SQLite storage is required")
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS wager_ledger (
                     user_id TEXT NOT NULL,
@@ -82,7 +84,7 @@ class WagerLedger:
         if not user_id.strip() or not wager_id.strip():
             raise ValueError("user_id and wager_id are required")
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             cursor = db.execute(
                 """INSERT OR IGNORE INTO wager_ledger(user_id,wager_id,state,payload_json)
@@ -100,7 +102,7 @@ class WagerLedger:
         if new_state not in _TRANSITIONS:
             raise ValueError("unsupported wager state")
         details = details or {}
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 "SELECT state,payload_json FROM wager_ledger WHERE user_id=? AND wager_id=?",
@@ -122,7 +124,7 @@ class WagerLedger:
             return True
 
     def get_state(self, user_id: str, wager_id: str) -> str | None:
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             row = db.execute(
                 "SELECT state FROM wager_ledger WHERE user_id=? AND wager_id=?",
                 (user_id, wager_id),
@@ -130,7 +132,7 @@ class WagerLedger:
         return row["state"] if row else None
 
     def verify_audit_chain(self) -> bool:
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             rows = db.execute(
                 """SELECT user_id,wager_id,state,payload_sha256,previous_hash,event_hash
                    FROM wager_audit ORDER BY sequence"""
