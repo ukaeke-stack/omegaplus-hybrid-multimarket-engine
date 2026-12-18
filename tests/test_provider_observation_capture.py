@@ -334,3 +334,43 @@ def test_capture_authorization_window_blocks_network_poll_before_fetch(
     assert result.polled_providers == ()
     assert result.skipped_providers == ("licensed-feed",)
     assert ledger.observations_as_of(NOW) == []
+
+
+
+def test_invalid_offer_batch_is_not_committed_to_observation_ledger(tmp_path):
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    authorization = CaptureAuthorization(
+        "licensed-feed", "approval:feed", "rights:feed",
+        NOW.replace(year=2026, month=1), NOW.replace(year=2027, month=1),
+    )
+
+    class StaleSnapshotAdapter(Adapter):
+        def fetch_market_snapshot(self):
+            stale_offer = replace(
+                offer(), external_market_id="total-2.5",
+                source_observed_at=NOW - timedelta(minutes=10),
+            )
+            observation = ProviderObservationBatch(
+                provider_id="licensed-feed",
+                source_endpoint="https://feed.example.test/markets",
+                observed_at_utc=NOW,
+                raw_payload=b'{"id":"total-2.5","status":"active"}',
+                records=(ProviderObservationRecord("total-2.5"),),
+                collector_version="test-collector",
+                response_status=200,
+                response_headers={"content-type": "application/json"},
+            )
+            return ProviderMarketSnapshot((stale_offer,), observation)
+
+    result = _run_scheduled_discovery_cycle(
+        [StaleSnapshotAdapter()], *setup(tmp_path),
+        now=NOW, intervals_seconds={"licensed-feed": 60},
+        policy=DiscoveryPolicy(authorized_providers=ALLOWED),
+        observation_ledger=ledger,
+        capture_authorizations={"licensed-feed": authorization},
+        clock=lambda: NOW,
+    )
+
+    assert result.discoveries == ()
+    assert result.failures[0].error_code == "ValueError"
+    assert ledger.observations_as_of(NOW) == []
