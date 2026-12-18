@@ -276,7 +276,7 @@ def import_fixture_observations(
     retrieved_at_utc: datetime | None = None,
 ) -> dict[str, int]:
     """Persist every fixture status for a Nigeria-local calendar date."""
-    fixtures = client.fetch_completed_fixtures(date, timezone_name=timezone_name)
+    fixtures = client.fetch_fixtures(date, timezone_name=timezone_name)
     stored = 0
     for fixture in fixtures:
         store.record_observation(
