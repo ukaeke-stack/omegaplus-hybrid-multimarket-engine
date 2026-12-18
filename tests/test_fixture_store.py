@@ -72,3 +72,26 @@ def test_fixture_store_preserves_status_corrections():
         assert [row["status"] for row in rows] == ["NS", "1H"]
     finally:
         store.close()
+
+
+def test_fixture_importer_persists_all_statuses():
+    from omegaplus_engine.data.api_football import import_fixture_observations
+
+    class Client:
+        def fetch_fixtures(self, date, *, timezone_name):
+            assert date == "2026-12-18"
+            assert timezone_name == "Africa/Lagos"
+            return [payload("NS"), payload("1H")]
+
+    store = CanonicalFixtureStore()
+    try:
+        result = import_fixture_observations(
+            Client(), store, "2026-12-18", retrieved_at_utc=NOW
+        )
+        assert result == {
+            "provider_fixtures_received": 2,
+            "fixture_observations_persisted_or_reused": 2,
+        }
+        assert store.observation_count() == 2
+    finally:
+        store.close()
