@@ -18,6 +18,7 @@ from .registry import MarketDiscoveryRegistry
 
 OfferDecoder = Callable[[bytes, Mapping[str, Any]], ProviderMarketOffer]
 IdentityVerifier = Callable[[Mapping[str, Any], ProviderMarketOffer], bool]
+CurrentAuthorizationVerifier = Callable[[Mapping[str, Any]], bool]
 
 
 def _aware_utc(value: Any, field: str) -> datetime:
@@ -47,11 +48,16 @@ class ObservationOfferProcessor:
         *,
         decoder: OfferDecoder,
         identity_verifier: IdentityVerifier,
+        current_authorization_verifier: CurrentAuthorizationVerifier,
         policy: DiscoveryPolicy,
         approved_provider_ids: frozenset[str],
     ) -> None:
-        if not callable(decoder) or not callable(identity_verifier):
-            raise ValueError("decoder and identity_verifier must be callable")
+        if (
+            not callable(decoder)
+            or not callable(identity_verifier)
+            or not callable(current_authorization_verifier)
+        ):
+            raise ValueError("decoder and both authorization/identity verifiers must be callable")
         if not approved_provider_ids:
             raise ValueError("at least one reviewed provider ID is required")
         if not approved_provider_ids.issubset(policy.authorized_providers):
@@ -59,6 +65,7 @@ class ObservationOfferProcessor:
         self._registry = registry
         self._decoder = decoder
         self._identity_verifier = identity_verifier
+        self._current_authorization_verifier = current_authorization_verifier
         self._policy = policy
         self._approved_provider_ids = approved_provider_ids
 
@@ -103,6 +110,8 @@ class ObservationOfferProcessor:
             raise PermissionError("observation_outside_authorization_window")
         if observed_at > datetime.now(timezone.utc):
             raise ValueError("observation_timestamp_in_future")
+        if not self._current_authorization_verifier(row):
+            raise PermissionError("provider_authorization_not_currently_valid")
 
         payload = row["raw_payload"]
         if not isinstance(payload, (bytes, bytearray, memoryview)) or not payload:
