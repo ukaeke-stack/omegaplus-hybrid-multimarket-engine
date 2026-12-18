@@ -1,6 +1,8 @@
 """Durable registry for discovered canonical market contracts."""
 from __future__ import annotations
 
+from contextlib import closing
+
 import json
 import sqlite3
 from pathlib import Path
@@ -12,7 +14,7 @@ class MarketDiscoveryRegistry:
         self.path = str(database_path)
         if self.path == ":memory:":
             raise ValueError("durable file-backed SQLite storage is required")
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS discovered_markets (
                     contract_id TEXT PRIMARY KEY,
@@ -34,7 +36,7 @@ class MarketDiscoveryRegistry:
         return db
 
     def record(self, discoveries: tuple[DiscoveredMarket, ...]) -> None:
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             for item in discoveries:
                 offers = []
@@ -67,7 +69,7 @@ class MarketDiscoveryRegistry:
         if eligible_only:
             query += " WHERE eligible=1"
         query += " ORDER BY eligible DESC, score DESC, contract_id"
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             rows = db.execute(query).fetchall()
         return tuple({
             "contract_id": row["contract_id"],
