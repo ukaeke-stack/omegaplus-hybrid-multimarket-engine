@@ -1,0 +1,74 @@
+from datetime import datetime, timezone
+
+import pytest
+
+from omegaplus_engine.data.fixture_store import CanonicalFixtureStore, FixtureRecord
+from omegaplus_engine.data.api_football import fixture_to_record
+
+
+NOW = datetime(2026, 12, 18, 10, tzinfo=timezone.utc)
+
+
+def payload(status="NS"):
+    return {
+        "fixture": {
+            "id": 12345,
+            "date": "2026-12-18T18:30:00+01:00",
+            "status": {"short": status},
+        },
+        "league": {"name": "Nigeria Professional Football League"},
+        "teams": {"home": {"name": "Home"}, "away": {"name": "Away"}},
+        "goals": {"home": None, "away": None},
+    }
+
+
+def test_maps_pre_match_fixture_without_score():
+    record = fixture_to_record(payload(), retrieved_at_utc=NOW)
+    assert record.fixture_id == "api-football:12345"
+    assert record.kickoff_utc == datetime(2026, 12, 18, 17, 30, tzinfo=timezone.utc)
+    assert record.retrieved_at_utc == NOW
+
+
+def test_fixture_store_accepts_pre_kickoff_retrieval_and_deduplicates():
+    record = fixture_to_record(payload(), retrieved_at_utc=NOW)
+    store = CanonicalFixtureStore()
+    try:
+        first = store.record_observation(record)
+        second = store.record_observation(record)
+        assert first["status"] == "observation_recorded"
+        assert second["status"] == "existing_observation_reused"
+        assert store.observation_count() == 1
+    finally:
+        store.close()
+
+
+def test_fixture_store_rejects_naive_timestamps():
+    record = FixtureRecord(
+        fixture_id="api-football:1",
+        kickoff_utc=datetime(2026, 12, 18, 18),
+        competition="League",
+        home_team="A",
+        away_team="B",
+        status="NS",
+        source="api-football",
+        retrieved_at_utc=NOW,
+    )
+    store = CanonicalFixtureStore()
+    try:
+        with pytest.raises(ValueError, match="timezone-aware"):
+            store.record_observation(record)
+    finally:
+        store.close()
+
+
+def test_fixture_store_preserves_status_corrections():
+    first = fixture_to_record(payload("NS"), retrieved_at_utc=NOW)
+    later = fixture_to_record(payload("1H"), retrieved_at_utc=datetime(2026, 12, 18, 17, tzinfo=timezone.utc))
+    store = CanonicalFixtureStore()
+    try:
+        store.record_observation(first)
+        store.record_observation(later)
+        rows = store.observations_for_fixture("api-football:12345")
+        assert [row["status"] for row in rows] == ["NS", "1H"]
+    finally:
+        store.close()
