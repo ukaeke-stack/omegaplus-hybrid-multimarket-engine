@@ -142,12 +142,16 @@ class ProviderCandidateRegistry:
         data["current_decision"] = event["decision"] if event else "unreviewed"
         data["reviewer_id"] = event["reviewer_id"] if event else None
         data["reviewed_at_utc"] = event["reviewed_at_utc"] if event else None
-        data["assessment"] = ProviderSourceCandidate(
-            **{**data, "rights_status": RightsStatus.UNREVIEWED,
-               "approved_by": None, "reviewed_at": None,
-               "current_decision": None, "reviewer_id": None,
-               "reviewed_at_utc": None}
-        ).assessment()
+        is_approved = event is not None and event["decision"] == "approved"
+        candidate_data = {
+            key: data[key] for key in ProviderSourceCandidate.__dataclass_fields__
+        }
+        candidate_data["rights_status"] = RightsStatus.APPROVED if is_approved else RightsStatus.UNREVIEWED
+        candidate_data["approved_by"] = event["reviewer_id"] if is_approved else None
+        candidate_data["reviewed_at"] = (
+            datetime.fromisoformat(event["reviewed_at_utc"]) if is_approved else None
+        )
+        data["assessment"] = ProviderSourceCandidate(**candidate_data).assessment()
         return data
 
     def review_history(self, provider_id: str) -> tuple[dict, ...]:
