@@ -651,6 +651,16 @@ class ProviderCandidateRegistry:
                 raise ValueError("only the latest blocked retry can be recovered")
             if latest["evidence_url"] != expected_url:
                 raise ValueError("blocked retry URL no longer matches registered evidence")
+            latest_lease = db.execute(
+                """SELECT event_type,lease_expires_at_utc FROM provider_evidence_retry_lease_events
+                   WHERE provider_id=? AND evidence_kind=? ORDER BY lease_event_id DESC LIMIT 1""",
+                (provider_id, evidence_kind),
+            ).fetchone()
+            if (latest_lease is not None
+                and latest_lease["event_type"] in {"claimed", "reclaimed"}
+                and latest_lease["lease_expires_at_utc"]
+                and latest_lease["lease_expires_at_utc"] > now_text):
+                raise ValueError("an active retry lease must finish or expire before recovery")
             review = db.execute(
                 """SELECT decision,reviewer_id,reviewed_at_utc,valid_from_utc,valid_until_utc
                    FROM provider_review_events WHERE provider_id=?
