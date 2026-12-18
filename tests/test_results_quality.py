@@ -47,3 +47,32 @@ def test_flags_retrieval_before_kickoff():
         observation(retrieved_at_utc="2026-12-18T14:00:00Z"),
     ])
     assert "retrieved_before_kickoff" in report["finding_codes"]
+
+
+def test_flags_same_match_id_with_conflicting_fixture_identity():
+    report = audit_result_observations([
+        observation(),
+        observation(kickoff_utc="2026-12-19T15:00:00Z"),
+    ])
+    assert "conflicting_match_identity" in report["finding_codes"]
+
+
+def test_flags_cross_provider_score_conflict_for_same_fixture():
+    report = audit_result_observations([
+        observation(match_id="provider-a:12", source="provider-a"),
+        observation(
+            match_id="provider-b:99",
+            source="provider-b",
+            home_goals=3,
+            observation_fingerprint="sha256:other",
+        ),
+    ])
+    assert "cross_provider_fixture_score_conflict" in report["finding_codes"]
+
+
+def test_does_not_flag_cross_provider_fixture_when_scores_agree():
+    report = audit_result_observations([
+        observation(match_id="provider-a:12", source="provider-a"),
+        observation(match_id="provider-b:99", source="provider-b"),
+    ])
+    assert "cross_provider_fixture_score_conflict" not in report["finding_codes"]
