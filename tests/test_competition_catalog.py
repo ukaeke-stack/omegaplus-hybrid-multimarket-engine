@@ -61,3 +61,46 @@ def test_invalid_season_rejected():
     import pytest
     with pytest.raises(ValueError):
         discover_competitions(Client(), season=True)
+
+
+def test_malformed_competition_country_shape_fails_closed():
+    from omegaplus_engine.data.api_football import ApiFootballError
+    import pytest
+
+    class Client:
+        def _get_json(self, path, params):
+            return {
+                "response": [{
+                    "league": {"id": 1, "name": "Example", "type": "League"},
+                    "country": ["not", "an", "object"],
+                    "seasons": [],
+                }],
+                "paging": {"total": 1},
+            }
+
+    with pytest.raises(ApiFootballError, match="malformed competition"):
+        discover_competitions(Client())
+
+
+def test_malformed_pagination_shape_fails_closed():
+    from omegaplus_engine.data.api_football import ApiFootballError
+    import pytest
+
+    class Client:
+        def _get_json(self, path, params):
+            return {"response": [], "paging": ["invalid"]}
+
+    with pytest.raises(ApiFootballError, match="pagination"):
+        discover_competitions(Client())
+
+
+def test_boolean_pagination_total_is_rejected():
+    from omegaplus_engine.data.api_football import ApiFootballError
+    import pytest
+
+    class Client:
+        def _get_json(self, path, params):
+            return {"response": [], "paging": {"total": True}}
+
+    with pytest.raises(ApiFootballError, match="pagination"):
+        discover_competitions(Client())
