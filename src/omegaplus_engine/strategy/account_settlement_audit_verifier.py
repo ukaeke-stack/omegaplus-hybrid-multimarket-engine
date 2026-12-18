@@ -15,8 +15,8 @@ class AccountSettlementAuditVerifier:
 
     def verify_account_settlements(self, *, account_id: str, market_id: str, candidate_id: str,
                                    settlement_evidence: list[dict]) -> dict:
-        if market_id != "over_2_5" or candidate_id != "champion":
-            raise PermissionError("audit verifier only supports over_2_5 champion")
+        if market_id != "over_2_5":
+            raise PermissionError("audit verifier only supports the over_2_5 market")
         if not isinstance(settlement_evidence, list):
             raise ValueError("settlement_evidence must be a list")
         ids = [row.get("settlement_id") for row in settlement_evidence if isinstance(row, dict)]
