@@ -106,3 +106,62 @@ def test_acknowledgement_history_is_append_only(tmp_path):
     with sqlite3.connect(ledger.path) as db:
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
             db.execute("DELETE FROM evidence_retry_alert_acknowledgements")
+
+
+
+def test_recovery_review_is_append_only_and_does_not_resolve_alert(tmp_path):
+    ledger = EvidenceRetryAlertLedger(tmp_path / "alerts.sqlite")
+    key = ledger.record_evaluation(evaluation(alert()), recorded_at_utc=NOW)["raised"][0]
+    review_id = ledger.record_recovery_review(
+        key, reviewer_id="reviewer-2", decision="recovered",
+        reason="Provider documentation and terms were rechecked.",
+        evidence_reference="ticket:REC-104", reviewed_at_utc=NOW + timedelta(minutes=5),
+    )
+    assert review_id == 1
+    assert len(ledger.active_alerts()) == 1
+    history = ledger.recovery_review_history(key)
+    assert len(history) == 1
+    assert history[0]["decision"] == "recovered"
+    assert history[0]["active_event_id"] == ledger.event_history(key)[-1]["event_id"]
+
+
+def test_recovery_review_requires_human_and_evidence(tmp_path):
+    ledger = EvidenceRetryAlertLedger(tmp_path / "alerts.sqlite")
+    key = ledger.record_evaluation(evaluation(alert()), recorded_at_utc=NOW)["raised"][0]
+    args = dict(decision="still_active", reason="Still investigating",
+                evidence_reference="incident:42", reviewed_at_utc=NOW)
+    with pytest.raises(ValueError, match="human reviewer"):
+        ledger.record_recovery_review(key, reviewer_id="automated-worker", **args)
+    with pytest.raises(ValueError, match="recovery evidence"):
+        ledger.record_recovery_review(key, reviewer_id="reviewer-1",
+                                      evidence_reference=" ", **{k:v for k,v in args.items()
+                                      if k != "evidence_reference"})
+
+
+def test_resolved_alert_cannot_receive_recovery_review(tmp_path):
+    ledger = EvidenceRetryAlertLedger(tmp_path / "alerts.sqlite")
+    key = ledger.record_evaluation(evaluation(alert()), recorded_at_utc=NOW)["raised"][0]
+    ledger.record_evaluation(evaluation(), recorded_at_utc=NOW + timedelta(minutes=1))
+    with pytest.raises(ValueError, match="only an active alert"):
+        ledger.record_recovery_review(
+            key, reviewer_id="reviewer-1", decision="recovered",
+            reason="Closed", evidence_reference="ticket:1",
+            reviewed_at_utc=NOW + timedelta(minutes=2),
+        )
+
+
+def test_recovery_review_history_cannot_be_updated_or_deleted(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "alerts.sqlite"
+    ledger = EvidenceRetryAlertLedger(path)
+    key = ledger.record_evaluation(evaluation(alert()), recorded_at_utc=NOW)["raised"][0]
+    ledger.record_recovery_review(
+        key, reviewer_id="reviewer-1", decision="insufficient_evidence",
+        reason="Need more proof", evidence_reference="ticket:2", reviewed_at_utc=NOW,
+    )
+    with sqlite3.connect(path) as db:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            db.execute("UPDATE evidence_retry_alert_recovery_reviews SET decision='recovered'")
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            db.execute("DELETE FROM evidence_retry_alert_recovery_reviews")
