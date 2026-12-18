@@ -138,7 +138,10 @@ def test_wrong_worker_cannot_renew_another_workers_lease(tmp_path):
 
 
 def test_quarantine_blocks_polling_until_explicit_reviewed_recovery(tmp_path):
-    registry = ProviderPollingRegistry(tmp_path / "polling.sqlite")
+    registry = ProviderPollingRegistry(
+        tmp_path / "polling.sqlite",
+        reviewer_authorizer=lambda reviewer: reviewer == "admin-review",
+    )
     registry.register("provider-a", 60, authorized_providers=frozenset({"provider-a"}), now=NOW)
     token = registry.claim_due("provider-a", authorized_providers=frozenset({"provider-a"}), now=NOW)
     registry.quarantine(
