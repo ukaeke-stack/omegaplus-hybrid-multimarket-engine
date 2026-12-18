@@ -127,7 +127,8 @@ class ProviderCandidateRegistry:
         return True
 
     def record_discoveries(
-        self, candidates: tuple[ProviderSourceCandidate, ...], *, discovered_at_utc: datetime
+        self, candidates: tuple[ProviderSourceCandidate, ...], *, discovered_at_utc: datetime,
+        observations: tuple = (), candidate_fingerprints: dict[str, str] | None = None,
     ) -> tuple[bool, ...]:
         """Atomically insert a batch of unreviewed leads or leave the registry unchanged.
 
@@ -153,6 +154,18 @@ class ProviderCandidateRegistry:
             seen[candidate.provider_id] = payload
             prepared.append((candidate, payload))
 
+        fingerprints = candidate_fingerprints or {}
+        for item in observations:
+            values = (
+                getattr(item, "provider_id", None),
+                getattr(item, "adapter_id", None),
+                getattr(item, "query", None),
+            )
+            if not all(isinstance(value, str) and value.strip() for value in values):
+                raise ValueError("sighting requires provider, adapter, and query")
+            if not isinstance(fingerprints.get(values[0]), str) or not fingerprints[values[0]]:
+                raise ValueError("sighting requires a candidate fingerprint")
+
         outcomes: list[bool] = []
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
@@ -170,6 +183,14 @@ class ProviderCandidateRegistry:
                         "INSERT INTO provider_candidates VALUES(?,?,?,?)",
                         (candidate.provider_id, payload, timestamp, timestamp),
                     )
+            for item in observations:
+                db.execute(
+                    """INSERT INTO provider_discovery_sightings
+                       (provider_id,adapter_id,query,candidate_fingerprint,observed_at_utc)
+                       VALUES(?,?,?,?,?)""",
+                    (item.provider_id, item.adapter_id, item.query,
+                     fingerprints[item.provider_id], timestamp),
+                )
             db.commit()
         return tuple(outcomes)
 
