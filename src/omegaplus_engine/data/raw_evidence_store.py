@@ -119,6 +119,28 @@ class SQLiteRawEvidenceStore:
         result["response_headers"] = tuple(tuple(item) for item in json.loads(result.pop("response_headers_json")))
         return result
 
+    def find_by_source_digest(self, source_id: str, body_sha256: str) -> tuple[dict[str, object], ...]:
+        """Return integrity-checked evidence rows matching a provider and exact body digest."""
+        if not isinstance(source_id, str) or not source_id.strip():
+            raise ValueError("source_id must be non-empty")
+        if not isinstance(body_sha256, str) or len(body_sha256) != 64:
+            raise ValueError("body_sha256 must be a SHA-256 hex digest")
+        try:
+            int(body_sha256, 16)
+        except ValueError as exc:
+            raise ValueError("body_sha256 must be a SHA-256 hex digest") from exc
+        with self._connect() as db:
+            ids = db.execute(
+                "SELECT evidence_id FROM raw_response_evidence WHERE source_id=? AND body_sha256=? ORDER BY persisted_at_utc,evidence_id",
+                (source_id, body_sha256.lower()),
+            ).fetchall()
+        matches = []
+        for row in ids:
+            evidence = self.get(row["evidence_id"])
+            if evidence is not None:
+                matches.append(evidence)
+        return tuple(matches)
+
     def list_quarantined(self, *, source_id: str | None = None) -> tuple[dict[str, object], ...]:
         query = ("SELECT evidence_id,source_id,request_correlation_id,retrieved_at_utc,"
                  "body_sha256,quarantine_reason FROM raw_response_evidence WHERE chronology_accepted=0")
