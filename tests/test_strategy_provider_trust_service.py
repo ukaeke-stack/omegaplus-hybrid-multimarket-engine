@@ -165,3 +165,20 @@ def test_service_fails_closed_after_close(tmp_path):
         signed, expected_request_id=challenge.request_id, expected_nonce=challenge.nonce,
         expected_market_id=challenge.market_id, expected_provider_id=challenge.provider_id,
     ) is False
+
+
+def test_authenticated_challenge_consumption_survives_service_restart(tmp_path):
+    service, key, registry = _service(tmp_path)
+    challenge = registry.issue(market_id="draw", provider_id="provider-a")
+    signed = _signed_envelope(key, challenge)
+    context = {
+        "expected_request_id": challenge.request_id, "expected_nonce": challenge.nonce,
+        "expected_market_id": challenge.market_id, "expected_provider_id": challenge.provider_id,
+    }
+    assert service.verify_provider_response(signed, **context) is True
+    service.close()
+
+    reopened_registry = SQLiteProviderChallengeRegistry(str(tmp_path / "challenges.sqlite"))
+    restarted, _, _ = _service(tmp_path, challenge_registry=reopened_registry)
+    assert restarted.verify_provider_response(signed, **context) is False
+    restarted.close()
