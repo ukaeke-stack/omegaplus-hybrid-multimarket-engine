@@ -9,6 +9,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from omegaplus_engine.strategy.managed_release_evidence import ManagedReleaseEvidenceVerifier
 from omegaplus_engine.strategy.provider_signing_roots import (
     ProviderSigningRootManager, SigningRoot, SigningRootSnapshot,
+    encode_signing_root_bundle, signed_root_update,
 )
 from omegaplus_engine.strategy.release_evidence import _DOMAIN
 
@@ -93,5 +94,46 @@ def test_expired_signing_root_is_rejected_before_signature_acceptance(tmp_path):
         with pytest.raises(ValueError, match="expired"):
             verifier.verify(envelope(private), expected_market_id="over_2_5",
                             expected_artifact_digest="a" * 64, now=NOW)
+    finally:
+        manager.close()
+
+
+
+def test_revoked_release_signing_root_is_rejected_after_managed_rotation(tmp_path):
+    release_private = Ed25519PrivateKey.generate()
+    release_public = release_private.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw
+    )
+    admin_private = Ed25519PrivateKey.generate()
+    admin_public = admin_private.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw
+    )
+    manager = ProviderSigningRootManager(
+        SigningRootSnapshot(
+            "release-evidence-authority", 1,
+            (SigningRoot("release-key", release_public),
+             SigningRoot("admin-key", admin_public)),
+        ),
+        database=str(tmp_path / "revoked-release-roots.sqlite3"),
+    )
+    try:
+        verifier = ManagedReleaseEvidenceVerifier(
+            signing_roots=manager, expected_store_id="release-evidence-authority"
+        )
+        rotated = SigningRootSnapshot(
+            "release-evidence-authority", 2,
+            (SigningRoot("release-key", release_public, revoked=True),
+             SigningRoot("admin-key", admin_public)),
+        )
+        manager.replace_signed(signed_root_update(
+            encode_signing_root_bundle(rotated), admin_private, "admin-key"
+        ))
+        with pytest.raises(ValueError, match="revoked"):
+            verifier.verify(
+                envelope(release_private),
+                expected_market_id="over_2_5",
+                expected_artifact_digest="a" * 64,
+                now=NOW,
+            )
     finally:
         manager.close()
