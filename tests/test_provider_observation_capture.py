@@ -11,6 +11,7 @@ from omegaplus_engine.markets.service import run_scheduled_discovery_cycle as _r
 from omegaplus_engine.data.observation_ledger import ObservationLedger
 from omegaplus_engine.markets.capture import (
     CaptureAuthorization,
+    ProviderMarketSnapshot,
     ProviderObservationBatch,
     ProviderObservationRecord,
     capture_provider_observation_batch,
@@ -152,13 +153,12 @@ def test_capture_keeps_multiple_record_ids_tied_to_same_response(tmp_path):
     assert len({row["payload_sha256"] for row in observed}) == 1
 
 
-def test_scheduled_cycle_captures_same_response_snapshot_before_discovery(tmp_path):
-    from omegaplus_engine.data.observation_ledger import ObservationLedger
-    from omegaplus_engine.markets.capture import (
-        CaptureAuthorization, ProviderMarketSnapshot, ProviderObservationBatch,
-        ProviderObservationRecord,
-    )
+def test_provider_snapshot_rejects_untyped_market_offers():
+    with pytest.raises(TypeError, match="ProviderMarketOffer"):
+        ProviderMarketSnapshot((object(),), batch())
 
+
+def test_scheduled_cycle_captures_same_response_snapshot_before_discovery(tmp_path):
     ledger = ObservationLedger(tmp_path / "observations.sqlite")
     authorization = CaptureAuthorization(
         "licensed-feed", "approval:feed", "rights:feed",
@@ -201,9 +201,6 @@ def test_scheduled_cycle_captures_same_response_snapshot_before_discovery(tmp_pa
 
 
 def test_ledger_enabled_cycle_rejects_adapter_without_snapshot_contract(tmp_path):
-    from omegaplus_engine.data.observation_ledger import ObservationLedger
-    from omegaplus_engine.markets.capture import CaptureAuthorization
-
     authorization = CaptureAuthorization(
         "licensed-feed", "approval:feed", "rights:feed",
         NOW.replace(year=2026, month=1), NOW.replace(year=2027, month=1),
