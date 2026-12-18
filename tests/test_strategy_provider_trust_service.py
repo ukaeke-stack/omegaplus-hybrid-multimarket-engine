@@ -22,7 +22,7 @@ def _public(key):
     )
 
 
-def _service(tmp_path):
+def _service(tmp_path, challenge_registry=None):
     provider_key = Ed25519PrivateKey.generate()
     root_key = Ed25519PrivateKey.generate()
     provider_raw = json.dumps({
@@ -44,7 +44,7 @@ def _service(tmp_path):
         expected_signing_root_store_id="root-authority",
     )
     replay = ReplayProtectionStore(str(tmp_path / "replay.sqlite"))
-    registry = SQLiteProviderChallengeRegistry(str(tmp_path / "challenges.sqlite"))
+    registry = challenge_registry or SQLiteProviderChallengeRegistry(str(tmp_path / "challenges.sqlite"))
     service = ManagedProviderTrustService(runtime, replay, registry)
     return service, provider_key, registry
 
