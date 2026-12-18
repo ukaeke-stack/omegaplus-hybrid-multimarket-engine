@@ -222,7 +222,7 @@ def completed_fixture_to_match_record(
     if kickoff.tzinfo is None or kickoff.utcoffset() is None:
         raise ApiFootballError("API-Football kickoff timestamp is missing timezone information.")
     kickoff = kickoff.astimezone(timezone.utc)
-    retrieved = retrieved_at_utc or datetime.now(timezone.utc)
+    retrieved = datetime.now(timezone.utc) if retrieved_at_utc is None else retrieved_at_utc
     if not isinstance(retrieved, datetime):
         raise ValueError("retrieved_at_utc must be a datetime")
     if retrieved.tzinfo is None or retrieved.utcoffset() is None:
