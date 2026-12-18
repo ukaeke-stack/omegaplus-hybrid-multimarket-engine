@@ -78,6 +78,7 @@ def discover_and_record_provider_candidates(
         discovered_at_utc=discovered_at_utc,
         observations=discovery.observations,
         candidate_fingerprints=fingerprints,
+        failures=discovery.failures,
     )
     inserted = sum(outcomes)
     unchanged = len(outcomes) - inserted
