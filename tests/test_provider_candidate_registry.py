@@ -92,7 +92,7 @@ def test_revocation_supersedes_approval_and_preserves_history(tmp_path):
     registry.review(
         decision="revoked", reason="rights withdrawn", **common
     )
-    assert registry.eligible_providers(purpose="live_capture") == ()
+    assert registry.eligible_providers(purpose="live_capture", now_utc=NOW) == ()
     history = registry.review_history("feed-a")
     assert [event["decision"] for event in history] == ["approved", "revoked"]
     assert history[0]["reviewer_id"] == "reviewer-7"
