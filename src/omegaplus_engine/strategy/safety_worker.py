@@ -31,6 +31,14 @@ class SafetyOperationWorker:
         self.worker_id = worker_id.strip()
         self.lease_seconds = lease_seconds
 
+    def heartbeat(
+        self, *, now: datetime, status: str = "active", detail: dict | None = None,
+    ) -> dict:
+        """Persist one explicit heartbeat for an external supervisor to schedule."""
+        return self.outbox.record_worker_heartbeat(
+            self.worker_id, status=status, now=now, detail=detail,
+        )
+
     def process_one(self, *, now: datetime) -> dict:
         """Claim and apply one request; return an inspectable outcome.
 
