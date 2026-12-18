@@ -58,6 +58,25 @@ class CanonicalFixtureStore:
             CREATE TRIGGER IF NOT EXISTS fixture_observations_no_delete
                 BEFORE DELETE ON fixture_observations
                 BEGIN SELECT RAISE(ABORT, 'fixture observations are append-only'); END;
+            CREATE TABLE IF NOT EXISTS fixture_ingestion_runs (
+                run_id TEXT PRIMARY KEY,
+                requested_date TEXT NOT NULL,
+                timezone_name TEXT NOT NULL,
+                started_at_utc TEXT NOT NULL,
+                completed_at_utc TEXT NOT NULL,
+                provider_fixtures_received INTEGER NOT NULL CHECK(provider_fixtures_received >= 0),
+                observations_new INTEGER NOT NULL CHECK(observations_new >= 0),
+                observations_reused INTEGER NOT NULL CHECK(observations_reused >= 0),
+                quality_findings INTEGER NOT NULL CHECK(quality_findings >= 0),
+                quota_json TEXT NOT NULL,
+                report_json TEXT NOT NULL
+            );
+            CREATE TRIGGER IF NOT EXISTS fixture_ingestion_runs_no_update
+                BEFORE UPDATE ON fixture_ingestion_runs
+                BEGIN SELECT RAISE(ABORT, 'fixture ingestion runs are append-only'); END;
+            CREATE TRIGGER IF NOT EXISTS fixture_ingestion_runs_no_delete
+                BEFORE DELETE ON fixture_ingestion_runs
+                BEGIN SELECT RAISE(ABORT, 'fixture ingestion runs are append-only'); END;
         """)
 
     def record_observation(self, record: FixtureRecord) -> dict[str, object]:
@@ -117,6 +136,60 @@ class CanonicalFixtureStore:
             self.all_observations(),
             kickoff_tolerance_minutes=kickoff_tolerance_minutes,
         )
+
+    def record_ingestion_run(self, run: dict[str, object]) -> dict[str, object]:
+        """Append one immutable ingestion-run summary."""
+        required = (
+            "run_id", "requested_date", "timezone_name", "started_at_utc",
+            "completed_at_utc", "provider_fixtures_received", "observations_new",
+            "observations_reused", "quality_findings",
+        )
+        if not isinstance(run, dict) or any(key not in run for key in required):
+            raise ValueError("run is missing required ingestion metadata")
+        for key in ("provider_fixtures_received", "observations_new", "observations_reused", "quality_findings"):
+            value = run[key]
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{key} must be a non-negative integer")
+        for key in ("run_id", "requested_date", "timezone_name", "started_at_utc", "completed_at_utc"):
+            if not isinstance(run[key], str) or not run[key].strip():
+                raise ValueError(f"{key} must be a non-empty string")
+        quota = run.get("quota", {})
+        report = run.get("report", {})
+        if not isinstance(quota, dict) or not isinstance(report, dict):
+            raise ValueError("quota and report must be objects")
+        values = (
+            run["run_id"], run["requested_date"], run["timezone_name"],
+            run["started_at_utc"], run["completed_at_utc"],
+            run["provider_fixtures_received"], run["observations_new"],
+            run["observations_reused"], run["quality_findings"],
+            json.dumps(quota, sort_keys=True), json.dumps(report, sort_keys=True),
+        )
+        with self._lock:
+            self._db.execute(
+                """INSERT INTO fixture_ingestion_runs
+                (run_id,requested_date,timezone_name,started_at_utc,completed_at_utc,
+                 provider_fixtures_received,observations_new,observations_reused,
+                 quality_findings,quota_json,report_json)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                values,
+            )
+        return {"run_id": run["run_id"], "status": "recorded"}
+
+    def ingestion_runs(self, *, limit: int = 100) -> list[dict[str, object]]:
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise ValueError("limit must be a positive integer")
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM fixture_ingestion_runs ORDER BY completed_at_utc DESC, run_id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["quota"] = json.loads(item.pop("quota_json"))
+            item["report"] = json.loads(item.pop("report_json"))
+            result.append(item)
+        return result
 
     def observation_count(self) -> int:
         with self._lock:
