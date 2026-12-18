@@ -5,7 +5,10 @@ from datetime import datetime, timezone
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from omegaplus_engine.data.evidence_checkpoint import sign_audit_checkpoint
+from omegaplus_engine.data.evidence_checkpoint import (
+    SignedAuditCheckpoint, checkpoint_payload, sign_audit_checkpoint,
+)
+from omegaplus_engine.data.evidence_auth import EvidenceStatus, VerificationAudit
 from omegaplus_engine.data.evidence_checkpoint_archive import (
     AuditAnchorStatus,
     InMemoryCheckpointArchive,
@@ -42,6 +45,8 @@ def test_external_archive_anchor_matches_unchanged_store(tmp_path):
     archive = InMemoryCheckpointArchive()
     checkpoint = signed_head(store, private)
     archive.append(checkpoint, public_key_raw=public)
+    archive.append(checkpoint, public_key_raw=public)  # exact replay is idempotent
+    assert len(archive.list_checkpoints()) == 1
     result = verify_store_against_archive(
         store, archive, public_key_raw=public, expected_signer_id="offline-audit-key"
     )
@@ -77,13 +82,23 @@ def test_store_rollback_is_detected_against_retained_anchor(tmp_path):
 def test_store_ahead_of_anchor_is_reported_not_misclassified_as_verified(tmp_path):
     private, public = key_pair()
     store = SQLiteEvidenceStore(tmp_path / "audit.sqlite")
+    store.save_trust_registry("registry-1", [], created_at_utc=NOW)
     archive = InMemoryCheckpointArchive()
     archive.append(signed_head(store, private), public_key_raw=public)
-    # This test uses the empty-chain anchor; the store remains at that anchor.
+    store.append_audit(
+        VerificationAudit(
+            evidence_id="evidence-1", provider_id="provider-1",
+            payload_sha256="a" * 64, key_id="key-1",
+            policy_version="policy-1", verifier_version="verifier-1",
+            decided_at_utc=NOW, status=EvidenceStatus.REJECTED,
+            reason_code="test-event",
+        ),
+        trust_registry_version="registry-1",
+    )
     result = verify_store_against_archive(
         store, archive, public_key_raw=public, expected_signer_id="offline-audit-key"
     )
-    assert result.verified
+    assert result.status is AuditAnchorStatus.STORE_AHEAD_OF_ANCHOR
 
 
 def test_archive_rejects_signer_change_and_conflicting_sequence(tmp_path):
@@ -94,7 +109,7 @@ def test_archive_rejects_signer_change_and_conflicting_sequence(tmp_path):
     first = signed_head(store, private)
     archive.append(first, public_key_raw=public)
 
-    changed_signer = signed_head(store, other_private, signer="new-signer")
+    changed_signer = signed_head(store, private, signer="new-signer")
     try:
         archive.append(changed_signer, public_key_raw=public)
     except ValueError as exc:
@@ -102,9 +117,16 @@ def test_archive_rejects_signer_change_and_conflicting_sequence(tmp_path):
     else:
         raise AssertionError("signer change was accepted")
 
-    conflicting = type(first)(
+    payload = checkpoint_payload(
         sequence=first.sequence, event_hash="f" * 64, signer_id=first.signer_id,
-        created_at_utc=first.created_at_utc, signature_b64=first.signature_b64
+        created_at_utc=NOW,
+    )
+    signature = Ed25519PrivateKey.from_private_bytes(private).sign(payload)
+    import base64
+    conflicting = SignedAuditCheckpoint(
+        sequence=first.sequence, event_hash="f" * 64, signer_id=first.signer_id,
+        created_at_utc=first.created_at_utc,
+        signature_b64=base64.b64encode(signature).decode("ascii"),
     )
     try:
         archive.append(conflicting, public_key_raw=public)
