@@ -217,7 +217,7 @@ def run_candidate_shadow_forecast(
     )
     with eligibility_registry.forecast_guard(candidate.market_id):
         recorded = ledger.record_paired_forecast(
-                candidate, benchmark,
+            candidate, benchmark,
             match_id=match_id,
             competition=competition,
             home_team=home_team,
@@ -350,7 +350,7 @@ def run_active_champion_health_shadow_forecast(
     )
     with eligibility_registry.forecast_guard(market_id.strip()):
         recorded = ledger.record_paired_forecast(
-                current, previous,
+            current, previous,
             match_id=match_id,
             competition=competition,
             home_team=home_team,
