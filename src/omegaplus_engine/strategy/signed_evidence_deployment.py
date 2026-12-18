@@ -9,8 +9,18 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from .controlled_deployment import ControlledDeploymentAdapter
+from collections.abc import Callable
+from typing import Protocol
+
 from .managed_release_evidence import ManagedReleaseEvidenceVerifier
+
+
+class _DeploymentAdapter(Protocol):
+    def deploy(self, **kwargs) -> dict[str, object]: ...
+
+
+class _EvidenceVerifier(Protocol):
+    def verify(self, envelope_bytes: bytes, **kwargs): ...
 
 
 class SignedEvidenceDeploymentGate:
@@ -19,14 +29,14 @@ class SignedEvidenceDeploymentGate:
     def __init__(
         self,
         *,
-        adapter: ControlledDeploymentAdapter,
-        evidence_verifier: ManagedReleaseEvidenceVerifier,
+        adapter: _DeploymentAdapter,
+        evidence_verifier: _EvidenceVerifier,
         max_evidence_age_seconds: int = 900,
     ) -> None:
-        if not isinstance(adapter, ControlledDeploymentAdapter):
-            raise TypeError("controlled deployment adapter is required")
-        if not isinstance(evidence_verifier, ManagedReleaseEvidenceVerifier):
-            raise TypeError("managed release-evidence verifier is required")
+        if not callable(getattr(adapter, "deploy", None)):
+            raise TypeError("deployment adapter must provide deploy()")
+        if not callable(getattr(evidence_verifier, "verify", None)):
+            raise TypeError("evidence verifier must provide verify()")
         if (isinstance(max_evidence_age_seconds, bool)
                 or not isinstance(max_evidence_age_seconds, int)
                 or max_evidence_age_seconds <= 0):
