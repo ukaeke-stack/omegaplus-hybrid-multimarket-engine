@@ -12,6 +12,7 @@ from omegaplus_engine.data.api_football import (
     import_completed_fixtures,
 )
 from omegaplus_engine.data.match_store import CanonicalMatchStore
+from omegaplus_engine.data.results_ingestion_ledger import ResultsIngestionRunLedger
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -30,15 +31,18 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    store = None
+    store = ledger = None
     try:
         client = ApiFootballClient()
         store = CanonicalMatchStore(args.database)
-        report = import_completed_fixtures(client, store, args.date)
+        ledger = ResultsIngestionRunLedger(args.database)
+        report = import_completed_fixtures(client, store, args.date, run_ledger=ledger)
     except (ApiFootballError, OSError, ValueError) as exc:
         print(f"API-Football import failed: {exc}", file=sys.stderr)
         return 2
     finally:
+        if ledger is not None:
+            ledger.close()
         if store is not None:
             store.close()
     print(json.dumps(report, sort_keys=True))
