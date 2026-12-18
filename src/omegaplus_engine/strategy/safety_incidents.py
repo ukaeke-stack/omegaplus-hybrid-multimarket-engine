@@ -94,7 +94,7 @@ class SafetyIncidentJournal:
                 ).fetchone()
                 if existing is not None:
                     self._db.execute("COMMIT")
-                    return dict(existing)
+                    return {**dict(existing), "status": "unconfirmed"}
                 self._db.execute("""
                     INSERT INTO safety_incident_events
                     (event_id, incident_id, event_type, market_id, requested_state, reason,
@@ -134,7 +134,7 @@ class SafetyIncidentJournal:
                 ).fetchone()
                 if existing is not None:
                     self._db.execute("COMMIT")
-                    return dict(existing)
+                    return {**dict(existing), "status": "resolved"}
                 latest = self._db.execute(
                     "SELECT event_type FROM safety_incident_events WHERE incident_id = ? "
                     "ORDER BY sequence_id DESC LIMIT 1", (incident,)).fetchone()
