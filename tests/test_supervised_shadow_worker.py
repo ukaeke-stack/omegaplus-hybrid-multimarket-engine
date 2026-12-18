@@ -104,3 +104,31 @@ def test_worker_refuses_cycle_when_another_owner_holds_lease(tmp_path):
     assert result == {
         "status": "lease_unavailable", "processed": [], "fencing_token": None,
     }
+
+
+def test_worker_stops_when_fencing_token_is_replaced(tmp_path):
+    store = ShadowScheduleLeaseStore(tmp_path / "leases.sqlite")
+    current = {"now": START}
+    effects = []
+
+    def execute(guard):
+        current["now"] = START + timedelta(minutes=2)
+        replacement = store.acquire(
+            "over25", "worker-b", now_utc=current["now"],
+            lease_ttl=timedelta(minutes=1),
+        )
+        assert replacement is not None
+        guard()
+        effects.append("must-not-run")
+
+    result = run_supervised_shadow_cycle(
+        store, scheduler_id="over25", owner_id="worker-a",
+        work_items=[ShadowWorkItem("slot-1", "run-1", FINGERPRINT, execute)],
+        clock=lambda: current["now"], lease_ttl=timedelta(minutes=1),
+        sleep=lambda _: None,
+    )
+    assert result["status"] == "completed_with_errors"
+    assert result["processed"][0]["status"] == "blocked"
+    assert result["processed"][0]["error_code"] == "permission_denied"
+    assert result["lease_released"] is False
+    assert effects == []
