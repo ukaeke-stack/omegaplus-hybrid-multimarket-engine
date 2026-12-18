@@ -69,3 +69,18 @@ def test_completed_observation_cannot_be_claimed_again(tmp_path):
     assert ledger.claim_pending_processing(
         worker_id="worker-b", now_utc=NOW + timedelta(days=1)
     ) == ()
+
+
+def test_expired_worker_cannot_complete_even_before_another_worker_reclaims(tmp_path):
+    ledger, observation_id = _ledger_with_observation(tmp_path / "observations.sqlite")
+    claim = ledger.claim_pending_processing(
+        worker_id="worker-a", now_utc=NOW, lease_seconds=30
+    )[0]
+    assert not ledger.complete_processing_claim(
+        observation_id, "contract-101", lease_token=claim["lease_token"],
+        processed_at_utc=NOW + timedelta(seconds=31),
+    )
+    reclaimed = ledger.claim_pending_processing(
+        worker_id="worker-b", now_utc=NOW + timedelta(seconds=31)
+    )
+    assert len(reclaimed) == 1
