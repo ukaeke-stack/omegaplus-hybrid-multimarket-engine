@@ -230,3 +230,48 @@ def test_candidate_and_sighting_writes_roll_back_together(tmp_path):
         )
     assert registry.get_candidate("provider-a") is None
     assert registry.discovery_history("missing-provider") == ()
+
+
+def test_discovery_failure_is_persisted_without_exception_details(tmp_path):
+    class FailingAdapter:
+        adapter_id = "directory-timeout"
+
+        def search_candidates(self, query):
+            raise TimeoutError("authorization=secret-value")
+
+    registry = ProviderCandidateRegistry(tmp_path / "providers.sqlite")
+    result = discover_and_record_provider_candidates(
+        [FailingAdapter()], registry, queries=("football API",),
+        discovered_at_utc=NOW,
+    )
+
+    assert result.discovered_count == 0
+    history = registry.discovery_failure_history()
+    assert len(history) == 1
+    assert history[0]["adapter_id"] == "directory-timeout"
+    assert history[0]["error_code"] == "TimeoutError"
+    assert history[0]["disposition"] == "retry"
+    assert "secret-value" not in repr(history)
+
+
+def test_discovery_failure_audit_is_append_only(tmp_path):
+    import sqlite3
+
+    class FailingAdapter:
+        adapter_id = "directory-auth"
+
+        def search_candidates(self, query):
+            raise PermissionError("private credential")
+
+    registry = ProviderCandidateRegistry(tmp_path / "providers.sqlite")
+    discover_and_record_provider_candidates(
+        [FailingAdapter()], registry, queries=("football API",),
+        discovered_at_utc=NOW,
+    )
+    with sqlite3.connect(registry.path) as db:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            db.execute(
+                "UPDATE provider_discovery_failures SET error_code='changed'"
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            db.execute("DELETE FROM provider_discovery_failures")
