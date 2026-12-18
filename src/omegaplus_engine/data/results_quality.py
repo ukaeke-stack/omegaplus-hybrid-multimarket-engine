@@ -105,7 +105,14 @@ def audit_result_observations(
             })
 
     by_fixture: dict[tuple[str, str, str, str], list[dict[str, object]]] = {}
+    fixture_identity_fields = ("match_id", "competition", "home_team", "away_team", "source")
     for row in observations:
+        # Rows rejected above must not re-enter cross-provider grouping here.
+        if any(
+            not isinstance(row.get(field), str) or not row[field].strip()
+            for field in fixture_identity_fields
+        ):
+            continue
         identity = (
             " ".join(str(row.get("competition", "")).casefold().split()),
             _canonical_kickoff(row.get("kickoff_utc", "")),
