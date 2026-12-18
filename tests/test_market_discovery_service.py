@@ -36,6 +36,8 @@ def test_discovery_cycle_does_not_dispatch_rejected_market(tmp_path):
     registry = MarketDiscoveryRegistry(tmp_path / "markets.sqlite")
 
     class WeakAdapter:
+        provider_id = "licensed-feed"
+
         def fetch_market_offers(self):
             from dataclasses import replace
             return [replace(make_offer(), source_authorized=False)]
@@ -100,6 +102,8 @@ def test_pending_training_is_not_dispatched_if_current_discovery_rejects_contrac
     assert len(pending) == 1
 
     class NewlyUnauthorizedAdapter:
+        provider_id = "licensed-feed"
+
         def fetch_market_offers(self):
             from dataclasses import replace
             return [replace(make_offer(), source_authorized=False)]
