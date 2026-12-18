@@ -44,6 +44,7 @@ def test_worker_claim_and_completion_commit_state_and_outbox_atomically(tmp_path
                             committed_at=NOW + timedelta(seconds=1))
     operation = queue.get(claimed["operation_id"])
     assert event["state"] == "suspended"
+    assert event["occurred_at_utc"] == (NOW + timedelta(seconds=1)).isoformat().replace("+00:00", "Z")
     assert operation["status"] == "committed"
     assert registry.get_state("over_2_5")["state"] == "suspended"
     assert [e["event_type"] for e in operation["events"]] == ["requested", "claimed", "committed"]
