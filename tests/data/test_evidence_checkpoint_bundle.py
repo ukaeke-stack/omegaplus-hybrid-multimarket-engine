@@ -12,8 +12,10 @@ from omegaplus_engine.data.sqlite_integrity_audit import SQLiteIntegrityAuditSto
 
 
 def _report(tmp_path):
-    audit = SQLiteIntegrityAuditStore(tmp_path / "audit.db")
-    trace = SQLiteForecastAuditTraceStore(tmp_path / "trace.db")
+    # Both stores share the same SQLite database; trace rows reference audit rows.
+    database_path = tmp_path / "engine.sqlite"
+    audit = SQLiteIntegrityAuditStore(database_path)
+    trace = SQLiteForecastAuditTraceStore(database_path)
     return build_forecast_evidence_report(audit, trace).to_json()
 
 
