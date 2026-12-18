@@ -82,6 +82,7 @@ def test_fixture_importer_persists_all_statuses():
             assert date == "2026-12-18"
             assert timezone_name == "Africa/Lagos"
             started = payload("1H")
+            started["fixture"]["id"] = 12346
             started["fixture"]["date"] = "2026-12-18T10:30:00+01:00"
             return [payload("NS"), started]
 
