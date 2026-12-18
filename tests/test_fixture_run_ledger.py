@@ -158,3 +158,23 @@ def test_claim_tables_are_append_only(tmp_path):
         ledger._db.execute("UPDATE fixture_run_plans SET plan_sha256='bad'")
     assert ledger.counts()["plans"] == 1
     assert plan_id.startswith("plan_")
+
+def test_claim_cannot_upgrade_a_skipped_persisted_decision(tmp_path):
+    fixture = make_fixture()
+    skipped_plan = plan_fixture_runs(
+        [fixture], fixture_statuses={"fixture-1": "postponed"},
+        sources={"licensed-feed": make_source()}, now_utc=NOW,
+        lookahead=timedelta(days=1), max_feed_age=timedelta(hours=1),
+    )
+    ledger = FixtureRunLedger(tmp_path / "runs.sqlite")
+    plan_id = ledger.persist_plan(skipped_plan)
+    forged_eligible = skipped_plan.decisions[0].__class__(
+        fixture_id="fixture-1", competition_id="league-1",
+        source_id="licensed-feed", kickoff_utc=fixture.kickoff_utc,
+        status="eligible", reason="passes",
+    )
+    with pytest.raises(ValueError, match="does not exactly match"):
+        ledger.claim_eligible_run(
+            plan_id, forged_eligible, fixture, current_provider_status="scheduled",
+            source=make_source(), now_utc=NOW, max_feed_age=timedelta(hours=1),
+        )
