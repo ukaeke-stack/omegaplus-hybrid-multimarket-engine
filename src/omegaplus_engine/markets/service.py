@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Protocol
 
 from .discovery import (
@@ -100,6 +100,8 @@ def run_scheduled_discovery_cycle(
     intervals_seconds: dict[str, int],
     policy: DiscoveryPolicy = DiscoveryPolicy(),
     training_dispatch: Callable[[DiscoveredMarket], None] | None = None,
+    max_offer_age_seconds: int = 300,
+    maximum_future_skew_seconds: int = 30,
 ) -> ScheduledDiscoveryResult:
     """Poll only due, allowlisted adapters, then process only this cycle's offers.
 
@@ -107,6 +109,13 @@ def run_scheduled_discovery_cycle(
     This function is a callable scheduler tick; an external supervised runner
     must invoke it. It does not create a background process or provider client.
     """
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("scheduler clock must be timezone-aware")
+    for name, value in (("max_offer_age_seconds", max_offer_age_seconds),
+                        ("maximum_future_skew_seconds", maximum_future_skew_seconds)):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(f"{name} must be a non-negative integer")
+    current = now.astimezone(timezone.utc)
     offers: list[ProviderMarketOffer] = []
     polled: list[str] = []
     skipped: list[str] = []
@@ -143,6 +152,16 @@ def run_scheduled_discovery_cycle(
                 raise ValueError("market adapter returned an offer for a different provider")
             if any(not offer.source_authorized for offer in provider_offers):
                 raise PermissionError("provider returned an offer not marked authorized")
+            for offer in provider_offers:
+                observed = offer.source_observed_at
+                if observed is None:
+                    raise ValueError("provider offer is missing source observation timestamp")
+                observed = observed.astimezone(timezone.utc)
+                age = (current - observed).total_seconds()
+                if age > max_offer_age_seconds:
+                    raise ValueError("provider offer is stale")
+                if age < -maximum_future_skew_seconds:
+                    raise ValueError("provider offer timestamp is in the future")
         except Exception as exc:
             code = type(exc).__name__
             polling_registry.finish(
