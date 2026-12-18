@@ -53,4 +53,3 @@ def test_sqlite_audit_backup_restores_verified_chain_in_isolated_database(tmp_pa
     assert actual.head_hash == expected.head_hash
     assert len(actual.entries) == 2
 
-    source.close()
