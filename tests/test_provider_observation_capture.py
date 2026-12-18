@@ -39,7 +39,11 @@ def offer():
 class Adapter:
     provider_id = "licensed-feed"
 
+    def __init__(self):
+        self.calls = 0
+
     def fetch_market_offers(self):
+        self.calls += 1
         return [offer()]
 
 
