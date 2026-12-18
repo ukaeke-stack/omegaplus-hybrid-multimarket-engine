@@ -87,3 +87,39 @@ def test_checkpoint_series_rejects_timestamp_regression():
                                        verify_signature=verifier)
     assert report.valid is False
     assert "checkpoint_timestamp_regressed" in report.issues
+
+
+def test_checkpoint_json_round_trip_preserves_signature_and_verifies():
+    ledger = make_ledger()
+    item = checkpoint(ledger, 2, datetime(2026, 12, 18, 5, tzinfo=timezone.utc))
+    restored = type(item).from_json(item.to_json())
+    assert restored == item
+    assert verify_signed_checkpoint(restored, ledger, ledger_id="production-audit",
+                                    verify_signature=verifier)
+
+
+def test_checkpoint_json_rejects_unknown_or_missing_fields():
+    import json
+    ledger = make_ledger()
+    item = checkpoint(ledger, 1, datetime(2026, 12, 18, 2, tzinfo=timezone.utc))
+    payload = item.to_dict()
+    payload["unexpected"] = "value"
+    try:
+        type(item).from_json(json.dumps(payload))
+    except ValueError as exc:
+        assert "fields" in str(exc)
+    else:
+        raise AssertionError("unknown field was accepted")
+
+
+def test_checkpoint_json_rejects_duplicate_fields():
+    ledger = make_ledger()
+    item = checkpoint(ledger, 1, datetime(2026, 12, 18, 2, tzinfo=timezone.utc))
+    serialized = item.to_json()
+    duplicate = serialized[:-1] + ',"sequence":1}'
+    try:
+        type(item).from_json(duplicate)
+    except ValueError as exc:
+        assert "duplicate" in str(exc)
+    else:
+        raise AssertionError("duplicate field was accepted")
