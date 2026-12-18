@@ -8,6 +8,7 @@ import pytest
 import omegaplus_engine.strategy.champion as champion_module
 from omegaplus_engine.strategy.champion import AutoPromotionAuthorization, ChampionRegistry
 from omegaplus_engine.strategy.contracts import StrategyCandidate
+from omegaplus_engine.strategy.market_eligibility import MarketEligibilityRegistry
 from omegaplus_engine.strategy.health import (
     ChampionHealthMonitor,
     ChampionHealthPolicy,
@@ -46,6 +47,7 @@ def auth(rollback=True):
 def assessment(item):
     payload = {
         "candidate_id": item.candidate_id,
+        "market_id": item.market_id,
         "candidate_artifact_fingerprint": item.artifact_fingerprint,
         "eligible_for_human_promotion_review": True,
         "promotion_eligible": False,
@@ -71,17 +73,27 @@ def promote_verified(registry, item, authorization, when, monkeypatch):
         "assess_registered_promotion_eligibility_with_partitions",
         lambda *args: verified,
     )
-    return registry.promote_from_registered_evidence(
-        item,
+    eligibility = MarketEligibilityRegistry()
+    fingerprint = verified["assessment_fingerprint"]
+    eligibility.set_state(item.market_id, "awaiting_human_approval", reason="ready",
+        actor="research-operator", occurred_at_utc=when, evidence_fingerprint=fingerprint)
+    eligibility.set_state(item.market_id, "approved", reason="reviewed",
+        actor="named-reviewer", occurred_at_utc=when, evidence_fingerprint=fingerprint)
+    try:
+        return registry.promote_from_registered_evidence(
+            item,
         experiment_registry=object(),
         experiment_id=verified["experiment_id"],
         holdout=object(),
         shadow_ledger=object(),
         policy=object(),
         partitions=object(),
+        eligibility_registry=eligibility,
         authorization_id=authorization.authorization_id,
         occurred_at_utc=when,
-    )
+        )
+    finally:
+        eligibility.close()
 
 
 def registry_with_two_champions(monkeypatch, rollback=True):

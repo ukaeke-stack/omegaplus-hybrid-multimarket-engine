@@ -19,6 +19,7 @@ from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.evidence_partition import FixturePartitionManifest, assess_registered_promotion_eligibility_with_partitions
 from omegaplus_engine.strategy.promotion import IndependentValidationEvidence, PromotionPolicy, ProspectiveShadowEvidence
 from omegaplus_engine.strategy.registry import ExperimentRegistry
+from omegaplus_engine.strategy.market_eligibility import MarketEligibilityRegistry
 
 
 def _utc(value: datetime, name: str) -> datetime:
@@ -251,12 +252,15 @@ class ChampionRegistry:
         shadow_ledger: ShadowForecastLedger,
         policy: PromotionPolicy,
         partitions: FixturePartitionManifest,
+        eligibility_registry: MarketEligibilityRegistry,
         authorization_id: str,
         occurred_at_utc: datetime,
     ) -> dict:
         """Verify registered research and independent partitions before champion update."""
         if not isinstance(candidate, StrategyCandidate):
             raise ValueError("candidate must be a StrategyCandidate")
+        if not isinstance(eligibility_registry, MarketEligibilityRegistry):
+            raise ValueError("eligibility_registry must be a MarketEligibilityRegistry")
         assessment = assess_registered_promotion_eligibility_with_partitions(
             experiment_registry, experiment_id, holdout, shadow_ledger, policy, partitions,
         )
@@ -268,8 +272,11 @@ class ChampionRegistry:
             raise ValueError("verified assessment does not bind the exact candidate artifact")
         if assessment.get("experiment_id") != experiment_id:
             raise ValueError("verified assessment does not match the requested experiment")
+        if assessment.get("market_id") != candidate.market_id:
+            raise ValueError("verified assessment market does not match the proposed champion")
         return self._promote_verified(
-            candidate, assessment, authorization_id=authorization_id,
+            candidate, assessment, eligibility_registry=eligibility_registry,
+            authorization_id=authorization_id,
             occurred_at_utc=occurred_at_utc,
         )
 
@@ -278,6 +285,7 @@ class ChampionRegistry:
         candidate: StrategyCandidate,
         assessment: Mapping,
         *,
+        eligibility_registry: MarketEligibilityRegistry,
         authorization_id: str,
         occurred_at_utc: datetime,
     ) -> dict:
@@ -291,6 +299,10 @@ class ChampionRegistry:
             raise ValueError("candidate must be a StrategyCandidate")
         if not isinstance(assessment, Mapping):
             raise ValueError("assessment must be a mapping")
+        if not isinstance(eligibility_registry, MarketEligibilityRegistry):
+            raise ValueError("eligibility_registry must be a MarketEligibilityRegistry")
+        if assessment.get("market_id") != candidate.market_id:
+            raise ValueError("assessment market does not match the proposed champion")
         if assessment.get("candidate_id") != candidate.candidate_id:
             raise ValueError("assessment candidate does not match the proposed champion")
         if assessment.get("eligible_for_human_promotion_review") is not True:
@@ -322,7 +334,7 @@ class ChampionRegistry:
             f"{candidate.market_id}:{candidate.candidate_id}:{artifact_fingerprint}".encode("utf-8")
         ).hexdigest()[:24]
 
-        with self._lock:
+        with eligibility_registry.promotion_guard(candidate.market_id, assessment_fingerprint), self._lock:
             self._connection.execute("BEGIN IMMEDIATE")
             try:
                 authorization = self._authorization_locked(authorization_id, occurred)

@@ -2,20 +2,49 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from functools import wraps
 from typing import Iterable
 
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.champion import ChampionRegistry
+from omegaplus_engine.strategy.market_eligibility import MarketEligibilityRegistry
 from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.runner import run_strategy_candidate
 from omegaplus_engine.strategy.shadow import ShadowForecastLedger
 
 
+def _forecast_eligibility_guard(market_argument: str):
+    """Check eligibility at forecast boundaries without delaying suspension."""
+    def decorate(function):
+        @wraps(function)
+        def guarded(*args, **kwargs):
+            eligibility_registry = kwargs.get("eligibility_registry")
+            if not isinstance(eligibility_registry, MarketEligibilityRegistry):
+                return function(*args, **kwargs)
+            market = kwargs.get(market_argument)
+            if market is None and len(args) > 1:
+                market = args[1]
+            if isinstance(market, StrategyCandidate):
+                market = market.market_id
+            # Check before execution, but do not hold SQLite's writer lock
+            # while model fitting runs. Recheck before returning so a market
+            # suspended mid-computation cannot publish a stale forecast.
+            with eligibility_registry.forecast_guard(market):
+                pass
+            result = function(*args, **kwargs)
+            with eligibility_registry.forecast_guard(market):
+                return result
+        return guarded
+    return decorate
+
+
+@_forecast_eligibility_guard("market_id")
 def run_champion_shadow_forecast(
     registry: ChampionRegistry,
     market_id: str,
     history: Iterable[MatchRecord],
     *,
+    eligibility_registry: MarketEligibilityRegistry,
     fit_cutoff_utc: datetime,
     forecast_at_utc: datetime,
     expected_code_version: str,
@@ -32,6 +61,8 @@ def run_champion_shadow_forecast(
     """
     if not isinstance(registry, ChampionRegistry):
         raise ValueError("registry must be a ChampionRegistry")
+    if not isinstance(eligibility_registry, MarketEligibilityRegistry):
+        raise ValueError("eligibility_registry must be a MarketEligibilityRegistry")
     if not isinstance(market_id, str) or not market_id.strip():
         raise ValueError("market_id must be non-empty")
     if not isinstance(expected_code_version, str) or not expected_code_version.strip():
@@ -44,6 +75,9 @@ def run_champion_shadow_forecast(
     if cutoff >= forecast_at:
         raise ValueError("fit_cutoff_utc must be earlier than forecast_at_utc")
 
+    eligibility = eligibility_registry.get_state(market_id)
+    if eligibility.get("eligible") is not True:
+        raise PermissionError(f"market is not approved for forecasting: {eligibility.get('state')}")
     champion = registry.get_champion(market_id)
     if champion is None:
         raise LookupError(f"no registered champion exists for market: {market_id}")
@@ -93,12 +127,14 @@ def run_champion_shadow_forecast(
 
 
 
+@_forecast_eligibility_guard("candidate")
 def run_candidate_shadow_forecast(
     champion_registry: ChampionRegistry,
     candidate: StrategyCandidate,
     benchmark: StrategyCandidate,
     history: Iterable[MatchRecord],
     *,
+    eligibility_registry: MarketEligibilityRegistry,
     ledger: ShadowForecastLedger,
     match_id: str,
     competition: str,
@@ -119,12 +155,17 @@ def run_candidate_shadow_forecast(
     """
     if not isinstance(champion_registry, ChampionRegistry):
         raise ValueError("champion_registry must be a ChampionRegistry")
+    if not isinstance(eligibility_registry, MarketEligibilityRegistry):
+        raise ValueError("eligibility_registry must be a MarketEligibilityRegistry")
     if not isinstance(ledger, ShadowForecastLedger):
         raise ValueError("ledger must be a ShadowForecastLedger")
     if not isinstance(candidate, StrategyCandidate) or not isinstance(benchmark, StrategyCandidate):
         raise ValueError("candidate and benchmark must be StrategyCandidate values")
     if candidate.market_id != benchmark.market_id:
         raise ValueError("candidate and benchmark must use the same market")
+    eligibility = eligibility_registry.get_state(candidate.market_id)
+    if eligibility.get("eligible") is not True:
+        raise PermissionError(f"market is not approved for forecasting: {eligibility.get('state')}")
     if candidate.market_id != "over_2_5":
         raise NotImplementedError("paired shadow runtime currently supports only the over_2_5 market")
     if candidate.candidate_id == benchmark.candidate_id:
@@ -174,19 +215,20 @@ def run_candidate_shadow_forecast(
         benchmark, rows, fit_cutoff_utc=cutoff,
         home_team=home_team, away_team=away_team, competition=competition,
     )
-    recorded = ledger.record_paired_forecast(
-        candidate, benchmark,
-        match_id=match_id,
-        competition=competition,
-        home_team=home_team,
-        away_team=away_team,
-        kickoff_utc=kickoff,
-        forecast_at_utc=forecast_at,
-        candidate_frozen_at_utc=frozen,
-        research_dataset_fingerprint=research_dataset_fingerprint,
-        candidate_probability=candidate_result["prediction"]["over_2_5_probability"],
-        benchmark_probability=benchmark_result["prediction"]["over_2_5_probability"],
-    )
+    with eligibility_registry.forecast_guard(candidate.market_id):
+        recorded = ledger.record_paired_forecast(
+            candidate, benchmark,
+            match_id=match_id,
+            competition=competition,
+            home_team=home_team,
+            away_team=away_team,
+            kickoff_utc=kickoff,
+            forecast_at_utc=forecast_at,
+            candidate_frozen_at_utc=frozen,
+            research_dataset_fingerprint=research_dataset_fingerprint,
+            candidate_probability=candidate_result["prediction"]["over_2_5_probability"],
+            benchmark_probability=benchmark_result["prediction"]["over_2_5_probability"],
+        )
     return {
         "market_id": candidate.market_id,
         "match_id": match_id,
@@ -205,11 +247,13 @@ def run_candidate_shadow_forecast(
     }
 
 
+@_forecast_eligibility_guard("market_id")
 def run_active_champion_health_shadow_forecast(
     registry: ChampionRegistry,
     market_id: str,
     history: Iterable[MatchRecord],
     *,
+    eligibility_registry: MarketEligibilityRegistry,
     ledger: ShadowForecastLedger,
     match_id: str,
     competition: str,
@@ -229,12 +273,17 @@ def run_active_champion_health_shadow_forecast(
     """
     if not isinstance(registry, ChampionRegistry):
         raise ValueError("registry must be a ChampionRegistry")
+    if not isinstance(eligibility_registry, MarketEligibilityRegistry):
+        raise ValueError("eligibility_registry must be a MarketEligibilityRegistry")
     if not isinstance(ledger, ShadowForecastLedger):
         raise ValueError("ledger must be a ShadowForecastLedger")
     if not isinstance(market_id, str) or not market_id.strip():
         raise ValueError("market_id must be non-empty")
     if market_id.strip() != "over_2_5":
         raise NotImplementedError("active champion health shadow currently supports only over_2_5")
+    eligibility = eligibility_registry.get_state(market_id.strip())
+    if eligibility.get("eligible") is not True:
+        raise PermissionError(f"market is not approved for forecasting: {eligibility.get('state')}")
     for name, value in (
         ("kickoff_utc", kickoff_utc), ("fit_cutoff_utc", fit_cutoff_utc),
         ("forecast_at_utc", forecast_at_utc),
@@ -299,19 +348,20 @@ def run_active_champion_health_shadow_forecast(
         previous, rows, fit_cutoff_utc=cutoff,
         home_team=home_team, away_team=away_team, competition=competition,
     )
-    recorded = ledger.record_paired_forecast(
-        current, previous,
-        match_id=match_id,
-        competition=competition,
-        home_team=home_team,
-        away_team=away_team,
-        kickoff_utc=kickoff,
-        forecast_at_utc=forecast_at,
-        candidate_frozen_at_utc=activated,
-        research_dataset_fingerprint=research_dataset_fingerprint,
-        candidate_probability=active_result["prediction"]["over_2_5_probability"],
-        benchmark_probability=previous_result["prediction"]["over_2_5_probability"],
-    )
+    with eligibility_registry.forecast_guard(market_id.strip()):
+        recorded = ledger.record_paired_forecast(
+            current, previous,
+            match_id=match_id,
+            competition=competition,
+            home_team=home_team,
+            away_team=away_team,
+            kickoff_utc=kickoff,
+            forecast_at_utc=forecast_at,
+            candidate_frozen_at_utc=activated,
+            research_dataset_fingerprint=research_dataset_fingerprint,
+            candidate_probability=active_result["prediction"]["over_2_5_probability"],
+            benchmark_probability=previous_result["prediction"]["over_2_5_probability"],
+        )
     return {
         "market_id": market_id.strip(),
         "match_id": match_id,

@@ -8,6 +8,7 @@ import pytest
 import omegaplus_engine.strategy.champion as champion_module
 from omegaplus_engine.strategy.champion import AutoPromotionAuthorization, ChampionRegistry
 from omegaplus_engine.strategy.contracts import StrategyCandidate
+from omegaplus_engine.strategy.market_eligibility import MarketEligibilityRegistry
 
 UTC = timezone.utc
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
@@ -52,6 +53,7 @@ def seal(payload):
 def assessment(item, experiment_id="experiment_verified_test"):
     return seal({
         "candidate_id": item.candidate_id,
+        "market_id": item.market_id,
         "candidate_artifact_fingerprint": item.artifact_fingerprint,
         "eligible_for_human_promotion_review": True,
         "promotion_eligible": False,
@@ -67,7 +69,7 @@ def assessment(item, experiment_id="experiment_verified_test"):
     })
 
 
-def promote(registry, item, auth, when, monkeypatch, assessment_override=None):
+def promote(registry, item, auth, when, monkeypatch, assessment_override=None, eligibility_registry=None):
     experiment_id = "experiment_verified_test"
     verified = assessment_override or assessment(item, experiment_id)
     calls = []
@@ -80,17 +82,31 @@ def promote(registry, item, auth, when, monkeypatch, assessment_override=None):
         champion_module, "assess_registered_promotion_eligibility_with_partitions", verify
     )
     marker = object()
-    result = registry.promote_from_registered_evidence(
-        item,
+    owns_eligibility_registry = eligibility_registry is None
+    if eligibility_registry is None:
+        eligibility_registry = MarketEligibilityRegistry()
+        evidence = verified["assessment_fingerprint"]
+        eligibility_registry.set_state(item.market_id, "awaiting_human_approval",
+            reason="evidence ready", actor="research-operator", occurred_at_utc=when,
+            evidence_fingerprint=evidence)
+        eligibility_registry.set_state(item.market_id, "approved", reason="reviewed",
+            actor="named-reviewer", occurred_at_utc=when, evidence_fingerprint=evidence)
+    try:
+        result = registry.promote_from_registered_evidence(
+            item,
         experiment_registry=marker,
         experiment_id=experiment_id,
         holdout=object(),
         shadow_ledger=object(),
         policy=object(),
         partitions=object(),
+        eligibility_registry=eligibility_registry,
         authorization_id=auth.authorization_id,
         occurred_at_utc=when,
-    )
+        )
+    finally:
+        if owns_eligibility_registry:
+            eligibility_registry.close()
     assert calls and calls[0][0] is marker and calls[0][1] == experiment_id
     return result
 
@@ -276,6 +292,51 @@ def test_auto_promotion_authorization_is_disabled_by_default():
     registry = ChampionRegistry()
     with pytest.raises(ValueError, match="disabled authorization"):
         registry.register_authorization(item, registered_at_utc=NOW)
+    registry.close()
+
+
+def test_champion_promotion_fails_closed_for_unapproved_market(monkeypatch):
+    registry = ChampionRegistry()
+    auth = authorization()
+    registry.register_authorization(auth, registered_at_utc=NOW)
+    blocked = MarketEligibilityRegistry()
+    with pytest.raises(PermissionError, match="market is not approved"):
+        promote(registry, candidate(), auth, NOW, monkeypatch, eligibility_registry=blocked)
+    assert registry.get_champion("over_2_5") is None
+    blocked.close()
+    registry.close()
+
+
+def test_champion_promotion_requires_approval_for_exact_assessment_fingerprint(monkeypatch):
+    registry = ChampionRegistry()
+    auth = authorization()
+    registry.register_authorization(auth, registered_at_utc=NOW)
+    item = candidate()
+    blocked_by_fingerprint = MarketEligibilityRegistry()
+    wrong = "sha256:" + "f" * 64
+    blocked_by_fingerprint.set_state(item.market_id, "awaiting_human_approval",
+        reason="package reviewed", actor="research-operator", occurred_at_utc=NOW,
+        evidence_fingerprint=wrong)
+    blocked_by_fingerprint.set_state(item.market_id, "approved", reason="approved package",
+        actor="named-reviewer", occurred_at_utc=NOW, evidence_fingerprint=wrong)
+    with pytest.raises(PermissionError, match="does not bind this exact promotion assessment"):
+        promote(registry, item, auth, NOW, monkeypatch, eligibility_registry=blocked_by_fingerprint)
+    assert registry.get_champion("over_2_5") is None
+    blocked_by_fingerprint.close()
+    registry.close()
+
+
+def test_champion_promotion_rejects_assessment_for_different_market(monkeypatch):
+    registry = ChampionRegistry()
+    auth = authorization()
+    registry.register_authorization(auth, registered_at_utc=NOW)
+    item = candidate()
+    mismatched = assessment(item)
+    mismatched["market_id"] = "btts"
+    mismatched = seal(mismatched)
+    with pytest.raises(ValueError, match="market does not match"):
+        promote(registry, item, auth, NOW, monkeypatch, mismatched)
+    assert registry.get_champion("over_2_5") is None
     registry.close()
 
 

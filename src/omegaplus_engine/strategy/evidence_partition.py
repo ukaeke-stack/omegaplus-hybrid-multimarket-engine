@@ -250,6 +250,7 @@ def assess_registered_promotion_eligibility_with_partitions(
         candidate_id, research_evidence, holdout, shadow, policy, partitions,
     )
     result.update({
+        "market_id": market_id,
         "experiment_id": experiment_id,
         "research_artifact_id": artifact["artifact_id"],
         "research_artifact_fingerprint": artifact["evidence_fingerprint"],

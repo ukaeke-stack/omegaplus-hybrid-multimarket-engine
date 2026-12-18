@@ -5,6 +5,7 @@ import json
 from omegaplus_engine.strategy import champion as champion_module
 from omegaplus_engine.strategy.champion import AutoPromotionAuthorization, ChampionRegistry
 from omegaplus_engine.strategy.contracts import StrategyCandidate
+from omegaplus_engine.strategy.market_eligibility import MarketEligibilityRegistry
 from omegaplus_engine.strategy.health import ChampionHealthMonitor, ChampionHealthPolicy
 from omegaplus_engine.strategy.health_runtime import evaluate_active_champion_health_window
 from omegaplus_engine.strategy.shadow import ShadowForecastLedger
@@ -27,6 +28,7 @@ def candidate(half_life):
 def verified(item):
     payload = {
         "candidate_id": item.candidate_id,
+        "market_id": item.market_id,
         "candidate_artifact_fingerprint": item.artifact_fingerprint,
         "eligible_for_human_promotion_review": True,
         "promotion_eligible": False,
@@ -52,6 +54,12 @@ def promote(registry, item, monkeypatch, at):
         "assess_registered_promotion_eligibility_with_partitions",
         lambda *args: assessment,
     )
+    eligibility = MarketEligibilityRegistry()
+    fingerprint = assessment["assessment_fingerprint"]
+    eligibility.set_state(item.market_id, "awaiting_human_approval", reason="ready",
+        actor="research-operator", occurred_at_utc=at, evidence_fingerprint=fingerprint)
+    eligibility.set_state(item.market_id, "approved", reason="reviewed",
+        actor="named-reviewer", occurred_at_utc=at, evidence_fingerprint=fingerprint)
     registry.promote_from_registered_evidence(
         item,
         experiment_registry=object(),
@@ -60,9 +68,11 @@ def promote(registry, item, monkeypatch, at):
         shadow_ledger=object(),
         policy=object(),
         partitions=object(),
+        eligibility_registry=eligibility,
         authorization_id="health-runtime-auth",
         occurred_at_utc=at,
     )
+    eligibility.close()
 
 
 def test_settled_ledger_drives_two_consecutive_health_windows_and_authorized_rollback(monkeypatch):
