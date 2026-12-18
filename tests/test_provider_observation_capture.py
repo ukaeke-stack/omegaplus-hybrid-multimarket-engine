@@ -1,6 +1,12 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from dataclasses import replace
+
+from omegaplus_engine.markets.discovery import DiscoveryPolicy, ProviderMarketOffer
+from omegaplus_engine.markets.polling import ProviderPollingRegistry
+from omegaplus_engine.markets.registry import MarketDiscoveryRegistry
+from omegaplus_engine.markets.service import run_scheduled_discovery_cycle as _run_scheduled_discovery_cycle
 
 from omegaplus_engine.data.observation_ledger import ObservationLedger
 from omegaplus_engine.markets.capture import (
@@ -12,6 +18,35 @@ from omegaplus_engine.markets.capture import (
 
 
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
+
+
+ALLOWED = frozenset({"licensed-feed"})
+
+
+def offer():
+    return ProviderMarketOffer(
+        provider="licensed-feed", external_market_id="total-2.5",
+        event_scope="match", family="goals_total",
+        selection_schema=("over", "under"), line="2.5", period="regulation",
+        settlement_rules="90 minutes only", source_authorized=True,
+        data_coverage=.9, settlement_reliability=.99, sample_size=900,
+        source_quality=.9, competition_coverage=.7, usefulness=.8,
+        resource_cost=5, source_observed_at=NOW,
+    )
+
+
+class Adapter:
+    provider_id = "licensed-feed"
+
+    def fetch_market_offers(self):
+        return [offer()]
+
+
+def setup(tmp_path):
+    return (
+        MarketDiscoveryRegistry(tmp_path / "markets.sqlite"),
+        ProviderPollingRegistry(tmp_path / "polling.sqlite"),
+    )
 AUTH = CaptureAuthorization(
     provider_id="approved-feed",
     approval_reference="approval:2026-01",
