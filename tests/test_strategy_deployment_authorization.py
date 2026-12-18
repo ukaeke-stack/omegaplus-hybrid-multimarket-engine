@@ -93,7 +93,9 @@ def test_authorization_cannot_be_reused_for_another_scope(tmp_path, binding, val
 
 def test_expired_and_future_authorizations_are_rejected(tmp_path):
     private, roots, verifier = setup(tmp_path)
-    expired = payload(expires_at=(NOW - timedelta(seconds=1)).isoformat())
+    expired = payload(
+        issued_at=(NOW - timedelta(minutes=5)).isoformat(),
+        expires_at=(NOW - timedelta(seconds=1)).isoformat())
     with pytest.raises(ValueError, match="expired or future"):
         verify(verifier, sign(private, expired))
     future = payload(issued_at=(NOW + timedelta(seconds=1)).isoformat(),
