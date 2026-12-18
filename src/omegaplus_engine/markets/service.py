@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+from math import isfinite
 from threading import Event, Thread
 from typing import Callable, Protocol
 
@@ -30,7 +31,9 @@ class MarketFeedAdapter(Protocol):
 
     provider_id: str
 
-    def fetch_market_offers(self) -> Iterable[ProviderMarketOffer]: ...
+    def fetch_market_offers(self, *, timeout_seconds: float) -> Iterable[ProviderMarketOffer]: ...
+
+    def fetch_market_snapshot(self, *, timeout_seconds: float) -> ProviderMarketSnapshot: ...
 
 
 def run_discovery_cycle(
@@ -112,6 +115,7 @@ def _fetch_with_lease_heartbeat(
     clock: Callable[[], datetime],
     initial_now: datetime,
     require_snapshot: bool = False,
+    request_timeout_seconds: float,
 ) -> tuple[tuple[ProviderMarketOffer, ...], datetime, bool, ProviderMarketSnapshot | None]:
     """Fetch offers while renewing the exact lease on a background heartbeat."""
     if interval_seconds <= 0:
@@ -146,13 +150,13 @@ def _fetch_with_lease_heartbeat(
             fetch_snapshot = getattr(adapter, "fetch_market_snapshot", None)
             if not callable(fetch_snapshot):
                 raise TypeError("ledger-enabled adapters must implement fetch_market_snapshot")
-            snapshot = fetch_snapshot()
+            snapshot = fetch_snapshot(timeout_seconds=request_timeout_seconds)
             if not isinstance(snapshot, ProviderMarketSnapshot):
                 raise TypeError("fetch_market_snapshot must return ProviderMarketSnapshot")
             offers = tuple(snapshot.offers)
         else:
             snapshot = None
-            offers = tuple(adapter.fetch_market_offers())
+            offers = tuple(adapter.fetch_market_offers(timeout_seconds=request_timeout_seconds))
     except BaseException as exc:
         fetch_error = exc
     finally:
@@ -178,6 +182,7 @@ def run_scheduled_discovery_cycle(
     max_offer_age_seconds: int = 300,
     maximum_future_skew_seconds: int = 30,
     lease_heartbeat_interval_seconds: float = 30.0,
+    provider_request_timeout_seconds: float = 20.0,
     clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     observation_ledger: ObservationLedger | None = None,
     capture_authorizations: dict[str, CaptureAuthorization] | None = None,
@@ -194,6 +199,11 @@ def run_scheduled_discovery_cycle(
         raise ValueError("scheduler clock must be timezone-aware")
     if not callable(clock):
         raise ValueError("clock must be callable")
+    if (isinstance(provider_request_timeout_seconds, bool)
+            or not isinstance(provider_request_timeout_seconds, (int, float))
+            or not isfinite(provider_request_timeout_seconds)
+            or provider_request_timeout_seconds <= 0):
+        raise ValueError("provider_request_timeout_seconds must be finite and positive")
     if (isinstance(lease_heartbeat_interval_seconds, bool)
             or not isinstance(lease_heartbeat_interval_seconds, (int, float))
             or lease_heartbeat_interval_seconds <= 0
@@ -266,6 +276,7 @@ def run_scheduled_discovery_cycle(
                 interval_seconds=lease_heartbeat_interval_seconds,
                 clock=clock, initial_now=now,
                 require_snapshot=observation_ledger is not None,
+                request_timeout_seconds=float(provider_request_timeout_seconds),
             )
             if observation_ledger is not None and snapshot is None:
                 raise TypeError("ledger-enabled provider fetch returned no observation snapshot")
