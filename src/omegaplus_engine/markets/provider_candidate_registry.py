@@ -645,6 +645,13 @@ class ProviderCandidateRegistry:
                     )
                     continue
                 # Rights approval and evidence freshness are checked immediately before leasing.
+                def block_retry(reason: str) -> None:
+                    db.execute(
+                        """INSERT INTO provider_evidence_retry_events
+                           (provider_id,evidence_kind,evidence_url,state,retry_eligible_at_utc,reason_code,recorded_at_utc)
+                           VALUES(?,?,?,'blocked',NULL,?,?)""",
+                        (row["provider_id"],row["evidence_kind"],row["evidence_url"],reason,now_text),
+                    )
                 review = db.execute(
                     """SELECT decision,reviewer_id,reviewed_at_utc,valid_from_utc,valid_until_utc FROM provider_review_events
                        WHERE provider_id=? ORDER BY event_id DESC LIMIT 1""",
@@ -653,6 +660,7 @@ class ProviderCandidateRegistry:
                 if (review is None or review["decision"] != "approved"
                     or not review["valid_from_utc"] or not review["valid_until_utc"]
                     or not (review["valid_from_utc"] <= now_text < review["valid_until_utc"])):
+                    block_retry("current_rights_approval_missing_or_expired")
                     continue
                 candidate_row = db.execute(
                     "SELECT candidate_json FROM provider_candidates WHERE provider_id=?",
@@ -671,6 +679,7 @@ class ProviderCandidateRegistry:
                     "reviewed_at": datetime.fromisoformat(review["reviewed_at_utc"]),
                 }
                 if not ProviderSourceCandidate(**approval_data).assessment().eligible_for_live_capture:
+                    block_retry("provider_capability_or_rights_gate_failed")
                     continue
                 fresh = True
                 for kind in ("api_documentation", "terms"):
@@ -689,6 +698,7 @@ class ProviderCandidateRegistry:
                         fresh = False
                         break
                 if not fresh:
+                    block_retry("provider_evidence_not_fresh")
                     continue
                 latest_check = db.execute(
                     """SELECT outcome,evidence_url,checked_at_utc FROM provider_evidence_checks
@@ -697,6 +707,7 @@ class ProviderCandidateRegistry:
                 ).fetchone()
                 # A failed latest evidence check cannot be retried as if the evidence were unchanged.
                 if latest_check is not None and latest_check["outcome"] in {"changed","invalid"}:
+                    block_retry("provider_evidence_changed_or_invalid")
                     continue
                 token = uuid4().hex
                 event_type = "reclaimed" if latest is not None else "claimed"
