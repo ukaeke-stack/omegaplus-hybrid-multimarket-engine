@@ -276,3 +276,31 @@ def test_retry_queue_health_distinguishes_active_and_expired_lease(tmp_path):
     terms_expired = next(item for item in expired["items"] if item["evidence_kind"] == "terms")
     assert terms_expired["lease_state"] == "expired"
     assert expired["counts"]["expired_leases"] == 1
+
+
+def test_queue_health_retains_repeated_worker_failures_after_later_claim(tmp_path):
+    registry = approved_registry(tmp_path / "registry.sqlite")
+    for worker in ("worker-a", "worker-b"):
+        result = registry.run_one_evidence_retry(
+            now_utc=NOW, lease_owner=worker,
+            dispatch=lambda *_: (_ for _ in ()).throw(RuntimeError("transient")),
+        )
+        assert result["lease_outcome"] == "worker_error"
+
+    class Deferred:
+        probe = None
+        disposition = "deferred"
+        retry_eligible_at_utc = NOW + timedelta(seconds=60)
+        safe_code = "host_rate_limited"
+
+    result = registry.run_one_evidence_retry(
+        now_utc=NOW, lease_owner="worker-c", dispatch=lambda *_: Deferred(),
+    )
+    assert result["lease_outcome"] == "released"
+
+    health = registry.evidence_retry_queue_health(now_utc=NOW)
+    terms = next(item for item in health["items"] if item["evidence_kind"] == "terms")
+    assert terms["lease_state"] == "released"
+    assert terms["worker_error_count"] == 2
+    assert terms["repeated_worker_failure"] is True
+    assert health["counts"]["repeated_failures"] == 1
