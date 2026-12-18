@@ -30,6 +30,23 @@ class ProviderCandidateRegistry:
                     discovered_at_utc TEXT NOT NULL,
                     updated_at_utc TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS provider_discovery_sightings (
+                    sighting_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    provider_id TEXT NOT NULL,
+                    adapter_id TEXT NOT NULL,
+                    query TEXT NOT NULL,
+                    candidate_fingerprint TEXT NOT NULL,
+                    observed_at_utc TEXT NOT NULL,
+                    FOREIGN KEY(provider_id) REFERENCES provider_candidates(provider_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_provider_sightings_identity
+                    ON provider_discovery_sightings(provider_id, sighting_id);
+                CREATE TRIGGER IF NOT EXISTS provider_discovery_sightings_no_update
+                BEFORE UPDATE ON provider_discovery_sightings
+                BEGIN SELECT RAISE(ABORT, 'provider discovery history is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS provider_discovery_sightings_no_delete
+                BEFORE DELETE ON provider_discovery_sightings
+                BEGIN SELECT RAISE(ABORT, 'provider discovery history is append-only'); END;
                 CREATE TABLE IF NOT EXISTS provider_review_events (
                     event_id INTEGER PRIMARY KEY AUTOINCREMENT,
                     provider_id TEXT NOT NULL,
@@ -155,6 +172,51 @@ class ProviderCandidateRegistry:
                     )
             db.commit()
         return tuple(outcomes)
+
+    def record_sightings(
+        self, observations: tuple, *, candidate_fingerprints: dict[str, str],
+        observed_at_utc: datetime,
+    ) -> int:
+        """Append source-level sightings for already-registered candidates."""
+        timestamp = self._utc(observed_at_utc)
+        if not isinstance(observations, tuple):
+            raise TypeError("observations must be a tuple")
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            for item in observations:
+                provider_id = getattr(item, "provider_id", None)
+                adapter_id = getattr(item, "adapter_id", None)
+                query = getattr(item, "query", None)
+                if not all(isinstance(value, str) and value.strip()
+                           for value in (provider_id, adapter_id, query)):
+                    raise ValueError("sighting requires provider, adapter, and query")
+                row = db.execute(
+                    "SELECT 1 FROM provider_candidates WHERE provider_id=?",
+                    (provider_id,),
+                ).fetchone()
+                if row is None:
+                    raise KeyError("sighting provider has not been registered")
+                fingerprint = candidate_fingerprints.get(provider_id)
+                if not isinstance(fingerprint, str) or not fingerprint:
+                    raise ValueError("sighting requires a candidate fingerprint")
+                db.execute(
+                    """INSERT INTO provider_discovery_sightings
+                       (provider_id,adapter_id,query,candidate_fingerprint,observed_at_utc)
+                       VALUES(?,?,?,?,?)""",
+                    (provider_id, adapter_id, query, fingerprint, timestamp),
+                )
+            db.commit()
+        return len(observations)
+
+    def discovery_history(self, provider_id: str) -> tuple[dict, ...]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                """SELECT sighting_id,provider_id,adapter_id,query,
+                          candidate_fingerprint,observed_at_utc
+                   FROM provider_discovery_sightings WHERE provider_id=?
+                   ORDER BY sighting_id""", (provider_id,)
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
 
     def review(
         self, provider_id: str, *, decision: str, reviewer_id: str, reason: str,
