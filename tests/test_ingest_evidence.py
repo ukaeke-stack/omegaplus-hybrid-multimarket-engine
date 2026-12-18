@@ -84,3 +84,33 @@ def test_kickoff_after_final_observation_is_quarantined():
         final_observed_at_utc=NOW,
     )
     assert decision.quarantine_reason is QuarantineReason.KICKOFF_AFTER_FINAL_OBSERVATION
+
+
+
+def test_malformed_header_keys_are_ignored_without_crashing():
+    evidence = capture_raw_response(
+        source_id="demo",
+        request_correlation_id="r",
+        retrieved_at_utc=NOW,
+        raw_body=b"x",
+        response_headers={None: "bad", "Content-Type": "application/json"},
+    )
+    assert dict(evidence.response_headers) == {"content-type": "application/json"}
+
+
+def test_naive_provider_publication_and_final_observation_are_quarantined():
+    naive_publication = parse_provider_timestamp("2026-12-18T11:00:00Z", TimestampSemantics.UTC_TIMESTAMP)
+    object.__setattr__(naive_publication, "value", datetime(2026, 12, 18, 11, 0))
+    publication_decision = validate_event_chronology(
+        retrieved_at_utc=NOW,
+        published_at=naive_publication,
+    )
+    assert publication_decision.quarantine_reason is QuarantineReason.INVALID_PROVIDER_TIMESTAMP
+
+    kickoff = parse_provider_timestamp("2026-12-18T10:00:00Z", TimestampSemantics.UTC_TIMESTAMP)
+    observation_decision = validate_event_chronology(
+        retrieved_at_utc=NOW,
+        kickoff_at=kickoff,
+        final_observed_at_utc=datetime(2026, 12, 18, 11, 0),
+    )
+    assert observation_decision.quarantine_reason is QuarantineReason.INVALID_PROVIDER_TIMESTAMP
