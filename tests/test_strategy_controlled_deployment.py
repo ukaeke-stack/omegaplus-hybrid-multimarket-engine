@@ -97,6 +97,7 @@ def test_deployment_is_disabled_by_default_and_never_calls_target():
     target = FakeTarget()
     adapter, candidate, _ = setup(enabled=False, target=target)
     result = adapter._deploy_verified_evidence(
+        authorization_id="test-authorization",
         policy_evidence=candidate, release_id="release-2",
         expected_current_release_id=None, idempotency_key="deploy-2", now=NOW,
     )
@@ -114,6 +115,7 @@ def test_release_gates_block_activation_before_target_call():
         holdout_samples=1000, brier_score=0.17, calibration_error=0.02,
     )
     result = adapter._deploy_verified_evidence(
+        authorization_id="test-authorization",
         policy_evidence=candidate, release_id="release-2",
         expected_current_release_id=None, idempotency_key="deploy-2", now=NOW,
     )
@@ -125,6 +127,7 @@ def test_verified_release_is_activated_and_market_state_advances():
     target = FakeTarget()
     adapter, candidate, _ = setup(target=target)
     result = adapter._deploy_verified_evidence(
+        authorization_id="test-authorization",
         policy_evidence=candidate, release_id="release-2",
         expected_current_release_id=None, idempotency_key="deploy-2", now=NOW,
     )
@@ -137,6 +140,7 @@ def test_idempotent_replay_does_not_call_target_twice():
     target = FakeTarget()
     adapter, candidate, _ = setup(target=target)
     args = {
+        "authorization_id": "test-authorization",
         "policy_evidence": candidate, "release_id": "release-2",
         "expected_current_release_id": None, "idempotency_key": "deploy-2", "now": NOW,
     }
@@ -149,11 +153,13 @@ def test_idempotency_key_cannot_be_reused_for_different_release():
     target = FakeTarget()
     adapter, candidate, _ = setup(target=target)
     adapter._deploy_verified_evidence(
+        authorization_id="test-authorization",
         policy_evidence=candidate, release_id="release-2",
         expected_current_release_id=None, idempotency_key="same-key", now=NOW,
     )
     with pytest.raises(ValueError, match="already bound"):
         adapter._deploy_verified_evidence(
+        authorization_id="test-authorization",
             policy_evidence=candidate, release_id="release-3",
             expected_current_release_id="release-2",
             expected_current_digest=candidate.artifact_digest,
@@ -166,6 +172,7 @@ def test_idempotency_key_is_bound_to_expected_prior_artifact_digest():
     target = FakeTarget()
     adapter, candidate, _ = setup(target=target)
     args = {
+        "authorization_id": "test-authorization",
         "policy_evidence": candidate, "release_id": "release-2",
         "expected_current_release_id": None, "expected_current_digest": None,
         "idempotency_key": "stable-key", "now": NOW,
@@ -183,6 +190,7 @@ def test_compare_and_swap_rejects_stale_expected_current_release():
     adapter, candidate, _ = setup(target=target)
     with pytest.raises(RuntimeError, match="compare-and-swap"):
         adapter._deploy_verified_evidence(
+        authorization_id="test-authorization",
             policy_evidence=candidate, release_id="release-2",
             expected_current_release_id="release-old",
             expected_current_digest=candidate.artifact_digest,
@@ -195,6 +203,7 @@ def test_ambiguous_target_failure_is_not_silently_retried():
     target = FakeTarget(fail=True)
     adapter, candidate, _ = setup(target=target)
     args = {
+        "authorization_id": "test-authorization",
         "policy_evidence": candidate, "release_id": "release-2",
         "expected_current_release_id": None, "idempotency_key": "deploy-2", "now": NOW,
     }
@@ -228,6 +237,7 @@ def test_ambiguous_deployment_is_reconciled_from_provider_readback_without_retry
     target = FakeTarget(fail=True)
     adapter, candidate, _ = setup(target=target)
     result = adapter._deploy_verified_evidence(
+        authorization_id="test-authorization",
         policy_evidence=candidate, release_id="release-2",
         expected_current_release_id=None, idempotency_key="deploy-ambiguous", now=NOW,
     )
@@ -245,6 +255,7 @@ def test_reconciliation_records_not_applied_and_does_not_advance_state():
     target = FakeTarget(fail_before_apply=True)
     adapter, candidate, _ = setup(target=target)
     result = adapter._deploy_verified_evidence(
+        authorization_id="test-authorization",
         policy_evidence=candidate, release_id="release-2",
         expected_current_release_id=None, idempotency_key="deploy-not-applied", now=NOW,
     )
@@ -260,6 +271,7 @@ def test_reconciliation_survives_adapter_restart(tmp_path):
     target = FakeTarget(fail=True)
     adapter, candidate, _ = setup(target=target, database=database)
     adapter._deploy_verified_evidence(
+        authorization_id="test-authorization",
         policy_evidence=candidate, release_id="release-2",
         expected_current_release_id=None, idempotency_key="deploy-restart", now=NOW,
     )
@@ -278,11 +290,13 @@ def test_reconciliation_rejects_prior_release_id_with_wrong_digest():
     target = FakeTarget()
     adapter, candidate, _ = setup(target=target)
     adapter._deploy_verified_evidence(
+        authorization_id="test-authorization",
         policy_evidence=candidate, release_id="release-current",
         expected_current_release_id=None, idempotency_key="deploy-base", now=NOW,
     )
     target.fail_before_apply = True
     ambiguous = adapter._deploy_verified_evidence(
+        authorization_id="test-authorization",
         policy_evidence=candidate, release_id="release-next",
         expected_current_release_id="release-current",
         expected_current_digest=candidate.artifact_digest,
@@ -298,6 +312,7 @@ def test_verified_rollback_uses_compare_and_swap_and_target_confirmation():
     target = FakeTarget()
     adapter, candidate, manifest = setup(target=target)
     deployed = adapter._deploy_verified_evidence(
+        authorization_id="test-authorization",
         policy_evidence=candidate, release_id="release-current",
         expected_current_release_id=None, idempotency_key="deploy-current", now=NOW,
     )
@@ -318,6 +333,7 @@ def test_reconciliation_fails_closed_when_no_trusted_readback_verifier_is_config
     target = FakeTarget(fail=True)
     adapter, candidate, _ = setup(target=target, verifier=False)
     result = adapter._deploy_verified_evidence(
+        authorization_id="test-authorization",
         policy_evidence=candidate, release_id="release-untrusted",
         expected_current_release_id=None, idempotency_key="untrusted-no-verifier", now=NOW,
     )
@@ -335,6 +351,7 @@ def test_reconciliation_rejects_readback_when_trust_verifier_returns_false():
         target=target, verifier=FakeReadbackVerifier(accept=False)
     )
     adapter._deploy_verified_evidence(
+        authorization_id="test-authorization",
         policy_evidence=candidate, release_id="release-untrusted",
         expected_current_release_id=None, idempotency_key="untrusted-false", now=NOW,
     )
@@ -349,6 +366,7 @@ def test_reconciliation_fails_closed_when_trust_verifier_raises():
     target = FakeTarget(fail=True)
     adapter, candidate, _ = setup(target=target, verifier=RaisingReadbackVerifier())
     adapter._deploy_verified_evidence(
+        authorization_id="test-authorization",
         policy_evidence=candidate, release_id="release-untrusted",
         expected_current_release_id=None, idempotency_key="untrusted-error", now=NOW,
     )
@@ -412,6 +430,7 @@ def test_controlled_reconciliation_uses_real_ed25519_readback_verifier():
         challenge_lookup=lambda market, request_id: (expected_request, expected_nonce))
     adapter, candidate, _ = setup(target=target, verifier=verifier)
     result = adapter._deploy_verified_evidence(
+        authorization_id="test-authorization",
         policy_evidence=candidate, release_id="release-2",
         expected_current_release_id=None, idempotency_key="signed-reconcile", now=NOW)
     assert result["decision"] == "outcome_unknown_requires_reconciliation"
