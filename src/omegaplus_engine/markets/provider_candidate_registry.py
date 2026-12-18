@@ -38,6 +38,8 @@ class ProviderCandidateRegistry:
                     reason TEXT NOT NULL,
                     evidence_references_json TEXT NOT NULL,
                     reviewed_at_utc TEXT NOT NULL,
+                    valid_from_utc TEXT,
+                    valid_until_utc TEXT,
                     FOREIGN KEY(provider_id) REFERENCES provider_candidates(provider_id)
                 );
                 CREATE INDEX IF NOT EXISTS idx_provider_review_history
@@ -49,6 +51,11 @@ class ProviderCandidateRegistry:
                 BEFORE DELETE ON provider_review_events
                 BEGIN SELECT RAISE(ABORT, 'provider review history is append-only'); END;
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(provider_review_events)")}
+            if "valid_from_utc" not in columns:
+                db.execute("ALTER TABLE provider_review_events ADD COLUMN valid_from_utc TEXT")
+            if "valid_until_utc" not in columns:
+                db.execute("ALTER TABLE provider_review_events ADD COLUMN valid_until_utc TEXT")
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=10, isolation_level=None)
@@ -105,6 +112,7 @@ class ProviderCandidateRegistry:
     def review(
         self, provider_id: str, *, decision: str, reviewer_id: str, reason: str,
         evidence_references: tuple[str, ...], reviewed_at_utc: datetime,
+        valid_from_utc: datetime | None = None, valid_until_utc: datetime | None = None,
     ) -> int:
         if decision not in _STATES:
             raise ValueError("decision must be approved, rejected, suspended, or revoked")
@@ -113,16 +121,27 @@ class ProviderCandidateRegistry:
         if not evidence_references or any(not ref.strip() for ref in evidence_references):
             raise ValueError("at least one non-empty evidence reference is required")
         timestamp = self._utc(reviewed_at_utc)
+        valid_from = self._utc(valid_from_utc) if valid_from_utc is not None else None
+        valid_until = self._utc(valid_until_utc) if valid_until_utc is not None else None
+        if decision == "approved":
+            if valid_from is None or valid_until is None:
+                raise ValueError("approval requires explicit validity bounds")
+            if valid_until <= valid_from:
+                raise ValueError("approval validity end must follow its start")
+        elif valid_from is not None or valid_until is not None:
+            raise ValueError("validity bounds apply only to approval decisions")
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT 1 FROM provider_candidates WHERE provider_id=?", (provider_id,)).fetchone() is None:
                 raise KeyError("provider candidate has not been discovered")
             cursor = db.execute(
                 """INSERT INTO provider_review_events
-                   (provider_id,decision,reviewer_id,reason,evidence_references_json,reviewed_at_utc)
-                   VALUES(?,?,?,?,?,?)""",
+                   (provider_id,decision,reviewer_id,reason,evidence_references_json,reviewed_at_utc,
+                    valid_from_utc,valid_until_utc)
+                   VALUES(?,?,?,?,?,?,?,?)""",
                 (provider_id, decision, reviewer_id, reason,
-                 json.dumps(evidence_references, separators=(",", ":")), timestamp),
+                 json.dumps(evidence_references, separators=(",", ":")), timestamp,
+                 valid_from, valid_until),
             )
             db.commit()
             return int(cursor.lastrowid)
@@ -165,28 +184,46 @@ class ProviderCandidateRegistry:
             "reviewer_id": row["reviewer_id"], "reason": row["reason"],
             "evidence_references": tuple(json.loads(row["evidence_references_json"])),
             "reviewed_at_utc": row["reviewed_at_utc"],
+            "valid_from_utc": row["valid_from_utc"],
+            "valid_until_utc": row["valid_until_utc"],
         } for row in rows)
 
-    def eligible_providers(self, *, purpose: str) -> tuple[str, ...]:
+    def eligible_providers(
+        self, *, purpose: str, now_utc: datetime
+    ) -> tuple[str, ...]:
+        """Return providers with a current, explicitly bounded approval."""
         if purpose not in {"live_capture", "historical_benchmark"}:
             raise ValueError("unknown provider eligibility purpose")
+        now = self._utc(now_utc)
         with closing(self._connect()) as db:
             rows = db.execute("""
-                SELECT c.provider_id, c.candidate_json,
-                       (SELECT e.decision FROM provider_review_events e
-                        WHERE e.provider_id=c.provider_id ORDER BY e.event_id DESC LIMIT 1) AS decision
+                SELECT c.provider_id, c.candidate_json, e.decision,
+                       e.reviewer_id, e.reviewed_at_utc, e.valid_from_utc, e.valid_until_utc
                 FROM provider_candidates c
+                LEFT JOIN provider_review_events e ON e.event_id = (
+                    SELECT MAX(latest.event_id) FROM provider_review_events latest
+                    WHERE latest.provider_id=c.provider_id
+                )
             """).fetchall()
         eligible = []
         for row in rows:
             if row["decision"] != "approved":
                 continue
+            if not row["valid_from_utc"] or not row["valid_until_utc"]:
+                continue
+            if not (row["valid_from_utc"] <= now < row["valid_until_utc"]):
+                continue
             candidate = json.loads(row["candidate_json"])
             assessment = ProviderSourceCandidate(**{
                 **candidate, "rights_status": RightsStatus.APPROVED,
-                "approved_by": "registry-review", "reviewed_at": datetime.now(timezone.utc)
+                "approved_by": row["reviewer_id"],
+                "reviewed_at": datetime.fromisoformat(row["reviewed_at_utc"])
             }).assessment()
-            allowed = assessment.eligible_for_live_capture if purpose == "live_capture" else assessment.eligible_for_historical_benchmark
+            allowed = (
+                assessment.eligible_for_live_capture
+                if purpose == "live_capture"
+                else assessment.eligible_for_historical_benchmark
+            )
             if allowed:
                 eligible.append(row["provider_id"])
         return tuple(sorted(eligible))
