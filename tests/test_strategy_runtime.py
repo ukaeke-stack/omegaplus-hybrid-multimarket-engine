@@ -564,3 +564,110 @@ def test_candidate_pair_suspension_during_fit_prevents_shadow_ledger_append(monk
     forecasting.close()
     suspending.close()
     champion_registry.close()
+
+
+
+def test_health_shadow_suspension_during_fit_prevents_ledger_append(monkeypatch, tmp_path):
+    import threading
+    import omegaplus_engine.strategy.runtime as runtime_module
+    from omegaplus_engine.strategy.runtime import run_active_champion_health_shadow_forecast
+
+    registry, first = register_champion(monkeypatch)
+    second = candidate(180)
+    assessment = _verified_assessment_for(second)
+    monkeypatch.setattr(
+        champion_module, "assess_registered_promotion_eligibility_with_partitions",
+        lambda *args: assessment,
+    )
+    registry.promote_from_registered_evidence(
+        second, experiment_registry=object(),
+        experiment_id=assessment["experiment_id"], holdout=object(),
+        shadow_ledger=object(), policy=object(), partitions=object(),
+        eligibility_registry=approved_eligibility_registry(
+            evidence_fingerprint=assessment["assessment_fingerprint"]
+        ),
+        authorization_id="runtime-auth", occurred_at_utc=NOW + timedelta(days=2),
+    )
+
+    database = str(tmp_path / "health-suspension.sqlite")
+    forecasting = MarketEligibilityRegistry(database)
+    suspending = MarketEligibilityRegistry(database)
+    evidence = "sha256:" + "f" * 64
+    forecasting.set_state(
+        "over_2_5", "awaiting_human_approval",
+        reason="health runtime evidence ready", actor="research-operator",
+        occurred_at_utc=NOW, evidence_fingerprint=evidence,
+    )
+    forecasting.set_state(
+        "over_2_5", "approved", reason="health runtime evidence reviewed",
+        actor="named-reviewer", occurred_at_utc=NOW,
+        evidence_fingerprint=evidence,
+    )
+
+    ledger = ShadowForecastLedger()
+    fit_started = threading.Event()
+    release_fit = threading.Event()
+    suspension_finished = threading.Event()
+    errors = []
+    results = []
+    original_runner = runtime_module.run_strategy_candidate
+
+    def paused_runner(*args, **kwargs):
+        fit_started.set()
+        if not release_fit.wait(timeout=3):
+            raise TimeoutError("test did not release health model fitting")
+        return original_runner(*args, **kwargs)
+
+    monkeypatch.setattr(runtime_module, "run_strategy_candidate", paused_runner)
+
+    def run_health_forecast():
+        try:
+            results.append(run_active_champion_health_shadow_forecast(
+                registry, "over_2_5", records(),
+                eligibility_registry=forecasting, ledger=ledger,
+                match_id="health-suspension-fixture", competition="League",
+                kickoff_utc=NOW + timedelta(days=4),
+                fit_cutoff_utc=NOW + timedelta(days=1),
+                forecast_at_utc=NOW + timedelta(days=3),
+                research_dataset_fingerprint="sha256:" + "e" * 64,
+                expected_current_code_version="git:runtime-test",
+                expected_previous_code_version="git:runtime-test",
+                home_team="A", away_team="B",
+            ))
+        except Exception as exc:
+            errors.append(exc)
+
+    def suspend():
+        try:
+            suspending.set_state(
+                "over_2_5", "suspended", reason="health safety alert",
+                actor="safety-operator", occurred_at_utc=NOW + timedelta(minutes=1),
+            )
+        except Exception as exc:
+            errors.append(exc)
+        finally:
+            suspension_finished.set()
+
+    forecast_thread = threading.Thread(target=run_health_forecast)
+    suspension_thread = threading.Thread(target=suspend)
+    forecast_thread.start()
+    assert fit_started.wait(timeout=2)
+    suspension_thread.start()
+    assert suspension_finished.wait(timeout=1), "suspension must not wait for health model fitting"
+    release_fit.set()
+    forecast_thread.join(timeout=3)
+    suspension_thread.join(timeout=3)
+
+    assert not forecast_thread.is_alive()
+    assert not suspension_thread.is_alive()
+    assert len(errors) == 1
+    assert isinstance(errors[0], PermissionError)
+    assert "suspended" in str(errors[0])
+    assert results == []
+    assert ledger.list_forecasts("over_2_5", second.candidate_id) == []
+    assert forecasting.get_state("over_2_5")["state"] == "suspended"
+
+    ledger.close()
+    forecasting.close()
+    suspending.close()
+    registry.close()
