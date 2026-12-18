@@ -85,6 +85,22 @@ class SafetyOperationOutbox:
                 );
                 CREATE INDEX IF NOT EXISTS idx_safety_operation_events_operation
                     ON safety_operation_events(operation_id, sequence_id);
+                CREATE TABLE IF NOT EXISTS safety_worker_heartbeats (
+                    sequence_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    heartbeat_id TEXT NOT NULL UNIQUE,
+                    worker_id TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('active', 'idle', 'degraded', 'stopped')),
+                    occurred_at_utc TEXT NOT NULL,
+                    detail_json TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_safety_worker_heartbeats_latest
+                    ON safety_worker_heartbeats(worker_id, sequence_id);
+                CREATE TRIGGER IF NOT EXISTS safety_worker_heartbeats_no_update
+                    BEFORE UPDATE ON safety_worker_heartbeats
+                    BEGIN SELECT RAISE(ABORT, 'worker heartbeat history is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS safety_worker_heartbeats_no_delete
+                    BEFORE DELETE ON safety_worker_heartbeats
+                    BEGIN SELECT RAISE(ABORT, 'worker heartbeat history is append-only'); END;
                 CREATE TRIGGER IF NOT EXISTS safety_operation_events_no_update
                     BEFORE UPDATE ON safety_operation_events
                     BEGIN SELECT RAISE(ABORT, 'safety operation events are append-only'); END;
@@ -311,6 +327,75 @@ class SafetyOperationOutbox:
                 db.execute("ROLLBACK")
                 raise
         return dict(result)
+
+    def record_worker_heartbeat(
+        self, worker_id: str, *, status: str, now: datetime, detail: dict | None = None,
+    ) -> dict:
+        """Append an operator-visible worker heartbeat; this does not run a supervisor."""
+        if not isinstance(worker_id, str) or not worker_id.strip():
+            raise ValueError("worker_id must be non-empty")
+        if status not in {"active", "idle", "degraded", "stopped"}:
+            raise ValueError("unknown worker heartbeat status")
+        if detail is None:
+            detail = {}
+        if not isinstance(detail, dict):
+            raise ValueError("heartbeat detail must be a dictionary")
+        timestamp = _utc(now, "now")
+        payload = {
+            "worker_id": worker_id.strip(), "status": status,
+            "occurred_at_utc": timestamp, "detail": detail,
+        }
+        heartbeat_id = _event_id("worker_heartbeat", payload)
+        with self.registry._lock:
+            db = self.registry._db
+            db.execute(
+                "INSERT OR IGNORE INTO safety_worker_heartbeats "
+                "(heartbeat_id, worker_id, status, occurred_at_utc, detail_json) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (heartbeat_id, worker_id.strip(), status, timestamp,
+                 json.dumps(detail, sort_keys=True, separators=(",", ":"), allow_nan=False)),
+            )
+            row = db.execute(
+                "SELECT * FROM safety_worker_heartbeats WHERE heartbeat_id=?",
+                (heartbeat_id,),
+            ).fetchone()
+        return dict(row)
+
+    def worker_health_summary(
+        self, *, now: datetime, stale_after_seconds: float = 60.0,
+    ) -> dict:
+        """Report latest persisted heartbeat per worker; never infer process liveness."""
+        timestamp = _utc(now, "now")
+        if (isinstance(stale_after_seconds, bool)
+                or not isinstance(stale_after_seconds, (int, float))
+                or not math.isfinite(stale_after_seconds) or stale_after_seconds <= 0):
+            raise ValueError("stale_after_seconds must be finite and positive")
+        with self.registry._lock:
+            rows = self.registry._db.execute(
+                "SELECT h.* FROM safety_worker_heartbeats h "
+                "JOIN (SELECT worker_id, MAX(sequence_id) AS latest_sequence "
+                "FROM safety_worker_heartbeats GROUP BY worker_id) latest "
+                "ON h.worker_id=latest.worker_id AND h.sequence_id=latest.latest_sequence "
+                "ORDER BY h.worker_id"
+            ).fetchall()
+        observed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+        workers = []
+        for row in rows:
+            heartbeat_at = datetime.fromisoformat(row["occurred_at_utc"].replace("Z", "+00:00"))
+            age = max(0.0, (observed - heartbeat_at).total_seconds())
+            workers.append({
+                "worker_id": row["worker_id"], "status": row["status"],
+                "last_heartbeat_at_utc": row["occurred_at_utc"],
+                "age_seconds": age, "stale": age > stale_after_seconds,
+                "detail": json.loads(row["detail_json"]),
+            })
+        return {
+            "monitoring_configured": bool(workers),
+            "workers": workers,
+            "stale_workers": sum(worker["stale"] for worker in workers),
+            "observed_at_utc": timestamp,
+            "stale_after_seconds": float(stale_after_seconds),
+        }
 
     def status_summary(self, *, now: datetime) -> dict:
         """Return queue health counts without mutating or claiming operations."""
