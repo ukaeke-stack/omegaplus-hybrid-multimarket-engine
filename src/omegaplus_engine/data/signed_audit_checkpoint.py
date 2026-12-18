@@ -183,3 +183,53 @@ def verify_checkpoint_series(
         previous_sequence = checkpoint.sequence
         previous_issued = issued
     return CheckpointSeriesReport(not issues, len(ordered), tuple(dict.fromkeys(issues)))
+
+
+@dataclass(frozen=True, slots=True)
+class ExpectedCheckpointReport:
+    valid: bool
+    expected_sequence: int
+    observed_latest_sequence: int | None
+    issues: tuple[str, ...]
+
+
+def verify_expected_checkpoint(
+    checkpoints: Iterable[SignedAuditCheckpoint],
+    expected_checkpoint: SignedAuditCheckpoint,
+    ledger: IntegrityAuditLedger, *,
+    ledger_id: str,
+    verify_signature: VerifySignature,
+) -> ExpectedCheckpointReport:
+    """Require the independently retained expected checkpoint to be present and latest.
+
+    The expected envelope must come from a separately controlled retention
+    boundary or trusted monitor. Passing a locally selected envelope does not
+    create an independent trust anchor.
+    """
+    ordered = tuple(checkpoints)
+    observed = ordered[-1].sequence if ordered and isinstance(
+        ordered[-1], SignedAuditCheckpoint
+    ) else None
+    issues: list[str] = []
+    if not isinstance(expected_checkpoint, SignedAuditCheckpoint):
+        return ExpectedCheckpointReport(False, -1, observed, ("expected_checkpoint_type_invalid",))
+    series = verify_checkpoint_series(
+        ordered, ledger, ledger_id=ledger_id, verify_signature=verify_signature
+    )
+    issues.extend(series.issues)
+    if not ordered:
+        issues.append("checkpoint_history_empty")
+    elif ordered[-1] != expected_checkpoint:
+        issues.append("expected_checkpoint_missing_or_not_latest")
+    if not verify_signed_checkpoint(
+        expected_checkpoint, ledger, ledger_id=ledger_id,
+        verify_signature=verify_signature,
+    ):
+        issues.append("expected_checkpoint_signature_or_anchor_invalid")
+    if ordered and isinstance(ordered[-1], SignedAuditCheckpoint):
+        if ordered[-1].sequence != expected_checkpoint.sequence:
+            issues.append("expected_checkpoint_sequence_mismatch")
+    return ExpectedCheckpointReport(
+        not issues, expected_checkpoint.sequence, observed,
+        tuple(dict.fromkeys(issues)),
+    )
