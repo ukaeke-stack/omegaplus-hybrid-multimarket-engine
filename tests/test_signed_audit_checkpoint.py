@@ -123,3 +123,23 @@ def test_checkpoint_json_rejects_duplicate_fields():
         assert "duplicate" in str(exc)
     else:
         raise AssertionError("duplicate field was accepted")
+
+
+def test_checkpoint_rejects_boolean_schema_version_and_malformed_timestamp():
+    import pytest
+    ledger = make_ledger()
+    item = checkpoint(ledger, 1, datetime(2026, 12, 18, 2, tzinfo=timezone.utc))
+    with pytest.raises(ValueError, match="schema_version"):
+        type(item)(True, item.ledger_id, item.sequence, item.head_hash, item.issued_at_utc,
+                   item.algorithm, item.key_id, item.signature_b64)
+    with pytest.raises(ValueError, match="ISO-8601"):
+        type(item)(1, item.ledger_id, item.sequence, item.head_hash, "not-a-time",
+                   item.algorithm, item.key_id, item.signature_b64)
+
+
+def test_checkpoint_creator_rejects_non_datetime_issue_time():
+    import pytest
+    ledger = make_ledger()
+    with pytest.raises(TypeError, match="datetime"):
+        create_signed_checkpoint(ledger, ledger_id="production-audit", key_id="kms:key-7",
+                                 algorithm="test-only", sign=signer, issued_at_utc="2026-12-18T00:00:00Z")
