@@ -174,10 +174,10 @@ def execute_claimed_shadow_run(
             event_key="shadow-execution:" + claim_id,
             occurred_at_utc=_parse_utc(receipt["issued_at_utc"], "receipt issued_at_utc"),
             run_id=receipt["run_id"], event_type="forecast_recorded",
-            status="success", attempt=1,
+            status="success", attempt=receipt["attempt"],
             details={"forecast_id": receipt["forecast_id"], "fixture_id": fixture.match_id,
                      "source_id": receipt["source_id"], "market": "over_2_5_goals",
-                     "claim_id": claim_id, "recovered": True},
+                     "claim_id": claim_id},
         )
         return {**receipt, "status": "shadow_forecast_recorded", "recovered": True}
 
@@ -255,7 +255,7 @@ def execute_claimed_shadow_run(
     receipt = shadow_ledger.record_forecast_with_execution_receipt(
         claim_id=claim_id, execution_fingerprint=execution_fingerprint,
         fixture_fingerprint=fixture_fingerprint, run_id=run_id, source_id=source.source_id,
-        fixture_id=fixture.match_id, competition_id=fixture.competition_id,
+        attempt=attempt, fixture_id=fixture.match_id, competition_id=fixture.competition_id,
         kickoff_utc=kickoff, issued_at_utc=now,
         over25_probability=float(probability), model_sha256=model_sha,
         dataset_sha256=snapshot.content_sha256,
@@ -266,6 +266,6 @@ def execute_claimed_shadow_run(
         status="success", attempt=attempt,
         details={"forecast_id": receipt["forecast_id"], "fixture_id": fixture.match_id,
                  "source_id": source.source_id, "market": "over_2_5_goals",
-                 "claim_id": claim_id, "recovered": False},
+                 "claim_id": claim_id},
     )
     return {**receipt, "status": "shadow_forecast_recorded", "recovered": False}
