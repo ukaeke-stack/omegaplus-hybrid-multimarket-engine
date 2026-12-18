@@ -266,9 +266,21 @@ class ProviderPollingRegistry:
         """Explicitly re-enable a feed after an identified review; never automatic."""
         if not isinstance(reviewed_by, str) or not reviewed_by.strip():
             raise ValueError("reviewer is required")
+        if len(reviewed_by.strip()) > 120:
+            raise ValueError("reviewer must be at most 120 characters")
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("review reason is required")
-        if self.reviewer_authorizer is None or not self.reviewer_authorizer(reviewed_by):
+        if len(reason.strip()) > 120:
+            raise ValueError("review reason must be at most 120 characters")
+        reviewer = reviewed_by.strip()
+        review_reason = reason.strip()
+        if self.reviewer_authorizer is None:
+            raise PermissionError("quarantine recovery requires an authorized reviewer")
+        try:
+            authorized = self.reviewer_authorizer(reviewer)
+        except Exception as exc:
+            raise PermissionError("reviewer authorization could not be verified") from exc
+        if authorized is not True:
             raise PermissionError("quarantine recovery requires an authorized reviewer")
         stamp = _utc(now).isoformat()
         with closing(self._connect()) as db:
@@ -292,7 +304,7 @@ class ProviderPollingRegistry:
                 INSERT INTO provider_poll_events
                     (provider_id, event_type, reason_code, actor, occurred_at)
                 VALUES (?, 'quarantine_cleared', ?, ?, ?)
-            """, (provider_id, reason[:120], reviewed_by, stamp))
+            """, (provider_id, review_reason, reviewer, stamp))
             db.commit()
 
     def events(self, provider_id: str) -> list[dict]:
