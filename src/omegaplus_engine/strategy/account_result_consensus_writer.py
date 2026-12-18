@@ -77,6 +77,11 @@ class AccountBoundResultConsensusWriter:
             "verified_source_ids": list(consensus.source_ids),
             "independence_group_ids": sorted({self.policy.source_independence_groups[s] for s in consensus.source_ids}),
             "evidence_payload_sha256": payload_digests,
+            "source_authentication": {source: {
+                "key_id": by_source[source].provider_payload.key_id,
+                "algorithm": by_source[source].provider_payload.signature_algorithm,
+                "key_registry_version": by_source[source].provider_payload.key_registry_version,
+            } for source in consensus.source_ids},
             "persisted_raw_evidence": persisted_evidence_refs,
             "raw_evidence_traceability": "verified" if self.raw_evidence_store is not None else "not_configured",
             "consensus_fingerprint": consensus.consensus_fingerprint,
