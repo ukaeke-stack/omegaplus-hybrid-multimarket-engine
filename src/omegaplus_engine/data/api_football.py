@@ -277,7 +277,7 @@ def import_completed_fixtures(
         run = {
             "run_id": str(uuid.uuid4()),
             "requested_date": date,
-            "timezone_name": "UTC",
+            "timezone_name": "Africa/Lagos",
             "started_at_utc": started.isoformat().replace("+00:00", "Z"),
             "completed_at_utc": completed.isoformat().replace("+00:00", "Z"),
             "provider_fixtures_received": len(fixtures),
