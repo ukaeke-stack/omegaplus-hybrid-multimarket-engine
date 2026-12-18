@@ -246,3 +246,33 @@ def test_lease_is_expired_at_exact_expiry_timestamp(tmp_path):
     )
     assert recovered is not None
     assert recovered["attempt_number"] == 2
+
+
+
+def test_retry_queue_health_is_read_only_and_reports_due_and_fresh_evidence(tmp_path):
+    registry = approved_registry(tmp_path / "registry.sqlite")
+    before = registry.evidence_retry_history("provider-a")
+    first = registry.evidence_retry_queue_health(now_utc=NOW)
+    second = registry.evidence_retry_queue_health(now_utc=NOW)
+    assert first == second
+    assert first["counts"]["scheduled_due"] == 1
+    assert first["counts"]["stale_or_missing_evidence"] == 0
+    terms = next(item for item in first["items"] if item["evidence_kind"] == "terms")
+    assert terms["retry_state"] == "scheduled"
+    assert terms["evidence_status"] == "fresh"
+    assert registry.evidence_retry_history("provider-a") == before
+
+
+def test_retry_queue_health_distinguishes_active_and_expired_lease(tmp_path):
+    registry = approved_registry(tmp_path / "registry.sqlite")
+    claim = registry.claim_due_evidence_retry(
+        now_utc=NOW, lease_owner="health-worker", lease_seconds=30
+    )
+    assert claim is not None
+    active = registry.evidence_retry_queue_health(now_utc=NOW)
+    terms = next(item for item in active["items"] if item["evidence_kind"] == "terms")
+    assert terms["lease_state"] == "active"
+    expired = registry.evidence_retry_queue_health(now_utc=NOW + timedelta(seconds=30))
+    terms_expired = next(item for item in expired["items"] if item["evidence_kind"] == "terms")
+    assert terms_expired["lease_state"] == "expired"
+    assert expired["counts"]["expired_leases"] == 1
