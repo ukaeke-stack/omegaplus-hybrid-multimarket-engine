@@ -5,7 +5,7 @@ candidates and never changes the provider allowlist or feed authorization.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Iterable
 
@@ -24,17 +24,6 @@ class ProviderCandidateIntakeResult:
     inserted_count: int
     unchanged_count: int
     provider_ids: tuple[str, ...]
-
-
-def _same_discovery_evidence(record: dict, candidate: ProviderSourceCandidate) -> bool:
-    # Review state is stored separately from immutable discovery evidence.
-    # An approved candidate must remain idempotently rediscoverable.
-    review_fields = {"rights_status", "approved_by", "reviewed_at"}
-    return all(
-        record.get(field.name) == getattr(candidate, field.name)
-        for field in fields(ProviderSourceCandidate)
-        if field.name not in review_fields
-    )
 
 
 def discover_and_record_provider_candidates(
