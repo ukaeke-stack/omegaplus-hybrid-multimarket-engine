@@ -47,6 +47,20 @@ class ProviderCandidateRegistry:
                 CREATE TRIGGER IF NOT EXISTS provider_discovery_sightings_no_delete
                 BEFORE DELETE ON provider_discovery_sightings
                 BEGIN SELECT RAISE(ABORT, 'provider discovery history is append-only'); END;
+                CREATE TABLE IF NOT EXISTS provider_discovery_failures (
+                    failure_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    adapter_id TEXT NOT NULL,
+                    query TEXT NOT NULL,
+                    error_code TEXT NOT NULL,
+                    disposition TEXT NOT NULL,
+                    observed_at_utc TEXT NOT NULL
+                );
+                CREATE TRIGGER IF NOT EXISTS provider_discovery_failures_no_update
+                BEFORE UPDATE ON provider_discovery_failures
+                BEGIN SELECT RAISE(ABORT, 'provider discovery failure history is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS provider_discovery_failures_no_delete
+                BEFORE DELETE ON provider_discovery_failures
+                BEGIN SELECT RAISE(ABORT, 'provider discovery failure history is append-only'); END;
                 CREATE TABLE IF NOT EXISTS provider_review_events (
                     event_id INTEGER PRIMARY KEY AUTOINCREMENT,
                     provider_id TEXT NOT NULL,
@@ -129,6 +143,7 @@ class ProviderCandidateRegistry:
     def record_discoveries(
         self, candidates: tuple[ProviderSourceCandidate, ...], *, discovered_at_utc: datetime,
         observations: tuple = (), candidate_fingerprints: dict[str, str] | None = None,
+        failures: tuple = (),
     ) -> tuple[bool, ...]:
         """Atomically insert a batch of unreviewed leads or leave the registry unchanged.
 
@@ -166,6 +181,18 @@ class ProviderCandidateRegistry:
             if not isinstance(fingerprints.get(values[0]), str) or not fingerprints[values[0]]:
                 raise ValueError("sighting requires a candidate fingerprint")
 
+        for failure in failures:
+            values = (
+                getattr(failure, "adapter_id", None),
+                getattr(failure, "query", None),
+                getattr(failure, "error_code", None),
+                getattr(getattr(failure, "disposition", None), "value", None),
+            )
+            if not all(isinstance(value, str) and value.strip() for value in values):
+                raise ValueError("failure audit requires sanitized adapter, query, code, and disposition")
+            if len(values[2]) > 80:
+                raise ValueError("failure error code exceeds audit limit")
+
         outcomes: list[bool] = []
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
@@ -191,8 +218,24 @@ class ProviderCandidateRegistry:
                     (item.provider_id, item.adapter_id, item.query,
                      fingerprints[item.provider_id], timestamp),
                 )
+            for failure in failures:
+                db.execute(
+                    """INSERT INTO provider_discovery_failures
+                       (adapter_id,query,error_code,disposition,observed_at_utc)
+                       VALUES(?,?,?,?,?)""",
+                    (failure.adapter_id, failure.query, failure.error_code,
+                     failure.disposition.value, timestamp),
+                )
             db.commit()
         return tuple(outcomes)
+
+    def discovery_failure_history(self) -> tuple[dict, ...]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                """SELECT failure_id,adapter_id,query,error_code,disposition,observed_at_utc
+                   FROM provider_discovery_failures ORDER BY failure_id"""
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
 
     def record_sightings(
         self, observations: tuple, *, candidate_fingerprints: dict[str, str],
