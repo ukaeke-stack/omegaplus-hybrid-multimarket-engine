@@ -1,8 +1,22 @@
+from dataclasses import replace
+from datetime import timedelta
+
 from omegaplus_engine.strategy.provider_challenge_registry import SQLiteProviderChallengeRegistry
 from omegaplus_engine.strategy.provider_connector import ControlledProviderConnector
+from omegaplus_engine.strategy.provider_response_signature import canonical_provider_response
 from omegaplus_engine.strategy.provider_response_trust import ProviderResponseEnvelope
 
 from test_strategy_provider_trust_service import _service, _signed_envelope
+
+
+def _bind_challenge_signature(key, envelope, request, *, expiry_delta=timedelta(0)):
+    bound = replace(
+        envelope,
+        issued_at=request.issued_at,
+        expires_at=request.expires_at + expiry_delta,
+        signature=b"pending",
+    )
+    return replace(bound, signature=key.sign(canonical_provider_response(bound)))
 
 
 def test_connector_issues_context_and_returns_only_verified_bytes(tmp_path):
@@ -10,10 +24,11 @@ def test_connector_issues_context_and_returns_only_verified_bytes(tmp_path):
     registry = SQLiteProviderChallengeRegistry(str(tmp_path / "challenges.sqlite"))
 
     def transport(request):
-        return _signed_envelope(
+        signed = _signed_envelope(
             key, request_id=request.request_id, nonce=request.nonce,
             market_id=request.market_id, provider_id=request.provider_id,
         )
+        return _bind_challenge_signature(key, signed, request)
 
     connector = ControlledProviderConnector(
         challenge_registry=registry, trust_service=service, transport=transport,
@@ -31,10 +46,11 @@ def test_connector_rejects_wrongly_bound_response(tmp_path):
     registry = SQLiteProviderChallengeRegistry(str(tmp_path / "challenges.sqlite"))
 
     def transport(request):
-        return _signed_envelope(
+        signed = _signed_envelope(
             key, request_id=request.request_id, nonce="wrong-nonce",
             market_id=request.market_id, provider_id=request.provider_id,
         )
+        return _bind_challenge_signature(key, signed, request)
 
     connector = ControlledProviderConnector(
         challenge_registry=registry, trust_service=service, transport=transport,
@@ -84,10 +100,6 @@ def test_connector_requires_durable_challenge_registry(tmp_path):
 
 
 def test_connector_rejects_provider_selected_challenge_timestamps(tmp_path):
-    from dataclasses import replace
-    from datetime import timedelta
-    from omegaplus_engine.strategy.provider_response_signature import canonical_provider_response
-
     service, key = _service(tmp_path)
     registry = SQLiteProviderChallengeRegistry(str(tmp_path / "challenges.sqlite"))
 
@@ -96,11 +108,9 @@ def test_connector_rejects_provider_selected_challenge_timestamps(tmp_path):
             key, request_id=request.request_id, nonce=request.nonce,
             market_id=request.market_id, provider_id=request.provider_id,
         )
-        changed = replace(
-            signed, expires_at=signed.expires_at + timedelta(seconds=30),
-            signature=b"pending",
+        return _bind_challenge_signature(
+            key, signed, request, expiry_delta=timedelta(seconds=30),
         )
-        return replace(changed, signature=key.sign(canonical_provider_response(changed)))
 
     connector = ControlledProviderConnector(
         challenge_registry=registry, trust_service=service, transport=transport,
