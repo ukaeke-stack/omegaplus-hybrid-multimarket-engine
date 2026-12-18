@@ -67,3 +67,21 @@ The worker does not run continuously, create its own schedule, or emit
 external alerts. A production supervisor still needs process lifecycle
 management, heartbeat/lease monitoring, alert delivery, and operator
 dead-letter recovery procedures. No worker service is deployed by this code.
+
+
+## Queue health and controlled dead-letter recovery
+
+The outbox exposes a read-only `status_summary(now=...)` snapshot with counts
+by lifecycle state, expired-lease count, oldest unresolved-operation age, and
+observation timestamp. It is a point-in-time database view, not a worker
+heartbeat or proof that a supervisor is alive. External monitoring must
+compare successive observations and alert when queue age, expired leases, or
+dead-letter counts exceed operational thresholds.
+
+Dead-letter requests can be reopened only through
+`requeue_dead_letter()`. Recovery requires a named accountable operator, a
+non-empty reason, and an evidence/ticket reference. The transaction resets
+the attempt budget and appends an immutable `operator_requeued` audit event.
+This is an explicit operator action, not automatic retry or proof that the
+underlying fault is resolved. A recovered request remains pending until a
+worker claims it; no background worker or alert channel is included.
