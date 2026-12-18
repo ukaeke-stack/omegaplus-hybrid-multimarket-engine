@@ -62,6 +62,36 @@ class SignedAuditCheckpoint:
     def to_dict(self) -> dict:
         return {**self.payload(), "signature_b64": self.signature_b64}
 
+    def to_json(self) -> str:
+        """Return a stable JSON envelope suitable for off-host retention."""
+        return json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+    @classmethod
+    def from_json(cls, serialized: str) -> "SignedAuditCheckpoint":
+        """Parse a checkpoint envelope, rejecting duplicate and unknown fields."""
+        if not isinstance(serialized, str):
+            raise TypeError("serialized checkpoint must be a string")
+
+        def reject_duplicate_keys(pairs):
+            result = {}
+            for key, value in pairs:
+                if key in result:
+                    raise ValueError("duplicate JSON field")
+                result[key] = value
+            return result
+
+        try:
+            payload = json.loads(serialized, object_pairs_hook=reject_duplicate_keys)
+        except (json.JSONDecodeError, TypeError) as exc:
+            raise ValueError("invalid checkpoint JSON") from exc
+        expected = {
+            "schema_version", "ledger_id", "sequence", "head_hash",
+            "issued_at_utc", "algorithm", "key_id", "signature_b64",
+        }
+        if not isinstance(payload, dict) or set(payload) != expected:
+            raise ValueError("checkpoint JSON fields do not match schema")
+        return cls(**payload)
+
 
 def create_signed_checkpoint(
     ledger: IntegrityAuditLedger, *, ledger_id: str, key_id: str, algorithm: str,
