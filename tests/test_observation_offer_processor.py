@@ -279,26 +279,24 @@ def test_candidate_registry_verifier_rejects_unmatched_rights_evidence():
     assert verifier(row) is False
 
 
-def test_processor_rejects_naive_provider_source_timestamp(tmp_path):
-    from dataclasses import replace
-
-    offer = replace(_offer(), source_observed_at=datetime(2026, 12, 18, 10, 0, 0))
-    policy = DiscoveryPolicy(
-        minimum_data_coverage=0.7,
-        minimum_settlement_reliability=0.98,
-        minimum_sample_size=500,
-        minimum_source_quality=0.8,
-        minimum_competition_coverage=0.3,
-        maximum_resource_cost=100,
-        authorized_providers=frozenset({"approved-feed"}),
-    )
-    processor = ObservationOfferProcessor(
-        MarketDiscoveryRegistry(tmp_path / "naive-source-time.sqlite"),
-        decoder=lambda _payload, _row: offer,
-        identity_verifier=lambda _row, _offer: True,
-        current_authorization_verifier=lambda _row: True,
-        policy=policy,
-        approved_provider_ids=frozenset({"approved-feed"}),
-    )
-    with pytest.raises(ValueError, match="source_timestamp_must_be_timezone_aware"):
-        processor(_row())
+def test_provider_offer_rejects_naive_source_timestamp():
+    with pytest.raises(ValueError, match="source_observed_at must be timezone-aware"):
+        ProviderMarketOffer(
+            provider="approved-feed",
+            external_market_id="market-42",
+            event_scope="fixture:42",
+            family="total_goals",
+            selection_schema=("over_2_5", "under_2_5"),
+            line="2.5",
+            period="full_time",
+            settlement_rules="90_minutes_plus_stoppage",
+            source_authorized=True,
+            data_coverage=0.9,
+            settlement_reliability=0.99,
+            sample_size=1000,
+            source_quality=0.9,
+            competition_coverage=0.8,
+            usefulness=0.9,
+            resource_cost=1.0,
+            source_observed_at=datetime(2026, 12, 18, 10, 0, 0),
+        )
