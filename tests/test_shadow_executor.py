@@ -161,3 +161,59 @@ def test_mismatched_training_dataset_is_rejected(tmp_path):
             maximum_model_age=timedelta(days=5),
         )
     assert ledger.summary()["pending_fixtures"] == 0
+
+def test_forecast_receipt_survives_journal_crash_and_recovers_once(tmp_path, monkeypatch):
+    prepared = prepare(tmp_path)
+    fixture, sources, model_path, snapshot_path, runs, claim_id = prepared
+    ledger = Over25ShadowLedger(tmp_path / "shadow.sqlite")
+    journal = ShadowOperationsJournal(tmp_path / "ops.sqlite")
+    original = journal.record_once
+
+    def interrupted(**kwargs):
+        raise OSError("simulated process interruption before journal write")
+
+    monkeypatch.setattr(journal, "record_once", interrupted)
+    with pytest.raises(OSError, match="simulated process interruption"):
+        execute_claimed_shadow_run(
+            claim_id=claim_id, fixture=fixture, current_provider_status="scheduled",
+            source_registry=sources, model_artifact_path=model_path,
+            dataset_snapshot_path=snapshot_path, fixture_run_ledger=runs,
+            shadow_ledger=ledger, operations_journal=journal, run_id="recovery-run",
+            now_utc=NOW, maximum_feed_age=timedelta(hours=1),
+            maximum_model_age=timedelta(days=5),
+        )
+
+    assert ledger.summary()["pending_fixtures"] == 1
+    receipt = ledger.get_execution_receipt(claim_id)
+    monkeypatch.setattr(journal, "record_once", original)
+    recovered = execute_claimed_shadow_run(
+        claim_id=claim_id, fixture=fixture, current_provider_status="scheduled",
+        source_registry=sources, model_artifact_path=model_path,
+        dataset_snapshot_path=snapshot_path, fixture_run_ledger=runs,
+        shadow_ledger=ledger, operations_journal=journal, run_id="different-retry-run",
+        now_utc=NOW + timedelta(minutes=1), maximum_feed_age=timedelta(hours=1),
+        maximum_model_age=timedelta(days=5),
+    )
+    assert recovered["forecast_id"] == receipt["forecast_id"]
+    assert recovered["recovered"] is True
+    assert ledger.summary()["pending_fixtures"] == 1
+    assert journal.counts()["events"] == 1
+
+
+def test_replaying_completed_claim_does_not_duplicate_forecast_or_journal(tmp_path):
+    prepared = prepare(tmp_path)
+    first, ledger, journal = execute(tmp_path, prepared)
+    fixture, sources, model_path, snapshot_path, runs, claim_id = prepared
+    second = execute_claimed_shadow_run(
+        claim_id=claim_id, fixture=fixture, current_provider_status="scheduled",
+        source_registry=sources, model_artifact_path=model_path,
+        dataset_snapshot_path=snapshot_path, fixture_run_ledger=runs,
+        shadow_ledger=ledger, operations_journal=journal, run_id="retry-run",
+        now_utc=NOW + timedelta(minutes=1), maximum_feed_age=timedelta(hours=1),
+        maximum_model_age=timedelta(days=5),
+    )
+    assert second["forecast_id"] == first["forecast_id"]
+    assert second["recovered"] is True
+    assert ledger.summary()["pending_fixtures"] == 1
+    assert journal.counts()["events"] == 1
+
