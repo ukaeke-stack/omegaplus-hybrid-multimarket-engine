@@ -131,3 +131,22 @@ def capture_provider_observation_batch(
         )
         for record in batch.records
     )
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderMarketSnapshot:
+    """Offers and raw evidence parsed from one and the same provider response."""
+
+    offers: tuple[object, ...]
+    observation: ProviderObservationBatch
+
+    def __post_init__(self) -> None:
+        if not self.offers:
+            raise ValueError("provider snapshot must contain market offers")
+        if any(getattr(offer, "provider", None) != self.observation.provider_id
+               for offer in self.offers):
+            raise ValueError("snapshot offers must belong to the observation provider")
+        source_ids = {record.source_record_id for record in self.observation.records}
+        offer_ids = {getattr(offer, "external_market_id", None) for offer in self.offers}
+        if not offer_ids.issubset(source_ids):
+            raise ValueError("every offer must map to a source record in the captured response")
