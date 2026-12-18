@@ -646,7 +646,7 @@ class ProviderCandidateRegistry:
                     continue
                 # Rights approval and evidence freshness are checked immediately before leasing.
                 review = db.execute(
-                    """SELECT decision,valid_from_utc,valid_until_utc FROM provider_review_events
+                    """SELECT decision,reviewer_id,reviewed_at_utc,valid_from_utc,valid_until_utc FROM provider_review_events
                        WHERE provider_id=? ORDER BY event_id DESC LIMIT 1""",
                     (row["provider_id"],),
                 ).fetchone()
