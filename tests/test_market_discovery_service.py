@@ -213,3 +213,71 @@ def test_pending_training_handoff_rehydrates_without_a_new_provider_poll(tmp_pat
     assert delivered[0].contract_id == contract_id
     assert delivered[0].offers[0].settlement_rules == "90 minutes only"
     assert restarted_process.pending_training() == ()
+
+
+def test_pending_training_snapshot_round_trips_timezone_aware_source_timestamp(tmp_path):
+    from dataclasses import replace
+    from datetime import datetime, timezone
+
+    observed_at = datetime(2026, 12, 18, 10, 15, tzinfo=timezone.utc)
+    offer = replace(make_offer(), source_observed_at=observed_at)
+    registry = MarketDiscoveryRegistry(tmp_path / "markets.sqlite")
+
+    class TimestampAdapter:
+        provider_id = "licensed-feed"
+
+        def fetch_market_offers(self):
+            return [offer]
+
+    import pytest
+    with pytest.raises(RuntimeError):
+        run_discovery_cycle(
+            [TimestampAdapter()], registry,
+            policy=DiscoveryPolicy(authorized_providers=frozenset({"licensed-feed"})),
+            training_dispatch=lambda _market: (_ for _ in ()).throw(RuntimeError("worker stopped")),
+        )
+
+    restored = registry.pending_training_markets()
+    assert len(restored) == 1
+    assert restored[0].offers[0].source_observed_at == observed_at
+
+
+def test_corrupt_older_snapshot_does_not_starve_later_pending_market(tmp_path):
+    import json
+    import sqlite3
+    from dataclasses import replace
+
+    registry_path = tmp_path / "markets.sqlite"
+    registry = MarketDiscoveryRegistry(registry_path)
+    second_offer = replace(make_offer(), external_market_id="corners-total", family="corners_total")
+
+    class TwoMarketAdapter:
+        provider_id = "licensed-feed"
+
+        def fetch_market_offers(self):
+            return [make_offer(), second_offer]
+
+    import pytest
+    with pytest.raises(RuntimeError):
+        run_discovery_cycle(
+            [TwoMarketAdapter()], registry,
+            policy=DiscoveryPolicy(authorized_providers=frozenset({"licensed-feed"})),
+            training_dispatch=lambda _market: (_ for _ in ()).throw(RuntimeError("worker stopped")),
+        )
+
+    pending = registry.pending_training()
+    assert len(pending) == 2
+    with sqlite3.connect(registry_path) as db:
+        db.execute(
+            "UPDATE discovered_markets SET offers_json=? WHERE contract_id=?",
+            (json.dumps([{"legacy": True}]), pending[0]),
+        )
+        db.execute(
+            "UPDATE training_dispatch_queue SET created_at='2000-01-01 00:00:00' WHERE contract_id=?",
+            (pending[0],),
+        )
+
+    restored = registry.pending_training_markets(limit=1)
+    assert len(restored) == 1
+    assert restored[0].contract_id == pending[1]
+    assert registry.pending_training() == pending
