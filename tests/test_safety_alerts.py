@@ -43,6 +43,9 @@ def test_evaluator_detects_dead_letters_expired_leases_and_old_queue_age(tmp_pat
     queue.fail(dead_claim["operation_id"], dead_claim["lease_token"],
                error="permanent", retryable=False, now=NOW - timedelta(minutes=8))
     queue.claim("worker-expire", now=NOW - timedelta(minutes=7), lease_seconds=1)
+    # Keep a separate pending item: dead-lettered items are not unresolved queue age.
+    queue.enqueue("market-old-pending", "suspended", reason="awaiting review", actor="operator",
+                  occurred_at_utc=NOW - timedelta(minutes=10))
     report = SafetyAlertEvaluator(
         oldest_unresolved_after_seconds=60,
     ).evaluate(now=NOW, outbox=queue)
