@@ -298,7 +298,8 @@ class ProviderPollingRegistry:
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
-                "SELECT quarantined_at FROM provider_poll_state WHERE provider_id=?",
+                """SELECT quarantined_at, lease_until, lease_token
+                   FROM provider_poll_state WHERE provider_id=?""",
                 (provider_id,),
             ).fetchone()
             if row is None:
@@ -307,11 +308,20 @@ class ProviderPollingRegistry:
             if row["quarantined_at"] is None:
                 db.rollback()
                 raise RuntimeError("provider is not quarantined")
-            db.execute("""
+            # A quarantined feed must not retain a worker lease. Refuse recovery
+            # if state is inconsistent rather than silently reviving a worker.
+            if row["lease_until"] is not None or row["lease_token"] is not None:
+                db.rollback()
+                raise RuntimeError("quarantined provider still has an active lease")
+            changed = db.execute("""
                 UPDATE provider_poll_state SET quarantined_at=NULL, quarantine_reason=NULL,
                     consecutive_failures=0, last_error=NULL, next_poll_at=?,
-                    updated_at=? WHERE provider_id=?
-            """, (stamp, stamp, provider_id))
+                    updated_at=? WHERE provider_id=? AND quarantined_at IS NOT NULL
+                    AND lease_until IS NULL AND lease_token IS NULL
+            """, (stamp, stamp, provider_id)).rowcount
+            if changed != 1:
+                db.rollback()
+                raise RuntimeError("provider quarantine state changed during recovery")
             db.execute("""
                 INSERT INTO provider_poll_events
                     (provider_id, event_type, reason_code, actor, occurred_at)
