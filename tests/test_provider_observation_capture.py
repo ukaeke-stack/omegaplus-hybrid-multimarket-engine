@@ -42,7 +42,8 @@ class Adapter:
     def __init__(self):
         self.calls = 0
 
-    def fetch_market_offers(self):
+    def fetch_market_offers(self, *, timeout_seconds):
+        assert timeout_seconds == 20.0
         self.calls += 1
         return [offer()]
 
@@ -215,7 +216,8 @@ def test_scheduled_cycle_captures_same_response_snapshot_before_discovery(tmp_pa
     captured_at = NOW
 
     class SnapshotAdapter(Adapter):
-        def fetch_market_snapshot(self):
+        def fetch_market_snapshot(self, *, timeout_seconds):
+            assert timeout_seconds == 20.0
             observed_offer = replace(offer(), external_market_id="total-2.5")
             observation = ProviderObservationBatch(
                 provider_id="licensed-feed",
@@ -229,7 +231,7 @@ def test_scheduled_cycle_captures_same_response_snapshot_before_discovery(tmp_pa
             )
             return ProviderMarketSnapshot((observed_offer,), observation)
 
-        def fetch_market_offers(self):
+        def fetch_market_offers(self, *, timeout_seconds):
             raise AssertionError("must not make a second provider request")
 
     result = _run_scheduled_discovery_cycle(
@@ -279,7 +281,7 @@ def test_authorization_expiring_during_fetch_blocks_capture(tmp_path):
     class SlowSnapshotAdapter:
         provider_id = "licensed-feed"
 
-        def fetch_market_snapshot(self):
+        def fetch_market_snapshot(self, *, timeout_seconds):
             time.sleep(0.6)
             observed_offer = replace(offer(), external_market_id="total-2.5")
             observation = ProviderObservationBatch(
@@ -345,7 +347,7 @@ def test_invalid_offer_batch_is_not_committed_to_observation_ledger(tmp_path):
     )
 
     class StaleSnapshotAdapter(Adapter):
-        def fetch_market_snapshot(self):
+        def fetch_market_snapshot(self, *, timeout_seconds):
             stale_offer = replace(
                 offer(), external_market_id="total-2.5",
                 source_observed_at=NOW - timedelta(minutes=10),

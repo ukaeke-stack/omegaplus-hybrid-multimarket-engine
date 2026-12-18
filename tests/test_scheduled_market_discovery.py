@@ -41,7 +41,8 @@ class Adapter:
         self.error = error
         self.calls = 0
 
-    def fetch_market_offers(self):
+    def fetch_market_offers(self, *, timeout_seconds):
+        assert timeout_seconds == 20.0
         self.calls += 1
         if self.error:
             raise self.error
@@ -216,7 +217,7 @@ def test_long_provider_fetch_renews_lease_until_completion(tmp_path):
     fresh = replace(offer(), source_observed_at=now)
 
     class SlowAdapter(Adapter):
-        def fetch_market_offers(self):
+        def fetch_market_offers(self, *, timeout_seconds):
             time.sleep(1.3)
             return [fresh]
 
@@ -292,3 +293,17 @@ def test_candidate_registry_blocks_expired_provider_approval(tmp_path):
     )
     assert adapter.calls == 0
     assert result.skipped_providers == ("licensed-feed",)
+
+
+def test_invalid_provider_request_timeout_is_rejected_before_fetch(tmp_path):
+    market_registry, poll_registry = setup(tmp_path)
+    adapter = Adapter()
+    import pytest
+    with pytest.raises(ValueError, match="finite and positive"):
+        run_scheduled_discovery_cycle(
+            [adapter], market_registry, poll_registry, now=NOW,
+            intervals_seconds={"licensed-feed": 60},
+            policy=DiscoveryPolicy(authorized_providers=ALLOWED),
+            provider_request_timeout_seconds=float("inf"),
+        )
+    assert adapter.calls == 0
