@@ -40,3 +40,10 @@ An authorized provider adapter and configured allowlist are still required. No p
 ## Provider polling identity enforcement
 
 The discovery cycle now checks each adapter's declared provider ID against the configured administrator allowlist before calling its feed method. An unallowlisted adapter is not contacted. Every returned offer must carry the same provider ID as the adapter; a mismatch aborts the cycle before any discovery records or training jobs are written. This prevents an adapter from borrowing another provider's allowlist entry. It does not establish that a listed provider has granted API rights: that still requires contractual authorization and deployment-side credential configuration.
+
+
+## Durable provider polling scheduler
+
+The polling registry persists each explicitly allowlisted provider's interval, next due time, lease expiry, last attempt/success, consecutive failures and sanitized error code. A poll must atomically claim a due lease before contacting the adapter. A second worker cannot claim the same provider while that lease is active; an expired lease permits crash recovery. Completion is accepted only while the lease remains active. Successful polls reset the failure counter and schedule the configured interval; failures use bounded exponential backoff. All scheduler timestamps must be timezone-aware and are normalized to UTC.
+
+This is a durable single-host SQLite scheduling primitive, not yet an always-running service or distributed scheduler. It does not itself contact providers, create API credentials, establish contractual rights, or turn on model training. A deployment runner must supply an allowlisted adapter, invoke the polling registry, record the discovery outcome, and expose independent health monitoring. Multi-host coordination requires a shared transactional control plane and has not been claimed.
