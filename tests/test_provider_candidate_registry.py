@@ -136,3 +136,36 @@ def test_approval_requires_validity_bounds_and_expires(tmp_path):
     assert registry.eligible_providers(purpose="live_capture", now_utc=NOW) == ("feed-a",)
     after_expiry = datetime(2026, 12, 20, tzinfo=timezone.utc)
     assert registry.eligible_providers(purpose="live_capture", now_utc=after_expiry) == ()
+
+
+
+def test_revocation_survives_registry_restart(tmp_path):
+    path = tmp_path / "providers.sqlite"
+    first_process = ProviderCandidateRegistry(path)
+    source = candidate(
+        api_access_verified=True, commercial_use_rights_confirmed=True,
+        retention_rights_confirmed=True, stable_record_ids=True,
+        timezone_aware_kickoff=True,
+    )
+    first_process.record_discovery(source, discovered_at_utc=NOW)
+    review_args = dict(
+        provider_id="feed-a", reviewer_id="reviewer-7",
+        evidence_references=("https://feed.example/terms",),
+        reviewed_at_utc=NOW, valid_from_utc=NOW,
+        valid_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
+    )
+    first_process.review(
+        decision="approved", reason="rights verified", **review_args
+    )
+    first_process.review(
+        decision="revoked", reason="rights withdrawn", **review_args
+    )
+
+    restarted_process = ProviderCandidateRegistry(path)
+    assert restarted_process.eligible_providers(
+        purpose="live_capture", now_utc=NOW
+    ) == ()
+    assert [event["decision"] for event in restarted_process.review_history("feed-a")] == [
+        "approved", "revoked"
+    ]
+    assert restarted_process.get_candidate("feed-a")["current_decision"] == "revoked"
