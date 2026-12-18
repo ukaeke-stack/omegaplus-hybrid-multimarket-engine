@@ -1,0 +1,118 @@
+from dataclasses import replace
+from datetime import datetime, timezone
+
+from omegaplus_engine.markets.discovery import DiscoveryPolicy, ProviderMarketOffer
+from omegaplus_engine.markets.polling import ProviderPollingRegistry
+from omegaplus_engine.markets.registry import MarketDiscoveryRegistry
+from omegaplus_engine.markets.service import run_scheduled_discovery_cycle
+
+
+NOW = datetime(2026, 12, 18, 7, 0, tzinfo=timezone.utc)
+ALLOWED = frozenset({"licensed-feed"})
+
+
+def offer():
+    return ProviderMarketOffer(
+        provider="licensed-feed", external_market_id="total-2.5",
+        event_scope="match", family="goals_total",
+        selection_schema=("over", "under"), line="2.5", period="regulation",
+        settlement_rules="90 minutes only", source_authorized=True,
+        data_coverage=.9, settlement_reliability=.99, sample_size=900,
+        source_quality=.9, competition_coverage=.7, usefulness=.8,
+        resource_cost=5,
+    )
+
+
+class Adapter:
+    provider_id = "licensed-feed"
+
+    def __init__(self, response=None, error=None):
+        self.response = response if response is not None else [offer()]
+        self.error = error
+        self.calls = 0
+
+    def fetch_market_offers(self):
+        self.calls += 1
+        if self.error:
+            raise self.error
+        return self.response
+
+
+def setup(tmp_path):
+    return (
+        MarketDiscoveryRegistry(tmp_path / "markets.sqlite"),
+        ProviderPollingRegistry(tmp_path / "polling.sqlite"),
+    )
+
+
+def test_scheduled_tick_polls_due_allowlisted_provider_and_dispatches(tmp_path):
+    market_registry, poll_registry = setup(tmp_path)
+    adapter = Adapter()
+    dispatched = []
+    result = run_scheduled_discovery_cycle(
+        [adapter], market_registry, poll_registry, now=NOW,
+        intervals_seconds={"licensed-feed": 300},
+        policy=DiscoveryPolicy(authorized_providers=ALLOWED),
+        training_dispatch=dispatched.append,
+    )
+    assert adapter.calls == 1
+    assert result.polled_providers == ("licensed-feed",)
+    assert len(result.discoveries) == 1 and result.discoveries[0].eligible
+    assert len(dispatched) == 1
+
+
+def test_not_due_provider_is_not_contacted_again(tmp_path):
+    market_registry, poll_registry = setup(tmp_path)
+    adapter = Adapter()
+    kwargs = dict(
+        adapters=[adapter], registry=market_registry, polling_registry=poll_registry,
+        intervals_seconds={"licensed-feed": 300},
+        policy=DiscoveryPolicy(authorized_providers=ALLOWED),
+    )
+    run_scheduled_discovery_cycle(now=NOW, **kwargs)
+    result = run_scheduled_discovery_cycle(now=NOW, **kwargs)
+    assert adapter.calls == 1
+    assert result.polled_providers == ()
+    assert result.skipped_providers == ("licensed-feed",)
+
+
+def test_failed_provider_is_backed_off_and_excluded_from_evidence(tmp_path):
+    market_registry, poll_registry = setup(tmp_path)
+    adapter = Adapter(error=TimeoutError())
+    result = run_scheduled_discovery_cycle(
+        [adapter], market_registry, poll_registry, now=NOW,
+        intervals_seconds={"licensed-feed": 60},
+        policy=DiscoveryPolicy(authorized_providers=ALLOWED),
+    )
+    assert result.discoveries == ()
+    assert result.failures[0].error_code == "TimeoutError"
+    assert poll_registry.health("licensed-feed")["consecutive_failures"] == 1
+
+
+def test_provider_returning_unauthorized_offer_is_excluded(tmp_path):
+    market_registry, poll_registry = setup(tmp_path)
+    adapter = Adapter(response=[replace(offer(), source_authorized=False)])
+    result = run_scheduled_discovery_cycle(
+        [adapter], market_registry, poll_registry, now=NOW,
+        intervals_seconds={"licensed-feed": 60},
+        policy=DiscoveryPolicy(authorized_providers=ALLOWED),
+    )
+    assert result.discoveries == ()
+    assert result.failures[0].error_code == "PermissionError"
+    assert market_registry.list_markets() == ()
+
+
+def test_unallowlisted_adapter_is_never_contacted(tmp_path):
+    market_registry, poll_registry = setup(tmp_path)
+
+    class Unapproved(Adapter):
+        provider_id = "unapproved"
+
+    adapter = Unapproved()
+    result = run_scheduled_discovery_cycle(
+        [adapter], market_registry, poll_registry, now=NOW,
+        intervals_seconds={"unapproved": 60},
+        policy=DiscoveryPolicy(authorized_providers=ALLOWED),
+    )
+    assert adapter.calls == 0
+    assert result.skipped_providers == ("unapproved",)
