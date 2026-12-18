@@ -218,3 +218,69 @@ def test_restart_recovers_expired_lease_without_reusing_old_token(tmp_path):
         "licensed-feed", lease_token=new_token, success=True,
         now=NOW + timedelta(seconds=12),
     )
+
+
+
+def test_retryable_poll_outcomes_are_recorded_append_only(tmp_path):
+    registry = ProviderPollingRegistry(tmp_path / "polling.sqlite")
+    registry.register("licensed-feed", 60, authorized_providers=ALLOWED, now=NOW)
+    first = registry.claim_due("licensed-feed", authorized_providers=ALLOWED, now=NOW)
+    assert first
+    registry.finish(
+        "licensed-feed", lease_token=first, success=False, now=NOW,
+        error_code="TimeoutError", actor="scheduled-worker",
+    )
+    retry_at = NOW + timedelta(seconds=120)
+    second = registry.claim_due(
+        "licensed-feed", authorized_providers=ALLOWED, now=retry_at
+    )
+    assert second
+    registry.finish(
+        "licensed-feed", lease_token=second, success=True, now=retry_at,
+        actor="scheduled-worker",
+    )
+
+    events = registry.events("licensed-feed")
+    assert [event["event_type"] for event in events] == [
+        "poll_failed", "poll_succeeded"
+    ]
+    assert [event["reason_code"] for event in events] == [
+        "TimeoutError", "ok"
+    ]
+    assert all(event["actor"] == "scheduled-worker" for event in events)
+
+
+def test_poll_outcome_event_history_cannot_be_rewritten(tmp_path):
+    import sqlite3
+
+    registry = ProviderPollingRegistry(tmp_path / "polling.sqlite")
+    registry.register("licensed-feed", 60, authorized_providers=ALLOWED, now=NOW)
+    token = registry.claim_due("licensed-feed", authorized_providers=ALLOWED, now=NOW)
+    assert token
+    registry.finish(
+        "licensed-feed", lease_token=token, success=False, now=NOW,
+        error_code="ConnectionError",
+    )
+    with sqlite3.connect(registry.path) as db:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            db.execute(
+                "UPDATE provider_poll_events SET reason_code='hidden' WHERE provider_id=?",
+                ("licensed-feed",),
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            db.execute(
+                "DELETE FROM provider_poll_events WHERE provider_id=?",
+                ("licensed-feed",),
+            )
+
+
+def test_poll_outcome_requires_a_nonempty_audit_actor(tmp_path):
+    registry = ProviderPollingRegistry(tmp_path / "polling.sqlite")
+    registry.register("licensed-feed", 60, authorized_providers=ALLOWED, now=NOW)
+    token = registry.claim_due("licensed-feed", authorized_providers=ALLOWED, now=NOW)
+    assert token
+    with pytest.raises(ValueError, match="actor"):
+        registry.finish(
+            "licensed-feed", lease_token=token, success=False, now=NOW,
+            error_code="TimeoutError", actor=" ",
+        )
