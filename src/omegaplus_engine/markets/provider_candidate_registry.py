@@ -147,6 +147,27 @@ class ProviderCandidateRegistry:
                 CREATE TRIGGER IF NOT EXISTS provider_evidence_verification_no_delete
                 BEFORE DELETE ON provider_evidence_verification_events
                 BEGIN SELECT RAISE(ABORT, 'provider evidence verification history is append-only'); END;
+                CREATE TABLE IF NOT EXISTS provider_evidence_retry_events (
+                    retry_event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    provider_id TEXT NOT NULL,
+                    evidence_kind TEXT NOT NULL,
+                    evidence_url TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    retry_eligible_at_utc TEXT,
+                    reason_code TEXT NOT NULL,
+                    recorded_at_utc TEXT NOT NULL,
+                    FOREIGN KEY(provider_id) REFERENCES provider_candidates(provider_id),
+                    CHECK(evidence_kind IN ('api_documentation','terms')),
+                    CHECK(state IN ('scheduled','completed','blocked'))
+                );
+                CREATE INDEX IF NOT EXISTS idx_provider_evidence_retry_latest
+                    ON provider_evidence_retry_events(provider_id,evidence_kind,retry_event_id);
+                CREATE TRIGGER IF NOT EXISTS provider_evidence_retry_events_no_update
+                BEFORE UPDATE ON provider_evidence_retry_events
+                BEGIN SELECT RAISE(ABORT, 'provider evidence retry history is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS provider_evidence_retry_events_no_delete
+                BEFORE DELETE ON provider_evidence_retry_events
+                BEGIN SELECT RAISE(ABORT, 'provider evidence retry history is append-only'); END;
                 CREATE TABLE IF NOT EXISTS provider_review_events (
                     event_id INTEGER PRIMARY KEY AUTOINCREMENT,
                     provider_id TEXT NOT NULL,
@@ -442,7 +463,7 @@ class ProviderCandidateRegistry:
 
     def record_automated_evidence_verification(
         self, provider_id: str, *, evidence_kind: str, probe,
-        checked_at_utc: datetime,
+        checked_at_utc: datetime, retry_eligible_at_utc: datetime | None = None,
     ) -> dict:
         """Classify and atomically persist a check against a human-approved baseline."""
         from dataclasses import replace
@@ -487,15 +508,90 @@ class ProviderCandidateRegistry:
                      timestamp,"automated-verifier",verification.failure_code or "Matched human-approved content fingerprint."),
                 )
                 check_id = int(check.lastrowid)
+            retry_state = None
+            if verification.outcome.value == "unavailable":
+                if retry_eligible_at_utc is None:
+                    retry_state = "blocked"
+                    retry_at = None
+                    reason = verification.failure_code or "retry_not_scheduled"
+                else:
+                    retry_state = "scheduled"
+                    retry_at = self._utc(retry_eligible_at_utc)
+                    if datetime.fromisoformat(retry_at) <= datetime.fromisoformat(timestamp):
+                        raise ValueError("retry eligibility must be later than verification time")
+                    reason = verification.failure_code or "transient_unavailable"
+            elif verification.outcome.value in {"changed", "invalid"}:
+                retry_state, retry_at = "blocked", None
+                reason = verification.failure_code or verification.outcome.value
+            elif verification.outcome.value == "verified_unchanged":
+                retry_state, retry_at, reason = "completed", None, "evidence_verified"
+            else:
+                retry_state, retry_at, reason = "blocked", None, "human_baseline_required"
+            db.execute(
+                """INSERT INTO provider_evidence_retry_events
+                   (provider_id,evidence_kind,evidence_url,state,retry_eligible_at_utc,reason_code,recorded_at_utc)
+                   VALUES(?,?,?,?,?,?,?)""",
+                (provider_id,evidence_kind,expected_url,retry_state,retry_at,reason,timestamp),
+            )
             db.commit()
         return {
             "verification_id": verification_id, "check_id": check_id,
+            "retry_state": retry_state, "retry_eligible_at_utc": retry_at,
             "provider_id": provider_id, "evidence_kind": evidence_kind,
             "outcome": verification.outcome.value,
             "content_fingerprint": verification.content_fingerprint,
             "failure_code": verification.failure_code, "http_status": verification.http_status,
             "baseline_id": baseline_id,
         }
+
+    def evidence_retry_history(self, provider_id: str) -> tuple[dict, ...]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                """SELECT * FROM provider_evidence_retry_events
+                   WHERE provider_id=? ORDER BY retry_event_id""", (provider_id,)
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
+
+    def due_evidence_retries(self, *, now_utc: datetime) -> tuple[dict, ...]:
+        """Return only latest scheduled retry events whose eligibility time has arrived."""
+        now = self._utc(now_utc)
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                """SELECT e.* FROM provider_evidence_retry_events e
+                   WHERE e.state='scheduled'
+                     AND e.retry_event_id=(
+                       SELECT MAX(latest.retry_event_id) FROM provider_evidence_retry_events latest
+                       WHERE latest.provider_id=e.provider_id AND latest.evidence_kind=e.evidence_kind
+                     )
+                     AND e.retry_eligible_at_utc<=?
+                   ORDER BY e.retry_eligible_at_utc,e.provider_id,e.evidence_kind""",
+                (now,),
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
+
+    def record_evidence_transport_result(
+        self, provider_id: str, *, evidence_kind: str, transport,
+        checked_at_utc: datetime,
+    ) -> dict:
+        """Persist one transport result, classifier audit and retry state."""
+        if transport.probe is None:
+            # Policy rejection or host pacing is not an evidence verification.
+            # It is intentionally not converted into a retry without an explicit scheduler decision.
+            return {
+                "provider_id": provider_id, "evidence_kind": evidence_kind,
+                "outcome": transport.disposition, "retry_state": "not_recorded",
+                "retry_eligible_at_utc": (
+                    self._utc(transport.retry_eligible_at_utc)
+                    if transport.retry_eligible_at_utc else None
+                ),
+                "failure_code": transport.safe_code,
+            }
+        result = self.record_automated_evidence_verification(
+            provider_id, evidence_kind=evidence_kind, probe=transport.probe,
+            checked_at_utc=checked_at_utc,
+            retry_eligible_at_utc=transport.retry_eligible_at_utc,
+        )
+        return {**result, "transport_disposition": transport.disposition}
 
     def evidence_baseline_history(self, provider_id: str) -> tuple[dict, ...]:
         with closing(self._connect()) as db:
