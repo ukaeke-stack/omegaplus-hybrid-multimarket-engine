@@ -47,8 +47,7 @@ class EvidenceRetryAlertLedger:
                     reviewer_id TEXT NOT NULL,
                     reason TEXT NOT NULL,
                     evidence_reference TEXT NOT NULL,
-                    acknowledged_at_utc TEXT NOT NULL,
-                    FOREIGN KEY(alert_key) REFERENCES evidence_retry_alert_events(alert_key)
+                    acknowledged_at_utc TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_retry_alert_ack_latest
                     ON evidence_retry_alert_acknowledgements(alert_key,acknowledgement_id);
