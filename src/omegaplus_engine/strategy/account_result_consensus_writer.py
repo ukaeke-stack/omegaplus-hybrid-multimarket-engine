@@ -10,11 +10,12 @@ from omegaplus_engine.strategy.account_final_result_evidence import AccountAuthe
 
 
 class AccountBoundResultConsensusWriter:
-    def __init__(self, *, ledger, policy: ResultSourceTrustPolicy):
+    def __init__(self, *, ledger, policy: ResultSourceTrustPolicy, raw_evidence_store=None):
         if not isinstance(policy, ResultSourceTrustPolicy):
             raise ValueError("policy must be a ResultSourceTrustPolicy")
         self.ledger = ledger
         self.policy = policy
+        self.raw_evidence_store = raw_evidence_store
 
     def settle_forecast(self, *, account_id: str, forecast_id: str, results: list[AccountAuthenticatedFinalResult],
                         settled_at_utc: str) -> dict[str, str]:
@@ -28,6 +29,28 @@ class AccountBoundResultConsensusWriter:
         if set(consensus.source_ids) != set(by_source):
             raise PermissionError("authenticated evidence source set does not match consensus")
         payload_digests = {source: by_source[source].provider_payload.payload_sha256 for source in consensus.source_ids}
+        persisted_evidence_refs = []
+        if self.raw_evidence_store is not None:
+            for source in consensus.source_ids:
+                verified = by_source[source].provider_payload
+                matches = self.raw_evidence_store.find_by_source_digest(source, verified.payload_sha256)
+                exact = [item for item in matches if item["raw_body"] == verified.raw_body]
+                if len(exact) != 1:
+                    raise PermissionError(
+                        f"authenticated result must resolve to exactly one persisted raw evidence record: {source}"
+                    )
+                evidence = exact[0]
+                if not evidence["chronology_accepted"] or evidence["quarantine_reason"] is not None:
+                    raise PermissionError(f"persisted raw evidence is quarantined: {source}")
+                persisted_evidence_refs.append({
+                    "evidence_id": evidence["evidence_id"],
+                    "source_id": source,
+                    "body_sha256": evidence["body_sha256"],
+                    "key_id": verified.key_id,
+                    "signature_algorithm": verified.signature_algorithm,
+                    "verified_payload_sha256": verified.payload_sha256,
+                    "retrieved_at_utc": evidence["retrieved_at_utc"],
+                })
         binding = self.ledger.get_fixture_binding_for_account(account_id, forecast_id)
         if not binding:
             raise PermissionError("forecast has no reviewed account-scoped fixture binding")
@@ -54,6 +77,8 @@ class AccountBoundResultConsensusWriter:
             "verified_source_ids": list(consensus.source_ids),
             "independence_group_ids": sorted({self.policy.source_independence_groups[s] for s in consensus.source_ids}),
             "evidence_payload_sha256": payload_digests,
+            "persisted_raw_evidence": persisted_evidence_refs,
+            "raw_evidence_traceability": "verified" if self.raw_evidence_store is not None else "not_configured",
             "consensus_fingerprint": consensus.consensus_fingerprint,
         }
         settlement_id = hashlib.sha256(f"{account_id}|{forecast_id}|{consensus.consensus_fingerprint}".encode()).hexdigest()
