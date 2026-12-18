@@ -210,10 +210,29 @@ class FixtureRunLedger:
         with self._lock:
             self._db.execute("BEGIN IMMEDIATE")
             try:
-                if self._db.execute(
-                    "SELECT 1 FROM fixture_run_plans WHERE plan_id=?", (plan_id,)
-                ).fetchone() is None:
+                plan_row = self._db.execute(
+                    "SELECT plan_json FROM fixture_run_plans WHERE plan_id=?", (plan_id,)
+                ).fetchone()
+                if plan_row is None:
                     raise KeyError(f"unknown plan_id: {plan_id}")
+                persisted_plan = json.loads(plan_row["plan_json"])
+                persisted_decisions = [
+                    item for item in persisted_plan["decisions"]
+                    if item["fixture_id"] == decision.fixture_id
+                ]
+                expected_decision = {
+                    "fixture_id": decision.fixture_id,
+                    "competition_id": decision.competition_id,
+                    "source_id": decision.source_id,
+                    "kickoff_utc": _aware_utc(decision.kickoff_utc, "decision kickoff").isoformat()
+                        if decision.kickoff_utc is not None else None,
+                    "status": decision.status,
+                    "reason": decision.reason,
+                }
+                if len(persisted_decisions) != 1 or persisted_decisions[0] != expected_decision:
+                    raise ValueError("decision does not exactly match the persisted plan")
+                if persisted_decisions[0]["status"] != "eligible":
+                    raise ValueError("persisted plan did not mark this fixture eligible")
                 self._db.execute(
                     "INSERT INTO fixture_run_claims VALUES (?,?,?,?,?,?)",
                     (claim_id, current_fixture.match_id, plan_id, fingerprint, now.isoformat(), encoded),
