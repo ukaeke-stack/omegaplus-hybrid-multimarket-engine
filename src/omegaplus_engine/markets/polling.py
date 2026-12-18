@@ -15,6 +15,15 @@ def _utc(value: datetime) -> datetime:
     return value.astimezone(timezone.utc)
 
 
+def _audit_text(value: str, field: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field} must be a non-empty string")
+    normalized = value.strip()
+    if len(normalized) > 120:
+        raise ValueError(f"{field} must be at most 120 characters")
+    return normalized
+
+
 class ProviderPollingRegistry:
     """Single-host durable scheduler with leases, backoff, and quarantine."""
 
@@ -186,8 +195,10 @@ class ProviderPollingRegistry:
             raise ValueError("lease_token must be non-empty")
         if not isinstance(success, bool):
             raise ValueError("success must be boolean")
-        if not isinstance(actor, str) or not actor.strip():
-            raise ValueError("actor must be a non-empty string")
+        safe_actor = _audit_text(actor, "actor")
+        safe_error_code = None if success else _audit_text(
+            error_code or "provider_poll_failed", "error_code"
+        )
         current = _utc(now)
         stamp = current.isoformat()
         with closing(self._connect()) as db:
@@ -210,7 +221,6 @@ class ProviderPollingRegistry:
                 self.maximum_backoff_seconds,
             )
             next_poll = (current + timedelta(seconds=delay)).isoformat()
-            safe_error_code = None if success else (error_code or "provider_poll_failed")[:120]
             db.execute("""
                 UPDATE provider_poll_state SET
                     next_poll_at=?, lease_until=NULL, lease_token=NULL, consecutive_failures=?,
@@ -226,14 +236,16 @@ class ProviderPollingRegistry:
                     (provider_id, event_type, reason_code, actor, occurred_at)
                 VALUES (?, ?, ?, ?, ?)
             """, (provider_id, "poll_succeeded" if success else "poll_failed",
-                  "ok" if success else safe_error_code, actor.strip()[:120], stamp))
+                  "ok" if success else safe_error_code, safe_actor, stamp))
             db.commit()
 
     def quarantine(self, provider_id: str, *, lease_token: str, reason_code: str,
                    actor: str, now: datetime) -> None:
         """Stop polling after an integrity, authorization, or schema failure."""
-        if not lease_token or not actor.strip() or not reason_code.strip():
-            raise ValueError("lease token, actor, and reason code are required")
+        if not isinstance(lease_token, str) or not lease_token:
+            raise ValueError("lease token is required")
+        safe_actor = _audit_text(actor, "actor")
+        safe_reason_code = _audit_text(reason_code, "reason_code")
         stamp = _utc(now).isoformat()
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
@@ -253,12 +265,12 @@ class ProviderPollingRegistry:
                     quarantined_at=?, quarantine_reason=?, last_error=?,
                     lease_until=NULL, lease_token=NULL, updated_at=?
                 WHERE provider_id=?
-            """, (stamp, reason_code[:120], reason_code[:120], stamp, provider_id))
+            """, (stamp, safe_reason_code, safe_reason_code, stamp, provider_id))
             db.execute("""
                 INSERT INTO provider_poll_events
                     (provider_id, event_type, reason_code, actor, occurred_at)
                 VALUES (?, 'quarantined', ?, ?, ?)
-            """, (provider_id, reason_code[:120], actor, stamp))
+            """, (provider_id, safe_reason_code, safe_actor, stamp))
             db.commit()
 
     def clear_quarantine(self, provider_id: str, *, reviewed_by: str,
