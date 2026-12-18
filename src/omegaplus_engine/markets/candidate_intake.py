@@ -10,6 +10,10 @@ from datetime import datetime
 from typing import Iterable
 
 from .provider_candidate_registry import ProviderCandidateRegistry
+from .candidate_discovery_resilience import (
+    ProviderDiscoveryFailure,
+    discover_provider_candidates_resilient,
+)
 from .provider_sources import (
     ProviderCandidateSearchAdapter,
     ProviderSourceCandidate,
@@ -24,6 +28,7 @@ class ProviderCandidateIntakeResult:
     inserted_count: int
     unchanged_count: int
     provider_ids: tuple[str, ...]
+    failures: tuple[ProviderDiscoveryFailure, ...] = ()
 
 
 def discover_and_record_provider_candidates(
@@ -47,7 +52,8 @@ def discover_and_record_provider_candidates(
     ):
         raise ValueError("discovered_at_utc must be timezone-aware")
 
-    candidates = discover_provider_candidates(adapters, queries=queries)
+    discovery = discover_provider_candidates_resilient(adapters, queries=queries)
+    candidates = discovery.candidates
     by_provider: dict[str, ProviderSourceCandidate] = {}
     for candidate in candidates:
         if candidate.rights_status is not RightsStatus.UNREVIEWED:
@@ -74,4 +80,5 @@ def discover_and_record_provider_candidates(
         inserted_count=inserted,
         unchanged_count=unchanged,
         provider_ids=provider_ids,
+        failures=discovery.failures,
     )
