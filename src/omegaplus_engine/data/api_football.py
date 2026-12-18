@@ -141,6 +141,15 @@ class ApiFootballClient:
             f"API-Football pagination exceeded the configured {max_pages}-page safety limit."
         )
 
+    def fetch_fixtures(
+        self, date: str, *, timezone_name: str = "Africa/Lagos", max_pages: int = 100
+    ) -> list[dict]:
+        """Return all fixture statuses for a date in the requested timezone."""
+        return self.fetch_completed_fixtures(
+            date, timezone_name=timezone_name, max_pages=max_pages
+        )
+
+
 
 def completed_fixture_to_match_record(
     fixture: dict, *, retrieved_at_utc: datetime | None = None
