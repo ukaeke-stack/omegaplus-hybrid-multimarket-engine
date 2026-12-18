@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import closing
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 import secrets
 import sqlite3
@@ -18,7 +19,8 @@ class ProviderPollingRegistry:
     """Single-host durable scheduler with leases, backoff, and quarantine."""
 
     def __init__(self, database_path: str | Path, *, lease_seconds: int = 120,
-                 maximum_backoff_seconds: int = 3600) -> None:
+                 maximum_backoff_seconds: int = 3600,
+                 reviewer_authorizer: Callable[[str], bool] | None = None) -> None:
         if str(database_path) == ":memory:":
             raise ValueError("durable file-backed SQLite storage is required")
         if (isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int)
@@ -29,6 +31,7 @@ class ProviderPollingRegistry:
         self.path = str(database_path)
         self.lease_seconds = lease_seconds
         self.maximum_backoff_seconds = maximum_backoff_seconds
+        self.reviewer_authorizer = reviewer_authorizer
         with closing(self._connect()) as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS provider_poll_state (
@@ -261,8 +264,12 @@ class ProviderPollingRegistry:
     def clear_quarantine(self, provider_id: str, *, reviewed_by: str,
                          reason: str, now: datetime) -> None:
         """Explicitly re-enable a feed after an identified review; never automatic."""
-        if not reviewed_by.strip() or not reason.strip():
-            raise ValueError("reviewer and review reason are required")
+        if not isinstance(reviewed_by, str) or not reviewed_by.strip():
+            raise ValueError("reviewer is required")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("review reason is required")
+        if self.reviewer_authorizer is None or not self.reviewer_authorizer(reviewed_by):
+            raise PermissionError("quarantine recovery requires an authorized reviewer")
         stamp = _utc(now).isoformat()
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
