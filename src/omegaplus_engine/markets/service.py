@@ -30,8 +30,20 @@ def run_discovery_cycle(
         offers.extend(adapter.fetch_market_offers())
     discoveries = discover_markets(offers, policy=policy)
     registry.record(discoveries)
+    newly_queued = registry.enqueue_training(
+        tuple(market.contract_id for market in discoveries if market.eligible)
+    )
     if training_dispatch is not None:
-        for market in discoveries:
-            if market.eligible:
+        by_id = {market.contract_id: market for market in discoveries}
+        for contract_id in newly_queued:
+            market = by_id[contract_id]
+            try:
+                # The receiver must be idempotent on contract_id: delivery is
+                # at-least-once if a process fails after enqueue but before ack.
                 training_dispatch(market)
+            except Exception as exc:
+                registry.record_training_dispatch_failure(contract_id, type(exc).__name__)
+                raise
+            else:
+                registry.mark_training_dispatched(contract_id)
     return discoveries
