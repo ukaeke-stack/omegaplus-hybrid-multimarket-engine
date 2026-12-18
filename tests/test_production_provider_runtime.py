@@ -106,3 +106,46 @@ def test_production_runtime_blocks_unreviewed_provider_before_network_contact(tm
     assert result.discoveries == ()
     assert result.polled_providers == ()
     assert result.skipped_providers == ("licensed-feed",)
+
+
+def test_production_runtime_rejects_non_callable_clock_before_startup(tmp_path):
+    now = datetime(2026, 12, 18, 12, tzinfo=timezone.utc)
+    with pytest.raises(ValueError, match="clock must be callable"):
+        ProductionProviderDiscoveryRuntime(
+            candidate_registry=ProviderCandidateRegistry(tmp_path / "c.sqlite"),
+            market_registry=MarketDiscoveryRegistry(tmp_path / "m.sqlite"),
+            polling_registry=ProviderPollingRegistry(tmp_path / "p.sqlite"),
+            adapters=(), intervals_seconds={},
+            policy=DiscoveryPolicy(authorized_providers=frozenset({"licensed-feed"})),
+            observation_ledger=ObservationLedger(tmp_path / "o.sqlite"),
+            capture_authorizations={
+                "licensed-feed": CaptureAuthorization(
+                    provider_id="licensed-feed", approval_reference="approval:1",
+                    rights_review_reference="rights:1", valid_from_utc=now,
+                    valid_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
+                )
+            },
+            clock=None,
+        )
+
+
+def test_production_runtime_rejects_naive_clock_before_startup(tmp_path):
+    now = datetime(2026, 12, 18, 12, tzinfo=timezone.utc)
+    naive = datetime(2026, 12, 18, 12)
+    with pytest.raises(ValueError, match="timezone-aware"):
+        ProductionProviderDiscoveryRuntime(
+            candidate_registry=ProviderCandidateRegistry(tmp_path / "c.sqlite"),
+            market_registry=MarketDiscoveryRegistry(tmp_path / "m.sqlite"),
+            polling_registry=ProviderPollingRegistry(tmp_path / "p.sqlite"),
+            adapters=(), intervals_seconds={},
+            policy=DiscoveryPolicy(authorized_providers=frozenset({"licensed-feed"})),
+            observation_ledger=ObservationLedger(tmp_path / "o.sqlite"),
+            capture_authorizations={
+                "licensed-feed": CaptureAuthorization(
+                    provider_id="licensed-feed", approval_reference="approval:1",
+                    rights_review_reference="rights:1", valid_from_utc=now,
+                    valid_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
+                )
+            },
+            clock=lambda: naive,
+        )
