@@ -72,7 +72,6 @@ def test_startup_recovery_runs_before_supervisor(tmp_path):
     assert order == ["supervisor-created", "supervisor-run"]
     assert result.supervisor == "stopped"
     assert result.recovery.observations.failed == 0
-    ledger.close()
 
 
 def test_startup_recovery_failure_prevents_provider_supervisor(tmp_path, monkeypatch):
