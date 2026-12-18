@@ -24,3 +24,24 @@ The pure function is available as:
 The caller is responsible for supplying rows from the intended database and
 retaining the report alongside the ingestion run metadata. This audit does not
 establish subscription entitlement, source completeness, or prediction readiness.
+
+
+## Immutable ingestion-run ledger
+
+Each successful fixture import appends one run summary to the same SQLite database.
+The ledger records a unique run ID, requested calendar date and timezone, UTC start
+and completion timestamps, provider fixture count, new versus reused observation
+counts, quality-finding count, allowlisted rate-limit headers, and a compact quality
+status summary.
+
+Run rows have database triggers that reject UPDATE and DELETE. Re-running the same
+import creates a new run record while exact duplicate fixture observations are
+reused; the run ledger therefore distinguishes repeated ingestion attempts from new
+provider observations. Only the four explicitly allowlisted rate-limit headers are
+retained. Raw provider payloads, credentials, cookies, and arbitrary response
+headers are not stored.
+
+Use `CanonicalFixtureStore.ingestion_runs(limit=100)` to retrieve recent run
+summaries. The fixture import CLI includes the new run summary in its `ingestion`
+object. A failed provider request does not create a completed-run record; failures
+must be captured by the external job runner's operational logs.
