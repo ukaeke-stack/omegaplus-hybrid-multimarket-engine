@@ -208,7 +208,9 @@ def completed_fixture_to_match_record(
     except (KeyError, TypeError, ValueError) as exc:
         raise ApiFootballError("API-Football fixture is missing required fields.") from exc
 
-    if status not in COMPLETED_STATUSES:
+    if not isinstance(status, str) or not status.strip():
+        raise ApiFootballError("API-Football fixture has an invalid status value.")
+    if status.strip() not in COMPLETED_STATUSES:
         return None
     if isinstance(fixture_id, bool) or not isinstance(fixture_id, int) or fixture_id <= 0:
         raise ApiFootballError("API-Football fixture has an invalid provider ID.")
@@ -221,6 +223,8 @@ def completed_fixture_to_match_record(
         raise ApiFootballError("API-Football kickoff timestamp is missing timezone information.")
     kickoff = kickoff.astimezone(timezone.utc)
     retrieved = retrieved_at_utc or datetime.now(timezone.utc)
+    if not isinstance(retrieved, datetime):
+        raise ValueError("retrieved_at_utc must be a datetime")
     if retrieved.tzinfo is None or retrieved.utcoffset() is None:
         raise ValueError("retrieved_at_utc must be timezone-aware")
     retrieved = retrieved.astimezone(timezone.utc)
