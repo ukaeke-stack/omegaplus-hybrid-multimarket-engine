@@ -7,12 +7,8 @@ from omegaplus_engine.markets.production_service import (
     StartupRecoveryError,
     run_production_service,
 )
-from omegaplus_engine.markets.polling import ProviderPollingRegistry
 from omegaplus_engine.markets.registry import MarketDiscoveryRegistry
 from omegaplus_engine.markets.training_handoff import SQLiteTrainingInbox
-from omegaplus_engine.markets.provider_candidate_registry import ProviderCandidateRegistry
-from omegaplus_engine.markets.production_runtime import ProductionProviderDiscoveryRuntime
-from omegaplus_engine.markets.discovery import DiscoveryPolicy
 
 
 NOW = datetime(2026, 12, 18, 12, tzinfo=timezone.utc)
@@ -31,20 +27,6 @@ def stores(tmp_path):
         ObservationLedger(tmp_path / "observations.sqlite"),
         MarketDiscoveryRegistry(tmp_path / "markets.sqlite"),
         SQLiteTrainingInbox(tmp_path / "inbox.sqlite"),
-    )
-
-
-def runtime(tmp_path):
-    return ProductionProviderDiscoveryRuntime(
-        candidate_registry=ProviderCandidateRegistry(tmp_path / "candidates.sqlite"),
-        market_registry=MarketDiscoveryRegistry(tmp_path / "runtime-markets.sqlite"),
-        polling_registry=ProviderPollingRegistry(tmp_path / "polling.sqlite"),
-        adapters=(),
-        intervals_seconds={},
-        policy=DiscoveryPolicy(authorized_providers=frozenset()),
-        observation_ledger=ObservationLedger(tmp_path / "runtime-observations.sqlite"),
-        capture_authorizations={"unused": object()},
-        clock=lambda: NOW,
     )
 
 
