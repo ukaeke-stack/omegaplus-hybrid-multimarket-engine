@@ -467,3 +467,53 @@ def test_runtime_keeps_quarantined_provider_blocked_after_process_restart(tmp_pa
         "timestamp_integrity_failure"
     )
     assert restarted_polling.events("licensed-feed")[0]["event_type"] == "quarantined"
+
+
+
+def def test_supervisor_tick_cannot_bypass_unreviewed_provider_gate(tmp_path):
+    now = datetime.now(timezone.utc)
+    candidate_registry = ProviderCandidateRegistry(tmp_path / "candidates.sqlite")
+    candidate_registry.record_discovery(
+        ProviderSourceCandidate(
+            provider_id="licensed-feed",
+            display_name="Licensed feed",
+            discovery_reference="https://directory.example/feed",
+            official_api_documentation="https://feed.example/docs",
+            terms_reference="https://feed.example/terms",
+        ),
+        discovered_at_utc=now,
+    )
+
+    class MustNotBeContacted:
+        provider_id = "licensed-feed"
+
+        def __init__(self):
+            self.calls = 0
+
+        def fetch_market_snapshot(self):
+            self.calls += 1
+            raise AssertionError("supervisor must preserve the runtime approval gate")
+
+    adapter = MustNotBeContacted()
+    runtime = ProductionProviderDiscoveryRuntime(
+        candidate_registry=candidate_registry,
+        market_registry=MarketDiscoveryRegistry(tmp_path / "markets.sqlite"),
+        polling_registry=ProviderPollingRegistry(tmp_path / "polling.sqlite"),
+        adapters=(adapter,),
+        intervals_seconds={"licensed-feed": 60},
+        policy=DiscoveryPolicy(authorized_providers=frozenset({"licensed-feed"})),
+        observation_ledger=ObservationLedger(tmp_path / "observations.sqlite"),
+        capture_authorizations={
+            "licensed-feed": CaptureAuthorization(
+                "licensed-feed", "approval:1", "rights:1",
+                now - timedelta(minutes=1), now + timedelta(days=1),
+            )
+        },
+        clock=lambda: now,
+    )
+
+    result = runtime.create_supervisor(interval_seconds=30).tick()
+
+    assert adapter.calls == 0
+    assert result.polled_providers == ()
+    assert result.skipped_providers == ("licensed-feed",)
