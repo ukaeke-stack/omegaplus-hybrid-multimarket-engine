@@ -640,7 +640,7 @@ class ProviderCandidateRegistry:
         counts = {
             "scheduled_due": 0, "scheduled_future": 0, "active_leases": 0,
             "expired_leases": 0, "blocked": 0, "completed": 0,
-            "worker_errors": 0, "attempts_exhausted": 0,
+            "worker_errors": 0, "latest_worker_error_leases": 0, "attempts_exhausted": 0,
             "stale_or_missing_evidence": 0, "repeated_failures": 0,
         }
         for provider_row in provider_rows:
@@ -672,8 +672,9 @@ class ProviderCandidateRegistry:
                     else:
                         lease_state = "expired"
                         counts["expired_leases"] += 1
-                elif lease_state == "worker_error":
-                    counts["worker_errors"] += 1
+                if lease_state == "worker_error":
+                    counts["latest_worker_error_leases"] += 1
+                counts["worker_errors"] += failures.get(key, 0)
                 exhausted = attempt_count >= max_attempts and retry_state == "scheduled"
                 if exhausted:
                     counts["attempts_exhausted"] += 1
