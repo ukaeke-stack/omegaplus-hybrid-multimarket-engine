@@ -194,7 +194,8 @@ class MarketEligibilityRegistry:
                 return
             try:
                 journal_database = getattr(incident_journal, "database", None)
-                if journal_database is not None and os.path.abspath(str(journal_database)) == os.path.abspath(self.database):
+                if (journal_database is not None and os.path.realpath(os.path.abspath(str(journal_database)))
+                        == os.path.realpath(os.path.abspath(self.database))):
                     raise ValueError("safety incident journal must use a separate database file")
                 incident_journal.record_unconfirmed(
                     market_id=market_id, requested_state=selected_state.value,
