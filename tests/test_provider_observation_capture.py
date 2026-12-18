@@ -241,3 +241,32 @@ def test_ledger_enabled_cycle_rejects_adapter_without_snapshot_contract(tmp_path
     )
     assert result.discoveries == ()
     assert result.failures[0].error_code == "TypeError"
+
+
+
+@pytest.mark.parametrize("valid_from,valid_until", [
+    (NOW - timedelta(days=2), NOW - timedelta(seconds=1)),
+    (NOW + timedelta(seconds=1), NOW + timedelta(days=2)),
+])
+def test_capture_authorization_window_blocks_network_poll_before_fetch(
+    tmp_path, valid_from, valid_until
+):
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    authorization = CaptureAuthorization(
+        "licensed-feed", "approval:window", "rights:window",
+        valid_from, valid_until,
+    )
+    adapter = Adapter()
+    markets, polling = setup(tmp_path)
+    result = _run_scheduled_discovery_cycle(
+        [adapter], markets, polling, now=NOW,
+        intervals_seconds={"licensed-feed": 60},
+        policy=DiscoveryPolicy(authorized_providers=ALLOWED),
+        observation_ledger=ledger,
+        capture_authorizations={"licensed-feed": authorization},
+        clock=lambda: NOW,
+    )
+    assert adapter.calls == 0
+    assert result.polled_providers == ()
+    assert result.skipped_providers == ("licensed-feed",)
+    assert ledger.observations_as_of(NOW) == []
