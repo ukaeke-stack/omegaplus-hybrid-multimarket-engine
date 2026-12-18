@@ -45,3 +45,15 @@ This is at-least-once processing, not exactly-once execution.
 Tests are authored; CI verification is pending. No provider adapter, live
 ingestion, training execution, model promotion, deployment, or wagering is
 activated by this change.
+
+## End-to-end recovery entrypoint
+
+A bounded `run_recovery_cycle` coordinator now runs the observation processor
+first and the durable training-handoff reconciler second. It returns separate
+sanitized results for each stage. Repeated calls are safe after successful
+completion, and the coordinator does not start training workers or execute
+model training; it only places eligible work in the durable inbox.
+
+Additional integration tests cover the full captured-observation → canonical
+contract → producer queue → training inbox path and safe repetition after
+success.
