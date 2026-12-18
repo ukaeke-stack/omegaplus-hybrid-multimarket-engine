@@ -2,15 +2,37 @@
 
 ## Scope
 
-```RetryingProviderHttpClient``` is a standard-library, GET-only transport for providers that have already passed the source registry and data-use approval process. It returns a ```RawProviderResponse``` compatible with ```ArchivedResponseAdapter```. The adapter remains responsible for persisting and verifying the exact response bytes before parsing.
+`RetryingProviderHttpClient` is a standard-library, GET-only transport for providers that have already passed the source registry and data-use approval process. It returns a `RawProviderResponse` compatible with `ArchivedResponseAdapter`. The adapter remains responsible for persisting and verifying exact response bytes before parsing.
+
+## Endpoint security
+
+- A mandatory `ProviderEndpointPolicy` binds each source ID to an explicit set of exact hostnames.
+- HTTPS is required; credentials in URLs, fragments, non-default ports, IP-literal hosts and wildcard allowlists are rejected.
+- Host matching is exact. A source cannot use another source's host allowlist.
+- Automatic redirects are disabled. A 3xx response fails closed; a redirect destination must be separately reviewed and explicitly configured before use.
+- This is an application-layer allowlist, not a complete network egress firewall. Production deployments should also restrict outbound network access and validate DNS/egress behavior at the host boundary.
+
+Example:
+
+```python
+policy = ProviderEndpointPolicy({
+    "approved-source": frozenset({"api.provider.example"})
+})
+client = RetryingProviderHttpClient(
+    source_id="approved-source",
+    endpoint_policy=policy,
+)
+```
+
+The host list must come from reviewed provider configuration, not user-supplied fixture data or untrusted API responses.
 
 ## Reliability policy
 
 - A finite request timeout is passed to the transport.
 - Retryable statuses are 408, 429, 500, 502, 503 and 504.
-- Other 4xx responses fail immediately; the client never retries authentication or authorization failures.
+- Other statuses, including redirects and authentication/authorization failures, fail immediately.
 - Retry count is bounded (1–8 attempts).
-- Backoff is exponential and capped. Numeric ```Retry-After``` values are honored but capped by the configured maximum.
+- Backoff is exponential and capped. Numeric `Retry-After` values are honored but capped by the configured maximum.
 - Network timeouts and URL/OS transport failures are retried within the same bound.
 - Only GET is supported, avoiding automatic retries of non-idempotent writes.
 
@@ -19,19 +41,9 @@
 - Response bytes are not decoded or rewritten.
 - Only the HTTP status is copied into archive metadata. Response headers, request headers, URLs, query strings and credentials are not persisted.
 - Failure messages exclude URL, headers, response bodies and exception text.
-- An empty response is rejected instead of being passed to a parser.
+- Empty response bodies are rejected.
 - The injected clock must provide a timezone-aware timestamp.
 
-## Integration
+## Approval boundary
 
-```python
-client = RetryingProviderHttpClient(source_id="approved-source")
-provider = ProviderTransport(client, url=approved_url, capture_id_factory=...)
-adapter = ArchivedResponseAdapter(provider, archive, parser)
-```
-
-A small provider-specific wrapper can delegate ```fetch_response()``` to ```client.fetch_response(url, capture_id=...)```. This module does not register, schedule, or activate a provider. It does not decide whether collection, retention, redistribution, model training, or commercial use is permitted.
-
-## Operational limits
-
-This version does not interpret HTTP-date ```Retry-After``` values, expose provider health metrics, or implement a circuit breaker. Those require provider-specific operational policy and are not silently inferred here. The transport's retry behavior is unit-testable through injected transport and sleeper dependencies; no live provider request is part of tests.
+Endpoint allowlisting does not enable a source, approve collection, or grant retention, redistribution, research, model-training or commercial-use rights. The existing source registry and its separate purpose-specific approvals remain authoritative. No live provider is activated by this change.
