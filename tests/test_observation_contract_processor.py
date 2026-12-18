@@ -7,6 +7,10 @@ from omegaplus_engine.data.observation_contract_processor import (
     ObservationContractProcessor,
     ObservationContractRejected,
 )
+from omegaplus_engine.data.observation_ledger import (
+    ObservationLedger,
+    process_pending_observations,
+)
 from omegaplus_engine.markets.discovery import DiscoveredMarket, ProviderMarketOffer
 from omegaplus_engine.markets.registry import MarketDiscoveryRegistry
 
@@ -129,3 +133,43 @@ def test_processor_requires_matching_authorized_provider_offer(tmp_path):
         processor(observation())
 
     assert registry.pending_training() == ()
+
+
+
+def test_crash_after_registry_commit_replays_without_duplicate_contract_or_job(tmp_path):
+    registry = MarketDiscoveryRegistry(tmp_path / "discovery.sqlite")
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    ledger.append_observation(
+        source_name="approved-provider",
+        source_record_id="fixture-42",
+        observed_at_utc=NOW,
+        collector_version="processor-test/1",
+        source_endpoint="https://feed.example.test/fixtures/42",
+        raw_payload=PAYLOAD,
+        approval_reference="approval-42",
+        rights_review_reference="rights-42",
+        authorization_valid_from_utc=NOW - timedelta(minutes=1),
+        authorization_valid_until_utc=NOW + timedelta(days=1),
+    )
+    processor = ObservationContractProcessor(registry, lambda _row: market())
+
+    # Simulate a crash window: contract and training queue commit, but the
+    # observation lease expires before the worker can acknowledge it.
+    first = process_pending_observations(
+        ledger, processor, worker_id="worker-a", now_utc=NOW,
+        lease_seconds=120, clock=lambda: NOW + timedelta(seconds=121),
+    )
+    assert first.lease_lost == 1
+    assert registry.pending_training() == ("market-fixture-42",)
+
+    restarted_ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    second = process_pending_observations(
+        restarted_ledger, processor, worker_id="worker-b",
+        now_utc=NOW + timedelta(seconds=121),
+        lease_seconds=120, clock=lambda: NOW + timedelta(seconds=122),
+    )
+    assert second.processed == 1
+    assert second.lease_lost == 0
+    assert restarted_ledger.pending_processing() == ()
+    assert registry.pending_training() == ("market-fixture-42",)
+    assert len(registry.pending_training_markets()) == 1
