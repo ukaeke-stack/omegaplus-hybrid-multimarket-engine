@@ -55,7 +55,8 @@ def test_checkpoint_id_cannot_be_reused_for_different_report(tmp_path):
     registry = SQLiteEvidenceCheckpointRegistry(tmp_path / "conflict.sqlite")
     report = make_report(tmp_path)
     data = json.loads(report)
-    data["audit_event_count"] = 1
+    data["verified"] = False
+    data["unresolved_audit_event_ids"] = ["missing-audit-reference"]
     payload = {key: data[key] for key in sorted(data) if key != "report_sha256"}
     import hashlib
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
