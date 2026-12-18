@@ -214,3 +214,44 @@ def test_forecast_guard_fails_closed_for_unapproved_market():
         with registry.forecast_guard("over_2_5"):
             pass
     registry.close()
+
+
+def test_exact_duplicate_event_retry_is_idempotent():
+    registry = MarketEligibilityRegistry()
+    first = registry.set_state(
+        "over_2_5", "validation_pending", reason="same event retry",
+        actor="research-operator", occurred_at_utc=NOW,
+    )
+    retried = registry.set_state(
+        "over_2_5", "validation_pending", reason="same event retry",
+        actor="research-operator", occurred_at_utc=NOW,
+    )
+    assert retried == first
+    assert len(registry.list_events("over_2_5")) == 1
+    registry.close()
+
+
+def test_registry_reopens_with_committed_history_and_discards_uncommitted_write(tmp_path):
+    database = str(tmp_path / "eligibility-crash-recovery.sqlite")
+    registry = MarketEligibilityRegistry(database)
+    committed = registry.set_state(
+        "over_2_5", "validation_pending", reason="durable event",
+        actor="research-operator", occurred_at_utc=NOW,
+    )
+
+    # Simulate process interruption after a write begins but before commit.
+    registry._db.execute("BEGIN IMMEDIATE")
+    registry._db.execute(
+        "INSERT INTO market_eligibility_events "
+        "(event_id, market_id, state, reason, evidence_fingerprint, actor, occurred_at_utc) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        ("interrupted-event", "btts", "validation_pending", "uncommitted",
+         None, "research-operator", NOW.isoformat().replace("+00:00", "Z")),
+    )
+    registry.close()
+
+    reopened = MarketEligibilityRegistry(database)
+    assert reopened.get_state("over_2_5")["event_id"] == committed["event_id"]
+    assert reopened.get_state("btts")["state"] == "benchmark_blocked"
+    assert reopened.list_events("over_2_5") == [committed]
+    reopened.close()
