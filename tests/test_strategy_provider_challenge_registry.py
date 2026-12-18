@@ -92,3 +92,40 @@ def test_atomic_consumption_survives_registry_restart(tmp_path):
         second.resolve(market_id="draw", request_id=item.request_id,
                        provider_id="provider-a", now=NOW + timedelta(seconds=2))
     second.close()
+
+
+
+def test_atomic_consumption_has_one_winner_across_independent_connections(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    path = str(tmp_path / "shared-challenges.sqlite")
+    issuer = SQLiteProviderChallengeRegistry(path)
+    first = SQLiteProviderChallengeRegistry(path)
+    second = SQLiteProviderChallengeRegistry(path)
+    item = issuer.issue(market_id="draw", provider_id="provider-a", now=NOW)
+    args = {
+        "request_id": item.request_id, "nonce": item.nonce,
+        "market_id": item.market_id, "provider_id": item.provider_id,
+        "issued_at": item.issued_at, "expires_at": item.expires_at,
+        "now": NOW + timedelta(seconds=1),
+    }
+    barrier = Barrier(2)
+
+    def consume(registry):
+        barrier.wait(timeout=5)
+        return registry.consume(**args)
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(consume, (first, second)))
+        assert sorted(results) == [False, True]
+        with pytest.raises(ValueError, match="already been consumed"):
+            issuer.resolve(
+                market_id="draw", request_id=item.request_id,
+                provider_id="provider-a", now=NOW + timedelta(seconds=2),
+            )
+    finally:
+        first.close()
+        second.close()
+        issuer.close()
