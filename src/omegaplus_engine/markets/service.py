@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from threading import Event, Thread
 from typing import Callable, Protocol
@@ -163,7 +163,7 @@ def _fetch_with_lease_heartbeat(
         raise LeaseHeartbeatError("provider polling lease heartbeat failed") from heartbeat_errors[0]
     if fetch_error is not None:
         raise fetch_error
-    completion_time = clock() if heartbeat_count else initial_now
+    completion_time = clock()
     return offers, completion_time, heartbeat_count > 0, snapshot
 
 def run_scheduled_discovery_cycle(
@@ -273,11 +273,17 @@ def run_scheduled_discovery_cycle(
                     raise PermissionError("provider has no active capture authorization")
                 if snapshot is None:
                     raise TypeError("ledger-enabled provider fetch returned no observation snapshot")
+                # Stamp the response at the local post-fetch capture boundary.
+                # Never trust an adapter-supplied timestamp to extend expired rights.
+                capture_instant = fetch_completed_at.astimezone(timezone.utc)
+                captured_observation = replace(
+                    snapshot.observation, observed_at_utc=capture_instant
+                )
                 capture_provider_observation_batch(
-                    snapshot.observation, observation_ledger,
+                    captured_observation, observation_ledger,
                     authorization=authorization,
                     authorized_providers=policy.authorized_providers,
-                    captured_at_utc=snapshot.observation.observed_at_utc,
+                    captured_at_utc=capture_instant,
                 )
             if any(offer.provider != provider_id for offer in provider_offers):
                 raise ValueError("market adapter returned an offer for a different provider")
