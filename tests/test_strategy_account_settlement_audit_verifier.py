@@ -6,6 +6,9 @@ import json
 import pytest
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.ingest_evidence import ChronologyDecision, capture_raw_response
+from omegaplus_engine.data.ingestion_boundary import IngestionBoundaryResult
+from omegaplus_engine.data.raw_evidence_store import SQLiteRawEvidenceStore
 from omegaplus_engine.data.result_evidence import HMACResultEvidenceVerifier
 from omegaplus_engine.data.results_verification import ResultSourceTrustPolicy
 from omegaplus_engine.strategy.account_final_result_evidence import AccountAuthenticatedFinalResult
@@ -156,4 +159,103 @@ def test_rejects_wrong_market_and_candidate_scope():
         account_id="acct-a", market_id="over_2_5", candidate_id="other-candidate",
         settlement_evidence=[],
     )["verified_settlements"] == []
+    ledger.close()
+
+
+def test_settlement_requires_and_verifies_persisted_raw_evidence(tmp_path):
+    raw_store = SQLiteRawEvidenceStore(tmp_path / "raw.sqlite")
+    verified_results = [result("provider-a"), result("provider-b")]
+    for item in verified_results:
+        captured = capture_raw_response(
+            source_id=item.provider_payload.source_id,
+            request_correlation_id=f"settlement-{item.provider_payload.source_id}",
+            retrieved_at_utc=NOW,
+            raw_body=item.provider_payload.raw_body,
+            response_headers={"Content-Type": "application/json", "Authorization": "Bearer must-not-persist"},
+        )
+        raw_store.persist(
+            IngestionBoundaryResult(
+                evidence=captured,
+                chronology=ChronologyDecision(True, None),
+                published_at=None,
+                kickoff_at=None,
+            ),
+            persisted_at_utc=NOW,
+        )
+
+    ledger = AccountScopedForecastLedger()
+    ledger.record_published_forecast(
+        "acct-trace", "over_2_5", "champion", "forecast-trace",
+        "2026-12-17T08:00:00Z", {"market_id": "over_2_5"},
+    )
+    ledger.record_fixture_binding(
+        "acct-trace", "forecast-trace", canonical_match_id="fixture-1",
+        competition="League One", home_team="Alpha", away_team="Beta",
+        kickoff_utc=KICKOFF.isoformat(), mapping_provenance="reviewed",
+        reviewed_by="reviewer", bound_at_utc="2026-12-17T08:01:00Z",
+    )
+    writer = AccountBoundResultConsensusWriter(
+        ledger=ledger, policy=policy(), raw_evidence_store=raw_store,
+    )
+    written = writer.settle_forecast(
+        account_id="acct-trace", forecast_id="forecast-trace",
+        results=verified_results, settled_at_utc=NOW.isoformat(),
+    )
+    row = ledger.list_verified_settlements_for_account(
+        "acct-trace", "over_2_5", "champion"
+    )[0]
+    report = [{
+        "settlement_id": row["settlement_id"], "forecast_id": row["forecast_id"],
+        "home_goals": row["home_goals"], "away_goals": row["away_goals"],
+        "outcome": row["outcome"],
+    }]
+    audit = AccountSettlementAuditVerifier(
+        ledger=ledger, policy=policy(), raw_evidence_store=raw_store,
+    ).verify_account_settlements(
+        account_id="acct-trace", market_id="over_2_5",
+        candidate_id="champion", settlement_evidence=report,
+    )
+    assert written["status"] == "settlement_recorded"
+    proof = audit["verified_settlements"][0]
+    assert proof["raw_evidence_traceability"] == "verified"
+    assert len(proof["raw_evidence_ids"]) == 2
+    assert raw_store.verify_integrity()
+    ledger.close()
+
+
+def test_audit_rejects_missing_persisted_raw_evidence_reference(tmp_path):
+    raw_store = SQLiteRawEvidenceStore(tmp_path / "raw.sqlite")
+    ledger = AccountScopedForecastLedger()
+    ledger.record_published_forecast(
+        "acct-no-evidence", "over_2_5", "champion", "forecast-no-evidence",
+        "2026-12-17T08:00:00Z", {"market_id": "over_2_5"},
+    )
+    ledger.record_fixture_binding(
+        "acct-no-evidence", "forecast-no-evidence", canonical_match_id="fixture-1",
+        competition="League One", home_team="Alpha", away_team="Beta",
+        kickoff_utc=KICKOFF.isoformat(), mapping_provenance="reviewed",
+        reviewed_by="reviewer", bound_at_utc="2026-12-17T08:01:00Z",
+    )
+    AccountBoundResultConsensusWriter(
+        ledger=ledger, policy=policy(),
+    ).settle_forecast(
+        account_id="acct-no-evidence", forecast_id="forecast-no-evidence",
+        results=[result("provider-a"), result("provider-b")],
+        settled_at_utc=NOW.isoformat(),
+    )
+    row = ledger.list_verified_settlements_for_account(
+        "acct-no-evidence", "over_2_5", "champion"
+    )[0]
+    report = [{
+        "settlement_id": row["settlement_id"], "forecast_id": row["forecast_id"],
+        "home_goals": row["home_goals"], "away_goals": row["away_goals"],
+        "outcome": row["outcome"],
+    }]
+    with pytest.raises(PermissionError, match="lacks persisted raw evidence"):
+        AccountSettlementAuditVerifier(
+            ledger=ledger, policy=policy(), raw_evidence_store=raw_store,
+        ).verify_account_settlements(
+            account_id="acct-no-evidence", market_id="over_2_5",
+            candidate_id="champion", settlement_evidence=report,
+        )
     ledger.close()
