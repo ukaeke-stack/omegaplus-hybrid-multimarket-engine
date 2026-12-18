@@ -3,7 +3,13 @@ from datetime import datetime, timezone
 import pytest
 
 from omegaplus_engine.data.observation_ledger import ObservationLedger
-from omegaplus_engine.markets.capture import (\n    CaptureAuthorization, ProviderMarketSnapshot, ProviderObservationBatch,\n    ProviderObservationRecord,\n)\nfrom omegaplus_engine.markets.discovery import ProviderMarketOffer
+from omegaplus_engine.markets.capture import (
+    CaptureAuthorization,
+    ProviderMarketSnapshot,
+    ProviderObservationBatch,
+    ProviderObservationRecord,
+)
+from omegaplus_engine.markets.discovery import ProviderMarketOffer
 from omegaplus_engine.markets.discovery import DiscoveryPolicy
 from omegaplus_engine.markets.polling import ProviderPollingRegistry
 from omegaplus_engine.markets.provider_candidate_registry import ProviderCandidateRegistry
