@@ -44,12 +44,10 @@ class HTTPSJSONMarketFeedAdapter:
             raise TypeError("headers must be a mapping")
 
     def _fetch(self, url: str, timeout_seconds: float, *, preserve_response: bool = False) -> Any:
-        return self.json_fetcher(
-            url,
-            timeout_seconds=timeout_seconds,
-            headers=dict(self.headers),
-            return_response=preserve_response,
-        )
+        kwargs = {"timeout_seconds": timeout_seconds, "headers": dict(self.headers)}
+        if preserve_response:
+            kwargs["return_response"] = True
+        return self.json_fetcher(url, **kwargs)
 
     def fetch_market_offers(self, *, timeout_seconds: float) -> Iterable[ProviderMarketOffer]:
         payload = self._fetch(self.offers_url, timeout_seconds)
