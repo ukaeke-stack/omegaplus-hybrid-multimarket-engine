@@ -47,6 +47,7 @@ def test_exact_incident_retry_is_idempotent(tmp_path):
     second = _record(journal)
 
     assert first["incident_id"] == second["incident_id"]
+    assert second["status"] == "unconfirmed"
     assert len(journal.get_incident(first["incident_id"])["events"]) == 1
     journal.close()
 
@@ -83,6 +84,7 @@ def test_resolution_retry_is_idempotent_and_conflicting_resolution_is_rejected(t
     retry = journal.resolve(opened["incident_id"], **args)
 
     assert first["event_id"] == retry["event_id"]
+    assert retry["status"] == "resolved"
     with pytest.raises(PermissionError, match="already resolved"):
         journal.resolve(
             opened["incident_id"], actor="another-reviewer",
