@@ -255,6 +255,24 @@ class FixtureRunLedger:
                 raise
         return claim_id
 
+    def get_claim(self, claim_id: str) -> dict[str, Any]:
+        """Read immutable claim metadata for a downstream executor."""
+        if not isinstance(claim_id, str) or not claim_id.strip():
+            raise ValueError("claim_id must be non-empty")
+        with self._lock:
+            row = self._db.execute(
+                "SELECT claim_id, fixture_id, plan_id, fixture_fingerprint, claimed_at_utc, claim_json "
+                "FROM fixture_run_claims WHERE claim_id=?", (claim_id,)
+            ).fetchone()
+        if row is None:
+            raise KeyError(f"unknown claim_id: {claim_id}")
+        payload = json.loads(row["claim_json"])
+        if (payload.get("fixture_id") != row["fixture_id"]
+                or payload.get("plan_id") != row["plan_id"]
+                or payload.get("fixture_fingerprint") != row["fixture_fingerprint"]):
+            raise ValueError("persisted claim metadata is inconsistent")
+        return payload
+
     def counts(self) -> dict[str, int]:
         with self._lock:
             plans = self._db.execute("SELECT COUNT(*) FROM fixture_run_plans").fetchone()[0]
