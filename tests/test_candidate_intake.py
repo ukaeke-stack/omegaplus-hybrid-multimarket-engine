@@ -156,3 +156,57 @@ def test_registry_batch_rejects_duplicate_provider_identity(tmp_path):
     with pytest.raises(ValueError, match="duplicate provider identity"):
         registry.record_discoveries((repeated, repeated), discovered_at_utc=NOW)
     assert registry.get_candidate("provider-a") is None
+
+
+def test_discovery_records_append_only_source_sightings(tmp_path):
+    registry = ProviderCandidateRegistry(tmp_path / "providers.sqlite")
+    adapter = SearchAdapter([candidate()])
+    discover_and_record_provider_candidates(
+        [adapter], registry, queries=("football API", "results API"),
+        discovered_at_utc=NOW,
+    )
+
+    history = registry.discovery_history("provider-a")
+    assert len(history) == 2
+    assert {item["adapter_id"] for item in history} == {"public-provider-directory"}
+    assert {item["query"] for item in history} == {"football API", "results API"}
+    assert len({item["candidate_fingerprint"] for item in history}) == 1
+    assert all(item["observed_at_utc"] == NOW.isoformat() for item in history)
+
+
+def test_repeated_discovery_appends_a_new_sighting_without_mutating_candidate(tmp_path):
+    registry = ProviderCandidateRegistry(tmp_path / "providers.sqlite")
+    first = candidate()
+    discover_and_record_provider_candidates(
+        [SearchAdapter([first])], registry, queries=("football API",),
+        discovered_at_utc=NOW,
+    )
+    later = datetime(2026, 12, 19, 12, tzinfo=timezone.utc)
+    discover_and_record_provider_candidates(
+        [SearchAdapter([first])], registry, queries=("football API",),
+        discovered_at_utc=later,
+    )
+
+    history = registry.discovery_history("provider-a")
+    assert len(history) == 2
+    assert history[0]["candidate_fingerprint"] == history[1]["candidate_fingerprint"]
+    assert history[1]["observed_at_utc"] == later.isoformat()
+
+
+def test_sighting_history_cannot_be_updated_or_deleted(tmp_path):
+    import sqlite3
+
+    registry = ProviderCandidateRegistry(tmp_path / "providers.sqlite")
+    discover_and_record_provider_candidates(
+        [SearchAdapter([candidate()])], registry, queries=("football API",),
+        discovered_at_utc=NOW,
+    )
+    with sqlite3.connect(registry.path) as db:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            db.execute(
+                "UPDATE provider_discovery_sightings SET query='changed' WHERE provider_id='provider-a'"
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            db.execute(
+                "DELETE FROM provider_discovery_sightings WHERE provider_id='provider-a'"
+            )
