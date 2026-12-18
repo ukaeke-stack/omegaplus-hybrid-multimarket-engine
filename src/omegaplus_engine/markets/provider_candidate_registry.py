@@ -592,6 +592,108 @@ class ProviderCandidateRegistry:
             ).fetchall()
         return tuple(dict(row) for row in rows)
 
+    def evidence_retry_queue_health(
+        self, *, now_utc: datetime, max_attempts: int = 5,
+        evidence_max_age_days: int = 30,
+    ) -> dict:
+        """Return a read-only, deterministic operational snapshot of evidence retries."""
+        if isinstance(max_attempts, bool) or not isinstance(max_attempts, int) or max_attempts < 1:
+            raise ValueError("max_attempts must be a positive integer")
+        now_text = self._utc(now_utc)
+        now = datetime.fromisoformat(now_text)
+        with closing(self._connect()) as db:
+            provider_rows = db.execute(
+                "SELECT provider_id FROM provider_candidates ORDER BY provider_id"
+            ).fetchall()
+            retry_rows = db.execute(
+                """SELECT e.* FROM provider_evidence_retry_events e
+                   WHERE e.retry_event_id=(SELECT MAX(x.retry_event_id)
+                     FROM provider_evidence_retry_events x
+                     WHERE x.provider_id=e.provider_id AND x.evidence_kind=e.evidence_kind)
+                   ORDER BY e.provider_id,e.evidence_kind"""
+            ).fetchall()
+            lease_rows = db.execute(
+                """SELECT l.* FROM provider_evidence_retry_lease_events l
+                   WHERE l.lease_event_id=(SELECT MAX(x.lease_event_id)
+                     FROM provider_evidence_retry_lease_events x
+                     WHERE x.retry_event_id=l.retry_event_id)
+                   ORDER BY l.provider_id,l.evidence_kind"""
+            ).fetchall()
+            attempt_rows = db.execute(
+                """SELECT provider_id,evidence_kind,COUNT(*) AS attempts
+                   FROM provider_evidence_retry_lease_events
+                   WHERE event_type IN ('claimed','reclaimed')
+                   GROUP BY provider_id,evidence_kind"""
+            ).fetchall()
+
+        retries = {(r["provider_id"], r["evidence_kind"]): dict(r) for r in retry_rows}
+        leases = {(r["provider_id"], r["evidence_kind"]): dict(r) for r in lease_rows}
+        attempts = {(r["provider_id"], r["evidence_kind"]): int(r["attempts"]) for r in attempt_rows}
+        items = []
+        counts = {
+            "scheduled_due": 0, "scheduled_future": 0, "active_leases": 0,
+            "expired_leases": 0, "blocked": 0, "completed": 0,
+            "worker_errors": 0, "attempts_exhausted": 0,
+            "stale_or_missing_evidence": 0, "repeated_failures": 0,
+        }
+        for provider_row in provider_rows:
+            provider_id = provider_row["provider_id"]
+            freshness = self.evidence_freshness(
+                provider_id, now_utc=now_utc, max_age_days=evidence_max_age_days
+            )
+            for kind in ("api_documentation", "terms"):
+                key = (provider_id, kind)
+                retry = retries.get(key)
+                lease = leases.get(key)
+                attempt_count = attempts.get(key, 0)
+                retry_state = retry["state"] if retry else "none"
+                lease_state = lease["event_type"] if lease else "none"
+                lease_expiry = lease.get("lease_expires_at_utc") if lease else None
+                if retry_state == "scheduled":
+                    if retry.get("retry_eligible_at_utc") and retry["retry_eligible_at_utc"] <= now_text:
+                        counts["scheduled_due"] += 1
+                    else:
+                        counts["scheduled_future"] += 1
+                elif retry_state == "blocked":
+                    counts["blocked"] += 1
+                elif retry_state == "completed":
+                    counts["completed"] += 1
+                if lease_state in {"claimed", "reclaimed"}:
+                    if lease_expiry and lease_expiry > now_text:
+                        lease_state = "active"
+                        counts["active_leases"] += 1
+                    else:
+                        lease_state = "expired"
+                        counts["expired_leases"] += 1
+                elif lease_state == "worker_error":
+                    counts["worker_errors"] += 1
+                exhausted = attempt_count >= max_attempts and retry_state == "scheduled"
+                if exhausted:
+                    counts["attempts_exhausted"] += 1
+                evidence_status = freshness[kind]["status"]
+                if evidence_status != "fresh":
+                    counts["stale_or_missing_evidence"] += 1
+                repeated = attempt_count > 1 and lease_state == "worker_error"
+                if repeated:
+                    counts["repeated_failures"] += 1
+                items.append({
+                    "provider_id": provider_id, "evidence_kind": kind,
+                    "retry_state": retry_state,
+                    "retry_eligible_at_utc": retry.get("retry_eligible_at_utc") if retry else None,
+                    "retry_reason_code": retry.get("reason_code") if retry else None,
+                    "lease_state": lease_state, "lease_expires_at_utc": lease_expiry,
+                    "lease_reason_code": lease.get("reason_code") if lease else None,
+                    "attempt_count": attempt_count, "attempts_exhausted": exhausted,
+                    "evidence_status": evidence_status,
+                    "evidence_checked_at_utc": freshness[kind].get("checked_at_utc"),
+                    "repeated_worker_failure": repeated,
+                })
+        return {
+            "generated_at_utc": now_text, "max_attempts": max_attempts,
+            "evidence_max_age_days": evidence_max_age_days,
+            "counts": counts, "items": tuple(items),
+        }
+
     def claim_due_evidence_retry(
         self, *, now_utc: datetime, lease_owner: str,
         lease_seconds: int = 120, max_attempts: int = 5,
