@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from dataclasses import replace
 
 from omegaplus_engine.slips import (
     AnalyzedSelection,
@@ -41,11 +42,16 @@ def test_combined_odds_and_missing_price():
     assert slip(selection(1), selection(2, odds=None)).combined_decimal_odds is None
 
 
-def test_rejects_duplicate_fixture_and_forecast():
+def test_rejects_duplicate_forecast_id():
+    with pytest.raises(ValueError, match="duplicate forecast selection"):
+        slip(selection(1), selection(1))
+
+
+def test_rejects_multiple_selections_for_same_fixture():
+    first = selection(1)
+    second = replace(selection(2), fixture_id=first.fixture_id)
     with pytest.raises(ValueError, match="one selection per fixture"):
-        slip(selection(1), selection(2, kickoff=NOW + timedelta(hours=4))).__class__(
-            "s", "u", (selection(1), selection(1)), NOW
-        )
+        slip(first, second)
 
 
 def test_stale_or_started_selections_block_export():
