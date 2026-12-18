@@ -14,6 +14,7 @@ from .discovery import (
 )
 from .registry import MarketDiscoveryRegistry
 from .polling import ProviderPollingRegistry
+from .provider_sources import FailureDisposition, classify_provider_failure
 
 
 class MarketFeedAdapter(Protocol):
@@ -44,7 +45,6 @@ def run_discovery_cycle(
         if not isinstance(provider_id, str) or not provider_id.strip():
             raise ValueError("market adapter must declare a non-empty provider_id")
         if provider_id not in policy.authorized_providers:
-            # Do not contact providers that are not explicitly allowlisted.
             continue
         provider_offers = tuple(adapter.fetch_market_offers())
         if any(offer.provider != provider_id for offer in provider_offers):
@@ -58,8 +58,6 @@ def run_discovery_cycle(
     )
     if training_dispatch is not None:
         by_id = {market.contract_id: market for market in discoveries}
-        # A queued item is not a standing authorization. The current cycle
-        # must rediscover the exact contract and still find it eligible.
         for contract_id in registry.pending_training():
             market = by_id.get(contract_id)
             if market is None or not market.eligible:
@@ -67,20 +65,18 @@ def run_discovery_cycle(
             try:
                 training_dispatch(market)
             except Exception as exc:
-                registry.record_training_dispatch_failure(
-                    contract_id, type(exc).__name__
-                )
+                registry.record_training_dispatch_failure(contract_id, type(exc).__name__)
                 raise
             else:
                 registry.mark_training_dispatched(contract_id)
     return discoveries
 
 
-
 @dataclass(frozen=True, slots=True)
 class ProviderPollFailure:
     provider_id: str
     error_code: str
+    disposition: str = FailureDisposition.RETRY.value
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +85,7 @@ class ScheduledDiscoveryResult:
     polled_providers: tuple[str, ...]
     skipped_providers: tuple[str, ...]
     failures: tuple[ProviderPollFailure, ...]
+    quarantined_providers: tuple[str, ...] = ()
 
 
 def run_scheduled_discovery_cycle(
@@ -103,11 +100,12 @@ def run_scheduled_discovery_cycle(
     max_offer_age_seconds: int = 300,
     maximum_future_skew_seconds: int = 30,
 ) -> ScheduledDiscoveryResult:
-    """Poll only due, allowlisted adapters, then process only this cycle's offers.
+    """Poll due, allowlisted adapters; quarantine integrity failures.
 
-    Failed feeds are recorded and excluded from the current discovery evidence.
-    This function is a callable scheduler tick; an external supervised runner
-    must invoke it. It does not create a background process or provider client.
+    Retryable transport/rate-limit/server failures use bounded exponential
+    backoff. Authentication, authorization, schema, identity and timestamp
+    integrity failures quarantine the provider until an explicit reviewed
+    recovery. Every failed response is excluded from discovery and training.
     """
     if now.tzinfo is None or now.utcoffset() is None:
         raise ValueError("scheduler clock must be timezone-aware")
@@ -120,6 +118,7 @@ def run_scheduled_discovery_cycle(
     polled: list[str] = []
     skipped: list[str] = []
     failures: list[ProviderPollFailure] = []
+    quarantined: list[str] = []
     seen: set[str] = set()
 
     for adapter in adapters:
@@ -156,6 +155,8 @@ def run_scheduled_discovery_cycle(
                 observed = offer.source_observed_at
                 if observed is None:
                     raise ValueError("provider offer is missing source observation timestamp")
+                if observed.tzinfo is None or observed.utcoffset() is None:
+                    raise ValueError("provider offer timestamp must be timezone-aware")
                 observed = observed.astimezone(timezone.utc)
                 age = (current - observed).total_seconds()
                 if age > max_offer_age_seconds:
@@ -163,12 +164,25 @@ def run_scheduled_discovery_cycle(
                 if age < -maximum_future_skew_seconds:
                     raise ValueError("provider offer timestamp is in the future")
         except Exception as exc:
-            code = type(exc).__name__
-            polling_registry.finish(
-                provider_id, lease_token=lease_token, success=False, now=now,
-                error_code=code,
-            )
-            failures.append(ProviderPollFailure(provider_id, code))
+            decision = classify_provider_failure(exc)
+            if decision.disposition in (
+                FailureDisposition.QUARANTINE,
+                FailureDisposition.STOP_AND_REVIEW,
+            ):
+                polling_registry.quarantine(
+                    provider_id, lease_token=lease_token,
+                    reason_code=decision.error_code, actor="scheduled-discovery",
+                    now=now,
+                )
+                quarantined.append(provider_id)
+            else:
+                polling_registry.finish(
+                    provider_id, lease_token=lease_token, success=False, now=now,
+                    error_code=decision.error_code,
+                )
+            failures.append(ProviderPollFailure(
+                provider_id, decision.error_code, decision.disposition.value,
+            ))
             continue
         polling_registry.finish(
             provider_id, lease_token=lease_token, success=True, now=now,
@@ -195,5 +209,6 @@ def run_scheduled_discovery_cycle(
             else:
                 registry.mark_training_dispatched(contract_id)
     return ScheduledDiscoveryResult(
-        tuple(discoveries), tuple(polled), tuple(skipped), tuple(failures)
+        tuple(discoveries), tuple(polled), tuple(skipped), tuple(failures),
+        tuple(quarantined),
     )
