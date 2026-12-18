@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -79,6 +80,9 @@ def shadow(**overrides):
         settled_count=350,
         expected_calibration_error=0.04,
         maximum_calibration_error=0.10,
+        candidate_brier_delta_ci_upper=-0.01,
+        candidate_log_loss_delta_ci_upper=-0.01,
+        familywise_confidence_level=0.995,
         candidate_frozen_at_utc=FROZEN,
         first_forecast_at_utc=FROZEN + timedelta(days=1),
         last_settled_at_utc=FROZEN + timedelta(days=45),
@@ -244,3 +248,23 @@ def test_missing_research_candidate_artifact_hash_fails_closed():
     result = assess_promotion_eligibility(CANDIDATE, research_data, holdout(), shadow(), policy())
     assert result["eligible_for_human_promotion_review"] is False
     assert "research_candidate_artifact_fingerprint_missing_or_invalid" in result["reasons"]
+
+
+
+def test_prospective_shadow_degradation_blocks_promotion_despite_good_holdout():
+    degraded = replace(
+        shadow(),
+        candidate_brier_delta_ci_upper=0.08,
+        candidate_log_loss_delta_ci_upper=0.12,
+    )
+    result = assess_promotion_eligibility(CANDIDATE, research(), holdout(), degraded, policy())
+    assert result["eligible_for_human_promotion_review"] is False
+    assert "shadow_brier_degradation_exceeds_policy" in result["reasons"]
+    assert "shadow_log_loss_degradation_exceeds_policy" in result["reasons"]
+
+
+def test_prospective_shadow_confidence_must_meet_familywise_policy():
+    weak_confidence = replace(shadow(), familywise_confidence_level=0.95)
+    result = assess_promotion_eligibility(CANDIDATE, research(), holdout(), weak_confidence, policy())
+    assert result["eligible_for_human_promotion_review"] is False
+    assert "shadow_familywise_confidence_below_policy" in result["reasons"]

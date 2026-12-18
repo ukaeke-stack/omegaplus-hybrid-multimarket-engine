@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import math
+import random
 from pathlib import Path
 import sqlite3
 import threading
@@ -58,6 +59,33 @@ def _calibration(probabilities: list[float], outcomes: list[int], bins: int = 10
         weighted_error += len(group) / total * error
         maximum_error = max(maximum_error, error)
     return weighted_error, maximum_error
+
+def _block_bootstrap_upper(
+    values: list[float], *, iterations: int, confidence_level: float,
+    block_size: int, seed: int,
+) -> float:
+    if not values:
+        raise ValueError("paired block bootstrap requires settled fixtures")
+    if isinstance(iterations, bool) or not isinstance(iterations, int) or iterations < 100:
+        raise ValueError("bootstrap_iterations must be an integer of at least 100")
+    if isinstance(block_size, bool) or not isinstance(block_size, int) or block_size < 1:
+        raise ValueError("block_size must be a positive integer")
+    if isinstance(confidence_level, bool) or not isinstance(confidence_level, (int, float)) or not 0.5 < confidence_level < 1:
+        raise ValueError("confidence_level must be between 0.5 and 1")
+    sample_size = len(values)
+    effective_block_size = min(block_size, sample_size)
+    blocks_per_sample = math.ceil(sample_size / effective_block_size)
+    rng = random.Random(seed)
+    means = []
+    for _ in range(iterations):
+        sample = []
+        for _ in range(blocks_per_sample):
+            start = rng.randrange(sample_size)
+            sample.extend(values[(start + offset) % sample_size] for offset in range(effective_block_size))
+        means.append(sum(sample[:sample_size]) / sample_size)
+    means.sort()
+    index = min(iterations - 1, max(0, math.ceil(confidence_level * iterations) - 1))
+    return means[index]
 
 
 def _scores(probabilities: list[float], outcomes: list[int]) -> dict:
@@ -393,6 +421,9 @@ class ShadowForecastLedger:
         candidate_id: str,
         *,
         benchmark_id: str | None = None,
+        bootstrap_iterations: int = 2000,
+        block_size: int = 5,
+        confidence_level: float = 0.995,
     ) -> dict:
         if not isinstance(market_id, str) or not market_id.strip():
             raise ValueError("market_id must be non-empty")
@@ -426,12 +457,32 @@ class ShadowForecastLedger:
         settled_ids = [row["match_id"] for row in settlement_rows]
         if any(match_id not in by_match for match_id in settled_ids):
             raise ValueError("settlement references a fixture outside the forecast cohort")
-        probabilities = [by_match[row["match_id"]]["candidate_probability"] for row in settlement_rows]
-        benchmark_probabilities = [by_match[row["match_id"]]["benchmark_probability"] for row in settlement_rows]
-        outcomes = [row["outcome"] for row in settlement_rows]
+        settled_rows_chronological = sorted(
+            settlement_rows, key=lambda row: by_match[row["match_id"]]["kickoff_utc"]
+        )
+        probabilities = [by_match[row["match_id"]]["candidate_probability"] for row in settled_rows_chronological]
+        benchmark_probabilities = [by_match[row["match_id"]]["benchmark_probability"] for row in settled_rows_chronological]
+        outcomes = [row["outcome"] for row in settled_rows_chronological]
         ece, mce = _calibration(probabilities, outcomes)
         candidate_scores = _scores(probabilities, outcomes)
         benchmark_scores = _scores(benchmark_probabilities, outcomes)
+        epsilon = 1e-15
+        brier_deltas = [
+            (candidate_probability - outcome) ** 2 - (benchmark_probability - outcome) ** 2
+            for candidate_probability, benchmark_probability, outcome
+            in zip(probabilities, benchmark_probabilities, outcomes)
+        ]
+        log_loss_deltas = [
+            -(
+                outcome * math.log(max(candidate_probability, epsilon))
+                + (1 - outcome) * math.log(max(1 - candidate_probability, epsilon))
+            ) + (
+                outcome * math.log(max(benchmark_probability, epsilon))
+                + (1 - outcome) * math.log(max(1 - benchmark_probability, epsilon))
+            )
+            for candidate_probability, benchmark_probability, outcome
+            in zip(probabilities, benchmark_probabilities, outcomes)
+        ]
         forecast_payload = [
             {
                 key: row[key] for key in (
@@ -445,16 +496,38 @@ class ShadowForecastLedger:
             for row in forecast_rows
         ]
         forecast_dataset_fingerprint = _sha(forecast_payload)
+        settlement_payload = [
+            {key: row[key] for key in ("match_id", "outcome", "source_provenance", "settled_at_utc", "retrieved_at_utc", "settlement_fingerprint")}
+            for row in settled_rows_chronological
+        ]
+        bootstrap_seed = int(_sha({
+            "forecast_dataset_fingerprint": forecast_dataset_fingerprint,
+            "settlements": settlement_payload,
+        })[7:23], 16)
+        brier_delta_ci_upper = _block_bootstrap_upper(
+            brier_deltas, iterations=bootstrap_iterations,
+            confidence_level=confidence_level, block_size=block_size,
+            seed=bootstrap_seed,
+        )
+        log_loss_delta_ci_upper = _block_bootstrap_upper(
+            log_loss_deltas, iterations=bootstrap_iterations,
+            confidence_level=confidence_level, block_size=block_size,
+            seed=bootstrap_seed ^ 0x5A5A5A5A,
+        )
+        familywise_confidence_level = 1 - 2 * (1 - confidence_level)
         evidence_payload = {
             "forecast_dataset_fingerprint": forecast_dataset_fingerprint,
-            "settlements": [
-                {key: row[key] for key in ("match_id", "outcome", "source_provenance", "settled_at_utc", "retrieved_at_utc", "settlement_fingerprint")}
-                for row in settlement_rows
-            ],
+            "settlements": settlement_payload,
             "expected_calibration_error": ece,
             "maximum_calibration_error": mce,
             "candidate_scores": candidate_scores,
             "benchmark_scores": benchmark_scores,
+            "candidate_brier_delta_ci_upper": brier_delta_ci_upper,
+            "candidate_log_loss_delta_ci_upper": log_loss_delta_ci_upper,
+            "familywise_confidence_level": familywise_confidence_level,
+            "bootstrap_iterations": bootstrap_iterations,
+            "block_size": min(block_size, len(settled_rows_chronological)),
+            "confidence_level": confidence_level,
         }
         evidence_fingerprint = _sha(evidence_payload)
         research_fingerprints = {row["research_dataset_fingerprint"] for row in forecast_rows}
@@ -479,6 +552,9 @@ class ShadowForecastLedger:
             settled_count=len(settlement_rows),
             expected_calibration_error=ece,
             maximum_calibration_error=mce,
+            candidate_brier_delta_ci_upper=brier_delta_ci_upper,
+            candidate_log_loss_delta_ci_upper=log_loss_delta_ci_upper,
+            familywise_confidence_level=familywise_confidence_level,
             candidate_frozen_at_utc=frozen_at,
             first_forecast_at_utc=first_forecast,
             last_settled_at_utc=last_settled,
@@ -493,6 +569,9 @@ class ShadowForecastLedger:
             "benchmark_scores": benchmark_scores,
             "brier_score_delta": candidate_scores["brier_score"] - benchmark_scores["brier_score"],
             "log_loss_delta": candidate_scores["log_loss"] - benchmark_scores["log_loss"],
+            "candidate_brier_delta_ci_upper": brier_delta_ci_upper,
+            "candidate_log_loss_delta_ci_upper": log_loss_delta_ci_upper,
+            "familywise_confidence_level": familywise_confidence_level,
             "forecast_dataset_fingerprint": forecast_dataset_fingerprint,
             "evidence_fingerprint": evidence_fingerprint,
         }

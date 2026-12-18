@@ -53,6 +53,8 @@ class PromotionPolicy:
     maximum_competition_brier_degradation: float
     minimum_familywise_confidence_level: float
     policy_version: str = "unversioned"
+    maximum_shadow_brier_delta_ci_upper: float = 0.02
+    maximum_shadow_log_loss_delta_ci_upper: float = 0.02
 
     def __post_init__(self) -> None:
         if not isinstance(self.policy_version, str) or not self.policy_version.strip():
@@ -71,6 +73,10 @@ class PromotionPolicy:
             "maximum_competition_brier_degradation",
         ):
             _probability(getattr(self, name), name)
+        for name in ("maximum_shadow_brier_delta_ci_upper", "maximum_shadow_log_loss_delta_ci_upper"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+                raise ValueError(f"{name} must be a finite non-negative number")
         level = self.minimum_familywise_confidence_level
         if isinstance(level, bool) or not isinstance(level, (int, float)) or not 0.5 < level < 1:
             raise ValueError("minimum_familywise_confidence_level must be between 0.5 and 1")
@@ -121,6 +127,13 @@ class IndependentValidationEvidence:
             raise ValueError("familywise_confidence_level must be between 0.5 and 1")
         _probability(self.expected_calibration_error, "expected_calibration_error")
         _probability(self.maximum_calibration_error, "maximum_calibration_error")
+        for name in ("candidate_brier_delta_ci_upper", "candidate_log_loss_delta_ci_upper"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                raise ValueError(f"{name} must be finite")
+        confidence = self.familywise_confidence_level
+        if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not 0.5 < confidence < 1:
+            raise ValueError("familywise_confidence_level must be between 0.5 and 1")
         frozen = _aware(self.candidate_frozen_at_utc, "candidate_frozen_at_utc")
         evaluated = _aware(self.evaluated_at_utc, "evaluated_at_utc")
         if evaluated < frozen:
@@ -158,6 +171,9 @@ class ProspectiveShadowEvidence:
     settled_count: int
     expected_calibration_error: float
     maximum_calibration_error: float
+    candidate_brier_delta_ci_upper: float
+    candidate_log_loss_delta_ci_upper: float
+    familywise_confidence_level: float
     candidate_frozen_at_utc: datetime
     first_forecast_at_utc: datetime
     last_settled_at_utc: datetime
@@ -313,6 +329,12 @@ def assess_promotion_eligibility(
         reasons.append("shadow_ece_exceeds_policy")
     if shadow.maximum_calibration_error > policy.maximum_shadow_mce:
         reasons.append("shadow_mce_exceeds_policy")
+    if shadow.familywise_confidence_level < policy.minimum_familywise_confidence_level:
+        reasons.append("shadow_familywise_confidence_below_policy")
+    if shadow.candidate_brier_delta_ci_upper > policy.maximum_shadow_brier_delta_ci_upper:
+        reasons.append("shadow_brier_degradation_exceeds_policy")
+    if shadow.candidate_log_loss_delta_ci_upper > policy.maximum_shadow_log_loss_delta_ci_upper:
+        reasons.append("shadow_log_loss_degradation_exceeds_policy")
 
     payload = {
         "candidate_id": candidate_id,
