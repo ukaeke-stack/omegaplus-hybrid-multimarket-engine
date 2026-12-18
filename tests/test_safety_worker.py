@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 import sqlite3
+import pytest
 
 from omegaplus_engine.strategy.market_eligibility import MarketEligibilityRegistry
 from omegaplus_engine.strategy.safety_operations import SafetyOperationOutbox
