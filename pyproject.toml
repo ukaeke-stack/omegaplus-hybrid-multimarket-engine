@@ -18,6 +18,7 @@ dev = ["pytest>=8.0"]
 omegaplus-import = "omegaplus_engine.data.cli:main"
 omegaplus-serve = "omegaplus_engine.serve:main"
 omegaplus-api-football-import = "omegaplus_engine.data.api_football_cli:main"
+omegaplus-api-football-fixtures = "omegaplus_engine.data.api_football_fixtures_cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
