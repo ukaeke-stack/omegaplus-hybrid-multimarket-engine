@@ -81,3 +81,33 @@ def test_connector_requires_durable_challenge_registry(tmp_path):
     finally:
         registry.close()
         service.close()
+
+
+def test_connector_rejects_provider_selected_challenge_timestamps(tmp_path):
+    from dataclasses import replace
+    from datetime import timedelta
+    from omegaplus_engine.strategy.provider_response_signature import canonical_provider_response
+
+    service, key = _service(tmp_path)
+    registry = SQLiteProviderChallengeRegistry(str(tmp_path / "challenges.sqlite"))
+
+    def transport(request):
+        signed = _signed_envelope(
+            key, request_id=request.request_id, nonce=request.nonce,
+            market_id=request.market_id, provider_id=request.provider_id,
+        )
+        changed = replace(
+            signed, expires_at=signed.expires_at + timedelta(seconds=30),
+            signature=b"pending",
+        )
+        return replace(changed, signature=key.sign(canonical_provider_response(changed)))
+
+    connector = ControlledProviderConnector(
+        challenge_registry=registry, trust_service=service, transport=transport,
+    )
+    assert connector.fetch(
+        market_id="over_2_5", provider_id="provider-a", body=b"request",
+    ) is None
+    connector.close()
+    registry.close()
+    service.close()
