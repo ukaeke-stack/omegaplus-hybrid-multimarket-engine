@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from types import MappingProxyType
 import hashlib
 import json
 from typing import Iterable, Mapping
@@ -47,9 +48,11 @@ class ResultSourceTrustPolicy:
             groups = dict(self.source_independence_groups)
             if any(not isinstance(source, str) or source not in sources for source in groups):
                 raise ValueError("source independence groups must reference trusted source identifiers")
+            if set(groups) != set(sources):
+                raise ValueError("source independence groups must map every trusted source exactly once")
             if any(not isinstance(group, str) or not group.strip() for group in groups.values()):
                 raise ValueError("source independence group identifiers must be non-empty")
-            object.__setattr__(self, "source_independence_groups", groups)
+            object.__setattr__(self, "source_independence_groups", MappingProxyType(groups))
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,8 +115,8 @@ def reconcile_result_sources(
     if len(seen_sources) < policy.minimum_independent_sources:
         raise ValueError("insufficient independent result sources")
     if policy.source_independence_groups is not None:
-        groups = [policy.source_independence_groups.get(source) for source in seen_sources]
-        if any(group is None for group in groups) or len(set(groups)) < policy.minimum_independent_sources:
+        groups = [policy.source_independence_groups[source] for source in seen_sources]
+        if len(set(groups)) < policy.minimum_independent_sources:
             raise ValueError("insufficient independent result source groups")
 
     first, first_source, first_kickoff, _ = normalized[0]
