@@ -81,6 +81,27 @@ class ProviderCandidateRegistry:
                 CREATE TRIGGER IF NOT EXISTS provider_identity_review_events_no_delete
                 BEFORE DELETE ON provider_identity_review_events
                 BEGIN SELECT RAISE(ABORT, 'provider identity review history is append-only'); END;
+                CREATE TABLE IF NOT EXISTS provider_evidence_checks (
+                    check_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    provider_id TEXT NOT NULL,
+                    evidence_kind TEXT NOT NULL,
+                    evidence_url TEXT NOT NULL,
+                    outcome TEXT NOT NULL,
+                    checked_at_utc TEXT NOT NULL,
+                    reviewer_id TEXT NOT NULL,
+                    notes TEXT NOT NULL,
+                    FOREIGN KEY(provider_id) REFERENCES provider_candidates(provider_id),
+                    CHECK(evidence_kind IN ('api_documentation','terms')),
+                    CHECK(outcome IN ('verified_unchanged','changed','unavailable','invalid'))
+                );
+                CREATE INDEX IF NOT EXISTS idx_provider_evidence_latest
+                    ON provider_evidence_checks(provider_id,evidence_kind,check_id);
+                CREATE TRIGGER IF NOT EXISTS provider_evidence_checks_no_update
+                BEFORE UPDATE ON provider_evidence_checks
+                BEGIN SELECT RAISE(ABORT, 'provider evidence history is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS provider_evidence_checks_no_delete
+                BEFORE DELETE ON provider_evidence_checks
+                BEGIN SELECT RAISE(ABORT, 'provider evidence history is append-only'); END;
                 CREATE TABLE IF NOT EXISTS provider_review_events (
                     event_id INTEGER PRIMARY KEY AUTOINCREMENT,
                     provider_id TEXT NOT NULL,
@@ -341,6 +362,91 @@ class ProviderCandidateRegistry:
             db.commit()
             return int(cursor.lastrowid)
 
+    def record_evidence_check(
+        self, provider_id: str, *, evidence_kind: str, evidence_url: str,
+        outcome: str, reviewer_id: str, notes: str, checked_at_utc: datetime,
+    ) -> int:
+        """Append a manually verified evidence observation; never renew approval."""
+        from urllib.parse import urlparse
+        if evidence_kind not in {"api_documentation", "terms"}:
+            raise ValueError("evidence kind must be api_documentation or terms")
+        parsed = urlparse(evidence_url)
+        if parsed.scheme != "https" or not parsed.netloc:
+            raise ValueError("evidence URL must be HTTPS")
+        if outcome not in {"verified_unchanged", "changed", "unavailable", "invalid"}:
+            raise ValueError("unsupported evidence check outcome")
+        if not reviewer_id.strip() or not notes.strip():
+            raise ValueError("reviewer identity and notes are required")
+        timestamp = self._utc(checked_at_utc)
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            candidate = db.execute(
+                "SELECT candidate_json FROM provider_candidates WHERE provider_id=?",
+                (provider_id,),
+            ).fetchone()
+            if candidate is None:
+                raise KeyError("provider candidate has not been discovered")
+            data = json.loads(candidate["candidate_json"])
+            expected = (
+                data["official_api_documentation"]
+                if evidence_kind == "api_documentation" else data["terms_reference"]
+            )
+            if evidence_url != expected:
+                raise ValueError("evidence URL must match the registered candidate reference")
+            cursor = db.execute(
+                """INSERT INTO provider_evidence_checks
+                   (provider_id,evidence_kind,evidence_url,outcome,checked_at_utc,reviewer_id,notes)
+                   VALUES(?,?,?,?,?,?,?)""",
+                (provider_id,evidence_kind,evidence_url,outcome,timestamp,reviewer_id,notes),
+            )
+            db.commit()
+            return int(cursor.lastrowid)
+
+    def evidence_check_history(self, provider_id: str) -> tuple[dict, ...]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                """SELECT * FROM provider_evidence_checks
+                   WHERE provider_id=? ORDER BY check_id""", (provider_id,)
+            ).fetchall()
+        return tuple({
+            "check_id": row["check_id"], "provider_id": row["provider_id"],
+            "evidence_kind": row["evidence_kind"], "evidence_url": row["evidence_url"],
+            "outcome": row["outcome"], "checked_at_utc": row["checked_at_utc"],
+            "reviewer_id": row["reviewer_id"], "notes": row["notes"],
+        } for row in rows)
+
+    def evidence_freshness(
+        self, provider_id: str, *, now_utc: datetime, max_age_days: int = 30,
+    ) -> dict:
+        if not isinstance(max_age_days, int) or max_age_days <= 0:
+            raise ValueError("max_age_days must be a positive integer")
+        now = datetime.fromisoformat(self._utc(now_utc))
+        history = self.evidence_check_history(provider_id)
+        result = {}
+        for kind in ("api_documentation", "terms"):
+            latest = next((item for item in reversed(history)
+                           if item["evidence_kind"] == kind), None)
+            if latest is None:
+                result[kind] = {"status": "not_checked", "eligible": False}
+                continue
+            checked = datetime.fromisoformat(latest["checked_at_utc"])
+            age_days = (now - checked).total_seconds() / 86400
+            if age_days < 0:
+                status = "invalid_future_timestamp"
+            elif latest["outcome"] != "verified_unchanged":
+                status = latest["outcome"]
+            elif age_days > max_age_days:
+                status = "stale"
+            else:
+                status = "fresh"
+            result[kind] = {
+                "status": status, "eligible": status == "fresh",
+                "age_days": age_days, "check_id": latest["check_id"],
+                "checked_at_utc": latest["checked_at_utc"],
+            }
+        result["eligible"] = all(result[kind]["eligible"] for kind in ("api_documentation", "terms"))
+        return result
+
     def review_identity_match(
         self, left_provider_id: str, right_provider_id: str, *, decision: str,
         reviewer_id: str, reason: str, evidence_references: tuple[str, ...],
@@ -494,5 +600,7 @@ class ProviderCandidateRegistry:
                 else assessment.eligible_for_historical_benchmark
             )
             if allowed:
-                eligible.append(row["provider_id"])
+                freshness = self.evidence_freshness(row["provider_id"], now_utc=now_utc)
+                if freshness["eligible"]:
+                    eligible.append(row["provider_id"])
         return tuple(sorted(eligible))
