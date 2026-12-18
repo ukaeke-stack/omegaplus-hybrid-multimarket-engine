@@ -81,6 +81,21 @@ CREATE TRIGGER IF NOT EXISTS observation_processing_events_no_delete
 BEFORE DELETE ON observation_processing_events BEGIN
     SELECT RAISE(ABORT, 'processing events are append-only');
 END;
+CREATE TABLE IF NOT EXISTS observation_processing_failure_events (
+    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    observation_id INTEGER NOT NULL,
+    worker_id TEXT NOT NULL,
+    failure_code TEXT NOT NULL CHECK(failure_code GLOB '[A-Z0-9_]*'),
+    event_at_utc TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS observation_processing_failure_events_no_update
+BEFORE UPDATE ON observation_processing_failure_events BEGIN
+    SELECT RAISE(ABORT, 'processing failure events are append-only');
+END;
+CREATE TRIGGER IF NOT EXISTS observation_processing_failure_events_no_delete
+BEFORE DELETE ON observation_processing_failure_events BEGIN
+    SELECT RAISE(ABORT, 'processing failure events are append-only');
+END;
 
 CREATE TRIGGER IF NOT EXISTS provider_observations_no_update
 BEFORE UPDATE ON provider_observations
@@ -415,6 +430,39 @@ class ObservationLedger:
             )
             return True
 
+    def record_processing_failure(
+        self, observation_id: int, *, worker_id: str,
+        failure_code: str, failed_at_utc: datetime,
+    ) -> None:
+        """Persist a sanitized, append-only processing failure event."""
+        if not isinstance(worker_id, str) or not worker_id.strip():
+            raise ValueError("worker_id cannot be empty")
+        if not isinstance(failure_code, str) or not failure_code:
+            raise ValueError("failure_code cannot be empty")
+        if len(failure_code) > 64 or not all(
+            char.isupper() or char.isdigit() or char == "_"
+            for char in failure_code
+        ):
+            raise ValueError("failure_code must be a short uppercase identifier")
+        occurred = _utc_iso(failed_at_utc, "failed_at_utc")
+        with self._connect() as connection:
+            connection.execute(
+                """INSERT INTO observation_processing_failure_events
+                   (observation_id,worker_id,failure_code,event_at_utc)
+                   VALUES(?,?,?,?)""",
+                (observation_id, worker_id, failure_code, occurred),
+            )
+
+    def processing_failure_events(self, observation_id: int) -> tuple[dict, ...]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                """SELECT event_id,observation_id,worker_id,failure_code,event_at_utc
+                   FROM observation_processing_failure_events
+                   WHERE observation_id=? ORDER BY event_id""",
+                (observation_id,),
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
+
     def processing_lease_events(self, observation_id: int) -> tuple[dict, ...]:
         with self._connect() as connection:
             rows = connection.execute(
@@ -556,6 +604,13 @@ def process_pending_observations(
                 raise ValueError("processor must return a stable contract ID")
         except Exception:
             failed += 1
+            failure_at = clock()
+            ledger.record_processing_failure(
+                observation_id,
+                worker_id=worker_id,
+                failure_code="PROCESSOR_FAILURE",
+                failed_at_utc=failure_at,
+            )
             continue
         completed_at = clock()
         _utc_iso(completed_at, "clock timestamp")
