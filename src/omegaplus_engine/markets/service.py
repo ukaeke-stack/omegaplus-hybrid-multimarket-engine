@@ -4,7 +4,8 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Protocol
+from threading import Event, Thread
+from typing import Callable, Protocol
 
 from .discovery import (
     DiscoveryPolicy,
@@ -88,6 +89,65 @@ class ScheduledDiscoveryResult:
     quarantined_providers: tuple[str, ...] = ()
 
 
+
+
+class LeaseHeartbeatError(RuntimeError):
+    """Raised when a provider fetch outlives or loses its polling lease."""
+
+
+def _fetch_with_lease_heartbeat(
+    adapter: MarketFeedAdapter,
+    polling_registry: ProviderPollingRegistry,
+    provider_id: str,
+    lease_token: str,
+    *,
+    interval_seconds: float,
+    clock: Callable[[], datetime],
+    initial_now: datetime,
+) -> tuple[tuple[ProviderMarketOffer, ...], datetime, bool]:
+    """Fetch offers while renewing the exact lease on a background heartbeat."""
+    if interval_seconds <= 0:
+        raise ValueError("lease heartbeat interval must be positive")
+    stop = Event()
+    heartbeat_count = 0
+    heartbeat_errors: list[BaseException] = []
+
+    def heartbeat() -> None:
+        nonlocal heartbeat_count
+        while not stop.wait(interval_seconds):
+            try:
+                polling_registry.renew(
+                    provider_id, lease_token=lease_token, now=clock()
+                )
+                heartbeat_count += 1
+            except BaseException as exc:
+                heartbeat_errors.append(exc)
+                stop.set()
+                return
+
+    worker = Thread(
+        target=heartbeat,
+        name=f"omegaplus-lease-heartbeat-{provider_id}",
+        daemon=True,
+    )
+    worker.start()
+    fetch_error: BaseException | None = None
+    offers: tuple[ProviderMarketOffer, ...] = ()
+    try:
+        offers = tuple(adapter.fetch_market_offers())
+    except BaseException as exc:
+        fetch_error = exc
+    finally:
+        stop.set()
+        worker.join()
+
+    if heartbeat_errors:
+        raise LeaseHeartbeatError("provider polling lease heartbeat failed") from heartbeat_errors[0]
+    if fetch_error is not None:
+        raise fetch_error
+    completion_time = clock() if heartbeat_count else initial_now
+    return offers, completion_time, heartbeat_count > 0
+
 def run_scheduled_discovery_cycle(
     adapters: Iterable[MarketFeedAdapter],
     registry: MarketDiscoveryRegistry,
@@ -99,6 +159,8 @@ def run_scheduled_discovery_cycle(
     training_dispatch: Callable[[DiscoveredMarket], None] | None = None,
     max_offer_age_seconds: int = 300,
     maximum_future_skew_seconds: int = 30,
+    lease_heartbeat_interval_seconds: float = 30.0,
+    clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
 ) -> ScheduledDiscoveryResult:
     """Poll due, allowlisted adapters; quarantine integrity failures.
 
@@ -145,8 +207,13 @@ def run_scheduled_discovery_cycle(
         if lease_token is None:
             skipped.append(provider_id)
             continue
+        fetch_completed_at = now
         try:
-            provider_offers = tuple(adapter.fetch_market_offers())
+            provider_offers, fetch_completed_at, _ = _fetch_with_lease_heartbeat(
+                adapter, polling_registry, provider_id, lease_token,
+                interval_seconds=lease_heartbeat_interval_seconds,
+                clock=clock, initial_now=now,
+            )
             if any(offer.provider != provider_id for offer in provider_offers):
                 raise ValueError("market adapter returned an offer for a different provider")
             if any(not offer.source_authorized for offer in provider_offers):
@@ -165,6 +232,14 @@ def run_scheduled_discovery_cycle(
                     raise ValueError("provider offer timestamp is in the future")
         except Exception as exc:
             decision = classify_provider_failure(exc)
+            lease_still_owned = polling_registry.owns_active_lease(
+                provider_id, lease_token=lease_token, now=clock()
+            )
+            if not lease_still_owned:
+                failures.append(ProviderPollFailure(
+                    provider_id, "lease_lost", FailureDisposition.RETRY.value,
+                ))
+                continue
             if decision.disposition in (
                 FailureDisposition.QUARANTINE,
                 FailureDisposition.STOP_AND_REVIEW,
@@ -172,12 +247,12 @@ def run_scheduled_discovery_cycle(
                 polling_registry.quarantine(
                     provider_id, lease_token=lease_token,
                     reason_code=decision.error_code, actor="scheduled-discovery",
-                    now=now,
+                    now=clock(),
                 )
                 quarantined.append(provider_id)
             else:
                 polling_registry.finish(
-                    provider_id, lease_token=lease_token, success=False, now=now,
+                    provider_id, lease_token=lease_token, success=False, now=clock(),
                     error_code=decision.error_code,
                 )
             failures.append(ProviderPollFailure(
@@ -185,7 +260,7 @@ def run_scheduled_discovery_cycle(
             ))
             continue
         polling_registry.finish(
-            provider_id, lease_token=lease_token, success=True, now=now,
+            provider_id, lease_token=lease_token, success=True, now=fetch_completed_at,
         )
         polled.append(provider_id)
         offers.extend(provider_offers)
