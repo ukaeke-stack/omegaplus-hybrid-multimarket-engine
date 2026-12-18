@@ -1,0 +1,92 @@
+from datetime import datetime, timedelta, timezone
+from dataclasses import replace
+
+from omegaplus_engine.data.observation_ledger import ObservationLedger
+from omegaplus_engine.markets.capture import (
+    CaptureAuthorization,
+    ProviderMarketSnapshot,
+    ProviderObservationBatch,
+    ProviderObservationRecord,
+)
+from omegaplus_engine.markets.discovery import DiscoveryPolicy, ProviderMarketOffer
+from omegaplus_engine.markets.polling import ProviderPollingRegistry
+from omegaplus_engine.markets.registry import MarketDiscoveryRegistry
+from omegaplus_engine.markets.service import run_scheduled_discovery_cycle
+
+
+def test_stale_snapshot_is_quarantined_before_any_evidence_is_persisted(tmp_path):
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    stale_timestamp = now - timedelta(hours=1)
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    polling = ProviderPollingRegistry(tmp_path / "polling.sqlite")
+    discovery = MarketDiscoveryRegistry(tmp_path / "markets.sqlite")
+    authorization = CaptureAuthorization(
+        "approved-feed",
+        "approval:wp57",
+        "rights-review:wp57",
+        now - timedelta(minutes=5),
+        now + timedelta(hours=1),
+    )
+    raw = b'{"markets":[{"id":"market-1","observed_at":"stale"}]}'
+
+    offer = ProviderMarketOffer(
+        provider="approved-feed",
+        external_market_id="market-1",
+        event_scope="match",
+        family="goals_total",
+        selection_schema=("over", "under"),
+        line="2.5",
+        period="regulation",
+        settlement_rules="90 minutes only",
+        source_authorized=True,
+        data_coverage=0.9,
+        settlement_reliability=0.99,
+        sample_size=900,
+        source_quality=0.9,
+        competition_coverage=0.7,
+        usefulness=0.8,
+        resource_cost=5,
+        source_observed_at=stale_timestamp,
+    )
+
+    class Adapter:
+        provider_id = "approved-feed"
+
+        def fetch_market_snapshot(self, *, timeout_seconds):
+            assert timeout_seconds == 20.0
+            return ProviderMarketSnapshot(
+                (offer,),
+                ProviderObservationBatch(
+                    provider_id="approved-feed",
+                    source_endpoint="https://feed.example.test/markets",
+                    observed_at_utc=now,
+                    raw_payload=raw,
+                    records=(ProviderObservationRecord("market-1"),),
+                    collector_version="wp57-test",
+                    response_status=200,
+                    response_headers={"content-type": "application/json"},
+                ),
+            )
+
+    result = run_scheduled_discovery_cycle(
+        [Adapter()],
+        discovery,
+        polling,
+        now=now,
+        intervals_seconds={"approved-feed": 60},
+        policy=DiscoveryPolicy(authorized_providers=frozenset({"approved-feed"})),
+        observation_ledger=ledger,
+        capture_authorizations={"approved-feed": authorization},
+        max_offer_age_seconds=300,
+        clock=lambda: now,
+    )
+
+    assert result.discoveries == ()
+    assert result.polled_providers == ()
+    assert result.quarantined_providers == ("approved-feed",)
+    assert len(result.failures) == 1
+    assert result.failures[0].error_code == "ValueError"
+    assert result.failures[0].disposition == "quarantine"
+    assert ledger.observations_as_of(now) == []
+    assert discovery.list_markets() == ()
+    assert polling.health("approved-feed")["quarantine_reason"] == "ValueError"
