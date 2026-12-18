@@ -186,7 +186,7 @@ def discover_provider_candidates(
     """
     if not queries or any(not isinstance(query, str) or not query.strip() for query in queries):
         raise ValueError("provider discovery requires non-empty search queries")
-    discovered: dict[tuple[str, str], ProviderSourceCandidate] = {}
+    discovered: dict[str, ProviderSourceCandidate] = {}
     seen_adapters: set[str] = set()
     for adapter in adapters:
         adapter_id = getattr(adapter, "adapter_id", None)
@@ -199,6 +199,10 @@ def discover_provider_candidates(
             for candidate in adapter.search_candidates(query):
                 if not isinstance(candidate, ProviderSourceCandidate):
                     raise TypeError("provider search adapter returned an invalid candidate")
-                key = (candidate.provider_id, candidate.official_api_documentation)
-                discovered.setdefault(key, candidate)
+                prior = discovered.get(candidate.provider_id)
+                if prior is not None and prior != candidate:
+                    raise ValueError(
+                        "discovery returned conflicting evidence for one provider identity"
+                    )
+                discovered[candidate.provider_id] = candidate
     return tuple(discovered[key] for key in sorted(discovered))

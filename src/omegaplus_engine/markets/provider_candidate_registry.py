@@ -30,6 +30,144 @@ class ProviderCandidateRegistry:
                     discovered_at_utc TEXT NOT NULL,
                     updated_at_utc TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS provider_discovery_sightings (
+                    sighting_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    provider_id TEXT NOT NULL,
+                    adapter_id TEXT NOT NULL,
+                    query TEXT NOT NULL,
+                    candidate_fingerprint TEXT NOT NULL,
+                    observed_at_utc TEXT NOT NULL,
+                    FOREIGN KEY(provider_id) REFERENCES provider_candidates(provider_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_provider_sightings_identity
+                    ON provider_discovery_sightings(provider_id, sighting_id);
+                CREATE TRIGGER IF NOT EXISTS provider_discovery_sightings_no_update
+                BEFORE UPDATE ON provider_discovery_sightings
+                BEGIN SELECT RAISE(ABORT, 'provider discovery history is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS provider_discovery_sightings_no_delete
+                BEFORE DELETE ON provider_discovery_sightings
+                BEGIN SELECT RAISE(ABORT, 'provider discovery history is append-only'); END;
+                CREATE TABLE IF NOT EXISTS provider_discovery_failures (
+                    failure_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    adapter_id TEXT NOT NULL,
+                    query TEXT NOT NULL,
+                    error_code TEXT NOT NULL,
+                    disposition TEXT NOT NULL,
+                    observed_at_utc TEXT NOT NULL
+                );
+                CREATE TRIGGER IF NOT EXISTS provider_discovery_failures_no_update
+                BEFORE UPDATE ON provider_discovery_failures
+                BEGIN SELECT RAISE(ABORT, 'provider discovery failure history is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS provider_discovery_failures_no_delete
+                BEFORE DELETE ON provider_discovery_failures
+                BEGIN SELECT RAISE(ABORT, 'provider discovery failure history is append-only'); END;
+                CREATE TABLE IF NOT EXISTS provider_identity_review_events (
+                    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    left_provider_id TEXT NOT NULL,
+                    right_provider_id TEXT NOT NULL,
+                    decision TEXT NOT NULL,
+                    reviewer_id TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    evidence_references_json TEXT NOT NULL,
+                    reviewed_at_utc TEXT NOT NULL,
+                    FOREIGN KEY(left_provider_id) REFERENCES provider_candidates(provider_id),
+                    FOREIGN KEY(right_provider_id) REFERENCES provider_candidates(provider_id),
+                    CHECK(left_provider_id < right_provider_id),
+                    CHECK(decision IN ('same_entity','distinct_entities','inconclusive'))
+                );
+                CREATE TRIGGER IF NOT EXISTS provider_identity_review_events_no_update
+                BEFORE UPDATE ON provider_identity_review_events
+                BEGIN SELECT RAISE(ABORT, 'provider identity review history is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS provider_identity_review_events_no_delete
+                BEFORE DELETE ON provider_identity_review_events
+                BEGIN SELECT RAISE(ABORT, 'provider identity review history is append-only'); END;
+                CREATE TABLE IF NOT EXISTS provider_evidence_checks (
+                    check_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    provider_id TEXT NOT NULL,
+                    evidence_kind TEXT NOT NULL,
+                    evidence_url TEXT NOT NULL,
+                    outcome TEXT NOT NULL,
+                    checked_at_utc TEXT NOT NULL,
+                    reviewer_id TEXT NOT NULL,
+                    notes TEXT NOT NULL,
+                    FOREIGN KEY(provider_id) REFERENCES provider_candidates(provider_id),
+                    CHECK(evidence_kind IN ('api_documentation','terms')),
+                    CHECK(outcome IN ('verified_unchanged','changed','unavailable','invalid'))
+                );
+                CREATE INDEX IF NOT EXISTS idx_provider_evidence_latest
+                    ON provider_evidence_checks(provider_id,evidence_kind,check_id);
+                CREATE TRIGGER IF NOT EXISTS provider_evidence_checks_no_update
+                BEFORE UPDATE ON provider_evidence_checks
+                BEGIN SELECT RAISE(ABORT, 'provider evidence history is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS provider_evidence_checks_no_delete
+                BEFORE DELETE ON provider_evidence_checks
+                BEGIN SELECT RAISE(ABORT, 'provider evidence history is append-only'); END;
+                CREATE TABLE IF NOT EXISTS provider_evidence_baselines (
+                    baseline_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    provider_id TEXT NOT NULL,
+                    evidence_kind TEXT NOT NULL,
+                    evidence_url TEXT NOT NULL,
+                    content_fingerprint TEXT NOT NULL,
+                    reviewer_id TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    approved_at_utc TEXT NOT NULL,
+                    FOREIGN KEY(provider_id) REFERENCES provider_candidates(provider_id),
+                    CHECK(evidence_kind IN ('api_documentation','terms')),
+                    CHECK(length(content_fingerprint)=64)
+                );
+                CREATE INDEX IF NOT EXISTS idx_provider_evidence_baselines_latest
+                    ON provider_evidence_baselines(provider_id,evidence_kind,baseline_id);
+                CREATE TRIGGER IF NOT EXISTS provider_evidence_baselines_no_update
+                BEFORE UPDATE ON provider_evidence_baselines
+                BEGIN SELECT RAISE(ABORT, 'provider evidence baseline history is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS provider_evidence_baselines_no_delete
+                BEFORE DELETE ON provider_evidence_baselines
+                BEGIN SELECT RAISE(ABORT, 'provider evidence baseline history is append-only'); END;
+                CREATE TABLE IF NOT EXISTS provider_evidence_verification_events (
+                    verification_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    provider_id TEXT NOT NULL,
+                    evidence_kind TEXT NOT NULL,
+                    evidence_url TEXT NOT NULL,
+                    baseline_id INTEGER,
+                    outcome TEXT NOT NULL,
+                    content_fingerprint TEXT,
+                    failure_code TEXT,
+                    http_status INTEGER,
+                    checked_at_utc TEXT NOT NULL,
+                    FOREIGN KEY(provider_id) REFERENCES provider_candidates(provider_id),
+                    FOREIGN KEY(baseline_id) REFERENCES provider_evidence_baselines(baseline_id),
+                    CHECK(evidence_kind IN ('api_documentation','terms')),
+                    CHECK(outcome IN ('baseline_required','verified_unchanged','changed','unavailable','invalid'))
+                );
+                CREATE INDEX IF NOT EXISTS idx_provider_evidence_verification_latest
+                    ON provider_evidence_verification_events(provider_id,evidence_kind,verification_id);
+                CREATE TRIGGER IF NOT EXISTS provider_evidence_verification_no_update
+                BEFORE UPDATE ON provider_evidence_verification_events
+                BEGIN SELECT RAISE(ABORT, 'provider evidence verification history is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS provider_evidence_verification_no_delete
+                BEFORE DELETE ON provider_evidence_verification_events
+                BEGIN SELECT RAISE(ABORT, 'provider evidence verification history is append-only'); END;
+                CREATE TABLE IF NOT EXISTS provider_evidence_retry_events (
+                    retry_event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    provider_id TEXT NOT NULL,
+                    evidence_kind TEXT NOT NULL,
+                    evidence_url TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    retry_eligible_at_utc TEXT,
+                    reason_code TEXT NOT NULL,
+                    recorded_at_utc TEXT NOT NULL,
+                    FOREIGN KEY(provider_id) REFERENCES provider_candidates(provider_id),
+                    CHECK(evidence_kind IN ('api_documentation','terms')),
+                    CHECK(state IN ('scheduled','completed','blocked'))
+                );
+                CREATE INDEX IF NOT EXISTS idx_provider_evidence_retry_latest
+                    ON provider_evidence_retry_events(provider_id,evidence_kind,retry_event_id);
+                CREATE TRIGGER IF NOT EXISTS provider_evidence_retry_events_no_update
+                BEFORE UPDATE ON provider_evidence_retry_events
+                BEGIN SELECT RAISE(ABORT, 'provider evidence retry history is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS provider_evidence_retry_events_no_delete
+                BEFORE DELETE ON provider_evidence_retry_events
+                BEGIN SELECT RAISE(ABORT, 'provider evidence retry history is append-only'); END;
                 CREATE TABLE IF NOT EXISTS provider_review_events (
                     event_id INTEGER PRIMARY KEY AUTOINCREMENT,
                     provider_id TEXT NOT NULL,
@@ -109,6 +247,148 @@ class ProviderCandidateRegistry:
             db.commit()
         return True
 
+    def record_discoveries(
+        self, candidates: tuple[ProviderSourceCandidate, ...], *, discovered_at_utc: datetime,
+        observations: tuple = (), candidate_fingerprints: dict[str, str] | None = None,
+        failures: tuple = (),
+    ) -> tuple[bool, ...]:
+        """Atomically insert a batch of unreviewed leads or leave the registry unchanged.
+
+        The returned booleans correspond to input order: True means inserted;
+        False means an identical immutable candidate already existed.
+        """
+        if not isinstance(candidates, tuple):
+            raise TypeError("candidates must be a tuple")
+        timestamp = self._utc(discovered_at_utc)
+        prepared: list[tuple[ProviderSourceCandidate, str]] = []
+        seen: dict[str, str] = {}
+        for candidate in candidates:
+            if not isinstance(candidate, ProviderSourceCandidate):
+                raise TypeError("every candidate must be ProviderSourceCandidate")
+            if candidate.rights_status is not RightsStatus.UNREVIEWED:
+                raise ValueError("discovery intake accepts only unreviewed candidates")
+            payload = self._candidate_payload(candidate)
+            prior = seen.get(candidate.provider_id)
+            if prior is not None:
+                if prior != payload:
+                    raise ValueError("batch contains conflicting evidence for one provider identity")
+                raise ValueError("batch contains duplicate provider identity")
+            seen[candidate.provider_id] = payload
+            prepared.append((candidate, payload))
+
+        fingerprints = candidate_fingerprints or {}
+        for item in observations:
+            values = (
+                getattr(item, "provider_id", None),
+                getattr(item, "adapter_id", None),
+                getattr(item, "query", None),
+            )
+            if not all(isinstance(value, str) and value.strip() for value in values):
+                raise ValueError("sighting requires provider, adapter, and query")
+            if not isinstance(fingerprints.get(values[0]), str) or not fingerprints[values[0]]:
+                raise ValueError("sighting requires a candidate fingerprint")
+
+        for failure in failures:
+            values = (
+                getattr(failure, "adapter_id", None),
+                getattr(failure, "query", None),
+                getattr(failure, "error_code", None),
+                getattr(getattr(failure, "disposition", None), "value", None),
+            )
+            if not all(isinstance(value, str) and value.strip() for value in values):
+                raise ValueError("failure audit requires sanitized adapter, query, code, and disposition")
+            if len(values[2]) > 80:
+                raise ValueError("failure error code exceeds audit limit")
+
+        outcomes: list[bool] = []
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            for candidate, payload in prepared:
+                row = db.execute(
+                    "SELECT candidate_json FROM provider_candidates WHERE provider_id=?",
+                    (candidate.provider_id,),
+                ).fetchone()
+                if row is not None and json.loads(row["candidate_json"]) != json.loads(payload):
+                    raise ValueError("provider candidate identity already exists with different evidence")
+                outcomes.append(row is None)
+            for (candidate, payload), inserted in zip(prepared, outcomes):
+                if inserted:
+                    db.execute(
+                        "INSERT INTO provider_candidates VALUES(?,?,?,?)",
+                        (candidate.provider_id, payload, timestamp, timestamp),
+                    )
+            for item in observations:
+                db.execute(
+                    """INSERT INTO provider_discovery_sightings
+                       (provider_id,adapter_id,query,candidate_fingerprint,observed_at_utc)
+                       VALUES(?,?,?,?,?)""",
+                    (item.provider_id, item.adapter_id, item.query,
+                     fingerprints[item.provider_id], timestamp),
+                )
+            for failure in failures:
+                db.execute(
+                    """INSERT INTO provider_discovery_failures
+                       (adapter_id,query,error_code,disposition,observed_at_utc)
+                       VALUES(?,?,?,?,?)""",
+                    (failure.adapter_id, failure.query, failure.error_code,
+                     failure.disposition.value, timestamp),
+                )
+            db.commit()
+        return tuple(outcomes)
+
+    def discovery_failure_history(self) -> tuple[dict, ...]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                """SELECT failure_id,adapter_id,query,error_code,disposition,observed_at_utc
+                   FROM provider_discovery_failures ORDER BY failure_id"""
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
+
+    def record_sightings(
+        self, observations: tuple, *, candidate_fingerprints: dict[str, str],
+        observed_at_utc: datetime,
+    ) -> int:
+        """Append source-level sightings for already-registered candidates."""
+        timestamp = self._utc(observed_at_utc)
+        if not isinstance(observations, tuple):
+            raise TypeError("observations must be a tuple")
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            for item in observations:
+                provider_id = getattr(item, "provider_id", None)
+                adapter_id = getattr(item, "adapter_id", None)
+                query = getattr(item, "query", None)
+                if not all(isinstance(value, str) and value.strip()
+                           for value in (provider_id, adapter_id, query)):
+                    raise ValueError("sighting requires provider, adapter, and query")
+                row = db.execute(
+                    "SELECT 1 FROM provider_candidates WHERE provider_id=?",
+                    (provider_id,),
+                ).fetchone()
+                if row is None:
+                    raise KeyError("sighting provider has not been registered")
+                fingerprint = candidate_fingerprints.get(provider_id)
+                if not isinstance(fingerprint, str) or not fingerprint:
+                    raise ValueError("sighting requires a candidate fingerprint")
+                db.execute(
+                    """INSERT INTO provider_discovery_sightings
+                       (provider_id,adapter_id,query,candidate_fingerprint,observed_at_utc)
+                       VALUES(?,?,?,?,?)""",
+                    (provider_id, adapter_id, query, fingerprint, timestamp),
+                )
+            db.commit()
+        return len(observations)
+
+    def discovery_history(self, provider_id: str) -> tuple[dict, ...]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                """SELECT sighting_id,provider_id,adapter_id,query,
+                          candidate_fingerprint,observed_at_utc
+                   FROM provider_discovery_sightings WHERE provider_id=?
+                   ORDER BY sighting_id""", (provider_id,)
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
+
     def review(
         self, provider_id: str, *, decision: str, reviewer_id: str, reason: str,
         evidence_references: tuple[str, ...], reviewed_at_utc: datetime,
@@ -148,6 +428,331 @@ class ProviderCandidateRegistry:
             db.commit()
             return int(cursor.lastrowid)
 
+    def approve_evidence_baseline(
+        self, provider_id: str, *, evidence_kind: str, evidence_url: str,
+        content_fingerprint: str, reviewer_id: str, reason: str,
+        approved_at_utc: datetime,
+    ) -> int:
+        """Append a human-approved content baseline; automation cannot approve it."""
+        import re
+        if evidence_kind not in {"api_documentation", "terms"}:
+            raise ValueError("evidence kind must be api_documentation or terms")
+        if not re.fullmatch(r"[0-9a-f]{64}", content_fingerprint or ""):
+            raise ValueError("baseline fingerprint must be a lowercase SHA-256 hex digest")
+        if (not reviewer_id.strip() or reviewer_id.strip().lower().startswith("automated")
+                or not reason.strip()):
+            raise ValueError("human reviewer identity and baseline rationale are required")
+        timestamp = self._utc(approved_at_utc)
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT candidate_json FROM provider_candidates WHERE provider_id=?", (provider_id,)).fetchone()
+            if row is None:
+                raise KeyError("provider candidate has not been discovered")
+            candidate = json.loads(row["candidate_json"])
+            expected = candidate["official_api_documentation"] if evidence_kind == "api_documentation" else candidate["terms_reference"]
+            if evidence_url != expected:
+                raise ValueError("baseline URL must match the registered candidate reference")
+            cursor = db.execute(
+                """INSERT INTO provider_evidence_baselines
+                   (provider_id,evidence_kind,evidence_url,content_fingerprint,reviewer_id,reason,approved_at_utc)
+                   VALUES(?,?,?,?,?,?,?)""",
+                (provider_id,evidence_kind,evidence_url,content_fingerprint,reviewer_id,reason,timestamp),
+            )
+            db.commit()
+            return int(cursor.lastrowid)
+
+    def record_automated_evidence_verification(
+        self, provider_id: str, *, evidence_kind: str, probe,
+        checked_at_utc: datetime, retry_eligible_at_utc: datetime | None = None,
+    ) -> dict:
+        """Classify and atomically persist a check against a human-approved baseline."""
+        from dataclasses import replace
+        from .provider_evidence_verification import classify_evidence_probe
+        if evidence_kind not in {"api_documentation", "terms"}:
+            raise ValueError("evidence kind must be api_documentation or terms")
+        timestamp = self._utc(checked_at_utc)
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT candidate_json FROM provider_candidates WHERE provider_id=?", (provider_id,)).fetchone()
+            if row is None:
+                raise KeyError("provider candidate has not been discovered")
+            candidate = json.loads(row["candidate_json"])
+            expected_url = candidate["official_api_documentation"] if evidence_kind == "api_documentation" else candidate["terms_reference"]
+            if getattr(probe, "registered_url", None) != expected_url:
+                raise ValueError("probe URL must match the registered candidate reference")
+            baseline = db.execute(
+                """SELECT * FROM provider_evidence_baselines
+                   WHERE provider_id=? AND evidence_kind=? ORDER BY baseline_id DESC LIMIT 1""",
+                (provider_id,evidence_kind),
+            ).fetchone()
+            baseline_fingerprint = baseline["content_fingerprint"] if baseline else None
+            trusted_probe = replace(probe, baseline_fingerprint=baseline_fingerprint)
+            verification = classify_evidence_probe(trusted_probe)
+            baseline_id = baseline["baseline_id"] if baseline else None
+            cursor = db.execute(
+                """INSERT INTO provider_evidence_verification_events
+                   (provider_id,evidence_kind,evidence_url,baseline_id,outcome,content_fingerprint,
+                    failure_code,http_status,checked_at_utc)
+                   VALUES(?,?,?,?,?,?,?,?,?)""",
+                (provider_id,evidence_kind,expected_url,baseline_id,verification.outcome.value,
+                 verification.content_fingerprint,verification.failure_code,verification.http_status,timestamp),
+            )
+            verification_id = int(cursor.lastrowid)
+            check_id = None
+            if verification.outcome.value in {"verified_unchanged","changed","unavailable","invalid"}:
+                check = db.execute(
+                    """INSERT INTO provider_evidence_checks
+                       (provider_id,evidence_kind,evidence_url,outcome,checked_at_utc,reviewer_id,notes)
+                       VALUES(?,?,?,?,?,?,?)""",
+                    (provider_id,evidence_kind,expected_url,verification.outcome.value,
+                     timestamp,"automated-verifier",verification.failure_code or "Matched human-approved content fingerprint."),
+                )
+                check_id = int(check.lastrowid)
+            retry_state = None
+            if verification.outcome.value == "unavailable":
+                if retry_eligible_at_utc is None:
+                    retry_state = "blocked"
+                    retry_at = None
+                    reason = verification.failure_code or "retry_not_scheduled"
+                else:
+                    retry_state = "scheduled"
+                    retry_at = self._utc(retry_eligible_at_utc)
+                    if datetime.fromisoformat(retry_at) <= datetime.fromisoformat(timestamp):
+                        raise ValueError("retry eligibility must be later than verification time")
+                    reason = verification.failure_code or "transient_unavailable"
+            elif verification.outcome.value in {"changed", "invalid"}:
+                retry_state, retry_at = "blocked", None
+                reason = verification.failure_code or verification.outcome.value
+            elif verification.outcome.value == "verified_unchanged":
+                retry_state, retry_at, reason = "completed", None, "evidence_verified"
+            else:
+                retry_state, retry_at, reason = "blocked", None, "human_baseline_required"
+            db.execute(
+                """INSERT INTO provider_evidence_retry_events
+                   (provider_id,evidence_kind,evidence_url,state,retry_eligible_at_utc,reason_code,recorded_at_utc)
+                   VALUES(?,?,?,?,?,?,?)""",
+                (provider_id,evidence_kind,expected_url,retry_state,retry_at,reason,timestamp),
+            )
+            db.commit()
+        return {
+            "verification_id": verification_id, "check_id": check_id,
+            "retry_state": retry_state, "retry_eligible_at_utc": retry_at,
+            "provider_id": provider_id, "evidence_kind": evidence_kind,
+            "outcome": verification.outcome.value,
+            "content_fingerprint": verification.content_fingerprint,
+            "failure_code": verification.failure_code, "http_status": verification.http_status,
+            "baseline_id": baseline_id,
+        }
+
+    def evidence_retry_history(self, provider_id: str) -> tuple[dict, ...]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                """SELECT * FROM provider_evidence_retry_events
+                   WHERE provider_id=? ORDER BY retry_event_id""", (provider_id,)
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
+
+    def due_evidence_retries(self, *, now_utc: datetime) -> tuple[dict, ...]:
+        """Return only latest scheduled retry events whose eligibility time has arrived."""
+        now = self._utc(now_utc)
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                """SELECT e.* FROM provider_evidence_retry_events e
+                   WHERE e.state='scheduled'
+                     AND e.retry_event_id=(
+                       SELECT MAX(latest.retry_event_id) FROM provider_evidence_retry_events latest
+                       WHERE latest.provider_id=e.provider_id AND latest.evidence_kind=e.evidence_kind
+                     )
+                     AND e.retry_eligible_at_utc<=?
+                   ORDER BY e.retry_eligible_at_utc,e.provider_id,e.evidence_kind""",
+                (now,),
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
+
+    def record_evidence_transport_result(
+        self, provider_id: str, *, evidence_kind: str, transport,
+        checked_at_utc: datetime,
+    ) -> dict:
+        """Persist one transport result, classifier audit and retry state."""
+        if transport.probe is None:
+            # Policy rejection or host pacing is not an evidence verification.
+            # It is intentionally not converted into a retry without an explicit scheduler decision.
+            return {
+                "provider_id": provider_id, "evidence_kind": evidence_kind,
+                "outcome": transport.disposition, "retry_state": "not_recorded",
+                "retry_eligible_at_utc": (
+                    self._utc(transport.retry_eligible_at_utc)
+                    if transport.retry_eligible_at_utc else None
+                ),
+                "failure_code": transport.safe_code,
+            }
+        result = self.record_automated_evidence_verification(
+            provider_id, evidence_kind=evidence_kind, probe=transport.probe,
+            checked_at_utc=checked_at_utc,
+            retry_eligible_at_utc=transport.retry_eligible_at_utc,
+        )
+        return {**result, "transport_disposition": transport.disposition}
+
+    def evidence_baseline_history(self, provider_id: str) -> tuple[dict, ...]:
+        with closing(self._connect()) as db:
+            rows = db.execute("SELECT * FROM provider_evidence_baselines WHERE provider_id=? ORDER BY baseline_id", (provider_id,)).fetchall()
+        return tuple(dict(row) for row in rows)
+
+    def automated_evidence_verification_history(self, provider_id: str) -> tuple[dict, ...]:
+        with closing(self._connect()) as db:
+            rows = db.execute("SELECT * FROM provider_evidence_verification_events WHERE provider_id=? ORDER BY verification_id", (provider_id,)).fetchall()
+        return tuple(dict(row) for row in rows)
+
+    def record_evidence_check(
+        self, provider_id: str, *, evidence_kind: str, evidence_url: str,
+        outcome: str, reviewer_id: str, notes: str, checked_at_utc: datetime,
+    ) -> int:
+        """Append a manually verified evidence observation; never renew approval."""
+        from urllib.parse import urlparse
+        if evidence_kind not in {"api_documentation", "terms"}:
+            raise ValueError("evidence kind must be api_documentation or terms")
+        parsed = urlparse(evidence_url)
+        if parsed.scheme != "https" or not parsed.netloc:
+            raise ValueError("evidence URL must be HTTPS")
+        if outcome not in {"verified_unchanged", "changed", "unavailable", "invalid"}:
+            raise ValueError("unsupported evidence check outcome")
+        if not reviewer_id.strip() or not notes.strip():
+            raise ValueError("reviewer identity and notes are required")
+        timestamp = self._utc(checked_at_utc)
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            candidate = db.execute(
+                "SELECT candidate_json FROM provider_candidates WHERE provider_id=?",
+                (provider_id,),
+            ).fetchone()
+            if candidate is None:
+                raise KeyError("provider candidate has not been discovered")
+            data = json.loads(candidate["candidate_json"])
+            expected = (
+                data["official_api_documentation"]
+                if evidence_kind == "api_documentation" else data["terms_reference"]
+            )
+            if evidence_url != expected:
+                raise ValueError("evidence URL must match the registered candidate reference")
+            cursor = db.execute(
+                """INSERT INTO provider_evidence_checks
+                   (provider_id,evidence_kind,evidence_url,outcome,checked_at_utc,reviewer_id,notes)
+                   VALUES(?,?,?,?,?,?,?)""",
+                (provider_id,evidence_kind,evidence_url,outcome,timestamp,reviewer_id,notes),
+            )
+            db.commit()
+            return int(cursor.lastrowid)
+
+    def evidence_check_history(self, provider_id: str) -> tuple[dict, ...]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                """SELECT * FROM provider_evidence_checks
+                   WHERE provider_id=? ORDER BY check_id""", (provider_id,)
+            ).fetchall()
+        return tuple({
+            "check_id": row["check_id"], "provider_id": row["provider_id"],
+            "evidence_kind": row["evidence_kind"], "evidence_url": row["evidence_url"],
+            "outcome": row["outcome"], "checked_at_utc": row["checked_at_utc"],
+            "reviewer_id": row["reviewer_id"], "notes": row["notes"],
+        } for row in rows)
+
+    def evidence_freshness(
+        self, provider_id: str, *, now_utc: datetime, max_age_days: int = 30,
+    ) -> dict:
+        if not isinstance(max_age_days, int) or max_age_days <= 0:
+            raise ValueError("max_age_days must be a positive integer")
+        now = datetime.fromisoformat(self._utc(now_utc))
+        history = self.evidence_check_history(provider_id)
+        result = {}
+        for kind in ("api_documentation", "terms"):
+            latest = next((item for item in reversed(history)
+                           if item["evidence_kind"] == kind), None)
+            if latest is None:
+                result[kind] = {"status": "not_checked", "eligible": False}
+                continue
+            checked = datetime.fromisoformat(latest["checked_at_utc"])
+            age_days = (now - checked).total_seconds() / 86400
+            if age_days < 0:
+                status = "invalid_future_timestamp"
+            elif latest["outcome"] != "verified_unchanged":
+                status = latest["outcome"]
+            elif age_days > max_age_days:
+                status = "stale"
+            else:
+                status = "fresh"
+            result[kind] = {
+                "status": status, "eligible": status == "fresh",
+                "age_days": age_days, "check_id": latest["check_id"],
+                "checked_at_utc": latest["checked_at_utc"],
+            }
+        result["eligible"] = all(result[kind]["eligible"] for kind in ("api_documentation", "terms"))
+        return result
+
+    def review_identity_match(
+        self, left_provider_id: str, right_provider_id: str, *, decision: str,
+        reviewer_id: str, reason: str, evidence_references: tuple[str, ...],
+        reviewed_at_utc: datetime,
+    ) -> int:
+        """Append a human identity decision; never merge or authorize either feed."""
+        allowed = {"same_entity", "distinct_entities", "inconclusive"}
+        if decision not in allowed:
+            raise ValueError("identity decision must be same_entity, distinct_entities, or inconclusive")
+        if not left_provider_id.strip() or not right_provider_id.strip():
+            raise ValueError("both provider IDs are required")
+        if not reviewer_id.strip() or not reason.strip():
+            raise ValueError("reviewer identity and reason are required")
+        if not evidence_references or any(not ref.strip() for ref in evidence_references):
+            raise ValueError("at least one evidence reference is required")
+        if left_provider_id == right_provider_id:
+            raise ValueError("identity review requires two distinct provider IDs")
+        left, right = sorted((left_provider_id, right_provider_id))
+        timestamp = self._utc(reviewed_at_utc)
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            for provider_id in (left, right):
+                if db.execute(
+                    "SELECT 1 FROM provider_candidates WHERE provider_id=?", (provider_id,)
+                ).fetchone() is None:
+                    raise KeyError("both provider candidates must already exist")
+            cursor = db.execute(
+                """INSERT INTO provider_identity_review_events
+                   (left_provider_id,right_provider_id,decision,reviewer_id,reason,
+                    evidence_references_json,reviewed_at_utc)
+                   VALUES(?,?,?,?,?,?,?)""",
+                (left, right, decision, reviewer_id, reason,
+                 json.dumps(evidence_references, separators=(",", ":")), timestamp),
+            )
+            db.commit()
+            return int(cursor.lastrowid)
+
+    def identity_review_history(
+        self, left_provider_id: str | None = None, right_provider_id: str | None = None,
+    ) -> tuple[dict, ...]:
+        with closing(self._connect()) as db:
+            if left_provider_id is None and right_provider_id is None:
+                rows = db.execute(
+                    "SELECT * FROM provider_identity_review_events ORDER BY event_id"
+                ).fetchall()
+            else:
+                rows = db.execute(
+                    """SELECT * FROM provider_identity_review_events
+                       WHERE (? IS NULL OR left_provider_id=? OR right_provider_id=?)
+                         AND (? IS NULL OR left_provider_id=? OR right_provider_id=?)
+                       ORDER BY event_id""",
+                    (left_provider_id, left_provider_id, left_provider_id,
+                     right_provider_id, right_provider_id, right_provider_id),
+                ).fetchall()
+        return tuple({
+            "event_id": row["event_id"],
+            "left_provider_id": row["left_provider_id"],
+            "right_provider_id": row["right_provider_id"],
+            "decision": row["decision"],
+            "reviewer_id": row["reviewer_id"],
+            "reason": row["reason"],
+            "evidence_references": tuple(json.loads(row["evidence_references_json"])),
+            "reviewed_at_utc": row["reviewed_at_utc"],
+        } for row in rows)
+
     def get_candidate(self, provider_id: str) -> dict | None:
         with closing(self._connect()) as db:
             candidate = db.execute(
@@ -182,6 +787,10 @@ class ProviderCandidateRegistry:
             datetime.fromisoformat(event["reviewed_at_utc"]) if is_approved else None
         )
         data["assessment"] = ProviderSourceCandidate(**candidate_data).assessment()
+        freshness = self.evidence_freshness(provider_id, now_utc=now_utc)
+        data["evidence_freshness"] = freshness
+        if data["current_decision"] == "approved" and not freshness["eligible"]:
+            data["current_decision"] = "approved_evidence_not_fresh"
         return data
 
     def review_history(self, provider_id: str) -> tuple[dict, ...]:
@@ -236,5 +845,7 @@ class ProviderCandidateRegistry:
                 else assessment.eligible_for_historical_benchmark
             )
             if allowed:
-                eligible.append(row["provider_id"])
+                freshness = self.evidence_freshness(row["provider_id"], now_utc=now_utc)
+                if freshness["eligible"]:
+                    eligible.append(row["provider_id"])
         return tuple(sorted(eligible))
