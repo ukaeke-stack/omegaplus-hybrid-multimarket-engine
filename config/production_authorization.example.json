@@ -56,7 +56,7 @@
     "source": "deployment_secret_manager_or_protected_ci_environment",
     "required_bindings_are_platform_specific": true
   },
-  "granted_on_utc_date": "2026-12-17",
+  "granted_on_utc_date": "2026-12-18",
   "wagering_authorization": {
     "status": "granted_subject_to_controls",
     "scope": "optional_per_user_automated_wager_execution",
@@ -70,6 +70,9 @@
     "user_and_global_emergency_stop_required": true,
     "jurisdiction_and_bookmaker_terms_review_required": true,
     "paper_trading_and_integration_conformance_required": true,
-    "live_execution_activated": false
+    "live_execution_activated": false,
+    "user_settings_default_enabled": false,
+    "platform_live_execution_default_enabled": false,
+    "account_credentials_stored_in_repository": false
   }
 }
