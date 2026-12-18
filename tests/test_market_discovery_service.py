@@ -15,6 +15,8 @@ def make_offer():
 
 
 class FakeAuthorizedAdapter:
+    provider_id = "licensed-feed"
+
     def fetch_market_offers(self):
         return [make_offer()]
 
@@ -111,3 +113,40 @@ def test_pending_training_is_not_dispatched_if_current_discovery_rejects_contrac
     assert len(rejected) == 1 and not rejected[0].eligible
     assert dispatched == []
     assert registry.pending_training() == pending
+
+
+
+def test_unallowlisted_provider_is_not_polled(tmp_path):
+    registry = MarketDiscoveryRegistry(tmp_path / "markets.sqlite")
+
+    class UnapprovedAdapter:
+        provider_id = "unapproved-feed"
+
+        def fetch_market_offers(self):
+            raise AssertionError("unallowlisted provider must not be contacted")
+
+    result = run_discovery_cycle(
+        [UnapprovedAdapter()], registry,
+        policy=DiscoveryPolicy(authorized_providers=frozenset({"licensed-feed"})),
+    )
+    assert result == ()
+    assert registry.list_markets() == ()
+
+
+def test_adapter_cannot_claim_another_providers_allowlist_entry(tmp_path):
+    registry = MarketDiscoveryRegistry(tmp_path / "markets.sqlite")
+
+    class MismatchedAdapter:
+        provider_id = "licensed-feed"
+
+        def fetch_market_offers(self):
+            from dataclasses import replace
+            return [replace(make_offer(), provider="different-provider")]
+
+    import pytest
+    with pytest.raises(ValueError, match="different provider"):
+        run_discovery_cycle(
+            [MismatchedAdapter()], registry,
+            policy=DiscoveryPolicy(authorized_providers=frozenset({"licensed-feed"})),
+        )
+    assert registry.list_markets() == ()
