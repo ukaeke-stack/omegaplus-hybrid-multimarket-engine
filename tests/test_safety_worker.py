@@ -85,3 +85,74 @@ def test_dead_letter_recovery_requires_actor_reason_and_evidence(tmp_path):
     assert history[-1]["actor"] == "safety-lead"
     assert history[-1]["detail"]["evidence_reference"] == "INC-2026-0042"
     registry.close()
+
+
+def test_worker_restart_recovers_expired_lease_from_durable_store(tmp_path):
+    database = str(tmp_path / "restart.sqlite")
+    registry_a = MarketEligibilityRegistry(database)
+    queue_a = SafetyOperationOutbox(registry_a)
+    request = queue_a.enqueue(
+        "market-restart", "suspended", reason="integrity alert",
+        actor="safety-operator", occurred_at_utc=NOW,
+    )
+    abandoned = queue_a.claim(
+        "worker-before-restart", now=NOW, lease_seconds=5,
+    )
+    assert abandoned["operation_id"] == request["operation_id"]
+    registry_a.close()
+
+    # Simulate a fresh process opening the same durable database.
+    registry_b = MarketEligibilityRegistry(database)
+    queue_b = SafetyOperationOutbox(registry_b)
+    worker = SafetyOperationWorker(queue_b, worker_id="worker-after-restart")
+    early = worker.process_one(now=NOW + timedelta(seconds=4))
+    assert early["status"] == "idle"
+    recovered = worker.process_one(now=NOW + timedelta(seconds=6))
+    assert recovered["status"] == "committed"
+    assert recovered["operation_id"] == request["operation_id"]
+    assert registry_b.get_state("market-restart")["state"] == "suspended"
+    history = queue_b.get(request["operation_id"])["events"]
+    assert [event["event_type"] for event in history] == [
+        "requested", "claimed", "claimed", "committed"
+    ]
+    registry_b.close()
+
+
+def test_two_worker_instances_on_separate_connections_process_request_once(tmp_path):
+    database = str(tmp_path / "multi-connection.sqlite")
+    registry_a = MarketEligibilityRegistry(database, lock_timeout_seconds=5)
+    queue_a = SafetyOperationOutbox(registry_a)
+    request = queue_a.enqueue(
+        "market-concurrent", "rejected", reason="source provenance failed",
+        actor="safety-operator", occurred_at_utc=NOW,
+    )
+    registry_b = MarketEligibilityRegistry(database, lock_timeout_seconds=5)
+    queue_b = SafetyOperationOutbox(registry_b)
+    workers = [
+        SafetyOperationWorker(queue_a, worker_id="worker-a"),
+        SafetyOperationWorker(queue_b, worker_id="worker-b"),
+    ]
+    barrier = __import__("threading").Barrier(3)
+    results = []
+
+    def run(worker):
+        barrier.wait()
+        results.append(worker.process_one(now=NOW + timedelta(seconds=1)))
+
+    threads = [__import__("threading").Thread(target=run, args=(worker,))
+               for worker in workers]
+    for thread in threads:
+        thread.start()
+    barrier.wait()
+    for thread in threads:
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+
+    assert sum(result["status"] == "committed" for result in results) == 1
+    assert sum(result["status"] == "idle" for result in results) == 1
+    operation = queue_a.get(request["operation_id"])
+    assert operation["status"] == "committed"
+    assert sum(event["event_type"] == "committed" for event in operation["events"]) == 1
+    assert registry_a.get_state("market-concurrent")["state"] == "rejected"
+    registry_a.close()
+    registry_b.close()
