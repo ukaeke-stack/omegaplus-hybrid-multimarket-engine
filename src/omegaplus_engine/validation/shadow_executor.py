@@ -133,8 +133,15 @@ def execute_claimed_shadow_run(
     maximum_model_age: timedelta,
     minimum_lead: timedelta = timedelta(minutes=5),
     attempt: int = 1,
+    lease_guard: Callable[[], object] | None = None,
 ) -> dict[str, object]:
-    """Verify every persisted input, then issue exactly one Over 2.5 shadow forecast."""
+    """Verify inputs and issue one Over 2.5 shadow forecast.
+
+    A supervised caller supplies a guard that renews/validates its current
+    fencing token. It is checked immediately before durable side effects.
+    """
+    if lease_guard is not None:
+        lease_guard()
     now = _aware(now_utc, "now_utc")
     if not isinstance(run_id, str) or not run_id.strip():
         raise ValueError("run_id must be non-empty")
