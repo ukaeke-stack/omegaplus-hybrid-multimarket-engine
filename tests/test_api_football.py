@@ -224,7 +224,7 @@ def test_results_import_records_immutable_run_and_quality_report():
     class Client:
         last_quota = {"x-ratelimit-requests-remaining": "80", "set-cookie": "ignored"}
 
-        def fetch_completed_fixtures(self, date):
+        def fetch_completed_fixtures(self, date, *, timezone_name="Africa/Lagos"):
             return [fixture(), fixture(status="NS", fixture_id=988)]
 
     store = CanonicalMatchStore()
@@ -252,7 +252,7 @@ def test_repeated_results_import_reuses_observation_but_records_new_run():
     from omegaplus_engine.data.results_ingestion_ledger import ResultsIngestionRunLedger
 
     class Client:
-        def fetch_completed_fixtures(self, date):
+        def fetch_completed_fixtures(self, date, *, timezone_name="Africa/Lagos"):
             return [fixture()]
 
     store = CanonicalMatchStore()
