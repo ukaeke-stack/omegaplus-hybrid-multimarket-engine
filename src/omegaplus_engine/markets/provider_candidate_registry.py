@@ -126,6 +126,8 @@ class ProviderCandidateRegistry:
         if decision == "approved":
             if valid_from is None or valid_until is None:
                 raise ValueError("approval requires explicit validity bounds")
+            if valid_from < timestamp:
+                raise ValueError("approval cannot become valid before its review timestamp")
             if valid_until <= valid_from:
                 raise ValueError("approval validity end must follow its start")
         elif valid_from is not None or valid_until is not None:
@@ -158,10 +160,19 @@ class ProviderCandidateRegistry:
                    ORDER BY event_id DESC LIMIT 1""", (provider_id,)
             ).fetchone()
         data = json.loads(candidate["candidate_json"])
-        data["current_decision"] = event["decision"] if event else "unreviewed"
+        is_approved = event is not None and event["decision"] == "approved"
+        now_utc = datetime.now(timezone.utc)
+        active_approval = bool(
+            is_approved and event["valid_from_utc"] and event["valid_until_utc"]
+            and event["valid_from_utc"] <= now_utc.isoformat()
+            and now_utc.isoformat() < event["valid_until_utc"]
+        )
+        data["current_decision"] = (
+            "approved" if active_approval else "expired" if is_approved else event["decision"] if event else "unreviewed"
+        )
         data["reviewer_id"] = event["reviewer_id"] if event else None
         data["reviewed_at_utc"] = event["reviewed_at_utc"] if event else None
-        is_approved = event is not None and event["decision"] == "approved"
+        is_approved = active_approval
         candidate_data = {
             key: data[key] for key in ProviderSourceCandidate.__dataclass_fields__
         }
