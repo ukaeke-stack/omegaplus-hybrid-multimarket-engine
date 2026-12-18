@@ -65,3 +65,12 @@ def test_user_account_scope_mismatch_is_denied():
     from dataclasses import replace
     result = authorize_wager(replace(request, user_id="someone-else"), user, platform)
     assert result.decision is WagerDecision.DENY
+
+def test_daily_loss_limit_includes_worst_case_new_stake():
+    platform, user, request = setup()
+    from dataclasses import replace
+    result = authorize_wager(
+        replace(request, current_daily_loss=Decimal("60"), stake=Decimal("20")),
+        user, platform,
+    )
+    assert "daily_loss_limit_exceeded" in result.reasons
