@@ -59,3 +59,8 @@ The function is a scheduler tick, not a daemon. It requires an external supervis
 ### Poll-lease renewal boundary
 
 The durable polling registry now exposes token-bound lease renewal for long-running provider requests. Renewal is accepted only while the caller's exact lease is still live; expired or superseded workers cannot revive or extend it. The renewal primitive is covered by persistence, wrong-token, and expiry tests. The current scheduled discovery tick does not run a heartbeat thread or automatically renew leases while an adapter call is blocked. A supervised runner must integrate periodic renewal before it is used with feeds whose response time can exceed the configured lease. This is not a distributed lease service.
+
+
+### Provider offer freshness gate
+
+Scheduled discovery now requires every offer to carry a timezone-aware `source_observed_at` timestamp supplied by the provider adapter from provider metadata. The scheduler rejects the entire provider response for that tick if any offer lacks the timestamp, exceeds the configured maximum age (default five minutes), or is beyond the permitted future clock skew (default 30 seconds). Rejected provider responses are backed off and contribute no discovery or training evidence. These timestamps are assertions made by the adapter; a production adapter must preserve source timestamps and establish trustworthy provider clock/provenance. The scheduler does not independently prove the provider's clock or signature. Direct non-scheduled discovery remains a normalization primitive and does not itself enforce freshness.
