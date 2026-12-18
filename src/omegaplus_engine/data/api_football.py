@@ -217,3 +217,66 @@ def import_completed_fixtures(
         "completed_results_persisted_or_reused": imported,
         "non_final_or_unsettled_skipped": skipped,
     }
+
+
+def fixture_to_record(
+    fixture: dict, *, retrieved_at_utc: datetime | None = None
+):
+    """Convert fixture metadata without inventing a score or result."""
+    from omegaplus_engine.data.fixture_store import FixtureRecord
+
+    if not isinstance(fixture, dict):
+        raise ValueError("fixture must be an object")
+    try:
+        info = fixture["fixture"]
+        record = FixtureRecord(
+            fixture_id=f"api-football:{info['id']}",
+            kickoff_utc=datetime.fromisoformat(str(info["date"]).replace("Z", "+00:00")),
+            competition=fixture["league"]["name"],
+            home_team=fixture["teams"]["home"]["name"],
+            away_team=fixture["teams"]["away"]["name"],
+            status=info["status"]["short"],
+            source="api-football",
+            retrieved_at_utc=retrieved_at_utc or datetime.now(timezone.utc),
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ApiFootballError("API-Football fixture is missing required fields.") from exc
+    if isinstance(info.get("id"), bool) or not isinstance(info.get("id"), int) or info["id"] <= 0:
+        raise ApiFootballError("API-Football fixture has an invalid provider ID.")
+    if record.kickoff_utc.tzinfo is None or record.kickoff_utc.utcoffset() is None:
+        raise ApiFootballError("API-Football kickoff timestamp is missing timezone information.")
+    if record.retrieved_at_utc.tzinfo is None or record.retrieved_at_utc.utcoffset() is None:
+        raise ValueError("retrieved_at_utc must be timezone-aware")
+    if not all(isinstance(v, str) and v.strip() for v in (
+        record.competition, record.home_team, record.away_team, record.status
+    )):
+        raise ApiFootballError("API-Football fixture has missing competition, team, or status data.")
+    return FixtureRecord(
+        fixture_id=record.fixture_id,
+        kickoff_utc=record.kickoff_utc.astimezone(timezone.utc),
+        competition=record.competition.strip(),
+        home_team=record.home_team.strip(),
+        away_team=record.away_team.strip(),
+        status=record.status.strip(),
+        source=record.source,
+        retrieved_at_utc=record.retrieved_at_utc.astimezone(timezone.utc),
+    )
+
+
+def import_fixture_observations(
+    client: ApiFootballClient,
+    store,
+    date: str,
+    *,
+    timezone_name: str = "Africa/Lagos",
+    retrieved_at_utc: datetime | None = None,
+) -> dict[str, int]:
+    """Persist every fixture status for a Nigeria-local calendar date."""
+    fixtures = client.fetch_completed_fixtures(date, timezone_name=timezone_name)
+    stored = 0
+    for fixture in fixtures:
+        store.record_observation(
+            fixture_to_record(fixture, retrieved_at_utc=retrieved_at_utc)
+        )
+        stored += 1
+    return {"provider_fixtures_received": len(fixtures), "fixture_observations_persisted_or_reused": stored}
