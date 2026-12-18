@@ -104,3 +104,51 @@ def test_boolean_pagination_total_is_rejected():
 
     with pytest.raises(ApiFootballError, match="pagination"):
         discover_competitions(Client())
+
+
+def test_historical_season_audit_reports_missing_years():
+    from omegaplus_engine.data.competition_catalog import audit_historical_season_coverage
+
+    rows = [
+        Competition(111, "Nigeria Premier League", "League", "Nigeria", "NG", (2023, 2025), 2025)
+    ]
+    report = audit_historical_season_coverage(
+        rows, country="Nigeria", name_terms=("Premier League",),
+        required_seasons=(2023, 2024, 2025),
+    )
+    assert report["coverage_status"] == "incomplete"
+    assert report["matches"][0]["missing_required_seasons"] == [2024]
+    assert report["subscription_entitlement"] == "not_verified"
+
+
+def test_historical_season_audit_does_not_guess_ambiguous_competition():
+    from omegaplus_engine.data.competition_catalog import audit_historical_season_coverage
+
+    rows = [
+        Competition(111, "Premier League", "League", "Nigeria", "NG", (2025,), 2025),
+        Competition(222, "Premier League Women", "League", "Nigeria", "NG", (2025,), 2025),
+    ]
+    report = audit_historical_season_coverage(
+        rows, country="Nigeria", name_terms=("Premier League",),
+        required_seasons=(2025,),
+    )
+    assert report["coverage_status"] == "ambiguous"
+    assert report["candidate_count"] == 2
+
+
+def test_historical_season_audit_reports_not_observed():
+    from omegaplus_engine.data.competition_catalog import audit_historical_season_coverage
+
+    report = audit_historical_season_coverage(
+        [], country="Nigeria", name_terms=("NPFL",), required_seasons=(2024, 2025)
+    )
+    assert report["coverage_status"] == "not_observed"
+    assert report["matches"] == []
+
+
+def test_historical_season_audit_validates_required_years():
+    from omegaplus_engine.data.competition_catalog import audit_historical_season_coverage
+    import pytest
+
+    with pytest.raises(ValueError):
+        audit_historical_season_coverage([], required_seasons=(2025, True))
