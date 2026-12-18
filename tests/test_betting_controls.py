@@ -74,3 +74,13 @@ def test_daily_loss_limit_includes_worst_case_new_stake():
         user, platform,
     )
     assert "daily_loss_limit_exceeded" in result.reasons
+
+def test_user_and_platform_emergency_stops_deny_execution():
+    platform, user, request = setup()
+    from dataclasses import replace
+    assert "user_emergency_stop_active" in authorize_wager(
+        request, replace(user, emergency_stop_active=True), platform
+    ).reasons
+    assert "platform_emergency_stop_active" in authorize_wager(
+        request, user, replace(platform, emergency_stop_active=True)
+    ).reasons
