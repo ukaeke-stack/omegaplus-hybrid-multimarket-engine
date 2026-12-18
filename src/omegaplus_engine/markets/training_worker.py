@@ -177,6 +177,33 @@ class SQLiteTrainingWorker:
                 attempt=attempt,
             )
 
+    def renew(
+        self, claim: TrainingJobClaim, *, now: datetime, lease_seconds: int = 120,
+    ) -> datetime:
+        """Extend the current unexpired lease; stale workers cannot renew."""
+        if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or lease_seconds <= 0:
+            raise ValueError("lease_seconds must be a positive integer")
+        current = _utc(now)
+        current_text = _stamp(current)
+        expires = current + timedelta(seconds=lease_seconds)
+        expires_text = _stamp(expires)
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute(
+                """UPDATE training_jobs SET lease_expires_at=?,updated_at=?
+                   WHERE idempotency_key=? AND status='processing'
+                     AND lease_owner=? AND lease_token=? AND lease_expires_at>?""",
+                (expires_text, current_text, claim.idempotency_key,
+                 claim.worker_id, claim.lease_token, current_text),
+            )
+            if cursor.rowcount != 1:
+                db.rollback()
+                raise TrainingLeaseLost("training lease is no longer current")
+            self._event(db, claim.idempotency_key, "lease_renewed",
+                        claim.worker_id, claim.attempt, current_text)
+            db.commit()
+        return expires
+
     def complete(self, claim: TrainingJobClaim, *, now: datetime) -> bool:
         current_text = _stamp(now)
         with closing(self._connect()) as db:
@@ -199,7 +226,7 @@ class SQLiteTrainingWorker:
                 raise TrainingLeaseLost("training lease expired before completion")
             db.execute(
                 """UPDATE training_jobs SET status='completed',completed_at=?,
-                   updated_at=?,lease_owner=NULL,lease_expires_at=NULL
+                   updated_at=?,lease_owner=NULL,lease_token=NULL,lease_expires_at=NULL
                    WHERE idempotency_key=?""",
                 (current_text, current_text, claim.idempotency_key),
             )
