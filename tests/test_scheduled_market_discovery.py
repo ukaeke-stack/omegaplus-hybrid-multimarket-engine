@@ -19,7 +19,7 @@ def offer():
         settlement_rules="90 minutes only", source_authorized=True,
         data_coverage=.9, settlement_reliability=.99, sample_size=900,
         source_quality=.9, competition_coverage=.7, usefulness=.8,
-        resource_cost=5,
+        resource_cost=5, source_observed_at=NOW,
     )
 
 
@@ -116,3 +116,41 @@ def test_unallowlisted_adapter_is_never_contacted(tmp_path):
     )
     assert adapter.calls == 0
     assert result.skipped_providers == ("unapproved",)
+
+
+def test_stale_provider_offer_is_rejected_before_discovery(tmp_path):
+    market_registry, poll_registry = setup(tmp_path)
+    stale = replace(offer(), source_observed_at=NOW.replace(year=2025))
+    adapter = Adapter(response=[stale])
+    result = run_scheduled_discovery_cycle(
+        [adapter], market_registry, poll_registry, now=NOW,
+        intervals_seconds={"licensed-feed": 60},
+        policy=DiscoveryPolicy(authorized_providers=ALLOWED),
+    )
+    assert result.discoveries == ()
+    assert result.failures[0].error_code == "ValueError"
+    assert market_registry.list_markets() == ()
+
+
+def test_missing_provider_timestamp_is_rejected(tmp_path):
+    market_registry, poll_registry = setup(tmp_path)
+    missing = replace(offer(), source_observed_at=None)
+    result = run_scheduled_discovery_cycle(
+        [Adapter(response=[missing])], market_registry, poll_registry, now=NOW,
+        intervals_seconds={"licensed-feed": 60},
+        policy=DiscoveryPolicy(authorized_providers=ALLOWED),
+    )
+    assert result.discoveries == ()
+    assert result.failures[0].error_code == "ValueError"
+
+
+def test_future_provider_timestamp_beyond_skew_is_rejected(tmp_path):
+    market_registry, poll_registry = setup(tmp_path)
+    future = replace(offer(), source_observed_at=NOW.replace(hour=9))
+    result = run_scheduled_discovery_cycle(
+        [Adapter(response=[future])], market_registry, poll_registry, now=NOW,
+        intervals_seconds={"licensed-feed": 60},
+        policy=DiscoveryPolicy(authorized_providers=ALLOWED),
+    )
+    assert result.discoveries == ()
+    assert result.failures[0].error_code == "ValueError"
