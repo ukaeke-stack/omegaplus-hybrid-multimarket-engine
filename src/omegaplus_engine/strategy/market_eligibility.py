@@ -153,6 +153,52 @@ class MarketEligibilityRegistry:
         return {"event_id": event_id, **payload}
 
 
+    def set_state_with_retry(
+        self, market_id: str, state: MarketEligibilityState | str, *,
+        reason: str, actor: str, occurred_at_utc: datetime,
+        evidence_fingerprint: str | None = None,
+        max_attempts: int = 3,
+        initial_backoff_seconds: float = 0.05,
+        max_backoff_seconds: float = 0.5,
+    ) -> dict:
+        """Retry transient SQLite lock contention without changing event identity.
+
+        This is an in-process bounded retry, not a durable queue. Callers must
+        treat exhaustion as an unconfirmed state change and escalate it.
+        """
+        import time
+
+        if isinstance(max_attempts, bool) or not isinstance(max_attempts, int) or max_attempts < 1:
+            raise ValueError("max_attempts must be a positive integer")
+        for name, value in (
+            ("initial_backoff_seconds", initial_backoff_seconds),
+            ("max_backoff_seconds", max_backoff_seconds),
+        ):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+                raise ValueError(f"{name} must be a finite non-negative number")
+        if max_backoff_seconds < initial_backoff_seconds:
+            raise ValueError("max_backoff_seconds must be at least initial_backoff_seconds")
+
+        for attempt in range(max_attempts):
+            try:
+                return self.set_state(
+                    market_id, state, reason=reason, actor=actor,
+                    occurred_at_utc=occurred_at_utc,
+                    evidence_fingerprint=evidence_fingerprint,
+                )
+            except sqlite3.OperationalError as exc:
+                message = str(exc).casefold()
+                if not any(token in message for token in ("locked", "busy")) or attempt + 1 >= max_attempts:
+                    raise
+                delay = min(
+                    max_backoff_seconds,
+                    initial_backoff_seconds * (2 ** attempt),
+                )
+                if delay:
+                    time.sleep(delay)
+        raise RuntimeError("unreachable retry state")
+
+
     @contextmanager
     def forecast_guard(self, market_id: str):
         """Reserve a brief eligibility-sensitive operation against suspension.
