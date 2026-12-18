@@ -628,10 +628,17 @@ class ProviderCandidateRegistry:
                    WHERE event_type IN ('claimed','reclaimed')
                    GROUP BY provider_id,evidence_kind"""
             ).fetchall()
+            failure_rows = db.execute(
+                """SELECT provider_id,evidence_kind,COUNT(*) AS failures
+                   FROM provider_evidence_retry_lease_events
+                   WHERE event_type='worker_error'
+                   GROUP BY provider_id,evidence_kind"""
+            ).fetchall()
 
         retries = {(r["provider_id"], r["evidence_kind"]): dict(r) for r in retry_rows}
         leases = {(r["provider_id"], r["evidence_kind"]): dict(r) for r in lease_rows}
         attempts = {(r["provider_id"], r["evidence_kind"]): int(r["attempts"]) for r in attempt_rows}
+        failures = {(r["provider_id"], r["evidence_kind"]): int(r["failures"]) for r in failure_rows}
         items = []
         counts = {
             "scheduled_due": 0, "scheduled_future": 0, "active_leases": 0,
@@ -676,7 +683,8 @@ class ProviderCandidateRegistry:
                 evidence_status = freshness[kind]["status"]
                 if evidence_status != "fresh":
                     counts["stale_or_missing_evidence"] += 1
-                repeated = attempt_count > 1 and lease_state == "worker_error"
+                worker_error_count = failures.get(key, 0)
+                repeated = worker_error_count >= 2
                 if repeated:
                     counts["repeated_failures"] += 1
                 items.append({
@@ -687,6 +695,7 @@ class ProviderCandidateRegistry:
                     "lease_state": lease_state, "lease_expires_at_utc": lease_expiry,
                     "lease_reason_code": lease.get("reason_code") if lease else None,
                     "attempt_count": attempt_count, "attempts_exhausted": exhausted,
+                    "worker_error_count": worker_error_count,
                     "evidence_status": evidence_status,
                     "evidence_checked_at_utc": freshness[kind].get("checked_at_utc"),
                     "repeated_worker_failure": repeated,
