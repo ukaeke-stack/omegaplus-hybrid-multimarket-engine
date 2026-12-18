@@ -156,3 +156,37 @@ def test_settlement_audit_rejects_tampering_and_update():
     with pytest.raises((ValueError, KeyError, TypeError)):
         ledger.load_verified_settlement_audit()
     ledger.close()
+
+
+def test_cross_store_integrity_verifier_accepts_matching_settlement_and_audit():
+    ledger, item = make_ledger()
+    policy = ResultSourceTrustPolicy(frozenset({"source-a", "source-b"}))
+    settle_shadow_from_verified_results(
+        ledger, item.market_id, item.candidate_id, make_records(), policy
+    )
+    report = ledger.verify_verified_settlement_integrity()
+    assert report["valid"] is True
+    assert report["settlement_count"] == 1
+    assert report["audit_event_count"] == 1
+    assert report["matched_count"] == 1
+    assert report["issues"] == []
+    ledger.close()
+
+
+def test_cross_store_integrity_verifier_detects_settlement_payload_tampering():
+    ledger, item = make_ledger()
+    policy = ResultSourceTrustPolicy(frozenset({"source-a", "source-b"}))
+    settle_shadow_from_verified_results(
+        ledger, item.market_id, item.candidate_id, make_records(), policy
+    )
+    ledger._connection.execute("DROP TRIGGER shadow_settlements_no_update")
+    ledger._connection.execute(
+        "UPDATE shadow_settlements SET payload_json='{}' "
+        "WHERE market_id=? AND candidate_id=? AND match_id=?",
+        (item.market_id, item.candidate_id, "fixture-39"),
+    )
+    report = ledger.verify_verified_settlement_integrity()
+    assert report["valid"] is False
+    assert "settlement_payload_not_canonical" in report["issues"]
+    assert "settlement_fingerprint_mismatch" in report["issues"]
+    ledger.close()
