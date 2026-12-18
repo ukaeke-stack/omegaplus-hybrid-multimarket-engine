@@ -44,8 +44,13 @@ def test_evaluator_detects_dead_letters_expired_leases_and_old_queue_age(tmp_pat
                error="permanent", retryable=False, now=NOW - timedelta(minutes=8))
     queue.claim("worker-expire", now=NOW - timedelta(minutes=7), lease_seconds=1)
     # Keep a separate pending item: dead-lettered items are not unresolved queue age.
-    queue.enqueue("market-old-pending", "suspended", reason="awaiting review", actor="operator",
-                  occurred_at_utc=NOW - timedelta(minutes=10))
+    pending = queue.enqueue("market-old-pending", "suspended", reason="awaiting review", actor="operator",
+                             occurred_at_utc=NOW - timedelta(minutes=10))
+    # enqueue timestamps creation using wall-clock time; age audit is based on persisted creation time.
+    registry._db.execute(
+        "UPDATE safety_operations SET created_at_utc=? WHERE operation_id=?",
+        ((NOW - timedelta(minutes=10)).isoformat().replace("+00:00", "Z"), pending["operation_id"]),
+    )
     report = SafetyAlertEvaluator(
         oldest_unresolved_after_seconds=60,
     ).evaluate(now=NOW, outbox=queue)
