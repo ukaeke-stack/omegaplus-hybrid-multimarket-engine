@@ -160,6 +160,22 @@ class ProviderPollingRegistry:
             db.commit()
         return current + timedelta(seconds=self.lease_seconds)
 
+
+    def owns_active_lease(self, provider_id: str, *, lease_token: str,
+                          now: datetime) -> bool:
+        """Check whether this worker still owns a non-expired lease."""
+        stamp = _utc(now).isoformat()
+        with closing(self._connect()) as db:
+            row = db.execute(
+                "SELECT lease_until, lease_token FROM provider_poll_state WHERE provider_id=?",
+                (provider_id,),
+            ).fetchone()
+        return bool(
+            row is not None and row["lease_until"] is not None
+            and row["lease_until"] > stamp
+            and secrets.compare_digest(row["lease_token"] or "", lease_token)
+        )
+
     def finish(self, provider_id: str, *, lease_token: str, success: bool,
                now: datetime, error_code: str | None = None) -> None:
         if not isinstance(lease_token, str) or not lease_token:
