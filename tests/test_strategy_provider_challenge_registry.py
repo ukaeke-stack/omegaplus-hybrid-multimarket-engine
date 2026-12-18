@@ -58,3 +58,37 @@ def test_rejects_invalid_lifetime_and_missing_identity():
     with pytest.raises(ValueError, match="lifetime"):
         registry.issue(market_id="draw", provider_id="provider-a", now=NOW,
                        lifetime=timedelta(minutes=3))
+
+
+def test_atomic_consumption_is_exact_and_one_time():
+    registry = SQLiteProviderChallengeRegistry()
+    item = registry.issue(market_id="draw", provider_id="provider-a", now=NOW)
+    args = {
+        "request_id": item.request_id, "nonce": item.nonce,
+        "market_id": item.market_id, "provider_id": item.provider_id,
+        "issued_at": item.issued_at, "expires_at": item.expires_at,
+        "now": NOW + timedelta(seconds=1),
+    }
+    assert registry.consume(**{**args, "nonce": "wrong"}) is False
+    assert registry.consume(**args) is True
+    assert registry.consume(**args) is False
+    with pytest.raises(ValueError, match="already been consumed"):
+        registry.resolve(market_id="draw", request_id=item.request_id,
+                         provider_id="provider-a", now=NOW + timedelta(seconds=2))
+
+
+def test_atomic_consumption_survives_registry_restart(tmp_path):
+    path = str(tmp_path / "challenges.sqlite")
+    first = SQLiteProviderChallengeRegistry(path)
+    item = first.issue(market_id="draw", provider_id="provider-a", now=NOW)
+    assert first.consume(
+        request_id=item.request_id, nonce=item.nonce, market_id=item.market_id,
+        provider_id=item.provider_id, issued_at=item.issued_at,
+        expires_at=item.expires_at, now=NOW + timedelta(seconds=1),
+    ) is True
+    first.close()
+    second = SQLiteProviderChallengeRegistry(path)
+    with pytest.raises(ValueError, match="already been consumed"):
+        second.resolve(market_id="draw", request_id=item.request_id,
+                       provider_id="provider-a", now=NOW + timedelta(seconds=2))
+    second.close()
