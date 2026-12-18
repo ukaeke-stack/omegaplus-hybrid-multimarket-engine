@@ -143,3 +143,41 @@ def test_checkpoint_creator_rejects_non_datetime_issue_time():
     with pytest.raises(TypeError, match="datetime"):
         create_signed_checkpoint(ledger, ledger_id="production-audit", key_id="kms:key-7",
                                  algorithm="test-only", sign=signer, issued_at_utc="2026-12-18T00:00:00Z")
+
+
+def test_expected_checkpoint_requires_independently_supplied_latest_anchor():
+    ledger = make_ledger()
+    first = checkpoint(ledger, 1, datetime(2026, 12, 18, 2, tzinfo=timezone.utc))
+    latest = checkpoint(ledger, 2, datetime(2026, 12, 18, 3, tzinfo=timezone.utc))
+    from omegaplus_engine.data.signed_audit_checkpoint import verify_expected_checkpoint
+    report = verify_expected_checkpoint(
+        (first, latest), latest, ledger, ledger_id="production-audit",
+        verify_signature=verifier,
+    )
+    assert report.valid is True
+    assert report.observed_latest_sequence == 2
+
+
+def test_expected_checkpoint_detects_omitted_newest_archive():
+    ledger = make_ledger()
+    retained_latest = checkpoint(ledger, 2, datetime(2026, 12, 18, 3, tzinfo=timezone.utc))
+    stale = checkpoint(ledger, 1, datetime(2026, 12, 18, 2, tzinfo=timezone.utc))
+    from omegaplus_engine.data.signed_audit_checkpoint import verify_expected_checkpoint
+    report = verify_expected_checkpoint(
+        (stale,), retained_latest, ledger, ledger_id="production-audit",
+        verify_signature=verifier,
+    )
+    assert report.valid is False
+    assert "expected_checkpoint_missing_or_not_latest" in report.issues
+
+
+def test_expected_checkpoint_rejects_empty_archive_history():
+    ledger = make_ledger()
+    latest = checkpoint(ledger, 2, datetime(2026, 12, 18, 3, tzinfo=timezone.utc))
+    from omegaplus_engine.data.signed_audit_checkpoint import verify_expected_checkpoint
+    report = verify_expected_checkpoint(
+        (), latest, ledger, ledger_id="production-audit",
+        verify_signature=verifier,
+    )
+    assert report.valid is False
+    assert "checkpoint_history_empty" in report.issues
