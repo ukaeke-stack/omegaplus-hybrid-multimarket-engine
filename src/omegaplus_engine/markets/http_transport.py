@@ -1,18 +1,24 @@
-"""Bounded, HTTPS-only JSON transport for approved provider adapters.
-
-This helper does not choose provider URLs or credentials. Callers must supply
-an independently approved endpoint and the minimum credentials permitted by
-that provider's terms and authorization.
-"""
+"""Bounded, HTTPS-only JSON transport for approved provider adapters."""
 from __future__ import annotations
 
 import json
 import math
 import socket
+from dataclasses import dataclass
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderJSONResponse:
+    """Parsed JSON plus exact response bytes and response metadata."""
+
+    payload: Any
+    raw_body: bytes
+    status_code: int
+    headers: tuple[tuple[str, str], ...]
 
 
 class ProviderHTTPError(RuntimeError):
@@ -36,12 +42,13 @@ def fetch_https_json(
     method: str = "GET",
     body: bytes | None = None,
     max_response_bytes: int = 2_000_000,
+    return_response: bool = False,
 ) -> Any:
-    """Fetch one JSON response with bounded socket timeout and body size.
+    """Fetch JSON over HTTPS with bounded socket timeout and response size.
 
-    Redirects are rejected to prevent credentials or requests being forwarded
-    to an unreviewed destination. The timeout is a per-blocking-I/O socket
-    timeout, not a hard wall-clock deadline for arbitrary caller code.
+    When return_response is true, retain the exact bytes and safe response
+    metadata needed for point-in-time evidence capture. The timeout is a
+    per-blocking-I/O socket timeout, not a hard deadline for caller code.
     """
     if not isinstance(url, str) or not url.strip():
         raise ValueError("provider URL must be non-empty")
@@ -50,8 +57,7 @@ def fetch_https_json(
         raise ValueError("provider URL must be HTTPS and contain no embedded credentials")
     if parsed.fragment:
         raise ValueError("provider URL must not contain a fragment")
-    if (isinstance(timeout_seconds, bool)
-            or not isinstance(timeout_seconds, (int, float))
+    if (isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float))
             or not math.isfinite(timeout_seconds) or timeout_seconds <= 0):
         raise ValueError("timeout_seconds must be finite and positive")
     if (isinstance(max_response_bytes, bool) or not isinstance(max_response_bytes, int)
@@ -71,9 +77,9 @@ def fetch_https_json(
     opener = build_opener(_NoRedirectHandler())
     try:
         with opener.open(request, timeout=float(timeout_seconds)) as response:
-            status = getattr(response, "status", 200)
+            status = int(getattr(response, "status", 200))
             if not 200 <= status < 300:
-                raise ProviderHTTPError(int(status))
+                raise ProviderHTTPError(status)
             content_length = response.headers.get("Content-Length")
             if content_length is not None:
                 try:
@@ -84,6 +90,10 @@ def fetch_https_json(
                         raise
                     raise ValueError("provider returned an invalid Content-Length") from exc
             raw = response.read(max_response_bytes + 1)
+            response_headers = tuple(
+                (str(key), str(value)) for key, value in response.headers.items()
+                if str(key).lower() not in {"set-cookie", "authorization", "proxy-authorization"}
+            )
     except HTTPError as exc:
         if 300 <= exc.code < 400:
             raise ValueError("provider redirects are not followed") from None
@@ -97,6 +107,9 @@ def fetch_https_json(
     if len(raw) > max_response_bytes:
         raise ValueError("provider response exceeds configured size limit")
     try:
-        return json.loads(raw.decode("utf-8"))
+        payload = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         raise ValueError("provider response is not valid UTF-8 JSON") from None
+    if return_response:
+        return ProviderJSONResponse(payload, raw, status, response_headers)
+    return payload
