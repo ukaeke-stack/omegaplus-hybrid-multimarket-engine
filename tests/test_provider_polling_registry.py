@@ -134,3 +134,44 @@ def test_wrong_worker_cannot_renew_another_workers_lease(tmp_path):
     assert token
     with pytest.raises(RuntimeError, match="lease"):
         registry.renew("licensed-feed", lease_token="not-the-token", now=NOW)
+
+
+
+def test_quarantine_blocks_polling_until_explicit_reviewed_recovery(tmp_path):
+    registry = ProviderPollingRegistry(tmp_path / "polling.sqlite")
+    registry.register("provider-a", 60, authorized_providers=frozenset({"provider-a"}), now=NOW)
+    token = registry.claim_due("provider-a", authorized_providers=frozenset({"provider-a"}), now=NOW)
+    registry.quarantine(
+        "provider-a", lease_token=token, reason_code="stale_timestamp",
+        actor="scheduler", now=NOW,
+    )
+    assert registry.health("provider-a")["quarantine_reason"] == "stale_timestamp"
+    assert registry.claim_due(
+        "provider-a", authorized_providers=frozenset({"provider-a"}), now=NOW
+    ) is None
+    assert registry.events("provider-a")[0]["event_type"] == "quarantined"
+    registry.clear_quarantine(
+        "provider-a", reviewed_by="admin-review", reason="provider timestamp mapping fixed",
+        now=NOW,
+    )
+    assert registry.claim_due(
+        "provider-a", authorized_providers=frozenset({"provider-a"}), now=NOW
+    ) is not None
+    assert [event["event_type"] for event in registry.events("provider-a")] == [
+        "quarantined", "quarantine_cleared"
+    ]
+
+
+def test_quarantine_cannot_be_cleared_without_reviewer_reason(tmp_path):
+    registry = ProviderPollingRegistry(tmp_path / "polling.sqlite")
+    registry.register("provider-a", 60, authorized_providers=frozenset({"provider-a"}), now=NOW)
+    token = registry.claim_due("provider-a", authorized_providers=frozenset({"provider-a"}), now=NOW)
+    registry.quarantine(
+        "provider-a", lease_token=token, reason_code="invalid_timestamp",
+        actor="scheduler", now=NOW,
+    )
+    with pytest.raises(ValueError):
+        registry.clear_quarantine(
+            "provider-a", reviewed_by="", reason="",
+            now=NOW,
+        )
