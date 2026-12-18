@@ -114,41 +114,54 @@ class ObservationLedger:
         self.database = str(database)
         with self._connect() as connection:
             connection.executescript(_SCHEMA)
-            columns = {
-                row["name"]
-                for row in connection.execute("PRAGMA table_info(provider_observations)")
-            }
-            processing_columns = {
-                row["name"]
-                for row in connection.execute("PRAGMA table_info(observation_processing)")
-            }
-            for column in ("lease_token", "lease_owner", "lease_expires_at_utc"):
-                if column not in processing_columns:
-                    connection.execute(
-                        f"ALTER TABLE observation_processing ADD COLUMN {column} TEXT"
+            # Schema inspection and ALTER TABLE must share one write lock.
+            # Otherwise simultaneous first-start workers can both observe a
+            # missing column and race the same migration.
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                columns = {
+                    row["name"]
+                    for row in connection.execute(
+                        "PRAGMA table_info(provider_observations)"
                     )
-            if "response_status" not in columns:
-                connection.execute(
-                    "ALTER TABLE provider_observations ADD COLUMN response_status INTEGER"
-                )
-            if "response_headers_json" not in columns:
-                connection.execute(
-                    "ALTER TABLE provider_observations "
-                    "ADD COLUMN response_headers_json TEXT NOT NULL DEFAULT '{}'"
-                )
-            for column in (
-                "approval_reference",
-                "rights_review_reference",
-                "authorization_valid_from_utc",
-                "authorization_valid_until_utc",
-            ):
-                if column not in columns:
-                    connection.execute(
-                        f"ALTER TABLE provider_observations ADD COLUMN {column} TEXT"
+                }
+                processing_columns = {
+                    row["name"]
+                    for row in connection.execute(
+                        "PRAGMA table_info(observation_processing)"
                     )
+                }
+                for column in ("lease_token", "lease_owner", "lease_expires_at_utc"):
+                    if column not in processing_columns:
+                        connection.execute(
+                            f"ALTER TABLE observation_processing ADD COLUMN {column} TEXT"
+                        )
+                if "response_status" not in columns:
+                    connection.execute(
+                        "ALTER TABLE provider_observations ADD COLUMN response_status INTEGER"
+                    )
+                if "response_headers_json" not in columns:
+                    connection.execute(
+                        "ALTER TABLE provider_observations "
+                        "ADD COLUMN response_headers_json TEXT NOT NULL DEFAULT '{}'"
+                    )
+                for column in (
+                    "approval_reference",
+                    "rights_review_reference",
+                    "authorization_valid_from_utc",
+                    "authorization_valid_until_utc",
+                ):
+                    if column not in columns:
+                        connection.execute(
+                            f"ALTER TABLE provider_observations ADD COLUMN {column} TEXT"
+                        )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
 
     def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.database)
+        connection = sqlite3.connect(self.database, timeout=30)
         connection.row_factory = sqlite3.Row
         return connection
 
