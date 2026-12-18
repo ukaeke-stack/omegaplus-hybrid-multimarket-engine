@@ -125,3 +125,21 @@ provenance, and deployment operations.
 
 Until those prerequisites are completed, the engine must report "no qualified
 provider" rather than fabricate data or silently fall back to an unapproved feed.
+
+
+## MODEL-12 provider assessment carried into the core branch
+
+The 16 December 2026 documentation review did not qualify a complete historical
+benchmark source:
+
+| Candidate | What its reviewed documentation established | Unresolved gate |
+|---|---|---|
+| Sportmonks Football API v3 | Fixture kickoff timestamps, fixture state, historical fixtures | `last_processed_at` was not documented as first-publication time for each result |
+| football-data.org | Match UTC date, status, competition and season identifiers | No documented per-result publication/first-observed timestamp |
+| OpenLigaDB | Match date/time, league and team identifiers; community-maintained results | No per-result publication timestamp or sufficient independent completeness/timeliness assurance |
+| Football Fixtures API | Historical kickoff field and stable match/team identifiers | No demonstrated result-publication timestamp or immutable historical snapshots; commercial rights still require confirmation |
+| Football Soccer API | Advertised historical archive and match IDs | No demonstrated first-publication timestamps or independently archived point-in-time snapshots; terms require review |
+
+This is a documentation screen, not a provider certification, API test, legal
+opinion, or proof of account coverage. These providers remain candidates only;
+none is automatically connected or approved by the new source-discovery code.
