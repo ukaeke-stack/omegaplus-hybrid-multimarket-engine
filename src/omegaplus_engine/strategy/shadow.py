@@ -565,6 +565,81 @@ class ShadowForecastLedger:
             ))
         return IntegrityAuditLedger(entries=tuple(entries))
 
+    def verify_verified_settlement_integrity(self) -> dict:
+        """Cross-check every settlement row against exactly one valid audit event.
+
+        This is read-only. It verifies the audit hash chain, row fingerprints,
+        deterministic event IDs and bidirectional settlement/audit coverage.
+        """
+        audit = self.load_verified_settlement_audit()
+        with self._lock:
+            settlement_rows = self._connection.execute(
+                "SELECT market_id, candidate_id, match_id, payload_json, settlement_fingerprint "
+                "FROM shadow_settlements ORDER BY market_id, candidate_id, match_id"
+            ).fetchall()
+            audit_rows = self._connection.execute(
+                "SELECT sequence, event_id FROM shadow_settlement_audit_entries ORDER BY sequence"
+            ).fetchall()
+
+        issues: list[str] = []
+        if len(audit_rows) != len(audit.entries):
+            issues.append("audit_row_entry_count_mismatch")
+        for row, entry in zip(audit_rows, audit.entries):
+            if row["sequence"] != entry.sequence:
+                issues.append("audit_sequence_column_mismatch")
+            if row["event_id"] != entry.event.event_id:
+                issues.append("audit_event_id_column_mismatch")
+
+        events_by_id = {entry.event.event_id: entry.event for entry in audit.entries}
+        matched_event_ids: set[str] = set()
+        for row in settlement_rows:
+            try:
+                payload = json.loads(row["payload_json"])
+                if _json(payload) != row["payload_json"]:
+                    issues.append("settlement_payload_not_canonical")
+                expected_fp = _sha(payload)
+                if expected_fp != row["settlement_fingerprint"]:
+                    issues.append("settlement_fingerprint_mismatch")
+                if (
+                    payload.get("market_id") != row["market_id"]
+                    or payload.get("candidate_id") != row["candidate_id"]
+                    or payload.get("match_id") != row["match_id"]
+                ):
+                    issues.append("settlement_primary_key_payload_mismatch")
+                event_id = "shadow-settlement:" + row["settlement_fingerprint"]
+                event = events_by_id.get(event_id)
+                if event is None:
+                    issues.append("settlement_missing_audit_event")
+                    continue
+                if event_id in matched_event_ids:
+                    issues.append("duplicate_settlement_audit_mapping")
+                    continue
+                matched_event_ids.add(event_id)
+                refs = set(event.evidence_refs)
+                if (
+                    event.event_type != AuditEventType.SHADOW_SETTLEMENT_VERIFIED
+                    or event.fixture_ids != (row["match_id"],)
+                    or "settlement:" + row["settlement_fingerprint"] not in refs
+                    or event.detail_code != "verified_shadow_settlement"
+                ):
+                    issues.append("settlement_audit_event_mismatch")
+            except (TypeError, ValueError, KeyError, json.JSONDecodeError):
+                issues.append("settlement_payload_invalid")
+
+        for event_id, event in events_by_id.items():
+            if event_id not in matched_event_ids:
+                issues.append("orphan_verified_settlement_audit_event")
+                break
+
+        return {
+            "valid": not issues,
+            "settlement_count": len(settlement_rows),
+            "audit_event_count": len(audit.entries),
+            "matched_count": len(matched_event_ids),
+            "issues": sorted(set(issues)),
+            "audit_head_hash": audit.head_hash,
+        }
+
     def build_evidence(
         self,
         market_id: str,
