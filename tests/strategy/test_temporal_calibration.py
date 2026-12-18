@@ -91,5 +91,7 @@ def test_per_fold_small_samples_are_reported_not_fabricated():
     report = bind_temporal_calibration(
         evaluation, records, folds, minimum_calibration_samples=150,
     )
+    assert report["overall_calibration"] is None
+    assert report["overall_calibration_status"] == "insufficient_sample_for_standalone_calibration"
     assert report["folds"]["fold-1"]["calibration_report"] is None
     assert report["folds"]["fold-1"]["status"] == "insufficient_sample_for_standalone_calibration"
