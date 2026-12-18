@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable, Mapping
+from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlparse
 
 from .discovery import DiscoveryPolicy, ProviderMarketOffer, discover_markets
 from .registry import MarketDiscoveryRegistry
@@ -18,14 +20,25 @@ OfferDecoder = Callable[[bytes, Mapping[str, Any]], ProviderMarketOffer]
 IdentityVerifier = Callable[[Mapping[str, Any], ProviderMarketOffer], bool]
 
 
+def _aware_utc(value: Any, field: str) -> datetime:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"observation_{field}_missing")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError(f"observation_{field}_invalid") from exc
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError(f"observation_{field}_must_be_timezone_aware")
+    return parsed.astimezone(timezone.utc)
+
+
 class ObservationOfferProcessor:
     """Validate one ledger observation and persist its canonical contract.
 
-    The decoder must be specific to the approved provider schema. The identity
+    The decoder must be specific to the reviewed provider schema. The identity
     verifier must compare the provider's stable record/fixture identity against
     the decoded offer using documented source fields. No fallback field guessing
-    is performed. Registry recording and training enqueue are idempotent by the
-    deterministic canonical contract ID.
+    is performed. Registry recording and training enqueue are idempotent.
     """
 
     def __init__(
@@ -52,19 +65,51 @@ class ObservationOfferProcessor:
     def __call__(self, row: dict[str, Any]) -> str:
         required = (
             "source_name", "source_record_id", "raw_payload", "payload_sha256",
-            "approval_reference", "rights_review_reference",
+            "observed_at_utc", "source_endpoint", "collector_version",
+            "response_status", "approval_reference", "rights_review_reference",
             "authorization_valid_from_utc", "authorization_valid_until_utc",
         )
         missing = [name for name in required if row.get(name) is None]
         if missing:
             raise ValueError("observation_missing_required_provenance")
-        provider_id = row["source_name"]
-        if provider_id not in self._approved_provider_ids:
-            raise PermissionError("observation_provider_not_approved")
 
-        payload = bytes(row["raw_payload"])
+        provider_id = row["source_name"]
+        record_id = row["source_record_id"]
+        if not isinstance(provider_id, str) or provider_id not in self._approved_provider_ids:
+            raise PermissionError("observation_provider_not_approved")
+        if not isinstance(record_id, str) or not record_id.strip():
+            raise ValueError("observation_source_record_id_invalid")
+        if not isinstance(row["collector_version"], str) or not row["collector_version"].strip():
+            raise ValueError("observation_collector_version_invalid")
+
+        endpoint = urlparse(row["source_endpoint"])
+        if endpoint.scheme != "https" or not endpoint.netloc or endpoint.username or endpoint.password:
+            raise ValueError("observation_source_endpoint_must_be_https")
+
+        status = row["response_status"]
+        if isinstance(status, bool) or not isinstance(status, int) or not 200 <= status <= 299:
+            raise ValueError("observation_response_status_not_successful")
+
+        observed_at = _aware_utc(row["observed_at_utc"], "observed_at_utc")
+        valid_from = _aware_utc(
+            row["authorization_valid_from_utc"], "authorization_valid_from_utc"
+        )
+        valid_until = _aware_utc(
+            row["authorization_valid_until_utc"], "authorization_valid_until_utc"
+        )
+        if valid_until <= valid_from:
+            raise ValueError("observation_authorization_window_invalid")
+        if not valid_from <= observed_at < valid_until:
+            raise PermissionError("observation_outside_authorization_window")
+        if observed_at > datetime.now(timezone.utc):
+            raise ValueError("observation_timestamp_in_future")
+
+        payload = row["raw_payload"]
+        if not isinstance(payload, (bytes, bytearray, memoryview)) or not payload:
+            raise ValueError("observation_raw_payload_invalid")
+        payload = bytes(payload)
         digest = hashlib.sha256(payload).hexdigest()
-        if digest != row["payload_sha256"]:
+        if row["payload_sha256"] != digest:
             raise ValueError("observation_payload_digest_mismatch")
 
         offer = self._decoder(payload, row)
@@ -78,14 +123,18 @@ class ObservationOfferProcessor:
             raise PermissionError("decoded_offer_not_authorized")
         if offer.provider not in self._policy.authorized_providers:
             raise PermissionError("decoded_offer_provider_not_in_discovery_allowlist")
+        if offer.source_observed_at is not None:
+            source_observed = offer.source_observed_at.astimezone(timezone.utc)
+            if source_observed > observed_at:
+                raise ValueError("provider_source_timestamp_after_capture")
 
         discoveries = discover_markets((offer,), policy=self._policy)
         if len(discoveries) != 1:
             raise RuntimeError("canonical_discovery_did_not_produce_one_contract")
         discovery = discoveries[0]
-        # Both writes are independently idempotent. If the process dies before
-        # the observation ledger ack, replay updates the same contract and
-        # INSERT OR IGNORE prevents a duplicate training queue entry.
+        # The ledger and registry are separate SQLite databases. If the process
+        # dies before ledger acknowledgement, replay upserts this same contract
+        # and INSERT OR IGNORE prevents a duplicate training queue entry.
         self._registry.record(discoveries)
         self._registry.enqueue_training(
             (discovery.contract_id,) if discovery.eligible else ()
