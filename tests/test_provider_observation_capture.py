@@ -252,17 +252,18 @@ def test_authorization_expiring_during_fetch_blocks_capture(tmp_path):
     import time
 
     ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    markets, polling = setup(tmp_path)
     start = datetime.now(timezone.utc)
     authorization = CaptureAuthorization(
         "licensed-feed", "approval:short", "rights:short",
-        start - timedelta(seconds=1), start + timedelta(milliseconds=10),
+        start - timedelta(seconds=1), start + timedelta(milliseconds=500),
     )
 
     class SlowSnapshotAdapter:
         provider_id = "licensed-feed"
 
         def fetch_market_snapshot(self):
-            time.sleep(0.03)
+            time.sleep(0.6)
             observed_offer = replace(offer(), external_market_id="total-2.5")
             observation = ProviderObservationBatch(
                 provider_id="licensed-feed",
@@ -278,7 +279,7 @@ def test_authorization_expiring_during_fetch_blocks_capture(tmp_path):
 
     adapter = SlowSnapshotAdapter()
     result = _run_scheduled_discovery_cycle(
-        [adapter], *setup(tmp_path), now=start,
+        [adapter], markets, polling, now=start,
         intervals_seconds={"licensed-feed": 60},
         policy=DiscoveryPolicy(authorized_providers=ALLOWED),
         observation_ledger=ledger,
