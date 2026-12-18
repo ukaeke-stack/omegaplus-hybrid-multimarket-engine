@@ -122,3 +122,28 @@ def test_retry_ledger_is_append_only_and_latest_state_wins(tmp_path):
     with sqlite3.connect(registry.path) as db:
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
             db.execute("DELETE FROM provider_evidence_retry_events")
+
+
+def test_host_rate_limit_deferral_is_persisted_but_policy_rejection_is_blocked(tmp_path):
+    registry = registry_at(tmp_path / "registry.sqlite")
+    from types import SimpleNamespace
+    deferred = SimpleNamespace(
+        probe=None, disposition="deferred",
+        retry_eligible_at_utc=NOW + timedelta(seconds=60), safe_code="host_rate_limited",
+    )
+    result = registry.record_evidence_transport_result(
+        "provider-a", evidence_kind="terms", transport=deferred, checked_at_utc=NOW,
+    )
+    assert result["retry_state"] == "scheduled"
+    assert len(registry.due_evidence_retries(now_utc=NOW + timedelta(seconds=60))) == 1
+
+    rejected = SimpleNamespace(
+        probe=None, disposition="rejected",
+        retry_eligible_at_utc=None, safe_code="url_not_permitted",
+    )
+    result = registry.record_evidence_transport_result(
+        "provider-a", evidence_kind="terms", transport=rejected,
+        checked_at_utc=NOW + timedelta(seconds=61),
+    )
+    assert result["retry_state"] == "blocked"
+    assert registry.due_evidence_retries(now_utc=NOW + timedelta(days=1)) == ()
