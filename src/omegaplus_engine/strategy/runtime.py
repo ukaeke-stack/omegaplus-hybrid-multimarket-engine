@@ -26,8 +26,14 @@ def _forecast_eligibility_guard(market_argument: str):
                 market = args[1]
             if isinstance(market, StrategyCandidate):
                 market = market.market_id
+            # Check before execution, but do not hold SQLite's writer lock
+            # while model fitting runs. Recheck before returning so a market
+            # suspended mid-computation cannot publish a stale forecast.
             with eligibility_registry.forecast_guard(market):
-                return function(*args, **kwargs)
+                pass
+            result = function(*args, **kwargs)
+            with eligibility_registry.forecast_guard(market):
+                return result
         return guarded
     return decorate
 
@@ -209,8 +215,9 @@ def run_candidate_shadow_forecast(
         benchmark, rows, fit_cutoff_utc=cutoff,
         home_team=home_team, away_team=away_team, competition=competition,
     )
-    recorded = ledger.record_paired_forecast(
-        candidate, benchmark,
+    with eligibility_registry.forecast_guard(candidate.market_id):
+        recorded = ledger.record_paired_forecast(
+            candidate, benchmark,
         match_id=match_id,
         competition=competition,
         home_team=home_team,
@@ -341,8 +348,9 @@ def run_active_champion_health_shadow_forecast(
         previous, rows, fit_cutoff_utc=cutoff,
         home_team=home_team, away_team=away_team, competition=competition,
     )
-    recorded = ledger.record_paired_forecast(
-        current, previous,
+    with eligibility_registry.forecast_guard(market_id.strip()):
+        recorded = ledger.record_paired_forecast(
+            current, previous,
         match_id=match_id,
         competition=competition,
         home_team=home_team,
