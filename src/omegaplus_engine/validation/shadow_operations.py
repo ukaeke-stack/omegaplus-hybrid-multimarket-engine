@@ -153,6 +153,12 @@ def issue_shadow_forecast(
 
     This is a shadow forecast, not production serving or a betting instruction.
     """
+    if not isinstance(run_id, str) or not run_id.strip():
+        raise ValueError("run_id must be non-empty")
+    if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 1:
+        raise ValueError("attempt must be a positive integer")
+    if issued_at_utc.tzinfo is None or issued_at_utc.utcoffset() is None:
+        raise ValueError("issued_at_utc must be timezone-aware")
     try:
         require_source_permission(source, "acquisition")
         if model_lifecycle != "research_only":
@@ -202,16 +208,22 @@ def evaluate_shadow_health(*, now_utc: datetime, last_success_at_utc: datetime |
     if now_utc.tzinfo is None or now_utc.utcoffset() is None:
         raise ValueError("now_utc must be timezone-aware")
     now = now_utc.astimezone(timezone.utc)
+    if maximum_success_gap.total_seconds() < 0 or maximum_settlement_lag.total_seconds() < 0:
+        raise ValueError("monitoring time thresholds must be non-negative")
     alerts: list[dict[str, Any]] = []
     if last_success_at_utc is None:
         alerts.append({"severity": "critical", "code": "no_successful_shadow_run"})
     else:
+        if last_success_at_utc.tzinfo is None or last_success_at_utc.utcoffset() is None:
+            raise ValueError("last_success_at_utc must be timezone-aware")
         last = last_success_at_utc.astimezone(timezone.utc)
-        if last.tzinfo is None or now - last > maximum_success_gap:
+        if now - last > maximum_success_gap:
             alerts.append({"severity": "warning", "code": "shadow_run_stale"})
     if pending_results < 0 or settled_sample_count < 0 or minimum_scoring_sample < 1:
         raise ValueError("counts must be non-negative and minimum_scoring_sample positive")
     if pending_results and oldest_pending_since_utc is not None:
+        if oldest_pending_since_utc.tzinfo is None or oldest_pending_since_utc.utcoffset() is None:
+            raise ValueError("oldest_pending_since_utc must be timezone-aware")
         oldest = oldest_pending_since_utc.astimezone(timezone.utc)
         if now - oldest > maximum_settlement_lag:
             alerts.append({"severity": "warning", "code": "results_pending_too_long",
