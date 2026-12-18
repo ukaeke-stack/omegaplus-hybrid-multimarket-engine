@@ -39,8 +39,11 @@ def settle_shadow_from_verified_results(
     if not isinstance(policy, ResultSourceTrustPolicy):
         raise TypeError("policy must be a ResultSourceTrustPolicy")
     consensus = reconcile_result_sources(records, policy)
-    settled = ledger.settle_from_match_record(
-        market_id, candidate_id, consensus.match_record
+    settled = ledger.settle_verified_match_record(
+        market_id, candidate_id, consensus.match_record,
+        source_ids=consensus.source_ids,
+        policy_version=consensus.policy_version,
+        consensus_fingerprint=consensus.consensus_fingerprint,
     )
     return VerifiedShadowSettlement(
         match_id=consensus.match_record.match_id,
