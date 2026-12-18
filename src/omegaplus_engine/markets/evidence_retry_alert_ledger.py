@@ -57,6 +57,26 @@ class EvidenceRetryAlertLedger:
                 CREATE TRIGGER IF NOT EXISTS retry_alert_ack_no_delete
                 BEFORE DELETE ON evidence_retry_alert_acknowledgements
                 BEGIN SELECT RAISE(ABORT, 'alert acknowledgement history is append-only'); END;
+                CREATE TABLE IF NOT EXISTS evidence_retry_alert_recovery_reviews (
+                    recovery_review_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    alert_key TEXT NOT NULL,
+                    active_event_id INTEGER NOT NULL,
+                    reviewer_id TEXT NOT NULL,
+                    decision TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    evidence_reference TEXT NOT NULL,
+                    reviewed_at_utc TEXT NOT NULL,
+                    CHECK(length(alert_key)=64),
+                    CHECK(decision IN ('recovered','still_active','insufficient_evidence'))
+                );
+                CREATE INDEX IF NOT EXISTS idx_retry_alert_recovery_history
+                    ON evidence_retry_alert_recovery_reviews(alert_key,recovery_review_id);
+                CREATE TRIGGER IF NOT EXISTS retry_alert_recovery_no_update
+                BEFORE UPDATE ON evidence_retry_alert_recovery_reviews
+                BEGIN SELECT RAISE(ABORT, 'recovery review history is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS retry_alert_recovery_no_delete
+                BEFORE DELETE ON evidence_retry_alert_recovery_reviews
+                BEGIN SELECT RAISE(ABORT, 'recovery review history is append-only'); END;
             """)
 
     def _connect(self) -> sqlite3.Connection:
@@ -212,6 +232,66 @@ class EvidenceRetryAlertLedger:
                   evidence_reference.strip(),timestamp))
             db.commit()
             return int(cursor.lastrowid)
+
+    def record_recovery_review(
+        self, alert_key: str, *, reviewer_id: str, decision: str, reason: str,
+        evidence_reference: str, reviewed_at_utc: datetime,
+    ) -> int:
+        """Append a human recovery assessment; only a later evaluation resolves the alert."""
+        timestamp = self._utc(reviewed_at_utc)
+        if not isinstance(alert_key, str) or len(alert_key) != 64 or any(
+            char not in "0123456789abcdef" for char in alert_key
+        ):
+            raise ValueError("alert_key must be a lowercase SHA-256 digest")
+        if not isinstance(reviewer_id, str) or not reviewer_id.strip() or len(reviewer_id) > 120:
+            raise ValueError("human reviewer identity is required")
+        if reviewer_id.strip().lower().startswith("automated"):
+            raise ValueError("recovery review requires a human reviewer")
+        if decision not in {"recovered", "still_active", "insufficient_evidence"}:
+            raise ValueError("unsupported recovery decision")
+        if not isinstance(reason, str) or not reason.strip() or len(reason) > 1000:
+            raise ValueError("recovery reason is required")
+        if not isinstance(evidence_reference, str) or not evidence_reference.strip() or len(evidence_reference) > 500:
+            raise ValueError("recovery evidence reference is required")
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            active = db.execute("""
+                SELECT event_id FROM evidence_retry_alert_events
+                WHERE alert_key=? ORDER BY event_id DESC LIMIT 1
+            """, (alert_key,)).fetchone()
+            if active is None:
+                raise ValueError("unknown alert")
+            state = db.execute(
+                "SELECT state FROM evidence_retry_alert_events WHERE event_id=?",
+                (active["event_id"],),
+            ).fetchone()
+            if state["state"] != "active":
+                raise ValueError("only an active alert can receive a recovery review")
+            cursor = db.execute("""
+                INSERT INTO evidence_retry_alert_recovery_reviews
+                (alert_key,active_event_id,reviewer_id,decision,reason,evidence_reference,reviewed_at_utc)
+                VALUES(?,?,?,?,?,?,?)
+            """, (alert_key, active["event_id"], reviewer_id.strip(), decision,
+                  reason.strip(), evidence_reference.strip(), timestamp))
+            db.commit()
+            return int(cursor.lastrowid)
+
+    def recovery_review_history(self, alert_key: str) -> tuple[dict, ...]:
+        with closing(self._connect()) as db:
+            rows = db.execute("""
+                SELECT * FROM evidence_retry_alert_recovery_reviews
+                WHERE alert_key=? ORDER BY recovery_review_id
+            """, (alert_key,)).fetchall()
+        return tuple({
+            "recovery_review_id": row["recovery_review_id"],
+            "alert_key": row["alert_key"],
+            "active_event_id": row["active_event_id"],
+            "reviewer_id": row["reviewer_id"],
+            "decision": row["decision"],
+            "reason": row["reason"],
+            "evidence_reference": row["evidence_reference"],
+            "reviewed_at_utc": row["reviewed_at_utc"],
+        } for row in rows)
 
     def active_alerts(self) -> tuple[dict, ...]:
         with closing(self._connect()) as db:
