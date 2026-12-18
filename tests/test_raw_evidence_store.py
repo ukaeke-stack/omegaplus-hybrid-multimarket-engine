@@ -64,3 +64,16 @@ def test_corrupt_raw_body_fails_integrity_check(tmp_path):
     with pytest.raises(ValueError, match="digest integrity"):
         store.get(saved["evidence_id"])
     assert not store.verify_integrity()
+
+
+def test_find_by_source_digest_returns_integrity_checked_exact_evidence(tmp_path):
+    store = SQLiteRawEvidenceStore(tmp_path / "raw.sqlite")
+    result = make_result(body=b"exact provider payload", correlation="lookup-1")
+    saved = store.persist(result, persisted_at_utc=NOW)
+    matches = store.find_by_source_digest(
+        "synthetic-provider", hashlib.sha256(b"exact provider payload").hexdigest()
+    )
+    assert len(matches) == 1
+    assert matches[0]["evidence_id"] == saved["evidence_id"]
+    assert matches[0]["raw_body"] == b"exact provider payload"
+    assert store.find_by_source_digest("another-provider", matches[0]["body_sha256"]) == ()
