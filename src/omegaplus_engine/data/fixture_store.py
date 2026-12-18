@@ -101,6 +101,23 @@ class CanonicalFixtureStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def all_observations(self) -> list[dict[str, object]]:
+        """Return a stable snapshot of all observations for read-only auditing."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM fixture_observations ORDER BY fixture_id, retrieved_at_utc, observation_id"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def quality_report(self, *, kickoff_tolerance_minutes: int = 5) -> dict[str, object]:
+        """Audit the persisted snapshot without changing source observations."""
+        from omegaplus_engine.data.fixture_quality import audit_fixture_observations
+
+        return audit_fixture_observations(
+            self.all_observations(),
+            kickoff_tolerance_minutes=kickoff_tolerance_minutes,
+        )
+
     def observation_count(self) -> int:
         with self._lock:
             return int(self._db.execute("SELECT COUNT(*) FROM fixture_observations").fetchone()[0])
