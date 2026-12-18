@@ -2,7 +2,7 @@
 
 No bookmaker execution adapter is enabled by this package.
 """
-from .settings_store import UserBettingSettingsStore\nfrom .controls import (
+from .ledger import WagerLedger\nfrom .settings_store import UserBettingSettingsStore\nfrom .controls import (
     PlatformBettingLimits,
     UserBettingSettings,
     WagerAuthorization,
@@ -17,5 +17,5 @@ __all__ = [
     "WagerAuthorization",
     "WagerDecision",
     "WagerRequest",
-    "authorize_wager",\n    "UserBettingSettingsStore",
+    "authorize_wager",\n    "UserBettingSettingsStore",\n    "WagerLedger",
 ]
