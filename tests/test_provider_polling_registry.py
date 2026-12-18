@@ -33,12 +33,14 @@ def test_claim_is_durable_and_prevents_overlapping_poll(tmp_path):
 def test_poll_success_resets_failures_and_schedules_next_interval(tmp_path):
     registry = ProviderPollingRegistry(tmp_path / "polling.sqlite")
     registry.register("licensed-feed", 60, authorized_providers=ALLOWED, now=NOW)
-    assert registry.claim_due("licensed-feed", authorized_providers=ALLOWED, now=NOW)
-    registry.finish("licensed-feed", success=False, now=NOW, error_code="timeout")
+    token = registry.claim_due("licensed-feed", authorized_providers=ALLOWED, now=NOW)
+    assert token
+    registry.finish("licensed-feed", lease_token=token, success=False, now=NOW, error_code="timeout")
     assert registry.health("licensed-feed")["consecutive_failures"] == 1
     success_time = NOW + timedelta(seconds=120)
-    assert registry.claim_due("licensed-feed", authorized_providers=ALLOWED, now=success_time)
-    registry.finish("licensed-feed", success=True, now=success_time)
+    token = registry.claim_due("licensed-feed", authorized_providers=ALLOWED, now=success_time)
+    assert token
+    registry.finish("licensed-feed", lease_token=token, success=True, now=success_time)
     health = registry.health("licensed-feed")
     assert health["consecutive_failures"] == 0
     assert health["last_error"] is None
@@ -51,14 +53,16 @@ def test_failure_uses_bounded_exponential_backoff(tmp_path):
         tmp_path / "polling.sqlite", maximum_backoff_seconds=180
     )
     registry.register("licensed-feed", 60, authorized_providers=ALLOWED, now=NOW)
-    assert registry.claim_due("licensed-feed", authorized_providers=ALLOWED, now=NOW)
-    registry.finish("licensed-feed", success=False, now=NOW, error_code="network")
+    token = registry.claim_due("licensed-feed", authorized_providers=ALLOWED, now=NOW)
+    assert token
+    registry.finish("licensed-feed", lease_token=token, success=False, now=NOW, error_code="network")
     health = registry.health("licensed-feed")
     assert health["consecutive_failures"] == 1
     assert health["next_poll_at"] == (NOW + timedelta(seconds=120)).isoformat()
     second_poll = NOW + timedelta(seconds=120)
-    assert registry.claim_due("licensed-feed", authorized_providers=ALLOWED, now=second_poll)
-    registry.finish("licensed-feed", success=False, now=second_poll, error_code="network")
+    token = registry.claim_due("licensed-feed", authorized_providers=ALLOWED, now=second_poll)
+    assert token
+    registry.finish("licensed-feed", lease_token=token, success=False, now=second_poll, error_code="network")
     assert registry.health("licensed-feed")["next_poll_at"] == (
         second_poll + timedelta(seconds=180)
     ).isoformat()
@@ -75,4 +79,18 @@ def test_cannot_record_result_without_a_live_lease(tmp_path):
     registry = ProviderPollingRegistry(tmp_path / "polling.sqlite")
     registry.register("licensed-feed", 60, authorized_providers=ALLOWED, now=NOW)
     with pytest.raises(RuntimeError, match="lease"):
-        registry.finish("licensed-feed", success=True, now=NOW)
+        registry.finish("licensed-feed", lease_token="invalid", success=True, now=NOW)
+
+
+def test_expired_worker_cannot_complete_reclaimed_lease(tmp_path):
+    registry = ProviderPollingRegistry(tmp_path / "polling.sqlite", lease_seconds=10)
+    registry.register("licensed-feed", 60, authorized_providers=ALLOWED, now=NOW)
+    stale = registry.claim_due("licensed-feed", authorized_providers=ALLOWED, now=NOW)
+    current = registry.claim_due("licensed-feed", authorized_providers=ALLOWED,
+                                 now=NOW + timedelta(seconds=11))
+    assert stale and current and stale != current
+    with pytest.raises(RuntimeError, match="lease"):
+        registry.finish("licensed-feed", lease_token=stale, success=True,
+                        now=NOW + timedelta(seconds=12))
+    registry.finish("licensed-feed", lease_token=current, success=True,
+                    now=NOW + timedelta(seconds=12))
