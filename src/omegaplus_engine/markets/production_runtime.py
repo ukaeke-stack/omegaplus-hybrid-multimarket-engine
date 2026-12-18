@@ -37,6 +37,11 @@ class ProductionProviderDiscoveryRuntime:
     ) -> None:
         if not isinstance(candidate_registry, ProviderCandidateRegistry):
             raise TypeError("production requires a durable ProviderCandidateRegistry")
+        if not callable(clock):
+            raise ValueError("production clock must be callable")
+        clock_now = clock()
+        if not isinstance(clock_now, datetime) or clock_now.tzinfo is None or clock_now.utcoffset() is None:
+            raise ValueError("production clock must return timezone-aware datetimes")
         if not isinstance(observation_ledger, ObservationLedger):
             raise TypeError("production requires an ObservationLedger")
         for label, store in (
