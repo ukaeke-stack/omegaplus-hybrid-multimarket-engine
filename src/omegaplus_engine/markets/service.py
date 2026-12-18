@@ -258,7 +258,7 @@ def run_scheduled_discovery_cycle(
                     snapshot.observation, observation_ledger,
                     authorization=authorization,
                     authorized_providers=policy.authorized_providers,
-                    captured_at_utc=fetch_completed_at,
+                    captured_at_utc=snapshot.observation.observed_at_utc,
                 )
             if any(offer.provider != provider_id for offer in provider_offers):
                 raise ValueError("market adapter returned an offer for a different provider")
