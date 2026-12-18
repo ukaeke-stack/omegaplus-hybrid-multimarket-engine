@@ -664,6 +664,32 @@ class ProviderCandidateRegistry:
                                 else candidate["terms_reference"])
                 if expected_url != row["evidence_url"]:
                     continue
+                # Re-evaluate all live-capture capability and evidence gates at claim time.
+                approval_data = {
+                    **candidate, "rights_status": RightsStatus.APPROVED,
+                    "approved_by": review["reviewer_id"] if "reviewer_id" in review.keys() else None,
+                    "reviewed_at": datetime.fromisoformat(review["reviewed_at_utc"]),
+                }
+                if not ProviderSourceCandidate(**approval_data).assessment().eligible_for_live_capture:
+                    continue
+                fresh = True
+                for kind in ("api_documentation", "terms"):
+                    check = db.execute(
+                        """SELECT outcome,evidence_url,checked_at_utc FROM provider_evidence_checks
+                           WHERE provider_id=? AND evidence_kind=? ORDER BY check_id DESC LIMIT 1""",
+                        (row["provider_id"],kind),
+                    ).fetchone()
+                    if check is None or check["outcome"] != "verified_unchanged":
+                        fresh = False
+                        break
+                    expected = (candidate["official_api_documentation"] if kind == "api_documentation"
+                                else candidate["terms_reference"])
+                    age = (now - datetime.fromisoformat(check["checked_at_utc"])).total_seconds()
+                    if check["evidence_url"] != expected or age < 0 or age > 30 * 86400:
+                        fresh = False
+                        break
+                if not fresh:
+                    continue
                 latest_check = db.execute(
                     """SELECT outcome,evidence_url,checked_at_utc FROM provider_evidence_checks
                        WHERE provider_id=? AND evidence_kind=? ORDER BY check_id DESC LIMIT 1""",
@@ -724,6 +750,7 @@ class ProviderCandidateRegistry:
     def run_one_evidence_retry(
         self, *, now_utc: datetime, lease_owner: str, dispatch,
         lease_seconds: int = 120, max_attempts: int = 5,
+        clock=None,
     ) -> dict | None:
         """Dispatch one claimed retry through an injected callback; no default network client."""
         if not callable(dispatch):
@@ -736,16 +763,17 @@ class ProviderCandidateRegistry:
             return None
         try:
             result = dispatch(claim["provider_id"],claim["evidence_kind"],claim["evidence_url"])
+            finished_at = clock() if clock is not None else now_utc
             persisted = self.record_evidence_transport_result(
                 claim["provider_id"],evidence_kind=claim["evidence_kind"],
-                transport=result,checked_at_utc=now_utc,
+                transport=result,checked_at_utc=finished_at,
             )
             terminal = ("completed" if persisted["outcome"] == "verified_unchanged"
                         else "blocked" if persisted["retry_state"] == "blocked"
                         else "released")
             self.finish_evidence_retry(
                 claim["retry_event_id"],lease_token=claim["lease_token"],
-                lease_owner=lease_owner,outcome=terminal,finished_at_utc=now_utc,
+                lease_owner=lease_owner,outcome=terminal,finished_at_utc=finished_at,
             )
             return {"claim":{k:v for k,v in claim.items() if k != "lease_token"},
                     "result":persisted,"lease_outcome":terminal}
@@ -754,7 +782,8 @@ class ProviderCandidateRegistry:
             try:
                 self.finish_evidence_retry(
                     claim["retry_event_id"],lease_token=claim["lease_token"],
-                    lease_owner=lease_owner,outcome="worker_error",finished_at_utc=now_utc,
+                    lease_owner=lease_owner,outcome="worker_error",
+                    finished_at_utc=clock() if clock is not None else now_utc,
                 )
             except ValueError:
                 pass
