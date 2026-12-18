@@ -41,7 +41,8 @@ class Adapter:
         self.error = error
         self.calls = 0
 
-    def fetch_market_offers(self):
+    def fetch_market_offers(self, *, timeout_seconds):
+        assert timeout_seconds == 20.0
         self.calls += 1
         if self.error:
             raise self.error
@@ -216,7 +217,7 @@ def test_long_provider_fetch_renews_lease_until_completion(tmp_path):
     fresh = replace(offer(), source_observed_at=now)
 
     class SlowAdapter(Adapter):
-        def fetch_market_offers(self):
+        def fetch_market_offers(self, *, timeout_seconds):
             time.sleep(1.3)
             return [fresh]
 
