@@ -114,10 +114,14 @@ def assess_provider_health(
     reaches its minimum sample. A recorded permanent failure marks the source
     degraded. This is an assessment, not a command to alter provider access.
     """
-    if not 0 <= degraded_success_rate_below <= 1:
+    if (isinstance(degraded_success_rate_below, bool)
+            or not isinstance(degraded_success_rate_below, (int, float))
+            or not 0 <= degraded_success_rate_below <= 1):
         raise ValueError("degraded_success_rate_below must be between zero and one")
     rows = tuple(observations)
     incident_rows = tuple(incidents)
+    if any(not isinstance(item, ProviderIncident) for item in incident_rows):
+        raise TypeError("incidents must contain ProviderIncident values")
     incident_ids = [item.incident_id for item in incident_rows]
     if len(incident_ids) != len(set(incident_ids)):
         raise ValueError("duplicate incident_id")
