@@ -71,12 +71,13 @@ def test_checkpoint_progression_is_monotonic_and_same_head_is_idempotent(tmp_pat
 def test_checkpoint_refuses_invalid_audit_chain(tmp_path):
     private, _ = key_pair()
     store = SQLiteEvidenceStore(tmp_path / "audit.sqlite")
+    store.save_trust_registry("registry-1", [], created_at_utc=NOW)
     with store._connect() as db:
         db.execute(
             "INSERT INTO verification_audit(evidence_id,provider_id,payload_sha256,key_id,"
             "policy_version,verifier_version,trust_registry_version,decided_at_utc,status,"
             "reason_code,previous_hash,event_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-            ("e","p","0"*64,"k","p1","v1","missing","2026-12-18T12:00:00+00:00",
+            ("e","p","0"*64,"k","p1","v1","registry-1","2026-12-18T12:00:00+00:00",
              "rejected","tampered","GENESIS","bad-hash"),
         )
     with pytest.raises(ValueError, match="invalid audit chain"):
