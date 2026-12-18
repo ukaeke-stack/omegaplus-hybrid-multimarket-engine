@@ -40,6 +40,8 @@ def bind_temporal_calibration(
         raise ValueError("only explicitly research-only rolling-origin evidence is accepted")
     if isinstance(minimum_calibration_samples, bool) or not isinstance(minimum_calibration_samples, int) or minimum_calibration_samples < 2:
         raise ValueError("minimum_calibration_samples must be an integer of at least two")
+    if isinstance(bin_count, bool) or not isinstance(bin_count, int) or not 2 <= bin_count <= 20:
+        raise ValueError("bin_count must be an integer from 2 through 20")
 
     records = tuple(matches)
     if any(not isinstance(row, MatchRecord) for row in records):
@@ -115,18 +117,27 @@ def bind_temporal_calibration(
     else:
         cross_fold_reuse = False
 
-    overall = evaluate_over25_calibration(
+    def calibration_status(rows: list[dict]) -> str | None:
+        if len(rows) < minimum_calibration_samples:
+            return "insufficient_sample_for_standalone_calibration"
+        if {row["target_over_2_5"] for row in rows} != {0, 1}:
+            return "insufficient_target_class_diversity"
+        return None
+
+    overall_status = calibration_status(calibration_rows)
+    overall = None if overall_status else evaluate_over25_calibration(
         calibration_rows,
         minimum_sample_size=minimum_calibration_samples,
         bin_count=bin_count,
     )
     per_fold = {}
     for fold_id, rows in forecasts_by_fold.items():
-        if len(rows) < minimum_calibration_samples:
+        status = calibration_status(rows)
+        if status:
             per_fold[fold_id] = {
                 "sample_size": len(rows),
                 "calibration_report": None,
-                "status": "insufficient_sample_for_standalone_calibration",
+                "status": status,
             }
         else:
             per_fold[fold_id] = {
@@ -155,6 +166,7 @@ def bind_temporal_calibration(
             for fold_id, fold in fold_by_id.items()
         },
         "overall_calibration": overall,
+        "overall_calibration_status": overall_status or "research_diagnostic",
         "canonical_fixture_timestamps_checked": True,
         "forecast_fixture_ids_match_evaluator": True,
         "settled_outcomes_match_canonical_scores": True,
