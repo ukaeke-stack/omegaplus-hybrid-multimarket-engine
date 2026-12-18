@@ -69,7 +69,7 @@ def test_approval_is_separate_from_historical_benchmark_eligibility(tmp_path):
         evidence_references=("https://feed.example/docs", "https://feed.example/terms"),
         reviewed_at_utc=NOW, valid_from_utc=NOW, valid_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
     )
-    assert registry.eligible_providers(purpose="live_capture") == ("feed-a",)
+    assert registry.eligible_providers(purpose="live_capture", now_utc=NOW) == ("feed-a",)
     assert registry.eligible_providers(purpose="historical_benchmark", now_utc=NOW) == ()
 
 
@@ -112,3 +112,27 @@ def test_review_history_is_append_only(tmp_path):
     with sqlite3.connect(registry.path) as db:
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
             db.execute("UPDATE provider_review_events SET reason='changed' WHERE event_id=1")
+
+def test_approval_requires_validity_bounds_and_expires(tmp_path):
+    registry = ProviderCandidateRegistry(tmp_path / "providers.sqlite")
+    source = candidate(
+        api_access_verified=True, commercial_use_rights_confirmed=True,
+        retention_rights_confirmed=True, stable_record_ids=True,
+        timezone_aware_kickoff=True,
+    )
+    registry.record_discovery(source, discovered_at_utc=NOW)
+    with pytest.raises(ValueError, match="validity bounds"):
+        registry.review(
+            "feed-a", decision="approved", reviewer_id="reviewer",
+            reason="reviewed", evidence_references=("https://feed.example/terms",),
+            reviewed_at_utc=NOW,
+        )
+    registry.review(
+        "feed-a", decision="approved", reviewer_id="reviewer",
+        reason="reviewed", evidence_references=("https://feed.example/terms",),
+        reviewed_at_utc=NOW, valid_from_utc=NOW,
+        valid_until_utc=datetime(2026, 12, 19, tzinfo=timezone.utc),
+    )
+    assert registry.eligible_providers(purpose="live_capture", now_utc=NOW) == ("feed-a",)
+    after_expiry = datetime(2026, 12, 20, tzinfo=timezone.utc)
+    assert registry.eligible_providers(purpose="live_capture", now_utc=after_expiry) == ()
