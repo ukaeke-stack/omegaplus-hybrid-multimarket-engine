@@ -40,7 +40,8 @@ def test_matches_cross_provider_ids_by_normalized_fixture_identity():
 
 
 def test_detects_missing_fixture_in_second_provider():
-    rows = [record("official", "o1"), record("official", "o2", home="Kano Pillars")]
+    rows = [record("official", "o1"), record("official", "o2", home="Kano Pillars"),
+            record("provider", "p1")]
     report = reconcile_independent_sources(rows, reference_source="official")
     assert any(item.kind == "missing_fixture" for item in report.discrepancies)
 
