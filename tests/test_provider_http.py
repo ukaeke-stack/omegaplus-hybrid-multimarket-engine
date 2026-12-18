@@ -48,11 +48,11 @@ def test_retries_rate_limit_using_bounded_retry_after_and_preserves_bytes():
     delays = []
     instance, transport = client([
         HttpResult(429, b"rate limited", {"Retry-After": "20"}),
-        HttpResult(200, b"\\x00raw\\xff", {"Content-Type": "application/json; charset=utf-8"}),
+        HttpResult(200, b"\x00raw\xff", {"Content-Type": "application/json; charset=utf-8"}),
     ], delays)
     response = instance.fetch_response("https://provider.example/feed", capture_id="capture-1")
     assert delays == [3]
-    assert response.body == b"\\x00raw\\xff"
+    assert response.body == b"\x00raw\xff"
     assert response.content_type == "application/json; charset=utf-8"
     assert response.metadata == {"http_status": 200}
     assert len(transport.calls) == 2
