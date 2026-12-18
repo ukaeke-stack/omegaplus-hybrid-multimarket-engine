@@ -437,3 +437,28 @@ def test_unconfirmed_incident_journal_must_not_share_locked_eligibility_database
     blocker.close()
     journal.close()
     registry.close()
+
+
+def test_incident_journal_symlink_cannot_bypass_database_separation_guard(tmp_path):
+    database = str(tmp_path / "eligibility.sqlite")
+    alias = str(tmp_path / "eligibility-alias.sqlite")
+    registry = MarketEligibilityRegistry(database, lock_timeout_seconds=0.01)
+    os.symlink(database, alias)
+    journal = SafetyIncidentJournal(alias)
+    blocker = sqlite3.connect(database, timeout=0, isolation_level=None)
+    blocker.execute("BEGIN IMMEDIATE")
+
+    with pytest.raises(sqlite3.OperationalError, match="locked") as captured:
+        registry.set_state_with_retry(
+            "over_2_5", "suspended", reason="integrity alert",
+            actor="safety-operator", occurred_at_utc=NOW,
+            max_attempts=1, initial_backoff_seconds=0,
+            max_backoff_seconds=0, incident_journal=journal,
+        )
+
+    assert any("separate database file" in note for note in getattr(captured.value, "__notes__", []))
+    assert journal.list_unresolved() == []
+    blocker.execute("ROLLBACK")
+    blocker.close()
+    journal.close()
+    registry.close()
