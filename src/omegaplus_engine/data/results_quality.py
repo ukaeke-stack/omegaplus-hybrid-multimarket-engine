@@ -59,6 +59,42 @@ def audit_result_observations(
                 "observation_count": len(rows),
                 "distinct_score_count": len(score_pairs),
             })
+        identities = {
+            (
+                " ".join(str(row.get("competition", "")).casefold().split()),
+                str(row.get("kickoff_utc", "")),
+                " ".join(str(row.get("home_team", "")).casefold().split()),
+                " ".join(str(row.get("away_team", "")).casefold().split()),
+            )
+            for row in rows
+        }
+        if len(identities) > 1:
+            findings.append({
+                "code": "conflicting_match_identity",
+                "match_id": match_id,
+                "observation_count": len(rows),
+                "distinct_identity_count": len(identities),
+            })
+
+    by_fixture: dict[tuple[str, str, str, str], list[dict[str, object]]] = {}
+    for row in observations:
+        identity = (
+            " ".join(str(row.get("competition", "")).casefold().split()),
+            str(row.get("kickoff_utc", "")),
+            " ".join(str(row.get("home_team", "")).casefold().split()),
+            " ".join(str(row.get("away_team", "")).casefold().split()),
+        )
+        by_fixture.setdefault(identity, []).append(row)
+    for identity, rows in by_fixture.items():
+        match_ids = {str(row.get("match_id", "")) for row in rows}
+        score_pairs = {(row.get("home_goals"), row.get("away_goals")) for row in rows}
+        if len(match_ids) > 1 and len(score_pairs) > 1:
+            findings.append({
+                "code": "cross_provider_fixture_score_conflict",
+                "fixture_identity": identity,
+                "match_ids": sorted(match_ids),
+                "distinct_score_count": len(score_pairs),
+            })
 
     codes = sorted({item["code"] for item in findings})
     return {
