@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "authorization_id": "owner-grant-2026-12-18",
+  "authorization_status": "granted",
+  "grant_record": "docs/PRODUCTION_AUTONOMY_AUTHORIZATION.md",
+  "scope": {
+    "markets": "all_registered_and_future_market_specific_models",
+    "lifecycle": [
+      "market_discovery",
+      "model_creation",
+      "data_preparation_with_valid_source_rights",
+      "training",
+      "tuning",
+      "chronological_evaluation",
+      "independent_holdout_validation",
+      "prospective_shadow_evaluation",
+      "automatic_promotion_after_all_release_gates",
+      "production_deployment_after_all_release_gates",
+      "production_monitoring",
+      "automatic_disable_and_rollback",
+      "controlled_retraining"
+    ]
+  },
+  "restrictions": {
+    "autonomous_wagering": true,
+    "bookmaker_account_access": true,
+    "funds_movement": true,
+    "bypass_release_gates": false,
+    "overwrite_immutable_evidence": false,
+    "use_unlicensed_or_unauthorized_data": false
+  },
+  "release_controls": {
+    "fail_closed": true,
+    "require_versioned_market_contract": true,
+    "require_provenance_and_dataset_fingerprints": true,
+    "require_leakage_safe_chronological_evaluation": true,
+    "require_untouched_independent_holdout": true,
+    "require_pre_registered_market_specific_thresholds": true,
+    "require_prospective_shadow_when_policy_requires": true,
+    "require_immutable_artifacts": true,
+    "require_deployment_health_checks": true,
+    "require_automatic_rollback": true,
+    "require_append_only_audit": true,
+    "emergency_stop_required": true,
+    "thresholds_source": "versioned_market_release_policy",
+    "never_infer_thresholds_from_observed_results": true
+  },
+  "enforcement": {
+    "owner_authorization_granted": true,
+    "runtime_enforcement_implemented": false,
+    "production_deployment_activated": false,
+    "reason": "Market contract discovery, deterministic eligibility ranking, durable discovery registry, and retryable training-dispatch queue are implemented. Per-user betting policy and durable local ledger primitives are implemented. Provider feed adapters, admin policy service, integrated per-market training orchestrator, bookmaker account integrations, execution adapter, settlement reconciliation, protected production secrets, jurisdictional review, paper trading and live conformance remain to be implemented and verified."
+  },
+  "secrets": {
+    "committed_to_repository": false,
+    "source": "deployment_secret_manager_or_protected_ci_environment",
+    "required_bindings_are_platform_specific": true
+  },
+  "granted_on_utc_date": "2026-12-18",
+  "wagering_authorization": {
+    "status": "granted_subject_to_controls",
+    "scope": "optional_per_user_automated_wager_execution",
+    "user_opt_in_required": true,
+    "default_enabled": false,
+    "user_account_isolation_required": true,
+    "platform_hard_limits_required": true,
+    "personal_stake_budget_loss_limits_required": true,
+    "duplicate_prevention_required": true,
+    "append_only_audit_and_settlement_required": true,
+    "user_and_global_emergency_stop_required": true,
+    "jurisdiction_and_bookmaker_terms_review_required": true,
+    "paper_trading_and_integration_conformance_required": true,
+    "live_execution_activated": false,
+    "user_settings_default_enabled": false,
+    "platform_live_execution_default_enabled": false,
+    "account_credentials_stored_in_repository": false
+  },
+  "market_discovery_policy": {
+    "authorized_providers": [],
+    "note": "Empty by default. Administrators must explicitly add provider identifiers only after confirming licensing, terms, provenance, and integration security.",
+    "minimum_data_coverage": 0.7,
+    "minimum_settlement_reliability": 0.98,
+    "minimum_sample_size": 500,
+    "minimum_source_quality": 0.8,
+    "minimum_competition_coverage": 0.3,
+    "maximum_resource_cost": 100,
+    "fail_closed_when_provider_not_allowlisted": true
+  }
+}

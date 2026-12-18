@@ -2,7 +2,7 @@ name: MODEL-12 WFD chronological data-readiness audit
 
 on:
   push:
-    branches: ["feature/model-12-data-readiness-audit"]
+    branches: ["feature/model-12-data-readiness-audit", "feat/authorized-autonomous-production-lifecycle"]
   pull_request:
     branches: ["**"]
     types: [opened, synchronize, reopened, ready_for_review]
@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   data-readiness:
-    if: github.ref == 'refs/heads/feature/model-12-data-readiness-audit' || github.event.pull_request.head.ref == 'feature/model-12-data-readiness-audit'
+    if: github.ref == 'refs/heads/feature/model-12-data-readiness-audit' || github.event.pull_request.head.ref == 'feature/model-12-data-readiness-audit' || github.ref == 'refs/heads/feat/authorized-autonomous-production-lifecycle' || github.event.pull_request.head.ref == 'feat/authorized-autonomous-production-lifecycle'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

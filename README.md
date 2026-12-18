@@ -1,6 +1,6 @@
 # OMEGAPLUS Hybrid Multimarket Engine
 
-A standalone, evidence-first football modelling platform. The first engineering phase is historical data acquisition, dataset quality control, leakage-safe validation, and reproducible baselines. It is not yet a betting automation system and it does not claim predictive accuracy until prospective evidence exists.
+A standalone, evidence-first football modelling platform with autonomous market-discovery primitives and user-scoped betting safety controls. It does not claim predictive accuracy until prospective evidence exists. Live bookmaker execution remains disabled until provider integrations, account verification, settlement, compliance, and operational controls are implemented and independently validated.
 
 ## Current status
 
@@ -10,6 +10,8 @@ A standalone, evidence-first football modelling platform. The first engineering 
 - Automated tests for the validation split.
 - No historical dataset has been imported or independently verified yet.
 - No model has been trained, calibrated, or approved for live use.
+- Market contract normalization and evidence-based discovery ranking primitives are implemented; live bookmaker feed adapters and autonomous training handoff remain outstanding.
+- Per-user opt-in settings, platform/user risk checks, durable local settings audit, and idempotent wager ledger primitives are implemented; no bookmaker execution adapter or live financial integration is active.
 
 ## Development sequence
 
@@ -51,4 +53,7 @@ Timestamps must be ISO-8601 and include a timezone. Scores must be non-negative 
 - Do not silently fill missing results, odds, lineups, or team identities.
 - Store credentials in deployment secrets, never in Git.
 
-See [the architecture and validation plan](docs/ENGINE_ARCHITECTURE.md), the [multimarket catalogue and release gates](docs/MULTIMARKET_CATALOG_AND_GATES.md), and the [market definitions in code](src/omegaplus_engine/markets/catalog.py).
+See [market discovery and per-user betting controls](docs/AUTONOMOUS_MARKET_DISCOVERY_AND_USER_BETTING.md), [the architecture and validation plan](docs/ENGINE_ARCHITECTURE.md), the [multimarket catalogue and release gates](docs/MULTIMARKET_CATALOG_AND_GATES.md), the [owner's autonomous production authorization](docs/PRODUCTION_AUTONOMY_AUTHORIZATION.md), and the [market definitions in code](src/omegaplus_engine/markets/catalog.py).
+## Multi-selection slips
+
+Users can assemble a personal slip from multiple verified, previously analyzed forecast selections and export a 1080px JPEG ticket. The slip does not place a wager. SportyBet booking-code creation is intentionally unavailable until an officially supported and contractually authorized API is provided. See [multi-selection slips and export](docs/MULTI_SELECTION_SLIPS_AND_EXPORT.md).

@@ -28,6 +28,7 @@ class ResultSourceTrustPolicy:
     trusted_source_ids: frozenset[str]
     minimum_independent_sources: int = 2
     policy_version: str = "result-source-trust-v1"
+    source_independence_groups: dict[str, str] | None = None
 
     def __post_init__(self) -> None:
         sources = frozenset(self.trusted_source_ids)
@@ -42,6 +43,12 @@ class ResultSourceTrustPolicy:
         if not isinstance(self.policy_version, str) or not self.policy_version.strip():
             raise ValueError("policy_version must be non-empty")
         object.__setattr__(self, "trusted_source_ids", sources)
+        groups = dict(self.source_independence_groups or {source: source for source in sources})
+        if set(groups) != set(sources) or any(not isinstance(v, str) or not v.strip() for v in groups.values()):
+            raise ValueError("source_independence_groups must map every trusted source to a non-empty group")
+        if len(set(groups.values())) < self.minimum_independent_sources:
+            raise ValueError("insufficient configured independent source groups")
+        object.__setattr__(self, "source_independence_groups", groups)
 
 
 @dataclass(frozen=True, slots=True)
