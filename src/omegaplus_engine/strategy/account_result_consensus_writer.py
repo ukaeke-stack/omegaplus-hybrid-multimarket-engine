@@ -7,6 +7,10 @@ from omegaplus_engine.strategy.account_final_result_evidence import AccountAuthe
 
 class AccountBoundResultConsensusWriter:
     def __init__(self, *, ledger, policy: ResultSourceTrustPolicy):
+        if not isinstance(policy, ResultSourceTrustPolicy):
+            raise ValueError("policy must be a ResultSourceTrustPolicy")
+        if policy.source_independence_groups is None:
+            raise ValueError("account settlement requires explicit source independence groups")
         self.ledger, self.policy = ledger, policy
 
     def settle_forecast(self, *, account_id: str, forecast_id: str, results, settled_at_utc: str):
