@@ -75,6 +75,14 @@ class ProductionProviderDiscoveryRuntime:
         self._training_dispatch = training_dispatch
         self._clock = clock
 
+    def _read_clock(self) -> datetime:
+        """Reject naive or invalid clock samples at every runtime boundary."""
+        current = self._clock()
+        if (not isinstance(current, datetime) or current.tzinfo is None
+                or current.utcoffset() is None):
+            raise ValueError("production clock must return timezone-aware datetimes")
+        return current
+
     def run_tick(self, *, now: datetime) -> ScheduledDiscoveryResult:
         """Execute one tick with registry gating and raw observation capture forced."""
         return run_scheduled_discovery_cycle(
@@ -85,7 +93,7 @@ class ProductionProviderDiscoveryRuntime:
             intervals_seconds=self._intervals,
             policy=self._policy,
             training_dispatch=self._training_dispatch,
-            clock=self._clock,
+            clock=self._read_clock,
             observation_ledger=self._ledger,
             capture_authorizations=self._authorizations,
             provider_candidate_registry=self._candidate_registry,
