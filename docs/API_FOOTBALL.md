@@ -14,7 +14,8 @@ after deployment is explicitly authorized.
 - Requests fixtures by date in the Africa/Lagos timezone by default and follows the provider's page count.
 - Uses bounded retries for network errors, HTTP 429, and HTTP 5xx.
 - Treats HTTP 401/403 as a credential or subscription failure.
-- Converts completed FT/AET/PEN fixtures to canonical MatchRecord values for historical result ingestion.\n- Separately maps scheduled/live fixture metadata to FixtureRecord values, without fabricating scores, in CanonicalFixtureStore.
+- Converts completed FT/AET/PEN fixtures to canonical MatchRecord values for historical result ingestion.
+- Separately maps scheduled/live fixture metadata to FixtureRecord values, without fabricating scores, in CanonicalFixtureStore.
 - Skips live, scheduled, postponed, cancelled, and unsettled-score fixtures.
 - Stores each source observation in CanonicalMatchStore; later corrections are
   retained as separate observations rather than overwriting history.
@@ -33,7 +34,10 @@ Set `APIFOOTBALL_KEY` in a local environment (never in source control), then:
     finally:
         store.close()
 
-Pre-match fixture queries default to Africa/Lagos so a requested date represents\nthe Nigeria-local calendar day. Override the timezone explicitly only when needed.\n\nAll tests use mocked HTTP responses. No live provider request is made by the
+Pre-match fixture queries default to Africa/Lagos so a requested date represents
+the Nigeria-local calendar day. Override the timezone explicitly only when needed.
+
+All tests use mocked HTTP responses. No live provider request is made by the
 test suite. Before enabling scheduled ingestion, validate the user's API plan,
 request quotas, permitted history window, and competition coverage. Do not
 assume the free trial includes every endpoint or historical date range.
