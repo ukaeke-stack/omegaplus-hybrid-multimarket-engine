@@ -117,3 +117,88 @@ def test_retry_lease_ledger_is_append_only_and_does_not_expose_token(tmp_path):
     with sqlite3.connect(registry.path) as db:
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
             db.execute("DELETE FROM provider_evidence_retry_lease_events")
+
+
+def test_simultaneous_workers_cannot_claim_the_same_retry(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    path = tmp_path / "registry.sqlite"
+    setup = approved_registry(path)
+    workers = [ProviderCandidateRegistry(path), ProviderCandidateRegistry(path)]
+    barrier = Barrier(2)
+
+    def claim(index):
+        barrier.wait(timeout=5)
+        return workers[index].claim_due_evidence_retry(
+            now_utc=NOW, lease_owner=f"parallel-worker-{index}",
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        claims = list(pool.map(claim, (0, 1)))
+
+    successful = [claim for claim in claims if claim is not None]
+    assert len(successful) == 1
+    assert successful[0]["attempt_number"] == 1
+    assert len(setup.evidence_retry_lease_history("provider-a")) == 1
+
+
+def test_expired_lease_recovers_after_registry_process_restart(tmp_path):
+    path = tmp_path / "registry.sqlite"
+    first_process = approved_registry(path)
+    claim = first_process.claim_due_evidence_retry(
+        now_utc=NOW, lease_owner="process-before-crash", lease_seconds=10,
+    )
+    assert claim is not None
+
+    restarted_process = ProviderCandidateRegistry(path)
+    recovered = restarted_process.claim_due_evidence_retry(
+        now_utc=NOW + timedelta(seconds=11),
+        lease_owner="process-after-restart", lease_seconds=10,
+    )
+    assert recovered is not None
+    assert recovered["retry_event_id"] == claim["retry_event_id"]
+    assert recovered["attempt_number"] == 2
+    assert [
+        event["event_type"]
+        for event in restarted_process.evidence_retry_lease_history("provider-a")
+    ] == ["claimed", "reclaimed"]
+
+
+def test_max_attempts_blocks_retry_without_another_dispatch(tmp_path):
+    registry = approved_registry(tmp_path / "registry.sqlite")
+    first = registry.claim_due_evidence_retry(
+        now_utc=NOW, lease_owner="worker-a", max_attempts=2,
+    )
+    assert first is not None
+    registry.finish_evidence_retry(
+        first["retry_event_id"], lease_token=first["lease_token"],
+        lease_owner="worker-a", outcome="released", finished_at_utc=NOW,
+    )
+    second = registry.claim_due_evidence_retry(
+        now_utc=NOW, lease_owner="worker-b", max_attempts=2,
+    )
+    assert second is not None
+    registry.finish_evidence_retry(
+        second["retry_event_id"], lease_token=second["lease_token"],
+        lease_owner="worker-b", outcome="released", finished_at_utc=NOW,
+    )
+
+    assert registry.claim_due_evidence_retry(
+        now_utc=NOW, lease_owner="worker-c", max_attempts=2,
+    ) is None
+    history = registry.evidence_retry_history("provider-a")
+    assert history[-1]["state"] == "blocked"
+    assert history[-1]["reason_code"] == "maximum_attempts_reached"
+
+
+def test_dispatch_exception_is_sanitized_and_lease_is_closed(tmp_path):
+    registry = approved_registry(tmp_path / "registry.sqlite")
+    result = registry.run_one_evidence_retry(
+        now_utc=NOW, lease_owner="worker-a",
+        dispatch=lambda *_: (_ for _ in ()).throw(RuntimeError("secret response token")),
+    )
+    assert result["lease_outcome"] == "worker_error"
+    assert result["error_code"] == "RuntimeError"
+    assert "secret response token" not in str(result)
+    assert registry.evidence_retry_lease_history("provider-a")[-1]["event_type"] == "worker_error"
