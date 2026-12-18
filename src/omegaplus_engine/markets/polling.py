@@ -101,13 +101,13 @@ class ProviderPollingRegistry:
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
-                "SELECT interval_seconds, consecutive_failures FROM provider_poll_state WHERE provider_id=?",
+                "SELECT interval_seconds, consecutive_failures, lease_until FROM provider_poll_state WHERE provider_id=?",
                 (provider_id,),
             ).fetchone()
             if row is None:
                 db.rollback()
                 raise KeyError(provider_id)
-            failures = 0 if success else row["consecutive_failures"] + 1
+            if row["lease_until"] is None or row["lease_until"] <= stamp:\n                db.rollback()\n                raise RuntimeError("provider poll lease is missing or expired")\n            failures = 0 if success else row["consecutive_failures"] + 1
             delay = row["interval_seconds"] if success else min(
                 row["interval_seconds"] * (2 ** min(failures, 20)),
                 self.maximum_backoff_seconds,
