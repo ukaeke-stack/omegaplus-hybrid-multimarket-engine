@@ -146,11 +146,13 @@ class MarketEligibilityRegistry:
 
     @contextmanager
     def forecast_guard(self, market_id: str):
-        """Hold eligibility stable while a shadow forecast is computed and recorded.
+        """Reserve a brief eligibility-sensitive operation against suspension.
 
-        The SQLite writer reservation prevents another registry connection or
-        process from suspending/rejecting the market between the approval check
-        and the forecast ledger append. This guard is research/shadow-only.
+        Callers should not hold this writer reservation during model fitting.
+        Check before and after computation, and hold it only around any
+        eligibility-sensitive ledger append. This keeps safety suspension
+        responsive while preventing stale forecasts from being published or
+        recorded after suspension. This guard is research/shadow-only.
         """
         if not isinstance(market_id, str) or not market_id.strip():
             raise ValueError("market_id must be non-empty")
