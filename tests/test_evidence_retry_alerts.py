@@ -95,14 +95,15 @@ def test_input_snapshot_is_not_mutated_and_unsafe_reason_is_redacted():
     assert "secret token" not in str(result)
 
 
-@pytest.mark.parametrize("bad", [
-    EvidenceRetryAlertThresholds(overdue_warning_seconds=0),
-    EvidenceRetryAlertThresholds(overdue_warning_seconds=100, overdue_critical_seconds=99),
-    EvidenceRetryAlertThresholds(repeated_worker_errors_warning=3, repeated_worker_errors_critical=2),
-])
-def test_invalid_thresholds_are_rejected(bad):
-    # Dataclass construction itself is expected to reject invalid policy.
-    assert bad
+def test_invalid_thresholds_are_rejected():
+    with pytest.raises(ValueError, match="positive integers"):
+        EvidenceRetryAlertThresholds(overdue_warning_seconds=0)
+    with pytest.raises(ValueError, match="critical overdue"):
+        EvidenceRetryAlertThresholds(overdue_warning_seconds=100, overdue_critical_seconds=99)
+    with pytest.raises(ValueError, match="critical worker-error"):
+        EvidenceRetryAlertThresholds(
+            repeated_worker_errors_warning=3, repeated_worker_errors_critical=2
+        )
 
 
 def test_naive_clock_and_malformed_snapshot_are_rejected():
