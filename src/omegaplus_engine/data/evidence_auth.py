@@ -57,6 +57,7 @@ class EvidenceEnvelope:
     effective_at_utc: datetime | None = None
     schema_version: str = "1"
     canonicalization: str = "omegaplus-json-c14n-v1"
+    signature_scope: str = "payload-json-v1"
 
     def __post_init__(self) -> None:
         for field in ("evidence_id", "provider_id", "key_id", "signature_b64",
@@ -86,6 +87,7 @@ class TrustedSigningKey:
     valid_until_utc: datetime
     revoked_at_utc: datetime | None = None
     provenance: str = ""
+    allowed_signature_scopes: tuple[str, ...] = ("payload-json-v1",)
 
     def __post_init__(self) -> None:
         if not self.provider_id.strip() or not self.key_id.strip() or not self.provenance.strip():
@@ -102,6 +104,8 @@ class TrustedSigningKey:
             raise ValueError("public_key_b64 must be valid base64") from exc
         if len(key) != 32:
             raise ValueError("Ed25519 public keys must be 32 bytes")
+        if not self.allowed_signature_scopes or any(scope not in ("payload-json-v1", "provider-bound-json-v1") for scope in self.allowed_signature_scopes):
+            raise ValueError("allowed_signature_scopes contains an unsupported scope")
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,6 +158,27 @@ class Ed25519Verifier:
             return False
 
 
+class AuditSink(Protocol):
+    def append_audit(self, event: VerificationAudit, *, trust_registry_version: str) -> None: ...
+
+
+def signature_message(envelope: EvidenceEnvelope) -> bytes:
+    """Return exact signed bytes for the declared signature scope."""
+    payload = canonical_payload_bytes(envelope.payload)
+    if envelope.signature_scope == "payload-json-v1":
+        return payload
+    if envelope.signature_scope == "provider-bound-json-v1":
+        return canonical_payload_bytes({
+            "domain": "omegaplus-source-evidence-v1",
+            "provider_id": envelope.provider_id,
+            "key_id": envelope.key_id,
+            "schema_version": envelope.schema_version,
+            "canonicalization": envelope.canonicalization,
+            "payload_sha256": hashlib.sha256(payload).hexdigest(),
+        })
+    raise ValueError("unsupported signature scope")
+
+
 class EvidenceVerifier:
     """Deterministic verifier; failures are quarantined and auditable."""
 
@@ -164,6 +189,8 @@ class EvidenceVerifier:
         policy: VerificationPolicy | None = None,
         signature_verifier: SignatureVerifier | None = None,
         verifier_version: str = "evidence-verifier/1",
+        trust_registry_version: str = "trust-registry/1",
+        audit_sink: AuditSink | None = None,
     ) -> None:
         self._keys = {(key.provider_id, key.key_id): key for key in keys}
         if len(self._keys) != len(keys):
@@ -173,6 +200,10 @@ class EvidenceVerifier:
         if not verifier_version.strip():
             raise ValueError("verifier_version must be non-empty")
         self.verifier_version = verifier_version
+        if not trust_registry_version.strip():
+            raise ValueError("trust_registry_version must be non-empty")
+        self.trust_registry_version = trust_registry_version
+        self._audit_sink = audit_sink
         self._audit: list[VerificationAudit] = []
         self._seen: dict[str, str] = {}
 
@@ -200,6 +231,8 @@ class EvidenceVerifier:
             return self._record(envelope, now, status, "signing_key_outside_validity_window")
         if retrieved > now:
             return self._record(envelope, now, status, "retrieval_timestamp_in_future")
+        if envelope.signature_scope not in key.allowed_signature_scopes:
+            return self._record(envelope, now, status, "signature_scope_not_authorized")
 
         try:
             payload_bytes = canonical_payload_bytes(envelope.payload)
@@ -214,7 +247,11 @@ class EvidenceVerifier:
             public_key = base64.b64decode(key.public_key_b64, validate=True)
         except (ValueError, TypeError):
             return self._record(envelope, now, EvidenceStatus.REJECTED, "malformed_signature_material")
-        if not self._signature_verifier.verify(public_key, signature, payload_bytes):
+        try:
+            signed_message = signature_message(envelope)
+        except ValueError:
+            return self._record(envelope, now, EvidenceStatus.REJECTED, "unsupported_signature_scope")
+        if not self._signature_verifier.verify(public_key, signature, signed_message):
             return self._record(envelope, now, status, "invalid_signature")
 
         if envelope.published_at_utc is not None:
@@ -241,4 +278,6 @@ class EvidenceVerifier:
             decided_at_utc=now, status=status, reason_code=reason,
         )
         self._audit.append(event)
+        if self._audit_sink is not None:
+            self._audit_sink.append_audit(event, trust_registry_version=self.trust_registry_version)
         return event
