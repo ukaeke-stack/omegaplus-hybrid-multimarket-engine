@@ -368,11 +368,13 @@ class ObservationLedger:
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
-                """SELECT status,contract_id,lease_owner FROM observation_processing
+                """SELECT status,contract_id,lease_owner,lease_expires_at_utc FROM observation_processing
                    WHERE observation_id=? AND lease_token=?""",
                 (observation_id, lease_token),
             ).fetchone()
-            if row is None or row["status"] != "pending":
+            if (row is None or row["status"] != "pending"
+                    or row["lease_expires_at_utc"] is None
+                    or row["lease_expires_at_utc"] <= processed_at):
                 return False
             connection.execute(
                 """UPDATE observation_processing
@@ -420,38 +422,14 @@ class ObservationLedger:
         return tuple(dict(row) for row in rows)
 
     def mark_observation_processed(
-        self, observation_id: int, contract_id: str, *, processed_at_utc: datetime
+        self, observation_id: int, contract_id: str, *, lease_token: str,
+        processed_at_utc: datetime,
     ) -> bool:
-        """Acknowledge an observation; same-contract retries are idempotent."""
-        if isinstance(observation_id, bool) or not isinstance(observation_id, int) or observation_id < 1:
-            raise ValueError("observation_id must be a positive integer")
-        if not isinstance(contract_id, str) or not contract_id.strip():
-            raise ValueError("contract_id cannot be empty")
-        processed_at = _utc_iso(processed_at_utc, "processed_at_utc")
-        with self._connect() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            row = connection.execute(
-                "SELECT status, contract_id FROM observation_processing WHERE observation_id=?",
-                (observation_id,),
-            ).fetchone()
-            if row is None:
-                raise KeyError(f"unknown observation_id: {observation_id}")
-            if row["status"] == "processed":
-                if row["contract_id"] != contract_id:
-                    raise ValueError("observation already reconciled to a different contract")
-                return False
-            connection.execute(
-                "UPDATE observation_processing SET status='processed', contract_id=?, updated_at_utc=? "
-                "WHERE observation_id=? AND status='pending'",
-                (contract_id, processed_at, observation_id),
-            )
-            connection.execute(
-                "INSERT INTO observation_processing_events "
-                "(observation_id, event_type, contract_id, event_at_utc) "
-                "VALUES (?, 'processed', ?, ?)",
-                (observation_id, contract_id, processed_at),
-            )
-        return True
+        """Compatibility name for lease-fenced acknowledgement."""
+        return self.complete_processing_claim(
+            observation_id, contract_id, lease_token=lease_token,
+            processed_at_utc=processed_at_utc,
+        )
 
     def processing_events(self, observation_id: int) -> tuple[dict, ...]:
         with self._connect() as connection:
