@@ -7,6 +7,7 @@ response bytes to callers.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Callable
 
 from .provider_challenge_registry import SQLiteProviderChallengeRegistry
@@ -22,6 +23,8 @@ class ProviderRequest:
     nonce: str
     market_id: str
     provider_id: str
+    issued_at: datetime
+    expires_at: datetime
     body: bytes
 
 
@@ -64,6 +67,8 @@ class ControlledProviderConnector:
                 nonce=challenge.nonce,
                 market_id=challenge.market_id,
                 provider_id=challenge.provider_id,
+                issued_at=challenge.issued_at,
+                expires_at=challenge.expires_at,
                 body=body,
             )
             envelope = self._transport(request)
