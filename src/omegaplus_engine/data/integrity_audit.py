@@ -21,6 +21,7 @@ class AuditEventType(str, Enum):
     CROSS_SOURCE_ANOMALY = "cross_source_anomaly"
     REVIEW_DISPOSITION = "review_disposition"
     RECOVERY_REVIEWED = "recovery_reviewed"
+    SHADOW_SETTLEMENT_VERIFIED = "shadow_settlement_verified"
 
 
 class ReviewDisposition(str, Enum):

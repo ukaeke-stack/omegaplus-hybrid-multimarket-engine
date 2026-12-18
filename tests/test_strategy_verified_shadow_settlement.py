@@ -55,7 +55,12 @@ def test_only_agreed_allowlisted_sources_reach_shadow_settlement():
     result = settle_shadow_from_verified_results(
         ledger, item.market_id, item.candidate_id, make_records(), policy
     )
-    assert result.status == "settlement_recorded"
+    assert result.status == "verified_settlement_recorded"
+    audit = ledger.load_verified_settlement_audit()
+    assert audit.verify()
+    assert len(audit.entries) == 1
+    assert audit.entries[0].event.event_type.value == "shadow_settlement_verified"
+    assert audit.entries[0].event.fixture_ids == ("fixture-39",)
     assert result.source_ids == ("source-a", "source-b")
     assert result.policy_version == policy.policy_version
     assert result.consensus_fingerprint.startswith("sha256:")
@@ -98,4 +103,90 @@ def test_missing_registered_forecast_does_not_create_settlement():
         settle_shadow_from_verified_results(
             ledger, "over_2_5", "missing-candidate", make_records(), policy
         )
+    ledger.close()
+
+
+def test_verified_settlement_retry_is_idempotent_and_does_not_duplicate_audit():
+    ledger, item = make_ledger()
+    policy = ResultSourceTrustPolicy(frozenset({"source-a", "source-b"}))
+    first = settle_shadow_from_verified_results(
+        ledger, item.market_id, item.candidate_id, make_records(), policy
+    )
+    second = settle_shadow_from_verified_results(
+        ledger, item.market_id, item.candidate_id, make_records(), policy
+    )
+    assert first.settlement_fingerprint == second.settlement_fingerprint
+    assert second.status == "existing_verified_settlement_reused"
+    assert len(ledger.load_verified_settlement_audit().entries) == 1
+    assert ledger.count_settled_forecasts(item.market_id, item.candidate_id) == 1
+    ledger.close()
+
+
+def test_audit_insert_failure_rolls_back_settlement_in_same_transaction():
+    ledger, item = make_ledger()
+    ledger._connection.execute("""
+        CREATE TRIGGER force_audit_insert_failure
+        BEFORE INSERT ON shadow_settlement_audit_entries
+        BEGIN SELECT RAISE(ABORT, 'injected audit write failure'); END
+    """)
+    policy = ResultSourceTrustPolicy(frozenset({"source-a", "source-b"}))
+    with pytest.raises(Exception, match="injected audit write failure"):
+        settle_shadow_from_verified_results(
+            ledger, item.market_id, item.candidate_id, make_records(), policy
+        )
+    assert ledger.count_settled_forecasts(item.market_id, item.candidate_id) == 0
+    assert ledger.load_verified_settlement_audit().entries == ()
+    ledger.close()
+
+
+def test_settlement_audit_rejects_tampering_and_update():
+    ledger, item = make_ledger()
+    policy = ResultSourceTrustPolicy(frozenset({"source-a", "source-b"}))
+    settle_shadow_from_verified_results(
+        ledger, item.market_id, item.candidate_id, make_records(), policy
+    )
+    with pytest.raises(Exception, match="append-only"):
+        ledger._connection.execute(
+            "UPDATE shadow_settlement_audit_entries SET event_json='{}' WHERE sequence=1"
+        )
+    ledger._connection.execute("DROP TRIGGER shadow_settlement_audit_no_update")
+    ledger._connection.execute(
+        "UPDATE shadow_settlement_audit_entries SET event_json='{}' WHERE sequence=1"
+    )
+    with pytest.raises((ValueError, KeyError, TypeError)):
+        ledger.load_verified_settlement_audit()
+    ledger.close()
+
+
+def test_cross_store_integrity_verifier_accepts_matching_settlement_and_audit():
+    ledger, item = make_ledger()
+    policy = ResultSourceTrustPolicy(frozenset({"source-a", "source-b"}))
+    settle_shadow_from_verified_results(
+        ledger, item.market_id, item.candidate_id, make_records(), policy
+    )
+    report = ledger.verify_verified_settlement_integrity()
+    assert report["valid"] is True
+    assert report["settlement_count"] == 1
+    assert report["audit_event_count"] == 1
+    assert report["matched_count"] == 1
+    assert report["issues"] == []
+    ledger.close()
+
+
+def test_cross_store_integrity_verifier_detects_settlement_payload_tampering():
+    ledger, item = make_ledger()
+    policy = ResultSourceTrustPolicy(frozenset({"source-a", "source-b"}))
+    settle_shadow_from_verified_results(
+        ledger, item.market_id, item.candidate_id, make_records(), policy
+    )
+    ledger._connection.execute("DROP TRIGGER shadow_settlements_no_update")
+    ledger._connection.execute(
+        "UPDATE shadow_settlements SET payload_json='{ }' "
+        "WHERE market_id=? AND candidate_id=? AND match_id=?",
+        (item.market_id, item.candidate_id, "fixture-39"),
+    )
+    report = ledger.verify_verified_settlement_integrity()
+    assert report["valid"] is False
+    assert "settlement_payload_not_canonical" in report["issues"]
+    assert "settlement_fingerprint_mismatch" in report["issues"]
     ledger.close()
