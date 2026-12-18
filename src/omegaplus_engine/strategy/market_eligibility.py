@@ -113,6 +113,15 @@ class MarketEligibilityRegistry:
         with self._lock:
             self._db.execute("BEGIN IMMEDIATE")
             try:
+                # A caller may retry after a lock timeout or lost response. The
+                # deterministic event ID makes an exact retry idempotent.
+                existing = self._db.execute(
+                    "SELECT event_id, market_id, state, reason, evidence_fingerprint, actor, occurred_at_utc "
+                    "FROM market_eligibility_events WHERE event_id = ?", (event_id,),
+                ).fetchone()
+                if existing is not None:
+                    self._db.execute("COMMIT")
+                    return dict(existing)
                 latest = self._db.execute(
                     "SELECT state, evidence_fingerprint FROM market_eligibility_events "
                     "WHERE market_id = ? ORDER BY sequence_id DESC LIMIT 1", (market,),
