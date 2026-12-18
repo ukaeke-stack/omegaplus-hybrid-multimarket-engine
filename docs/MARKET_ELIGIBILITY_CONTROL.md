@@ -32,3 +32,22 @@ This prevents a market from being suspended between the eligibility check and
 the champion pointer update. The two ledgers are still separate transactions,
 so this is serialized cross-ledger ordering, not a distributed atomic commit.
 SQLite lock timeout or database errors fail the guarded operation closed. The forecast guard does not authorize production serving and does not change a shadow forecast's non-production status.
+
+
+## Retry and crash recovery
+
+Eligibility event IDs are deterministic from the complete event payload. Repeating
+an identical state-change request returns the existing event instead of inserting
+a duplicate or failing on the unique constraint. This makes caller retries safe
+when a response is lost after a successful commit. A changed reason, actor,
+timestamp, state, or evidence fingerprint is a different event and is not treated
+as an exact retry.
+
+SQLite commits provide durable event history across registry close/reopen and
+process restart. An interrupted transaction that never commits is rolled back
+when the connection is recovered; its partial event is not treated as state.
+Callers must still handle sqlite3.OperationalError (including lock timeout)
+and retry safety-critical state changes with bounded backoff. The registry does
+not yet provide a durable out-of-process retry queue or guarantee that a caller
+will retry after a timeout. A suspension request is only confirmed once
+set_state returns its event.
