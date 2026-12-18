@@ -49,7 +49,7 @@
     "owner_authorization_granted": true,
     "runtime_enforcement_implemented": false,
     "production_deployment_activated": false,
-    "reason": "Market discovery and fail-closed user/platform betting policy primitives have been added. Persistent user settings, provider market-feed adapters, bookmaker account integrations, execution ledger/adapter, settlement reconciliation, platform secret bindings, jurisdictional review, paper-trading and live conformance remain to be implemented and verified."
+    "reason": "Market contract discovery, deterministic eligibility ranking, durable discovery registry, and retryable training-dispatch queue are implemented. Per-user betting policy and durable local ledger primitives are implemented. Provider feed adapters, admin policy service, integrated per-market training orchestrator, bookmaker account integrations, execution adapter, settlement reconciliation, protected production secrets, jurisdictional review, paper trading and live conformance remain to be implemented and verified."
   },
   "secrets": {
     "committed_to_repository": false,
@@ -74,5 +74,16 @@
     "user_settings_default_enabled": false,
     "platform_live_execution_default_enabled": false,
     "account_credentials_stored_in_repository": false
+  },
+  "market_discovery_policy": {
+    "authorized_providers": [],
+    "note": "Empty by default. Administrators must explicitly add provider identifiers only after confirming licensing, terms, provenance, and integration security.",
+    "minimum_data_coverage": 0.7,
+    "minimum_settlement_reliability": 0.98,
+    "minimum_sample_size": 500,
+    "minimum_source_quality": 0.8,
+    "minimum_competition_coverage": 0.3,
+    "maximum_resource_cost": 100,
+    "fail_closed_when_provider_not_allowlisted": true
   }
 }
