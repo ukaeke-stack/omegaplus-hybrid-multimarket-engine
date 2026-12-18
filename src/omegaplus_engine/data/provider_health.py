@@ -159,11 +159,18 @@ def validate_recovery(
     current_state: ProviderHealthState,
     approval: RecoveryApproval,
     *,
+    source_id: str,
     required_consecutive_successes: int = 5,
 ) -> dict:
-    """Validate explicit recovery evidence without changing provider state."""
+    """Validate source-bound recovery evidence without changing provider state."""
     if not isinstance(current_state, ProviderHealthState):
         raise TypeError("current_state must be ProviderHealthState")
+    if not isinstance(approval, RecoveryApproval):
+        raise TypeError("approval must be RecoveryApproval")
+    if not isinstance(source_id, str) or not source_id.strip():
+        raise ValueError("source_id must be non-empty")
+    if approval.source_id != source_id:
+        raise ValueError("recovery approval source_id does not match assessed provider")
     if isinstance(required_consecutive_successes, bool) or not isinstance(required_consecutive_successes, int) or required_consecutive_successes < 1:
         raise ValueError("required_consecutive_successes must be a positive integer")
     if current_state not in {ProviderHealthState.QUARANTINED, ProviderHealthState.DEGRADED,
