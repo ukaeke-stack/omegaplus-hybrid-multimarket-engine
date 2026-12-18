@@ -43,3 +43,29 @@ def test_discovery_cycle_does_not_dispatch_rejected_market(tmp_path):
     assert not result[0].eligible
     assert dispatched == []
     assert registry.list_markets(eligible_only=True) == ()
+
+
+def test_discovery_handoff_is_enqueued_once_across_repeated_cycles(tmp_path):
+    registry = MarketDiscoveryRegistry(tmp_path / "markets.sqlite")
+    calls = []
+    adapter = FakeAuthorizedAdapter()
+    run_discovery_cycle([adapter], registry, training_dispatch=calls.append)
+    run_discovery_cycle([adapter], registry, training_dispatch=calls.append)
+    assert len(calls) == 1
+    assert registry.pending_training() == ()
+
+
+def test_failed_training_handoff_remains_pending_and_is_retryable(tmp_path):
+    registry = MarketDiscoveryRegistry(tmp_path / "markets.sqlite")
+    adapter = FakeAuthorizedAdapter()
+
+    def fail(_market):
+        raise RuntimeError("training service unavailable")
+
+    import pytest
+    with pytest.raises(RuntimeError):
+        run_discovery_cycle([adapter], registry, training_dispatch=fail)
+    pending = registry.pending_training()
+    assert len(pending) == 1
+    assert registry.list_markets(eligible_only=True)[0]["contract_id"] == pending[0]
+    assert registry.record_training_dispatch_failure(pending[0], "retry requested") is None
