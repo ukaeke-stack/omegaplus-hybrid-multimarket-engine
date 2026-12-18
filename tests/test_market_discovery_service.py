@@ -1,4 +1,4 @@
-from omegaplus_engine.markets.discovery import ProviderMarketOffer
+from omegaplus_engine.markets.discovery import DiscoveryPolicy, ProviderMarketOffer
 from omegaplus_engine.markets.registry import MarketDiscoveryRegistry
 from omegaplus_engine.markets.service import run_discovery_cycle
 
@@ -39,7 +39,7 @@ def test_discovery_cycle_does_not_dispatch_rejected_market(tmp_path):
             return [replace(make_offer(), source_authorized=False)]
 
     dispatched = []
-    result = run_discovery_cycle([WeakAdapter()], registry, training_dispatch=dispatched.append)
+    result = run_discovery_cycle([WeakAdapter()], registry, policy=DiscoveryPolicy(authorized_providers=frozenset({"licensed-feed"})), training_dispatch=dispatched.append)
     assert not result[0].eligible
     assert dispatched == []
     assert registry.list_markets(eligible_only=True) == ()
@@ -49,7 +49,7 @@ def test_discovery_handoff_is_enqueued_once_across_repeated_cycles(tmp_path):
     registry = MarketDiscoveryRegistry(tmp_path / "markets.sqlite")
     calls = []
     adapter = FakeAuthorizedAdapter()
-    run_discovery_cycle([adapter], registry, training_dispatch=calls.append)
+    run_discovery_cycle([adapter], registry, policy=DiscoveryPolicy(authorized_providers=frozenset({"licensed-feed"})), training_dispatch=calls.append)
     run_discovery_cycle([adapter], registry, training_dispatch=calls.append)
     assert len(calls) == 1
     assert registry.pending_training() == ()
@@ -64,7 +64,7 @@ def test_failed_training_handoff_remains_pending_and_is_retryable(tmp_path):
 
     import pytest
     with pytest.raises(RuntimeError):
-        run_discovery_cycle([adapter], registry, training_dispatch=fail)
+        run_discovery_cycle([adapter], registry, policy=DiscoveryPolicy(authorized_providers=frozenset({"licensed-feed"})), training_dispatch=fail)
     pending = registry.pending_training()
     assert len(pending) == 1
     assert registry.list_markets(eligible_only=True)[0]["contract_id"] == pending[0]
@@ -76,8 +76,8 @@ def test_failed_handoff_retries_when_contract_reappears(tmp_path):
     adapter = FakeAuthorizedAdapter()
     import pytest
     with pytest.raises(RuntimeError):
-        run_discovery_cycle([adapter], registry, training_dispatch=lambda _m: (_ for _ in ()).throw(RuntimeError()))
+        run_discovery_cycle([adapter], registry, policy=DiscoveryPolicy(authorized_providers=frozenset({"licensed-feed"})), training_dispatch=lambda _m: (_ for _ in ()).throw(RuntimeError()))
     delivered = []
-    run_discovery_cycle([adapter], registry, training_dispatch=delivered.append)
+    run_discovery_cycle([adapter], registry, policy=DiscoveryPolicy(authorized_providers=frozenset({"licensed-feed"})), training_dispatch=delivered.append)
     assert len(delivered) == 1
     assert registry.pending_training() == ()
