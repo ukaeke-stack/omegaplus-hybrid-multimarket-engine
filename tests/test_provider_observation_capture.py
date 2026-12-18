@@ -153,6 +153,32 @@ def test_capture_keeps_multiple_record_ids_tied_to_same_response(tmp_path):
     assert len({row["payload_sha256"] for row in observed}) == 1
 
 
+
+def test_capture_batch_rolls_back_all_rows_if_later_append_fails(tmp_path, monkeypatch):
+    ledger = ObservationLedger(tmp_path / "atomic.sqlite")
+    records = batch(records=(
+        ProviderObservationRecord("m-1", "FT"),
+        ProviderObservationRecord("m-2", "NS"),
+    ))
+    original = ledger.append_observation
+    calls = 0
+
+    def fail_on_second(**kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("simulated second-row failure")
+        return original(**kwargs)
+
+    monkeypatch.setattr(ledger, "append_observation", fail_on_second)
+    with pytest.raises(RuntimeError, match="simulated second-row failure"):
+        capture_provider_observation_batch(
+            records, ledger, authorization=AUTH,
+            authorized_providers=frozenset({"approved-feed"}), captured_at_utc=NOW,
+        )
+    assert ledger.observations_as_of(NOW) == []
+
+
 def test_provider_snapshot_rejects_untyped_market_offers():
     with pytest.raises(TypeError, match="ProviderMarketOffer"):
         ProviderMarketSnapshot((object(),), batch())
