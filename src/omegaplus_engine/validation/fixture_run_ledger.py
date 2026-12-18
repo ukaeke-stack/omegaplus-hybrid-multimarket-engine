@@ -134,16 +134,22 @@ class FixtureRunLedger:
                 if row["plan_sha256"] != digest:
                     raise ValueError("plan ID collision with different content")
                 return plan_id
-            self._db.execute(
-                "INSERT INTO fixture_run_plans VALUES (?,?,?,?)",
-                (plan_id, planned.isoformat(), digest, encoded),
-            )
-            for decision in plan.decisions:
-                self._event(
-                    occurred_at_utc=planned, event_type="plan_recorded",
-                    fixture_id=decision.fixture_id, status=decision.status,
-                    details={"plan_id": plan_id, "reason": decision.reason},
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                self._db.execute(
+                    "INSERT INTO fixture_run_plans VALUES (?,?,?,?)",
+                    (plan_id, planned.isoformat(), digest, encoded),
                 )
+                for decision in plan.decisions:
+                    self._event(
+                        occurred_at_utc=planned, event_type="plan_recorded",
+                        fixture_id=decision.fixture_id, status=decision.status,
+                        details={"plan_id": plan_id, "reason": decision.reason},
+                    )
+                self._db.execute("COMMIT")
+            except Exception:
+                self._db.execute("ROLLBACK")
+                raise
         return plan_id
 
     def claim_eligible_run(
