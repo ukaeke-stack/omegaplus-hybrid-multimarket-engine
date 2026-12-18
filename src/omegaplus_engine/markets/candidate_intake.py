@@ -18,7 +18,6 @@ from .provider_sources import (
     ProviderCandidateSearchAdapter,
     ProviderSourceCandidate,
     RightsStatus,
-    discover_provider_candidates,
 )
 
 
