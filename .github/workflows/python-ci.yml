@@ -33,4 +33,4 @@ jobs:
       - name: Install package and test dependencies
         run: python -m pip install -e ".[dev]"
       - name: Run WP36 evidence verification tests
-        run: pytest tests/test_evidence_auth.py tests/test_evidence_store.py
+        run: pytest tests/test_evidence_auth.py tests/test_evidence_store.py tests/test_provider_contract.py
