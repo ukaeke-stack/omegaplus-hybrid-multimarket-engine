@@ -33,10 +33,23 @@ class OperationalIncidentWorkflow:
         escalation_policy: AlertEscalationPolicy | None = None,
     ) -> dict:
         """Persist detection transitions, then calculate escalation for active incidents."""
+        if not isinstance(snapshot, dict) or not isinstance(snapshot.get("generated_at_utc"), str):
+            raise ValueError("snapshot must include generated_at_utc")
+        try:
+            snapshot_generated_at = datetime.fromisoformat(
+                snapshot["generated_at_utc"].replace("Z", "+00:00")
+            )
+        except ValueError as exc:
+            raise ValueError("snapshot generated_at_utc must be a valid ISO-8601 timestamp") from exc
+        if snapshot_generated_at.tzinfo is None or snapshot_generated_at.utcoffset() is None:
+            raise ValueError("snapshot generated_at_utc must be timezone-aware")
         detection = evaluate_evidence_retry_alerts(
             snapshot, now_utc=now_utc, thresholds=alert_thresholds
         )
-        lifecycle = self.ledger.record_evaluation(detection, recorded_at_utc=now_utc)
+        lifecycle = self.ledger.record_evaluation(
+            detection, recorded_at_utc=now_utc,
+            snapshot_generated_at_utc=snapshot_generated_at,
+        )
         escalation = evaluate_alert_escalation(
             self.ledger.active_alerts(), now_utc=now_utc, policy=escalation_policy
         )
