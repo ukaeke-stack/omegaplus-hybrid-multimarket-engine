@@ -35,11 +35,8 @@ class ControlledProviderConnector:
     """Issue, send, authenticate, and consume one provider request challenge."""
 
     def __init__(
-        self,
-        *,
-        challenge_registry: SQLiteProviderChallengeRegistry,
-        trust_service: ManagedProviderTrustService,
-        transport: ProviderTransport,
+        self, *, challenge_registry: SQLiteProviderChallengeRegistry,
+        trust_service: ManagedProviderTrustService, transport: ProviderTransport,
     ) -> None:
         if not isinstance(challenge_registry, SQLiteProviderChallengeRegistry):
             raise TypeError("challenge_registry must be a SQLiteProviderChallengeRegistry")
@@ -47,6 +44,8 @@ class ControlledProviderConnector:
             raise ValueError("provider connector requires a durable challenge registry")
         if not isinstance(trust_service, ManagedProviderTrustService):
             raise TypeError("trust_service must be a ManagedProviderTrustService")
+        if not trust_service.uses_challenge_registry(challenge_registry):
+            raise ValueError("connector and trust service must share the same challenge registry")
         if not callable(transport):
             raise TypeError("transport must be callable")
         self._challenges = challenge_registry
@@ -63,37 +62,17 @@ class ControlledProviderConnector:
         try:
             challenge = self._challenges.issue(market_id=market_id, provider_id=provider_id)
             request = ProviderRequest(
-                request_id=challenge.request_id,
-                nonce=challenge.nonce,
-                market_id=challenge.market_id,
-                provider_id=challenge.provider_id,
-                issued_at=challenge.issued_at,
-                expires_at=challenge.expires_at,
-                body=body,
+                request_id=challenge.request_id, nonce=challenge.nonce,
+                market_id=challenge.market_id, provider_id=challenge.provider_id,
+                issued_at=challenge.issued_at, expires_at=challenge.expires_at, body=body,
             )
             envelope = self._transport(request)
             if not isinstance(envelope, ProviderResponseEnvelope):
                 return None
-            issued = self._challenges.resolve(
-                market_id=market_id,
-                request_id=challenge.request_id,
-                provider_id=provider_id,
-            )
-            if (
-                envelope.request_id != issued.request_id
-                or envelope.nonce != issued.nonce
-                or envelope.market_id != issued.market_id
-                or envelope.provider_id != issued.provider_id
-                or envelope.issued_at != issued.issued_at
-                or envelope.expires_at != issued.expires_at
-            ):
-                return None
             if not self._trust.verify_provider_response(
-                envelope,
-                expected_request_id=issued.request_id,
-                expected_nonce=issued.nonce,
-                expected_market_id=issued.market_id,
-                expected_provider_id=issued.provider_id,
+                envelope, expected_request_id=challenge.request_id,
+                expected_nonce=challenge.nonce, expected_market_id=challenge.market_id,
+                expected_provider_id=challenge.provider_id,
             ):
                 return None
             return envelope.response_body
