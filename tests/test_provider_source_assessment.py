@@ -6,6 +6,7 @@ from omegaplus_engine.markets.provider_sources import (
     FailureDisposition,
     ProviderSourceCandidate,
     RightsStatus,
+    discover_provider_candidates,
     classify_provider_failure,
 )
 
@@ -35,6 +36,8 @@ def test_discovered_candidate_is_not_authorized_by_public_access():
 def test_rights_and_live_capabilities_do_not_imply_historical_eligibility():
     source = candidate(
         rights_status=RightsStatus.APPROVED,
+        api_access_verified=True,
+        commercial_use_rights_confirmed=True,
         retention_rights_confirmed=True,
         stable_record_ids=True,
         timezone_aware_kickoff=True,
@@ -94,3 +97,32 @@ def test_provider_failures_are_classified_fail_closed(error, disposition, retrya
     assert decision.retryable is retryable
     assert decision.exclude_response_from_evidence
     assert "bad timestamp" not in decision.error_code
+
+
+
+def test_injected_candidate_discovery_never_auto_approves():
+    class SearchAdapter:
+        adapter_id = "official-directory"
+
+        def search_candidates(self, query):
+            return [candidate()]
+
+    results = discover_provider_candidates(
+        [SearchAdapter()], queries=("licensed football data API",)
+    )
+    assert len(results) == 1
+    assert results[0].rights_status is RightsStatus.UNREVIEWED
+    assert not results[0].assessment().eligible_for_live_capture
+
+
+def test_duplicate_search_adapter_is_rejected():
+    class SearchAdapter:
+        adapter_id = "same-directory"
+
+        def search_candidates(self, query):
+            return []
+
+    with pytest.raises(ValueError, match="duplicate"):
+        discover_provider_candidates(
+            [SearchAdapter(), SearchAdapter()], queries=("football data",)
+        )
