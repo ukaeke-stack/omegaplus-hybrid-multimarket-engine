@@ -88,11 +88,17 @@ def test_fixture_importer_persists_all_statuses():
         result = import_fixture_observations(
             Client(), store, "2026-12-18", retrieved_at_utc=NOW
         )
-        assert result == {
-            "provider_fixtures_received": 2,
-            "fixture_observations_persisted_or_reused": 2,
-        }
+        assert result["provider_fixtures_received"] == 2
+        assert result["fixture_observations_persisted_or_reused"] == 2
+        assert result["fixture_observations_new"] == 2
+        assert result["fixture_observations_reused"] == 0
+        assert result["ingestion_run"]["status"] == "recorded"
+        assert result["ingestion_run"]["timezone_name"] == "Africa/Lagos"
+        assert result["ingestion_run"]["quality_findings"] == 0
         assert store.observation_count() == 2
+        runs = store.ingestion_runs()
+        assert len(runs) == 1
+        assert runs[0]["run_id"] == result["ingestion_run"]["run_id"]
     finally:
         store.close()
 
@@ -137,5 +143,74 @@ def test_quality_report_flags_kickoff_conflict_in_database():
             finding["code"] == "kickoff_time_conflict"
             for finding in report["findings"]
         )
+    finally:
+        store.close()
+
+
+
+def test_ingestion_ledger_records_duplicate_counts_and_allowlisted_quota():
+    from omegaplus_engine.data.api_football import import_fixture_observations
+
+    class Client:
+        last_quota = {
+            "x-ratelimit-requests-limit": "100",
+            "x-ratelimit-requests-remaining": "90",
+            "set-cookie": "must-not-be-stored",
+        }
+
+        def fetch_fixtures(self, date, *, timezone_name):
+            return [payload("NS")]
+
+    store = CanonicalFixtureStore()
+    try:
+        first = import_fixture_observations(
+            Client(), store, "2026-12-18", retrieved_at_utc=NOW
+        )
+        second = import_fixture_observations(
+            Client(), store, "2026-12-18", retrieved_at_utc=NOW
+        )
+        assert first["fixture_observations_new"] == 1
+        assert first["fixture_observations_reused"] == 0
+        assert second["fixture_observations_new"] == 0
+        assert second["fixture_observations_reused"] == 1
+        runs = store.ingestion_runs()
+        assert len(runs) == 2
+        assert runs[0]["run_id"] != runs[1]["run_id"]
+        assert runs[0]["quota"] == {
+            "x-ratelimit-requests-limit": "100",
+            "x-ratelimit-requests-remaining": "90",
+        }
+        assert "set-cookie" not in str(runs)
+    finally:
+        store.close()
+
+
+def test_ingestion_run_ledger_rejects_updates_and_deletes():
+    store = CanonicalFixtureStore()
+    run = {
+        "run_id": "run-test-1",
+        "requested_date": "2026-12-18",
+        "timezone_name": "Africa/Lagos",
+        "started_at_utc": "2026-12-18T10:00:00Z",
+        "completed_at_utc": "2026-12-18T10:00:01Z",
+        "provider_fixtures_received": 0,
+        "observations_new": 0,
+        "observations_reused": 0,
+        "quality_findings": 0,
+        "quota": {},
+        "report": {},
+    }
+    try:
+        store.record_ingestion_run(run)
+        with pytest.raises(Exception, match="append-only"):
+            store._db.execute(
+                "UPDATE fixture_ingestion_runs SET quality_findings=1 WHERE run_id=?",
+                ("run-test-1",),
+            )
+        with pytest.raises(Exception, match="append-only"):
+            store._db.execute(
+                "DELETE FROM fixture_ingestion_runs WHERE run_id=?",
+                ("run-test-1",),
+            )
     finally:
         store.close()
