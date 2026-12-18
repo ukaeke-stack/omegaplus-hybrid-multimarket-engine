@@ -197,3 +197,64 @@ def test_worker_propagates_readback_outage_after_completion_error():
     with pytest.raises(sqlite3.OperationalError, match="unable to open database file"):
         worker.process_one(now=NOW)
     assert outbox.fail_called is False
+
+
+
+def test_worker_heartbeat_health_summary_marks_stale_and_keeps_latest_state(tmp_path):
+    registry = MarketEligibilityRegistry(str(tmp_path / "heartbeat.sqlite"))
+    queue = SafetyOperationOutbox(registry)
+    first = queue.record_worker_heartbeat(
+        "worker-health", status="active", now=NOW,
+        detail={"cycle": 1},
+    )
+    duplicate = queue.record_worker_heartbeat(
+        "worker-health", status="active", now=NOW,
+        detail={"cycle": 1},
+    )
+    assert first["heartbeat_id"] == duplicate["heartbeat_id"]
+
+    queue.record_worker_heartbeat(
+        "worker-health", status="idle", now=NOW + timedelta(seconds=20),
+        detail={"last_result": "idle"},
+    )
+    fresh = queue.worker_health_summary(
+        now=NOW + timedelta(seconds=30), stale_after_seconds=60,
+    )
+    assert fresh["monitoring_configured"] is True
+    assert fresh["stale_workers"] == 0
+    assert fresh["workers"][0]["status"] == "idle"
+    assert fresh["workers"][0]["detail"] == {"last_result": "idle"}
+
+    stale = queue.worker_health_summary(
+        now=NOW + timedelta(seconds=100), stale_after_seconds=60,
+    )
+    assert stale["stale_workers"] == 1
+    assert stale["workers"][0]["stale"] is True
+
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        registry._db.execute(
+            "UPDATE safety_worker_heartbeats SET status='active' WHERE heartbeat_id=?",
+            (first["heartbeat_id"],),
+        )
+    registry.close()
+
+
+def test_worker_health_summary_distinguishes_unconfigured_monitoring(tmp_path):
+    registry = MarketEligibilityRegistry(str(tmp_path / "no-heartbeat.sqlite"))
+    queue = SafetyOperationOutbox(registry)
+    summary = queue.worker_health_summary(now=NOW)
+    assert summary["monitoring_configured"] is False
+    assert summary["workers"] == []
+    assert summary["stale_workers"] == 0
+    registry.close()
+
+
+def test_worker_heartbeat_rejects_invalid_status_and_staleness_threshold(tmp_path):
+    registry = MarketEligibilityRegistry(str(tmp_path / "heartbeat-validation.sqlite"))
+    queue = SafetyOperationOutbox(registry)
+    import pytest
+    with pytest.raises(ValueError, match="unknown worker heartbeat status"):
+        queue.record_worker_heartbeat("worker-x", status="healthy", now=NOW)
+    with pytest.raises(ValueError, match="stale_after_seconds"):
+        queue.worker_health_summary(now=NOW, stale_after_seconds=0)
+    registry.close()
