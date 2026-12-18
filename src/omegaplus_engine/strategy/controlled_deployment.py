@@ -372,7 +372,8 @@ class ControlledDeploymentAdapter:
     def _deploy_verified_evidence(
         self, *, policy_evidence: ReleaseEvidence, release_id: str,
         expected_current_release_id: str | None, expected_current_digest: str | None = None,
-        idempotency_key: str, now: datetime | None = None,
+        idempotency_key: str, authorization_id: str | None = None,
+        now: datetime | None = None,
     ) -> dict[str, object]:
         """Internal execution primitive; use SignedEvidenceDeploymentGate.deploy publicly.
 
@@ -380,6 +381,8 @@ class ControlledDeploymentAdapter:
         reaching this method. The adapter intentionally exposes no unsigned
         public deploy method.
         """
+        if not isinstance(authorization_id, str) or not authorization_id.strip():
+            return {"decision": "blocked", "reason": "deployment_authorization_missing"}
         gate = evaluate_release(self.gate_policy, policy_evidence, now=now)
         if gate["decision"] != "eligible_for_separate_deployment_authorization":
             return {"decision": "blocked", "reason": "release_gates_failed",
