@@ -81,7 +81,6 @@ def test_crash_after_contract_persist_before_ledger_ack_replays_without_duplicat
         processor_with_crash_after_durable_write,
         worker_id="worker-before-crash",
         clock=lambda: now,
-        now_utc=now,
         lease_seconds=5,
     )
     assert first.claimed == 1
@@ -96,7 +95,6 @@ def test_crash_after_contract_persist_before_ledger_ack_replays_without_duplicat
         processor_with_crash_after_durable_write,
         worker_id="worker-after-restart",
         clock=lambda: recovered_at,
-        now_utc=recovered_at,
         lease_seconds=5,
     )
     assert second.claimed == 1
