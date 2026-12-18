@@ -306,3 +306,65 @@ def test_queue_health_retains_repeated_worker_failures_after_later_claim(tmp_pat
     assert health["counts"]["repeated_failures"] == 1
     assert health["counts"]["worker_errors"] == 2
     assert health["counts"]["latest_worker_error_leases"] == 0
+
+
+
+def test_human_recovery_requeues_blocked_retry_without_resetting_attempts(tmp_path):
+    registry = approved_registry(tmp_path / "registry.sqlite")
+
+    class Rejected:
+        probe = None
+        disposition = "rejected"
+        retry_eligible_at_utc = None
+        safe_code = "policy_rejected"
+
+    registry.record_evidence_transport_result(
+        "provider-a", evidence_kind="terms", transport=Rejected(),
+        checked_at_utc=NOW,
+    )
+    with pytest.raises(ValueError, match="human reviewer"):
+        registry.recover_blocked_evidence_retry(
+            "provider-a", evidence_kind="terms", reviewer_id="automated-worker",
+            reason="retry it", evidence_references=(TERMS,), now_utc=NOW,
+            retry_eligible_at_utc=NOW + timedelta(minutes=5),
+        )
+    recovered_id = registry.recover_blocked_evidence_retry(
+        "provider-a", evidence_kind="terms", reviewer_id="reviewer-2",
+        reason="Reviewed the updated provider policy and confirmed retry is appropriate.",
+        evidence_references=(TERMS, "review-ticket-42"), now_utc=NOW,
+        retry_eligible_at_utc=NOW + timedelta(minutes=5),
+    )
+    history = registry.evidence_retry_recovery_history("provider-a")
+    assert recovered_id == history[0]["new_retry_event_id"]
+    assert history[0]["prior_retry_event_id"] < recovered_id
+    assert history[0]["reviewer_id"] == "reviewer-2"
+    assert history[0]["evidence_references"] == (TERMS, "review-ticket-42")
+    assert registry.evidence_retry_history("provider-a")[-1]["state"] == "scheduled"
+    assert registry.due_evidence_retries(now_utc=NOW + timedelta(minutes=5))
+
+
+def test_human_recovery_cannot_bypass_revoked_approval_or_retry_ceiling(tmp_path):
+    registry = approved_registry(tmp_path / "registry.sqlite")
+
+    class Rejected:
+        probe = None
+        disposition = "rejected"
+        retry_eligible_at_utc = None
+        safe_code = "policy_rejected"
+
+    registry.record_evidence_transport_result(
+        "provider-a", evidence_kind="terms", transport=Rejected(),
+        checked_at_utc=NOW,
+    )
+    registry.review(
+        "provider-a", decision="revoked", reviewer_id="reviewer-2",
+        reason="Provider rights withdrawn.", evidence_references=(TERMS,),
+        reviewed_at_utc=NOW + timedelta(seconds=1),
+    )
+    with pytest.raises(ValueError, match="current bounded provider rights approval"):
+        registry.recover_blocked_evidence_retry(
+            "provider-a", evidence_kind="terms", reviewer_id="reviewer-3",
+            reason="Attempt recovery.", evidence_references=(TERMS,),
+            now_utc=NOW + timedelta(seconds=2),
+            retry_eligible_at_utc=NOW + timedelta(minutes=5),
+        )
