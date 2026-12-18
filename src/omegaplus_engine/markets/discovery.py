@@ -118,17 +118,22 @@ def discover_markets(
     discovered: list[DiscoveredMarket] = []
     for contract, rows in grouped.items():
         reasons: list[str] = []
-        authorized = all(row.source_authorized for row in rows)
-        if not authorized:
+        # Unapproved listings cannot poison or improve the evidence of an
+        # otherwise valid contract. Only authorized feeds contribute to gates.
+        trusted_rows = [row for row in rows if row.source_authorized]
+        if not trusted_rows:
             reasons.append("unauthorized_source")
-        # Conservative aggregation: weakest provider evidence governs eligibility.
-        coverage = min(row.data_coverage for row in rows)
-        reliability = min(row.settlement_reliability for row in rows)
-        sample_size = max(row.sample_size for row in rows)
-        quality = min(row.source_quality for row in rows)
-        competition = min(row.competition_coverage for row in rows)
-        cost = min(row.resource_cost for row in rows)
-        usefulness = max(row.usefulness for row in rows)
+        evidence_rows = trusted_rows or rows
+        # Conservative aggregation: weakest authorized-provider evidence governs
+        # quality gates; sample size uses the strongest independently verified
+        # feed because cross-provider samples may overlap.
+        coverage = min(row.data_coverage for row in evidence_rows)
+        reliability = min(row.settlement_reliability for row in evidence_rows)
+        sample_size = max(row.sample_size for row in evidence_rows)
+        quality = min(row.source_quality for row in evidence_rows)
+        competition = min(row.competition_coverage for row in evidence_rows)
+        cost = min(row.resource_cost for row in evidence_rows)
+        usefulness = max(row.usefulness for row in evidence_rows)
         if coverage < policy.minimum_data_coverage:
             reasons.append("insufficient_data_coverage")
         if reliability < policy.minimum_settlement_reliability:
