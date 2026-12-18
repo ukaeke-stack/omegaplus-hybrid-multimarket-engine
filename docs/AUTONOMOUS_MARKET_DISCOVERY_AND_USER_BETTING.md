@@ -30,3 +30,9 @@ Before live activation, the deployment must implement and independently test:
 - protected admin policy configuration and immutable remote audit.
 
 No bookmaker credentials or accounts are connected and no live wagers are executed by this repository change. The wagering authorization covers placing approved wagers from a user's explicitly connected account after every gate passes; it does not authorize deposits, withdrawals, or transfers unrelated to placing those wagers.
+
+## Discovery-to-training authorization revalidation
+
+Training queue entries are delivery records, not standing authorization. On every retry, the current discovery cycle must rediscover the same canonical contract and independently mark it eligible under the current provider allowlist and evidence thresholds. If the contract is absent or newly rejected, the pending entry is retained but not dispatched. A later eligible rediscovery may resume the idempotent handoff. This prevents an old queued approval from bypassing current provider authorization or current data-quality policy.
+
+An authorized provider adapter and configured allowlist are still required. No provider is implicitly trusted, and this queue does not activate bookmaker wagering or model deployment.
