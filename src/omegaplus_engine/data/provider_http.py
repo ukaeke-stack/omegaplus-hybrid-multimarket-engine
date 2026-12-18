@@ -1,19 +1,19 @@
 """Bounded, GET-only HTTP transport for archive-first provider ingestion.
 
-The transport returns unmodified response bytes. It does not parse payloads or
-write credentials/headers into archive metadata. Provider activation remains
-subject to the source registry and applicable data-use approvals.
+Exact response bytes are returned for archival before parsing. A source-scoped
+endpoint allowlist is mandatory; redirects are not followed automatically.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import socket
 import time
 from typing import Callable, Mapping, Protocol
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
-import socket
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from omegaplus_engine.data.provider_endpoint_policy import ProviderEndpointPolicy
 from omegaplus_engine.data.raw_adapters import RawProviderResponse
 
 
@@ -48,20 +48,27 @@ class HttpTransport(Protocol):
         """Perform one GET and return its exact response body."""
 
 
+class _NoRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class UrllibHttpTransport:
-    """Small standard-library transport; redirects retain urllib defaults."""
+    """Standard-library transport that surfaces redirects instead of following them."""
+
+    def __init__(self) -> None:
+        self._opener = build_opener(_NoRedirectHandler())
 
     def get(self, url: str, *, timeout_seconds: float) -> HttpResult:
         request = Request(url, method="GET", headers={"User-Agent": "OMEGAPLUS-data-ingestion/1"})
         try:
-            with urlopen(request, timeout=timeout_seconds) as response:
+            with self._opener.open(request, timeout=timeout_seconds) as response:
                 return HttpResult(
                     status_code=response.status,
                     body=response.read(),
                     headers=dict(response.headers.items()),
                 )
         except HTTPError as exc:
-            # HTTPError is also a readable response; preserve status and headers.
             return HttpResult(
                 status_code=exc.code,
                 body=exc.read(),
@@ -74,12 +81,13 @@ class ProviderHttpError(RuntimeError):
 
 
 class RetryingProviderHttpClient:
-    """GET client with bounded retries and injectable transport/sleeper."""
+    """GET client with bounded retries and mandatory source endpoint policy."""
 
     def __init__(
         self,
         *,
         source_id: str,
+        endpoint_policy: ProviderEndpointPolicy,
         transport: HttpTransport | None = None,
         config: ProviderHttpConfig | None = None,
         sleep: Callable[[float], None] = time.sleep,
@@ -87,7 +95,10 @@ class RetryingProviderHttpClient:
     ) -> None:
         if not source_id or not source_id.strip():
             raise ValueError("source_id must be non-empty")
+        if not isinstance(endpoint_policy, ProviderEndpointPolicy):
+            raise TypeError("endpoint_policy must be a ProviderEndpointPolicy")
         self.source_id = source_id.strip()
+        self.endpoint_policy = endpoint_policy
         self.transport = transport or UrllibHttpTransport()
         self.config = config or ProviderHttpConfig()
         self.sleep = sleep
@@ -107,8 +118,6 @@ class RetryingProviderHttpClient:
                 requested = max(0.0, float(retry_after.strip()))
                 return min(requested, self.config.backoff_max_seconds)
             except ValueError:
-                # HTTP-date form is intentionally not interpreted in this
-                # first version; bounded exponential backoff remains safe.
                 pass
         return min(
             self.config.backoff_base_seconds * (2 ** (attempt - 1)),
@@ -116,9 +125,10 @@ class RetryingProviderHttpClient:
         )
 
     def fetch_response(self, url: str, *, capture_id: str) -> RawProviderResponse:
-        """Fetch one response and package exact bytes for ArchivedResponseAdapter."""
-        if not url.lower().startswith(("https://", "http://")):
-            raise ValueError("provider URL must use HTTP or HTTPS")
+        """Fetch an approved endpoint and package exact bytes for archive-first parsing."""
+        self.endpoint_policy.validate(self.source_id, url)
+        if not capture_id or not capture_id.strip():
+            raise ValueError("capture_id must be non-empty")
         last_status: int | None = None
         for attempt in range(1, self.config.max_attempts + 1):
             try:
@@ -148,6 +158,8 @@ class RetryingProviderHttpClient:
 
             last_status = result.status_code
             if result.status_code not in self.config.retryable_statuses:
+                # Redirects are deliberately non-retryable: a redirect target has
+                # not been separately approved for this source.
                 raise ProviderHttpError(f"provider returned non-retryable HTTP status {result.status_code}")
             if attempt >= self.config.max_attempts:
                 break
