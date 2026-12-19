@@ -88,5 +88,7 @@ def test_trust_policy_normalizes_source_identifiers_and_rejects_normalized_dupli
 def test_trust_policy_rejects_scalar_string_instead_of_splitting_into_characters():
     with pytest.raises(ValueError, match="collection, not a scalar string"):
         ResultSourceTrustPolicy("provider-a")
+    with pytest.raises(ValueError, match="collection, not a scalar string"):
+        ResultSourceTrustPolicy(bytearray(b"provider-a"))
     with pytest.raises(ValueError, match="iterable of source identifiers"):
         ResultSourceTrustPolicy(None)
