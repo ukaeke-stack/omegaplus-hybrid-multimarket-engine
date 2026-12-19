@@ -35,12 +35,16 @@ def test_non_binary_catalog_market_is_rejected():
         "total_shots_on_target_over_under",
         "total_corners_9_5",
         "total_cards_4_5",
-        "half_time_result",
     ],
 )
 def test_markets_without_score_only_settlement_fail_closed(market_id):
     with pytest.raises(ValueError, match="full-time score is insufficient"):
         derive_binary_market_outcome(market_id, 2, 1)
+
+
+def test_half_time_market_is_rejected_as_non_binary():
+    with pytest.raises(ValueError, match="not a binary market"):
+        derive_binary_market_outcome("half_time_result", 2, 1)
 
 
 @pytest.mark.parametrize(("home", "away"), [(True, 0), (1, -1), (1.5, 0)])
