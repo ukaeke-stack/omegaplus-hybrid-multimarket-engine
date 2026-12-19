@@ -47,11 +47,11 @@ def sign_api_football_capture(
         port = parsed_url.port
     except (TypeError, ValueError) as exc:
         raise ValueError("capture request URL must be a valid API-Football HTTPS URL") from exc
+    if parsed_url.username or parsed_url.password:
+        raise ValueError("capture request URL must be credential-free HTTPS")
     if (
         parsed_url.scheme != "https"
         or parsed_url.hostname != "v3.football.api-sports.io"
-        or parsed_url.username
-        or parsed_url.password
         or port not in (None, 443)
         or parsed_url.path.rstrip("/") != "/fixtures"
     ):
