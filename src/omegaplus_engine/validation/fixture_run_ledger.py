@@ -8,7 +8,6 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
-import math
 from pathlib import Path
 import sqlite3
 import threading
@@ -68,28 +67,6 @@ class FixtureRunLedger:
                 claimed_at_utc TEXT NOT NULL,
                 claim_json TEXT NOT NULL
             );
-            CREATE TABLE IF NOT EXISTS fixture_run_execution_intents (
-                claim_id TEXT PRIMARY KEY REFERENCES fixture_run_claims(claim_id),
-                request_sha256 TEXT NOT NULL,
-                created_at_utc TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS fixture_run_execution_receipts (
-                claim_id TEXT PRIMARY KEY REFERENCES fixture_run_execution_intents(claim_id),
-                forecast_id TEXT NOT NULL UNIQUE,
-                model_sha256 TEXT NOT NULL,
-                dataset_sha256 TEXT NOT NULL,
-                over25_probability REAL NOT NULL,
-                recorded_at_utc TEXT NOT NULL,
-                receipt_json TEXT NOT NULL
-            );
-            CREATE TRIGGER IF NOT EXISTS fixture_run_execution_intents_no_update
-              BEFORE UPDATE ON fixture_run_execution_intents BEGIN SELECT RAISE(ABORT, 'execution intents are append-only'); END;
-            CREATE TRIGGER IF NOT EXISTS fixture_run_execution_intents_no_delete
-              BEFORE DELETE ON fixture_run_execution_intents BEGIN SELECT RAISE(ABORT, 'execution intents are append-only'); END;
-            CREATE TRIGGER IF NOT EXISTS fixture_run_execution_receipts_no_update
-              BEFORE UPDATE ON fixture_run_execution_receipts BEGIN SELECT RAISE(ABORT, 'execution receipts are append-only'); END;
-            CREATE TRIGGER IF NOT EXISTS fixture_run_execution_receipts_no_delete
-              BEFORE DELETE ON fixture_run_execution_receipts BEGIN SELECT RAISE(ABORT, 'execution receipts are append-only'); END;
             CREATE TABLE IF NOT EXISTS fixture_run_events (
                 event_id INTEGER PRIMARY KEY AUTOINCREMENT,
                 occurred_at_utc TEXT NOT NULL,
@@ -262,16 +239,10 @@ class FixtureRunLedger:
                     raise ValueError("decision does not exactly match the persisted plan")
                 if persisted_decisions[0]["status"] != "eligible":
                     raise ValueError("persisted plan did not mark this fixture eligible")
-                try:
-                    self._db.execute(
-                        "INSERT INTO fixture_run_claims VALUES (?,?,?,?,?,?)",
-                        (claim_id, current_fixture.match_id, plan_id, fingerprint, now.isoformat(), encoded),
-                    )
-                except sqlite3.IntegrityError as exc:
-                    message = str(exc)
-                    if "fixture_run_claims.fixture_id" in message or "UNIQUE constraint failed" in message:
-                        raise ValueError("fixture already has an execution claim") from exc
-                    raise
+                self._db.execute(
+                    "INSERT INTO fixture_run_claims VALUES (?,?,?,?,?,?)",
+                    (claim_id, current_fixture.match_id, plan_id, fingerprint, now.isoformat(), encoded),
+                )
                 self._event(
                     occurred_at_utc=now, event_type="claim_created",
                     fixture_id=current_fixture.match_id, status="claimed",
@@ -279,6 +250,9 @@ class FixtureRunLedger:
                              "fixture_fingerprint": fingerprint},
                 )
                 self._db.execute("COMMIT")
+            except sqlite3.IntegrityError as exc:
+                self._db.execute("ROLLBACK")
+                raise ValueError("fixture already has an execution claim") from exc
             except Exception:
                 self._db.execute("ROLLBACK")
                 raise
@@ -301,98 +275,6 @@ class FixtureRunLedger:
                 or payload.get("fixture_fingerprint") != row["fixture_fingerprint"]):
             raise ValueError("persisted claim metadata is inconsistent")
         return payload
-
-
-    def record_execution_intent(self, claim_id: str, request_sha256: str,
-                                created_at_utc: datetime) -> dict[str, Any]:
-        """Persist an idempotent execution intent before writing a forecast elsewhere."""
-        if not isinstance(claim_id, str) or not claim_id.strip():
-            raise ValueError("claim_id must be non-empty")
-        if not isinstance(request_sha256, str) or len(request_sha256) != 64 or any(
-            char not in "0123456789abcdef" for char in request_sha256
-        ):
-            raise ValueError("request_sha256 must be a lowercase SHA-256 digest")
-        created = _aware_utc(created_at_utc, "created_at_utc").isoformat()
-        with self._lock:
-            self._db.execute("BEGIN IMMEDIATE")
-            try:
-                if self._db.execute(
-                    "SELECT 1 FROM fixture_run_claims WHERE claim_id=?", (claim_id,)
-                ).fetchone() is None:
-                    raise KeyError(f"unknown claim_id: {claim_id}")
-                self._db.execute(
-                    "INSERT OR IGNORE INTO fixture_run_execution_intents VALUES (?,?,?)",
-                    (claim_id, request_sha256, created),
-                )
-                row = self._db.execute(
-                    "SELECT request_sha256, created_at_utc FROM fixture_run_execution_intents WHERE claim_id=?",
-                    (claim_id,),
-                ).fetchone()
-                if row["request_sha256"] != request_sha256:
-                    raise ValueError("execution claim is already bound to a different request")
-                self._db.execute("COMMIT")
-            except Exception:
-                self._db.execute("ROLLBACK")
-                raise
-        return {"claim_id": claim_id, "request_sha256": row["request_sha256"],
-                "created_at_utc": row["created_at_utc"]}
-
-    def get_execution_receipt(self, claim_id: str) -> dict[str, Any] | None:
-        if not isinstance(claim_id, str) or not claim_id.strip():
-            raise ValueError("claim_id must be non-empty")
-        with self._lock:
-            row = self._db.execute(
-                "SELECT receipt_json FROM fixture_run_execution_receipts WHERE claim_id=?",
-                (claim_id,),
-            ).fetchone()
-        return json.loads(row["receipt_json"]) if row is not None else None
-
-    def record_execution_receipt(self, *, claim_id: str, forecast_id: str,
-                                 model_sha256: str, dataset_sha256: str,
-                                 over25_probability: float,
-                                 recorded_at_utc: datetime) -> dict[str, Any]:
-        """Append the completion receipt after the forecast ledger confirms persistence."""
-        for name, value in (("model_sha256", model_sha256), ("dataset_sha256", dataset_sha256)):
-            if not isinstance(value, str) or len(value) != 64 or any(
-                char not in "0123456789abcdef" for char in value
-            ):
-                raise ValueError(f"{name} must be a lowercase SHA-256 digest")
-        if not isinstance(forecast_id, str) or not forecast_id.strip():
-            raise ValueError("forecast_id must be non-empty")
-        if isinstance(over25_probability, bool) or not isinstance(over25_probability, (int, float)):
-            raise ValueError("over25_probability must be finite and between 0 and 1")
-        probability = float(over25_probability)
-        if not math.isfinite(probability) or not 0 <= probability <= 1:
-            raise ValueError("over25_probability must be finite and between 0 and 1")
-        recorded = _aware_utc(recorded_at_utc, "recorded_at_utc").isoformat()
-        payload = {"claim_id": claim_id, "forecast_id": forecast_id,
-                   "model_sha256": model_sha256, "dataset_sha256": dataset_sha256,
-                   "over25_probability": probability, "recorded_at_utc": recorded}
-        encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
-        with self._lock:
-            self._db.execute("BEGIN IMMEDIATE")
-            try:
-                if self._db.execute(
-                    "SELECT 1 FROM fixture_run_execution_intents WHERE claim_id=?", (claim_id,)
-                ).fetchone() is None:
-                    raise ValueError("execution intent must exist before its receipt")
-                self._db.execute(
-                    "INSERT OR IGNORE INTO fixture_run_execution_receipts VALUES (?,?,?,?,?,?,?)",
-                    (claim_id, forecast_id, model_sha256, dataset_sha256, probability, recorded, encoded),
-                )
-                row = self._db.execute(
-                    "SELECT receipt_json FROM fixture_run_execution_receipts WHERE claim_id=?",
-                    (claim_id,),
-                ).fetchone()
-                existing = json.loads(row["receipt_json"])
-                for key in ("claim_id", "forecast_id", "model_sha256", "dataset_sha256", "over25_probability"):
-                    if existing[key] != payload[key]:
-                        raise ValueError("execution claim already has a conflicting completion receipt")
-                self._db.execute("COMMIT")
-            except Exception:
-                self._db.execute("ROLLBACK")
-                raise
-        return existing
 
     def counts(self) -> dict[str, int]:
         with self._lock:
