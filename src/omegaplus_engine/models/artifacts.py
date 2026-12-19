@@ -109,4 +109,19 @@ def verify_research_model_artifact(path: str | Path) -> dict[str, Any]:
         raise ValueError("model artifact contains an unsupported model family")
     if not isinstance(model.get("parameters"), dict) or not model["parameters"]:
         raise ValueError("model artifact contains missing or invalid model parameters")
+    parameters = model["parameters"]
+    try:
+        model_cutoff_raw = parameters["fit_cutoff_utc"]
+        model_cutoff = datetime.fromisoformat(model_cutoff_raw.replace("Z", "+00:00"))
+    except (KeyError, AttributeError, TypeError, ValueError) as exc:
+        raise ValueError("model parameters are missing a valid fit cutoff") from exc
+    if model_cutoff.tzinfo is None or model_cutoff.utcoffset() is None:
+        raise ValueError("model parameter fit cutoff must include a timezone")
+    if model_cutoff.astimezone().timestamp() != fit_cutoff.astimezone().timestamp():
+        raise ValueError("model fit cutoff does not match training provenance")
+    training_rows = parameters.get("training_rows")
+    if isinstance(training_rows, bool) or not isinstance(training_rows, int) or training_rows <= 0:
+        raise ValueError("model artifact has an invalid training row count")
+    if training_rows > count:
+        raise ValueError("model training row count exceeds verified dataset record count")
     return payload
