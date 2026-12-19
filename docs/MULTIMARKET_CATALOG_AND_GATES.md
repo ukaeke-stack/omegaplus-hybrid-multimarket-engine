@@ -1,6 +1,6 @@
 # Multimarket catalogue and release gates
 
-The engine is not an Over 2.5-only product. It has a central, explicit market catalogue so every market can have its own target definition, settlement basis, specialist model, and evaluation record.
+The engine uses one central market catalogue. Each market has its own target definition, settlement basis, specialist model and evaluation record. Catalogue entries are inventory/discovery candidates, not evidence that a provider feed, historical dataset or trained model exists.
 
 ## Catalogue
 
@@ -11,9 +11,21 @@ The engine is not an Over 2.5-only product. It has a central, explicit market ca
 | Team goals | `both_teams_to_score`, `home_team_over_0_5`, `away_team_over_0_5` | Planned |
 | Half-time | `half_time_result`, `half_time_full_time` | Planned |
 | Corners/cards | `total_corners_9_5`, `total_cards_4_5` | Planned; separate source governance required |
+| Shots | `total_shots_over_under`, `total_shots_on_target_over_under` | Dormant discovery candidates; no model, data feed or prediction activation |
 | Scoreline/handicap | `correct_score`, `asian_handicap` | Planned; line/score-specific contracts required |
 
-The catalogue is an inventory, not a claim that these markets already have trained or validated models. Additional lines (including alternate totals, team totals, corners, cards, handicaps and player markets) should be added as distinct contracts rather than being silently treated as equivalent.
+## Total-shots discovery boundary
+
+The two shots entries are deliberately catalogue-only additions inside the existing engine; they do not create a separate service, worker, schedule, model-training job or deployment target. They may be considered by future market-discovery evaluation when the existing discovery pipeline has capacity.
+
+- The bookmaker's numeric line is an offer-level field; different lines are distinct evaluation contracts.
+- The source's definition of a shot must be documented and consistent across historical and prospective data.
+- Shots-on-target rules require explicit reconciliation for blocked attempts, woodwork, goalkeeper saves and provider corrections.
+- Candidate discovery must record source identity, publisher group, licensing/access basis, competition coverage, timestamps, missingness and correction history.
+- Insufficient or incomparable data leaves the candidate rejected/ineligible. No fallback to goals, possession or another proxy is allowed.
+- These entries remain `planned`: they cannot emit predictions, enter user-facing pick lists, or affect the existing Over 2.5 workflow.
+
+The catalogue addition is not a claim that autonomous discovery polling or discovery-to-training orchestration is already implemented. Those integrations remain separate existing work.
 
 ## Probability contracts
 
