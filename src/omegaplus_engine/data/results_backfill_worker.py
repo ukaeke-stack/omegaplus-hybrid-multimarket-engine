@@ -166,7 +166,7 @@ class ResultsBackfillCursor:
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
-                "SELECT current_date,current_page,end_date,completed "
+                "SELECT \"current_date\",current_page,end_date,completed "
                 "FROM results_backfill_cursor WHERE singleton=1"
             ).fetchone()
             if row is None or row["completed"]:
