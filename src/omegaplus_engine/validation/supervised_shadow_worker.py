@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 import time
 from typing import Any, Callable, Sequence
 
-from omegaplus_engine.validation.schedule_leases import ShadowScheduleLeaseStore
+from omegaplus_engine.validation.schedule_leases import LeaseLostError, ShadowScheduleLeaseStore
 from omegaplus_engine.validation.shadow_operations import (
     classify_provider_error,
     retry_delay_seconds,
@@ -82,17 +82,23 @@ def run_supervised_shadow_cycle(
             if stop_requested():
                 stopped = True
                 break
-            guard()
-            lease_store.record_run_slot(
-                scheduler_id, owner_id, token,
-                slot_key=item.slot_key, run_id=item.run_id,
-                input_fingerprint=item.input_fingerprint,
-                now_utc=_utc_now(clock),
-            )
             outcome: dict[str, Any] = {
                 "slot_key": item.slot_key, "run_id": item.run_id,
                 "status": "failed", "attempts": 0,
             }
+            try:
+                guard()
+                lease_store.record_run_slot(
+                    scheduler_id, owner_id, token,
+                    slot_key=item.slot_key, run_id=item.run_id,
+                    input_fingerprint=item.input_fingerprint,
+                    now_utc=_utc_now(clock),
+                )
+            except LeaseLostError as exc:
+                outcome.update(status="lease_lost", error_code="lease_lost", error=str(exc))
+                processed.append(outcome)
+                stopped = True
+                break
             for attempt in range(1, max_attempts + 1):
                 if stop_requested():
                     stopped = True
@@ -102,6 +108,13 @@ def run_supervised_shadow_cycle(
                     guard()
                     result = item.execute(guard)
                     outcome.update(status="success", attempts=attempt, result=result)
+                    break
+                except LeaseLostError as exc:
+                    outcome.update(
+                        status="lease_lost", attempts=attempt,
+                        error_code="lease_lost", error=str(exc),
+                    )
+                    stopped = True
                     break
                 except Exception as exc:
                     code, retryable = classify_provider_error(exc)
