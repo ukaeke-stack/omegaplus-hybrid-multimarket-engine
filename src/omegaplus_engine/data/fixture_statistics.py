@@ -257,6 +257,30 @@ class FixtureStatisticsStore:
             result.append(item)
         return result
 
+    def latest_snapshot_for_fixture(self, fixture_id: str) -> list[dict[str, object]]:
+        """Return only the latest coherent retrieval-time snapshot for one fixture."""
+        if not isinstance(fixture_id, str) or not fixture_id.strip():
+            raise ValueError("fixture_id must be a non-empty string")
+        with self._lock:
+            latest = self._db.execute(
+                "SELECT MAX(retrieved_at_utc) FROM fixture_statistics_observations WHERE fixture_id=?",
+                (fixture_id,),
+            ).fetchone()[0]
+            if latest is None:
+                return []
+            rows = self._db.execute(
+                """SELECT * FROM fixture_statistics_observations
+                WHERE fixture_id=? AND retrieved_at_utc=?
+                ORDER BY team_id, provider_label, observation_id""",
+                (fixture_id, latest),
+            ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["raw_value"] = json.loads(item.pop("raw_value_json"))
+            result.append(item)
+        return result
+
     def observation_count(self) -> int:
         with self._lock:
             return int(self._db.execute(
