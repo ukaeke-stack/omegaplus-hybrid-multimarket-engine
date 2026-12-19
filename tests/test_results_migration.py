@@ -117,6 +117,27 @@ def test_migration_retry_is_idempotent_for_same_source_digest(tmp_path):
     assert first["source_digest"] == second["source_digest"]
 
 
+def test_migration_retry_rejects_incomplete_destination_archive(tmp_path):
+    match_path, scheduler_path = make_sources(tmp_path)
+    destination = tmp_path / "new-results.sqlite"
+    kwargs = dict(
+        match_database=match_path,
+        scheduler_database=scheduler_path,
+        destination_database=destination,
+        migration_id="migration-damaged-destination",
+        now=NOW,
+    )
+    migrate_legacy_results(**kwargs)
+    with sqlite3.connect(destination) as db:
+        db.execute(
+            """DELETE FROM legacy_results_migration_rows
+               WHERE migration_id=? AND source_table='match_observations'""",
+            ("migration-damaged-destination",),
+        )
+    with pytest.raises(RuntimeError, match="archive is incomplete"):
+        migrate_legacy_results(**kwargs)
+
+
 def test_migration_rejects_changed_source_under_same_migration_id(tmp_path):
     match_path, scheduler_path = make_sources(tmp_path)
     destination = tmp_path / "new-results.sqlite"
