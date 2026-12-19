@@ -408,3 +408,48 @@ def test_results_worker_closes_canonical_store_before_releasing_provider_lease(
 
     assert result.status == "page_imported"
     assert finish_observations == [True]
+
+def test_legacy_results_worker_refuses_cycle_after_maintenance_request(tmp_path):
+    from omegaplus_engine.markets.polling import ProviderPollingRegistry
+
+    clock = Clock()
+    client = FakeClient({("2026-12-19", 1): ([fixture(901)], 1)})
+    worker, _, scheduler_db = make_worker(tmp_path, client, clock)
+    polling = ProviderPollingRegistry(scheduler_db, lease_seconds=60)
+    maintenance = polling.request_maintenance(owner="migration-708", now=clock())
+
+    result = worker.run_once()
+
+    assert result.status == "maintenance_requested"
+    assert client.calls == []
+    assert polling.maintenance_readiness(
+        maintenance_token=maintenance, now=clock()
+    )["ready"] is True
+
+
+def test_transactional_results_worker_refuses_cycle_after_maintenance_request(tmp_path):
+    from omegaplus_engine.markets.polling import ProviderPollingRegistry
+
+    clock = Clock()
+    client = FakeClient({("2026-12-19", 1): ([fixture(902)], 1)})
+    scheduler_db = tmp_path / "scheduler.sqlite"
+    worker = TransactionalResultsBackfillWorker(
+        database=tmp_path / "results.sqlite",
+        scheduler_database=scheduler_db,
+        start_date="2026-12-19",
+        interval_seconds=1,
+        timezone_name="Africa/Lagos",
+        lease_seconds=60,
+        client_factory=lambda: client,
+        clock=clock,
+    )
+    polling = ProviderPollingRegistry(scheduler_db, lease_seconds=60)
+    maintenance = polling.request_maintenance(owner="migration-708", now=clock())
+
+    result = worker.run_once()
+
+    assert result.status == "maintenance_requested"
+    assert client.calls == []
+    assert polling.maintenance_readiness(
+        maintenance_token=maintenance, now=clock()
+    )["ready"] is True
