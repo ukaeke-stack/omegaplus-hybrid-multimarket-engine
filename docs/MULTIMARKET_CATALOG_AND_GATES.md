@@ -20,6 +20,7 @@ The shots entries are deliberately catalogue-only additions inside the existing 
 
 - The bookmaker's numeric line is discovered as an offer-level field; the engine does not enumerate a fixed list of thresholds. Any provider-supplied numeric line can be represented. Numeric formatting variants such as `20.50` and `20.5` normalize to the same contract; genuinely different lines remain distinct evaluation contracts.
 - The runtime discovery primitive groups offers by event scope, market family, selection schema, line, period and settlement rules. Provider adapters supply the offers; discovery does not itself connect to or scrape bookmakers. Provider authorization and evidence gates still apply.
+- The existing scheduled discovery service can poll injected, explicitly allowlisted adapters, persist discovered contracts and hand eligible candidates to an injected training/evaluation dispatcher. This handoff is not model approval, production deployment or permission to publish forecasts; catalogue status and the full market-specific release gates remain controlling.
 - Team-specific full-match shots and shots-on-target contracts are split by home/away side.
 - Half-specific team-shot contracts are split by home/away side and first/second half; first-half stoppage time belongs to the first half. The catalogue does not infer or merge a bookmaker's differently named period market.
 - The source's definition of a shot must be documented and consistent across historical and prospective data.
