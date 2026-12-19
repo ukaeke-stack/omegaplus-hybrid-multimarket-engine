@@ -335,6 +335,12 @@ class ResultsBackfillWorker:
         except Exception as exc:
             decision = classify_provider_failure(exc)
             error_code = f"{stage}_{decision.error_code}"[:120]
+            if isinstance(exc, RuntimeError):
+                safe_runtime_errors = {
+                    "results backfill cursor is not active": "cursor_not_active",
+                    "results backfill cursor changed during page processing": "cursor_mismatch",
+                }
+                error_code = f"{stage}_{safe_runtime_errors.get(str(exc), 'runtime_error')}"[:120]
             if isinstance(exc, ApiFootballError):
                 message = str(exc).casefold()
                 if "authentication/permission failed" in message:
