@@ -131,6 +131,44 @@ class ApiFootballClient:
                 raise ApiFootballError("Could not reach API-Football after retrying.") from None
         raise ApiFootballError("API-Football request exhausted its retry budget.")
 
+    def fetch_completed_fixtures_page(
+        self, date: str, *, page: int = 1, timezone_name: str = "Africa/Lagos"
+    ) -> tuple[list[dict], int]:
+        """Fetch exactly one validated results page for durable backfill cursors."""
+        try:
+            parsed_date = datetime.strptime(date, "%Y-%m-%d").date()
+        except (TypeError, ValueError) as exc:
+            raise ValueError("date must use YYYY-MM-DD format") from exc
+        if parsed_date.isoformat() != date:
+            raise ValueError("date must use YYYY-MM-DD format")
+        if isinstance(page, bool) or not isinstance(page, int) or page < 1:
+            raise ValueError("page must be a positive integer")
+        if not isinstance(timezone_name, str) or not timezone_name.strip():
+            raise ValueError("timezone_name must be a non-empty IANA timezone name")
+
+        payload = self._get_json(
+            "fixtures", {"date": date, "timezone": timezone_name, "page": page}
+        )
+        fixtures = payload["response"]
+        if any(not isinstance(item, dict) for item in fixtures):
+            raise ApiFootballError("API-Football returned a malformed fixture entry.")
+        paging = payload.get("paging", {})
+        if not isinstance(paging, dict):
+            raise ApiFootballError("API-Football returned invalid pagination metadata.")
+        current_page = paging.get("current", page)
+        total_pages = paging.get("total", page)
+        if (
+            isinstance(current_page, bool)
+            or not isinstance(current_page, int)
+            or current_page != page
+            or isinstance(total_pages, bool)
+            or not isinstance(total_pages, int)
+            or total_pages < 1
+            or total_pages < page
+        ):
+            raise ApiFootballError("API-Football returned inconsistent pagination metadata.")
+        return fixtures, total_pages
+
     def fetch_completed_fixtures(
         self, date: str, *, timezone_name: str = "Africa/Lagos", max_pages: int = 100
     ) -> list[dict]:
