@@ -42,11 +42,24 @@ class ApiFootballResponseEvidence:
     """
 
     request_url: str
+    request_correlation_id: str
     status_code: int
     retrieved_at_utc: datetime
     raw_body: bytes
     sha256: str
     response_headers: tuple[tuple[str, str], ...]
+
+    def to_ingest_evidence(self):
+        """Adapt captured bytes to the shared raw-ingestion evidence contract."""
+        from omegaplus_engine.data.ingest_evidence import capture_raw_response
+
+        return capture_raw_response(
+            source_id="api-football",
+            request_correlation_id=self.request_correlation_id,
+            retrieved_at_utc=self.retrieved_at_utc,
+            raw_body=self.raw_body,
+            response_headers=dict(self.response_headers),
+        )
 
 
 class ApiFootballClient:
@@ -91,6 +104,7 @@ class ApiFootballClient:
             },
             method="GET",
         )
+        request_correlation_id = str(uuid.uuid4())
         for attempt in range(self._max_retries + 1):
             try:
                 with self._opener(request, timeout=self._timeout) as response:
@@ -112,7 +126,7 @@ class ApiFootballClient:
                 if status == 204:
                     payload = {"errors": [], "response": [], "paging": {"current": 1, "total": 1}}
                     evidence = ApiFootballResponseEvidence(
-                        request_url=url, status_code=status, retrieved_at_utc=datetime.now(timezone.utc),
+                        request_url=url, request_correlation_id=request_correlation_id, status_code=status, retrieved_at_utc=datetime.now(timezone.utc),
                         raw_body=bytes(raw), sha256=hashlib.sha256(raw).hexdigest(),
                         response_headers=tuple(sorted(self._allowlisted_response_headers(headers).items())),
                     )
