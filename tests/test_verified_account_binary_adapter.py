@@ -163,3 +163,84 @@ def test_adapter_rejects_conflicting_authenticated_source_scores():
             authenticated_results=results, fold_assignments={"match-1": "fold-1"},
         )
     ledger.close()
+
+
+def _api_football_authenticated_result(*, home_score=2, away_score=1, competition="Test League"):
+    source = "api-football"
+    secret = b"api-football-test-secret-material-32"
+    raw = json.dumps({
+        "errors": [],
+        "response": [{
+            "fixture": {
+                "id": 987,
+                "date": KICKOFF.isoformat(),
+                "status": {"short": "FT"},
+            },
+            "league": {"name": competition},
+            "teams": {"home": {"name": "Home"}, "away": {"name": "Away"}},
+            "goals": {"home": home_score, "away": away_score},
+        }],
+    }).encode()
+    timestamp = str(int(SETTLED.timestamp()))
+    signature = hmac.new(secret, timestamp.encode() + b"." + raw, hashlib.sha256).hexdigest()
+    verified = HMACResultEvidenceVerifier({(source, "key-1"): secret}).verify(
+        source_id=source, key_id="key-1", timestamp=timestamp,
+        signature_hex=signature, raw_body=raw, now=SETTLED,
+    )
+    record = MatchRecord(
+        match_id="api-football:987", kickoff_utc=KICKOFF, competition=competition,
+        home_team="Home", away_team="Away", home_goals=home_score, away_goals=away_score,
+        source=source, retrieved_at_utc=SETTLED,
+    )
+    return AccountAuthenticatedFinalResult(
+        canonical_match_id="api-football:987", competition=competition,
+        home_team="Home", away_team="Away", kickoff_utc=KICKOFF,
+        final_status="FT", match_record=record, provider_payload=verified,
+    )
+
+
+def test_authenticated_result_binds_api_football_native_payload():
+    result = _api_football_authenticated_result()
+    assert result.match_record.match_id == "api-football:987"
+    assert result.match_record.home_goals == 2
+    assert result.provider_payload.sha256
+
+
+def test_authenticated_result_rejects_api_football_payload_metadata_mismatch():
+    secret = b"api-football-test-secret-material-32"
+    source = "api-football"
+    raw = json.dumps({
+        "errors": [],
+        "response": [{
+            "fixture": {
+                "id": 987, "date": KICKOFF.isoformat(),
+                "status": {"short": "FT"},
+            },
+            "league": {"name": "Other League"},
+            "teams": {"home": {"name": "Home"}, "away": {"name": "Away"}},
+            "goals": {"home": 2, "away": 1},
+        }],
+    }).encode()
+    timestamp = str(int(SETTLED.timestamp()))
+    signature = hmac.new(secret, timestamp.encode() + b"." + raw, hashlib.sha256).hexdigest()
+    verified = HMACResultEvidenceVerifier({(source, "key-1"): secret}).verify(
+        source_id=source, key_id="key-1", timestamp=timestamp,
+        signature_hex=signature, raw_body=raw, now=SETTLED,
+    )
+    record = MatchRecord(
+        match_id="api-football:987", kickoff_utc=KICKOFF, competition="Test League",
+        home_team="Home", away_team="Away", home_goals=2, away_goals=1,
+        source=source, retrieved_at_utc=SETTLED,
+    )
+    with pytest.raises(PermissionError, match="does not match the signed provider payload"):
+        AccountAuthenticatedFinalResult(
+            canonical_match_id="api-football:987", competition="Test League",
+            home_team="Home", away_team="Away", kickoff_utc=KICKOFF,
+            final_status="FT", match_record=record, provider_payload=verified,
+        )
+
+
+@pytest.mark.parametrize("bad_score", [True, -1, 1.5, "2"])
+def test_authenticated_result_rejects_non_integer_api_football_scores(bad_score):
+    with pytest.raises(PermissionError, match="invalid fixture, status, or score"):
+        _api_football_authenticated_result(home_score=bad_score)
