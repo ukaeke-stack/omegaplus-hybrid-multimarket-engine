@@ -58,6 +58,8 @@ def test_attestation_binds_exact_capture_metadata_and_raw_bytes():
     assert envelope["source_id"] == "api-football"
     assert envelope["request_correlation_id"] == evidence.request_correlation_id
     assert envelope["http_status"] == 200
+    assert envelope["request_url"] == "https://v3.football.api-sports.io/fixtures"
+    assert "?" not in envelope["request_url"] and "#" not in envelope["request_url"]
     assert envelope["response_sha256"] == evidence.sha256
     assert base64.b64decode(envelope["response_body_base64"]) == evidence.raw_body
 
@@ -151,7 +153,7 @@ def test_capture_attestation_rejects_tampered_embedded_response_even_with_recomp
         )
 
 
-def test_attestation_strips_query_and_fragment_from_signed_request_url():
+def test_capture_seal_rejects_modified_request_url_metadata():
     from dataclasses import replace
     evidence = replace(_evidence(), request_url="https://v3.football.api-sports.io/fixtures?token=private-secret&account_id=private-account#private-fragment")
     with pytest.raises(PermissionError, match="issued unchanged by the API-Football client"):
@@ -159,7 +161,7 @@ def test_attestation_strips_query_and_fragment_from_signed_request_url():
                                   issued_at_utc=datetime(2026, 12, 19, 10, 1, tzinfo=UTC))
 
 
-def test_attestation_rejects_url_embedded_credentials():
+def test_capture_seal_rejects_credentials_in_modified_request_url_metadata():
     from dataclasses import replace
     evidence = replace(_evidence(), request_url="https://user:password@v3.football.api-sports.io/fixtures")
     with pytest.raises(PermissionError, match="issued unchanged by the API-Football client"):
@@ -195,7 +197,7 @@ def test_attestation_rejects_modified_embedded_response_even_if_inner_digest_is_
         "https://v3.football.api-sports.io/not-fixtures",
     ],
 )
-def test_attestation_rejects_noncanonical_api_football_endpoints(request_url):
+def test_capture_seal_rejects_modified_noncanonical_endpoint_metadata(request_url):
     from dataclasses import replace
 
     evidence = replace(_evidence(), request_url=request_url)
@@ -203,7 +205,7 @@ def test_attestation_rejects_noncanonical_api_football_endpoints(request_url):
         sign_api_football_capture(evidence, key_id="internal-key-1", secret=SECRET)
 
 
-def test_attestation_rejects_missing_capture_correlation_id():
+def test_capture_seal_rejects_modified_correlation_id_metadata():
     from dataclasses import replace
 
     evidence = replace(_evidence(), request_correlation_id=" ")
@@ -211,7 +213,7 @@ def test_attestation_rejects_missing_capture_correlation_id():
         sign_api_football_capture(evidence, key_id="internal-key-1", secret=SECRET)
 
 
-def test_attestation_rejects_naive_capture_retrieval_timestamp():
+def test_capture_seal_rejects_modified_retrieval_timestamp_metadata():
     from dataclasses import replace
 
     evidence = replace(_evidence(), retrieved_at_utc=datetime(2026, 12, 19, 10, 0))
