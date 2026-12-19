@@ -32,6 +32,10 @@ def _required(value: str, field: str) -> str:
     return value.strip()
 
 
+class LeaseLostError(PermissionError):
+    """Raised when a worker's fencing token no longer owns a live lease."""
+
+
 class ShadowScheduleLeaseStore:
     """Fenced singleton lease and durable run-slot ledger.
 
@@ -133,7 +137,7 @@ class ShadowScheduleLeaseStore:
                 if (row is None or row["owner_id"] != owner
                         or row["fencing_token"] != fencing_token
                         or datetime.fromisoformat(row["expires_at_utc"].replace("Z", "+00:00")) <= now):
-                    raise PermissionError("lease is expired, replaced, or owned by another worker")
+                    raise LeaseLostError("lease is expired, replaced, or owned by another worker")
                 self._db.execute(
                     "UPDATE shadow_scheduler_leases SET expires_at_utc=? WHERE scheduler_id=?",
                     (_iso(expires), scheduler),
@@ -162,7 +166,7 @@ class ShadowScheduleLeaseStore:
                 (_iso(now), scheduler, owner, fencing_token, _iso(now)),
             )
             if cursor.rowcount != 1:
-                raise PermissionError("only the current unexpired lease holder may release")
+                raise LeaseLostError("only the current unexpired lease holder may release")
 
     def record_run_slot(self, scheduler_id: str, owner_id: str, fencing_token: int, *,
                         slot_key: str, run_id: str, input_fingerprint: str,
@@ -184,7 +188,7 @@ class ShadowScheduleLeaseStore:
                 if (lease is None or lease["owner_id"] != owner
                         or lease["fencing_token"] != fencing_token
                         or datetime.fromisoformat(lease["expires_at_utc"].replace("Z", "+00:00")) <= now):
-                    raise PermissionError("valid current lease required to commit a scheduler run slot")
+                    raise LeaseLostError("valid current lease required to commit a scheduler run slot")
                 existing = self._db.execute(
                     "SELECT * FROM shadow_scheduler_run_slots WHERE scheduler_id=? AND slot_key=?",
                     (scheduler, slot),
