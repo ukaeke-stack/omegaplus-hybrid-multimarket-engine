@@ -42,11 +42,33 @@ def sign_api_football_capture(
         raise ValueError("empty response bodies cannot be attested")
     from urllib.parse import urlsplit, urlunsplit
 
-    parsed_url = urlsplit(evidence.request_url)
-    if parsed_url.scheme != "https" or not parsed_url.hostname or parsed_url.username or parsed_url.password:
-        raise ValueError("capture request URL must be a credential-free HTTPS URL")
+    try:
+        parsed_url = urlsplit(evidence.request_url)
+        port = parsed_url.port
+    except (TypeError, ValueError) as exc:
+        raise ValueError("capture request URL must be a valid API-Football HTTPS URL") from exc
+    if (
+        parsed_url.scheme != "https"
+        or parsed_url.hostname != "v3.football.api-sports.io"
+        or parsed_url.username
+        or parsed_url.password
+        or port not in (None, 443)
+        or parsed_url.path.rstrip("/") != "/fixtures"
+    ):
+        raise ValueError("capture request URL must target the API-Football HTTPS fixtures endpoint")
+    if (
+        not isinstance(evidence.request_correlation_id, str)
+        or not evidence.request_correlation_id.strip()
+    ):
+        raise ValueError("capture request correlation ID must be non-empty")
+    if (
+        not isinstance(evidence.retrieved_at_utc, datetime)
+        or evidence.retrieved_at_utc.tzinfo is None
+        or evidence.retrieved_at_utc.utcoffset() is None
+    ):
+        raise ValueError("capture retrieval timestamp must be timezone-aware")
     # Never persist query parameters or fragments in signed audit evidence.
-    safe_request_url = urlunsplit((parsed_url.scheme, parsed_url.netloc, parsed_url.path, "", ""))
+    safe_request_url = urlunsplit(("https", "v3.football.api-sports.io", "/fixtures", "", ""))
     digest = hashlib.sha256(evidence.raw_body).hexdigest()
     if not hmac.compare_digest(digest, evidence.sha256):
         raise ValueError("captured response digest mismatch")
