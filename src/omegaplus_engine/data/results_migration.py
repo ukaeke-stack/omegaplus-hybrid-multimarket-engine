@@ -382,7 +382,8 @@ def migrate_legacy_results(
                            WHERE migration_id=? GROUP BY source_table""",
                         (migration_id,),
                     ).fetchall()
-                    actual_counts = {row["source_table"]: int(row["n"]) for row in actual_rows}
+                    actual_counts = {table: 0 for table in counts}
+                    actual_counts.update({row["source_table"]: int(row["n"]) for row in actual_rows})
                     if actual_counts != counts:
                         db.rollback()
                         raise RuntimeError("existing migration archive is incomplete or inconsistent")
@@ -489,7 +490,8 @@ def migrate_legacy_results(
                     "SELECT source_table, COUNT(*) AS n FROM legacy_results_migration_rows "
                     "WHERE migration_id=? GROUP BY source_table", (migration_id,)
                 ).fetchall()
-                verified = {row["source_table"]: int(row["n"]) for row in actual}
+                verified = {table: 0 for table in counts}
+                verified.update({row["source_table"]: int(row["n"]) for row in actual})
                 if verified != counts:
                     raise RuntimeError("destination migration row-count verification failed")
                 expected_canonical = [
