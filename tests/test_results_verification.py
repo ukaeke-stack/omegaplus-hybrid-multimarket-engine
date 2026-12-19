@@ -229,6 +229,32 @@ def test_verified_consensus_rejects_forged_or_malformed_metadata_at_construction
             replace(valid, **changes)
 
 
+def test_verified_consensus_recomputes_fingerprint_from_retained_evidence():
+    from dataclasses import replace
+
+    valid = reconcile_result_sources(
+        [result("provider-a"), result("provider-b")], policy()
+    )
+    altered = replace(valid.evidence_records[0], home_goals=3)
+    with pytest.raises(ValueError, match="disagree on full-time score"):
+        replace(valid, evidence_records=(altered, valid.evidence_records[1]))
+
+    with pytest.raises(ValueError, match="fingerprint does not match"):
+        replace(valid, consensus_fingerprint="sha256:" + "0" * 64)
+
+
+def test_verified_consensus_rejects_missing_or_relabelled_evidence():
+    from dataclasses import replace
+
+    valid = reconcile_result_sources(
+        [result("provider-a"), result("provider-b")], policy()
+    )
+    with pytest.raises(ValueError, match="at least two"):
+        replace(valid, evidence_records=(valid.evidence_records[0],))
+    with pytest.raises(ValueError, match="source_ids must exactly match"):
+        replace(valid, source_ids=("provider-a", "provider-c"))
+
+
 def test_verified_consensus_rejects_retrieval_before_kickoff():
     from dataclasses import replace
 
