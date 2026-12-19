@@ -340,8 +340,15 @@ class ResultsBackfillWorker:
             match_store = CanonicalMatchStore(self.match_database)
             new_count = reused_count = skipped_count = 0
             for fixture in fixtures:
+                # Renew immediately before each durable write. A large page can
+                # take longer to persist than the provider-fetch phase; without
+                # per-record renewal, the lease could expire mid-page and a
+                # stale worker could continue writing observations.
+                self.polling.renew(
+                    PROVIDER_ID, lease_token=token, now=_utc(self.clock())
+                )
                 record = completed_fixture_to_match_record(
-                    fixture, retrieved_at_utc=fetched_at
+                    fixture, retrieved_at_utc=_utc(self.clock())
                 )
                 if record is None:
                     skipped_count += 1
