@@ -75,3 +75,11 @@ def test_reconcile_rejects_pre_kickoff_retrieval_and_malformed_scores():
 def test_trust_policy_requires_at_least_two_sources():
     with pytest.raises(ValueError, match="at least 2"):
         ResultSourceTrustPolicy(frozenset({"provider-a"}), minimum_independent_sources=1)
+
+
+
+def test_trust_policy_normalizes_source_identifiers_and_rejects_normalized_duplicates():
+    configured = ResultSourceTrustPolicy(frozenset({" provider-a ", "provider-b"}))
+    assert configured.trusted_source_ids == frozenset({"provider-a", "provider-b"})
+    with pytest.raises(ValueError, match="unique after whitespace normalization"):
+        ResultSourceTrustPolicy(frozenset({"provider-a", " provider-a "}))
