@@ -375,6 +375,20 @@ class ShadowForecastLedger:
                 "consensus_fingerprint": consensus.consensus_fingerprint,
                 "policy_version": consensus.policy_version,
                 "source_ids": list(consensus.source_ids),
+                "evidence_records": [
+                    {
+                        "source_id": record.source,
+                        "match_id": record.match_id,
+                        "competition": record.competition,
+                        "home_team": record.home_team,
+                        "away_team": record.away_team,
+                        "kickoff_utc": _utc(record.kickoff_utc, "evidence kickoff").isoformat(),
+                        "home_goals": record.home_goals,
+                        "away_goals": record.away_goals,
+                        "retrieved_at_utc": _utc(record.retrieved_at_utc, "evidence retrieval").isoformat(),
+                    }
+                    for record in consensus.evidence_records
+                ],
             },
             sort_keys=True,
             separators=(",", ":"),
