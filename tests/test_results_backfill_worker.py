@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import time
 
 import pytest
 
@@ -47,7 +48,10 @@ class FakeClient:
         return fixtures, total
 
 
-def make_worker(tmp_path, client, clock, *, enabled=True, start_date="2026-12-19"):
+def make_worker(
+    tmp_path, client, clock, *, enabled=True, start_date="2026-12-19",
+    heartbeat_interval_seconds=20.0,
+):
     match_db = tmp_path / "matches.sqlite"
     scheduler_db = tmp_path / "scheduler.sqlite"
     worker = ResultsBackfillWorker(
@@ -59,6 +63,7 @@ def make_worker(tmp_path, client, clock, *, enabled=True, start_date="2026-12-19
         timezone_name="Africa/Lagos",
         client_factory=lambda: client,
         clock=clock,
+        heartbeat_interval_seconds=heartbeat_interval_seconds,
         enabled=enabled,
     )
     return worker, match_db, scheduler_db
@@ -169,3 +174,32 @@ def test_results_worker_quarantines_malformed_provider_fixture(tmp_path):
     store = CanonicalMatchStore(match_db)
     assert store.observation_count() == 0
     store.close()
+
+
+
+def test_results_worker_renews_lease_during_slow_provider_fetch(tmp_path):
+    class SlowClient(FakeClient):
+        def fetch_completed_fixtures_page(self, requested_date, *, page, timezone_name):
+            time.sleep(0.04)
+            return super().fetch_completed_fixtures_page(
+                requested_date, page=page, timezone_name=timezone_name
+            )
+
+    clock = Clock()
+    client = SlowClient({("2026-12-19", 1): ([fixture(106)], 1)})
+    worker, _, _ = make_worker(
+        tmp_path, client, clock, heartbeat_interval_seconds=0.005
+    )
+    original_renew = worker.polling.renew
+    renewals = []
+
+    def tracked_renew(*args, **kwargs):
+        result = original_renew(*args, **kwargs)
+        renewals.append(True)
+        return result
+
+    worker.polling.renew = tracked_renew
+    result = worker.run_once()
+
+    assert result.status == "page_imported"
+    assert renewals
