@@ -18,6 +18,7 @@ from omegaplus_engine.data.api_football import (
 )
 from omegaplus_engine.data.match_store import CanonicalMatchStore, _payload as _canonical_payload
 from omegaplus_engine.data.results_page_store import ResultsPageStore
+from omegaplus_engine.data.results_maintenance_lock import shared_worker_operation
 from omegaplus_engine.markets.polling import ProviderPollingRegistry
 from omegaplus_engine.markets.provider_sources import (
     FailureDisposition,
@@ -293,6 +294,7 @@ class ResultsBackfillWorker:
             raise fetch_error
         return response
 
+    @shared_worker_operation
     def run_once(self) -> ResultsBackfillResult:
         if not self.enabled:
             return ResultsBackfillResult("disabled_by_configuration")
@@ -483,6 +485,7 @@ class TransactionalResultsBackfillWorker:
             actor="transactional-results-backfill-worker",
         )
 
+    @shared_worker_operation
     def run_once(self) -> ResultsBackfillResult:
         now = _utc(self.clock())
         today = now.astimezone(ZoneInfo(self.timezone_name)).date()
