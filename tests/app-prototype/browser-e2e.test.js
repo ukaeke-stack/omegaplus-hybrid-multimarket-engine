@@ -63,8 +63,10 @@ test("application browser workflow: navigation, selection, export, history, reco
   assert.equal(await tipsPanel.getAttribute("aria-labelledby"),"ow-tips-tab-daily");
   await page.getByRole("tab",{name:"Settled Record"}).click();
   assert.equal(await tipsPanel.getAttribute("aria-labelledby"),"ow-tips-tab-settled");
-  assert.match(await tipsPanel.textContent(),/No verified settlements available/);
-  assert.match(await tipsPanel.textContent(),/A match result alone is not treated as proof/);
+  assert.match(await tipsPanel.textContent(),/Settlement: won \(2-1\)/);
+  assert.match(await tipsPanel.textContent(),/Settlement: lost \(1-0\)/);
+  assert.match(await tipsPanel.textContent(),/LOCAL BROWSER RECORDS ONLY/);
+  assert.doesNotMatch(await tipsPanel.textContent(),/Server-confirmed settlement/);
   await page.getByRole("tab",{name:"Performance"}).click();
   assert.equal(await tipsPanel.getAttribute("aria-labelledby"),"ow-tips-tab-performance");
   assert.match(await tipsPanel.textContent(),/Performance cannot yet be calculated/);
