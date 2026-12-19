@@ -22,6 +22,10 @@ test("application browser workflow: navigation, selection, export, history, reco
   page.on("pageerror",error=>pageErrors.push(error.stack || error.message));
   await page.goto("http://127.0.0.1:"+server.address().port+"/index.html");
   await page.getByRole("heading",{name:"Football matchday"}).waitFor();
+  const liveStatus=page.locator("#workspace-screen [data-match-status=\"live\"]");
+  await liveStatus.click();
+  assert.equal(await liveStatus.getAttribute("aria-pressed"),"true");
+  assert.equal(await page.locator("#workspace-screen [data-match-status=\"all\"]").getAttribute("aria-pressed"),"false");
   // Exercise the legacy shell's exported canonical navigator directly.
   // Full-workspace action wiring is covered by workspace contract tests.
   await page.waitForFunction(() => typeof window.OmegaLegacyFixtureView?.showFixtures === "function", null, {timeout:5000}).catch(() => { throw new Error("Legacy fixture bridge was not initialized. Browser errors: " + pageErrors.join(" | ")); });
