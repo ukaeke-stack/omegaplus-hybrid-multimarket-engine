@@ -87,3 +87,27 @@ def test_lease_and_run_slot_survive_database_reopen(tmp_path):
     store.close()
     reopened = ShadowScheduleLeaseStore(path)
     assert reopened.get_run_slot("over25", "slot-1") == slot
+
+
+
+def test_release_invalidates_old_token_even_if_clock_moves_backwards():
+    store = ShadowScheduleLeaseStore()
+    lease = store.acquire("over25", "worker-a", now_utc=T0, lease_ttl=TTL)
+    released_at = T0 + timedelta(seconds=10)
+    store.release("over25", "worker-a", lease["fencing_token"], now_utc=released_at)
+    with pytest.raises(PermissionError):
+        store.record_run_slot(
+            "over25", "worker-a", lease["fencing_token"], slot_key="late-slot",
+            run_id="stale-run", input_fingerprint=FINGERPRINT,
+            now_utc=T0 + timedelta(seconds=5),
+        )
+
+
+def test_run_slot_rejects_boolean_fencing_token():
+    store = ShadowScheduleLeaseStore()
+    lease = store.acquire("over25", "worker-a", now_utc=T0, lease_ttl=TTL)
+    with pytest.raises(ValueError, match="positive integer"):
+        store.record_run_slot(
+            "over25", "worker-a", True, slot_key="slot", run_id="run",
+            input_fingerprint=FINGERPRINT, now_utc=T0,
+        )
