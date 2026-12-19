@@ -225,6 +225,7 @@ class StatisticsBackfillWorker:
         client_factory: Callable[[], ApiFootballClient] = ApiFootballClient,
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
         heartbeat_interval_seconds: float = 20.0,
+        enabled: bool = False,
     ) -> None:
         if any(str(path) == ":memory:" for path in (
             match_database, statistics_database, scheduler_database
@@ -245,7 +246,10 @@ class StatisticsBackfillWorker:
         self.timezone_name = timezone_name
         self.client_factory = client_factory
         self.clock = clock
+        if not isinstance(enabled, bool):
+            raise ValueError("enabled must be a boolean")
         self.heartbeat_interval_seconds = heartbeat_interval_seconds
+        self.enabled = enabled
         self.polling = ProviderPollingRegistry(
             self.scheduler_database, lease_seconds=lease_seconds
         )
@@ -286,6 +290,8 @@ class StatisticsBackfillWorker:
         return response
 
     def run_once(self) -> StatisticsWorkerResult:
+        if not self.enabled:
+            return StatisticsWorkerResult("disabled_by_configuration")
         now = _utc(self.clock())
         self.polling.register(
             PROVIDER_ID, self.interval_seconds,
@@ -445,6 +451,8 @@ def main() -> int:
         )),
         lease_seconds=int(os.getenv("OMEGAPLUS_STATISTICS_LEASE_SECONDS", str(DEFAULT_LEASE_SECONDS))),
         timezone_name=os.getenv("OMEGAPLUS_STATISTICS_TIMEZONE", DEFAULT_TIMEZONE),
+        enabled=os.getenv("OMEGAPLUS_API_FOOTBALL_STATISTICS_ENABLED", "false").strip().lower()
+        in {"1", "true", "yes"},
     )
     worker.run_forever()
     return 0
