@@ -155,13 +155,13 @@ test("application browser workflow: navigation, selection, export, history, reco
   const dailyTab=page.getByRole("tab",{name:"Daily Picks"});
   const settledTab=page.getByRole("tab",{name:"Settled Record"});
   assert.equal(await dailyTab.getAttribute("aria-selected"),"true");
-  const tipsPanel=page.locator("#ow-tips-panel");
+  const mobileTipsPanel=page.locator("#ow-tips-panel");
   assert.equal(await dailyTab.getAttribute("aria-controls"),"ow-tips-panel");
-  assert.equal(await tipsPanel.getAttribute("role"),"tabpanel");
-  assert.equal(await tipsPanel.getAttribute("aria-labelledby"),await dailyTab.getAttribute("id"));
+  assert.equal(await mobileTipsPanel.getAttribute("role"),"tabpanel");
+  assert.equal(await mobileTipsPanel.getAttribute("aria-labelledby"),await dailyTab.getAttribute("id"));
   await dailyTab.press("ArrowRight");
   assert.equal(await settledTab.getAttribute("aria-selected"),"true");
-  assert.equal(await tipsPanel.getAttribute("aria-labelledby"),await settledTab.getAttribute("id"));
+  assert.equal(await mobileTipsPanel.getAttribute("aria-labelledby"),await settledTab.getAttribute("id"));
   assert.equal(await settledTab.getAttribute("tabindex"),"0");
   await settledTab.press("Home");
   assert.equal(await dailyTab.getAttribute("aria-selected"),"true");
