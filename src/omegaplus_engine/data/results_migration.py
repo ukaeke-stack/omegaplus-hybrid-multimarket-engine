@@ -89,6 +89,51 @@ def _digest(value: object) -> str:
                          allow_nan=False)
     return "sha256:" + hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
+def _schema_manifest(db: sqlite3.Connection, tables: set[str]) -> list[dict[str, object]]:
+    """Capture schema SQL and index/FK metadata for results-owned tables."""
+    placeholders = ",".join("?" for _ in tables)
+    ordered = sorted(tables)
+    rows = db.execute(
+        """SELECT type,name,tbl_name,sql FROM sqlite_master
+           WHERE name IN ({}) OR tbl_name IN ({}) ORDER BY type,name""".format(
+               placeholders, placeholders
+           ),
+        (*ordered, *ordered),
+    ).fetchall()
+    manifest: list[dict[str, object]] = []
+    for row in rows:
+        item: dict[str, object] = dict(row)
+        table = row["tbl_name"]
+        if row["type"] == "table" and table in tables:
+            item["foreign_keys"] = [
+                tuple(fk) for fk in db.execute('PRAGMA foreign_key_list("{}")'.format(table))
+            ]
+            item["indexes"] = [
+                {
+                    "name": index["name"],
+                    "unique": index["unique"],
+                    "origin": index["origin"],
+                    "columns": [
+                        tuple(col) for col in db.execute(
+                            'PRAGMA index_xinfo("{}")'.format(index["name"])
+                        )
+                    ],
+                }
+                for index in db.execute('PRAGMA index_list("{}")'.format(table))
+            ]
+        manifest.append(item)
+    return manifest
+
+
+def _read_snapshot(
+    source: Path, target: Path, expected: dict[str, tuple[str, ...]]
+) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, object]]]:
+    _snapshot(source, target)
+    with closing(_connect_readonly(target)) as db:
+        data = _schema_and_rows(db, expected)
+        schema = _schema_manifest(db, set(expected))
+    return data, schema
+
 
 def migrate_legacy_results(
     *,
@@ -130,12 +175,12 @@ def migrate_legacy_results(
     with tempfile.TemporaryDirectory(prefix="omegaplus-results-migration-") as tmp:
         match_snapshot = Path(tmp) / "matches.snapshot.sqlite"
         scheduler_snapshot = Path(tmp) / "scheduler.snapshot.sqlite"
-        _snapshot(match_path, match_snapshot)
-        _snapshot(scheduler_path, scheduler_snapshot)
-        with closing(_connect_readonly(match_snapshot)) as db:
-            match_data = _schema_and_rows(db, MATCH_TABLES)
-        with closing(_connect_readonly(scheduler_snapshot)) as db:
-            scheduler_data = _schema_and_rows(db, SCHEDULER_TABLES)
+        match_data, match_schema = _read_snapshot(
+            match_path, match_snapshot, MATCH_TABLES
+        )
+        scheduler_data, scheduler_schema = _read_snapshot(
+            scheduler_path, scheduler_snapshot, SCHEDULER_TABLES
+        )
 
         # Validate legacy cursor cardinality and core values before writing.
         cursor_rows = scheduler_data["results_backfill_cursor"]
@@ -150,10 +195,36 @@ def migrate_legacy_results(
                 raise ValueError("legacy match observation has missing identity/provenance")
 
         source_manifest = {
-            "match": {"path": str(match_path), "rows": match_data},
-            "scheduler": {"path": str(scheduler_path), "rows": scheduler_data},
+            "match": {
+                "path": str(match_path), "schema": match_schema, "rows": match_data
+            },
+            "scheduler": {
+                "path": str(scheduler_path), "schema": scheduler_schema, "rows": scheduler_data
+            },
         }
         source_digest = _digest(source_manifest)
+
+        # Re-snapshot results-owned tables and schema before the destination transaction.
+        # Shared statistics polling tables are excluded from this consistency check.
+        match_check, match_schema_check = _read_snapshot(
+            match_path, Path(tmp) / "matches.recheck.sqlite", MATCH_TABLES
+        )
+        scheduler_check, scheduler_schema_check = _read_snapshot(
+            scheduler_path, Path(tmp) / "scheduler.recheck.sqlite", SCHEDULER_TABLES
+        )
+        rechecked_digest = _digest({
+            "match": {
+                "path": str(match_path), "schema": match_schema_check, "rows": match_check
+            },
+            "scheduler": {
+                "path": str(scheduler_path), "schema": scheduler_schema_check,
+                "rows": scheduler_check
+            },
+        })
+        if rechecked_digest != source_digest:
+            raise RuntimeError(
+                "legacy results source changed during migration; destination was not modified"
+            )
         counts = {table: len(rows) for table, rows in
                   {**match_data, **scheduler_data}.items()}
 
