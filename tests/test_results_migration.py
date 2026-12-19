@@ -92,7 +92,6 @@ def test_migration_preserves_legacy_evidence_and_restores_cursor(tmp_path):
         assert db.execute(
             "SELECT COUNT(*) FROM legacy_results_migration_rows WHERE source_table='results_backfill_events'"
         ).fetchone()[0] == 1
-    store.close()
 
     # Statistics collector state remains in its original scheduler database.
     with sqlite3.connect(scheduler_path) as db:
