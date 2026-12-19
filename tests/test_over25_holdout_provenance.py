@@ -40,7 +40,7 @@ def fixture_records():
     return records
 
 
-def audit(records, cutoff="2026-01-01T00:00:00+00:00"):
+def audit(records, cutoff="2026-01-10T00:00:00+00:00"):
     return audit_over25_holdout_provenance(
         records, dataset_id="dataset-2026-a",
         collection_cutoff_at=cutoff, frozen_artifacts=ARTIFACTS,
