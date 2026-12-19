@@ -142,3 +142,35 @@ def test_adapter_rejects_published_payload_digest_mismatch():
             fold_assignments={"match-1": "fold-1"},
         )
     ledger.close()
+
+
+
+def test_adapter_rejects_duplicate_source_ids_in_settlement_provenance():
+    ledger = AccountScopedForecastLedger()
+    evidence = _verified_fixture(ledger)
+    ledger._db.execute("DROP TRIGGER verified_settlements_no_update")
+    ledger._db.execute(
+        "UPDATE verified_settlements SET source_provenance=? WHERE account_id=? AND settlement_id=?",
+        ('{"verified_source_ids":["official-a","official-a"],"independence_group_ids":["group-a"]}', "acct", "settlement-1"),
+    )
+    ledger._db.commit()
+    with pytest.raises(PermissionError, match="duplicate source IDs"):
+        build_verified_account_binary_forecasts(
+            ledger, _verifier(ledger), account_id="acct", market_id="over_2_5",
+            candidate_id="candidate", settlement_evidence=evidence,
+            fold_assignments={"match-1": "fold-1"},
+        )
+    ledger.close()
+
+
+def test_adapter_rejects_boolean_report_outcome_instead_of_integer():
+    ledger = AccountScopedForecastLedger()
+    evidence = _verified_fixture(ledger)
+    evidence[0]["outcome"] = True
+    with pytest.raises(PermissionError, match="report evidence"):
+        build_verified_account_binary_forecasts(
+            ledger, _verifier(ledger), account_id="acct", market_id="over_2_5",
+            candidate_id="candidate", settlement_evidence=evidence,
+            fold_assignments={"match-1": "fold-1"},
+        )
+    ledger.close()
