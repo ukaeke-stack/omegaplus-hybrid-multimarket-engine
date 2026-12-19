@@ -335,6 +335,12 @@ class StatisticsBackfillWorker:
                     break
 
             if selected is None:
+                if statistics_store is not None:
+                    statistics_store.close()
+                    statistics_store = None
+                if match_store is not None:
+                    match_store.close()
+                    match_store = None
                 self.polling.finish(
                     PROVIDER_ID, lease_token=token, success=True, now=_utc(self.clock()),
                     actor="statistics-backfill-worker",
@@ -383,6 +389,14 @@ class StatisticsBackfillWorker:
                 )
                 status = "no_statistics"
 
+            # Close both result and statistics handles before releasing the
+            # shared provider lease so migration sees true worker quiescence.
+            if statistics_store is not None:
+                statistics_store.close()
+                statistics_store = None
+            if match_store is not None:
+                match_store.close()
+                match_store = None
             self.polling.finish(
                 PROVIDER_ID, lease_token=token, success=True, now=_utc(self.clock()),
                 actor="statistics-backfill-worker",
@@ -391,6 +405,12 @@ class StatisticsBackfillWorker:
                 status, selected, inserted, reused
             )
         except Exception as exc:
+            if statistics_store is not None:
+                statistics_store.close()
+                statistics_store = None
+            if match_store is not None:
+                match_store.close()
+                match_store = None
             decision = classify_provider_failure(exc)
             error_code = decision.error_code
             if isinstance(exc, ApiFootballError) and (
