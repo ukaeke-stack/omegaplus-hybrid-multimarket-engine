@@ -1,6 +1,6 @@
 """Deterministic, integrity-checked research model artifacts."""
 from __future__ import annotations
-import hashlib, json, os, tempfile
+import hashlib, json, os, re, tempfile
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -80,8 +80,26 @@ def verify_research_model_artifact(path: str | Path) -> dict[str, Any]:
     provenance, model = payload.get("training_provenance"), payload.get("model")
     if not isinstance(provenance, dict) or not isinstance(model, dict):
         raise ValueError("model artifact is missing provenance or parameters")
+    required_provenance = (
+        "dataset_sha256", "dataset_schema_version", "fit_cutoff_utc",
+        "model_family", "code_version",
+    )
+    if any(
+        not isinstance(provenance.get(key), str) or not provenance[key].strip()
+        for key in required_provenance
+    ):
+        raise ValueError("model artifact has incomplete dataset or code provenance")
+    if not re.fullmatch(r"[0-9a-f]{64}", provenance["dataset_sha256"]):
+        raise ValueError("model artifact dataset digest must be a lowercase SHA-256")
+    if provenance["code_version"] == "unversioned":
+        raise ValueError("model artifact lacks a concrete code version")
+    count = provenance.get("dataset_record_count")
+    if isinstance(count, bool) or not isinstance(count, int) or count <= 0:
+        raise ValueError("model artifact has an invalid dataset record count")
     if provenance.get("model_family") != model.get("family"):
         raise ValueError("model family does not match training provenance")
-    if not provenance.get("dataset_sha256") or not provenance.get("code_version") or provenance["code_version"] == "unversioned":
-        raise ValueError("model artifact lacks dataset or code provenance")
+    if model.get("family") not in {"expected_goals", "poisson_decay", "dixon_coles_decay"}:
+        raise ValueError("model artifact contains an unsupported model family")
+    if not isinstance(model.get("parameters"), dict) or not model["parameters"]:
+        raise ValueError("model artifact contains missing or invalid model parameters")
     return payload
