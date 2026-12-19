@@ -231,6 +231,13 @@ class ResultsBackfillWorker:
             raise ValueError("interval_seconds must be a positive integer")
         if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or lease_seconds < 30:
             raise ValueError("lease_seconds must be at least 30")
+        if (
+            isinstance(heartbeat_interval_seconds, bool)
+            or not isinstance(heartbeat_interval_seconds, (int, float))
+            or heartbeat_interval_seconds <= 0
+            or heartbeat_interval_seconds >= lease_seconds
+        ):
+            raise ValueError("heartbeat interval must be positive and shorter than the lease")
         ZoneInfo(timezone_name)
         _date(start_date, "start_date")
         self.match_database = str(match_database)
