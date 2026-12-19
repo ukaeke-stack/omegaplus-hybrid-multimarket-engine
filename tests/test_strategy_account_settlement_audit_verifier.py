@@ -80,6 +80,9 @@ def test_verifies_exact_account_audit_and_emits_report_proof():
     result = verifier.verify_account_settlements(
         account_id="acct-a", market_id="over_2_5", candidate_id="champion",
         settlement_evidence=report_evidence(ledger),
+        authenticated_results={
+            report_evidence(ledger)[0]["settlement_id"]: [result("provider-a"), result("provider-b")]
+        },
     )
     assert result["status"] == "verified_audit_backed"
     proof = result["verified_settlements"][0]
