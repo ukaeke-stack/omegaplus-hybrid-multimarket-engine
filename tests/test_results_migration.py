@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 import sqlite3
 
 import pytest
+import omegaplus_engine.data.results_migration as results_migration
 
 from omegaplus_engine.data.match_store import CanonicalMatchStore
 from omegaplus_engine.data.ingest import MatchRecord
@@ -269,5 +270,37 @@ def test_migration_rejects_changed_table_check_constraint(tmp_path):
             scheduler_database=scheduler_path,
             destination_database=tmp_path / "new-results.sqlite",
             migration_id="migration-changed-check",
+            now=NOW,
+        )
+
+def test_migration_rejects_source_mutation_between_snapshots(tmp_path, monkeypatch):
+    match_path, scheduler_path = make_sources(tmp_path)
+    original_read_snapshot = results_migration._read_snapshot
+    calls = 0
+
+    def read_snapshot_with_source_mutation(source, target, expected):
+        nonlocal calls
+        result = original_read_snapshot(source, target, expected)
+        calls += 1
+        if calls == 2:
+            with sqlite3.connect(scheduler_path) as db:
+                db.execute(
+                    """INSERT INTO results_backfill_events
+                       (requested_date,page,event_type,completed_results_new,
+                        completed_results_reused,non_final_or_unsettled_skipped,occurred_at)
+                       VALUES ('2026-12-19',1,'concurrent_change',0,0,0,?)""",
+                    (NOW.isoformat(),),
+                )
+        return result
+
+    monkeypatch.setattr(
+        results_migration, "_read_snapshot", read_snapshot_with_source_mutation
+    )
+    with pytest.raises(RuntimeError, match="changed during migration"):
+        results_migration.migrate_legacy_results(
+            match_database=match_path,
+            scheduler_database=scheduler_path,
+            destination_database=tmp_path / "new-results.sqlite",
+            migration_id="migration-source-mutation",
             now=NOW,
         )
