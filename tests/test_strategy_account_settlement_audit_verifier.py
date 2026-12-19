@@ -27,7 +27,7 @@ def policy():
 
 def result(source):
     secret = (source + "-secret-material-32-bytes-minimum").encode()
-    raw = json.dumps({"fixture": "fixture-1", "status": "FT", "score": (2, 1)}).encode()
+    raw = json.dumps({"fixture": "fixture-1", "status": "FT", "score": [2, 1], "competition": "League One", "home_team": "Alpha", "away_team": "Beta", "kickoff_utc": KICKOFF.isoformat()}).encode()
     timestamp = str(int(NOW.timestamp()))
     signature = hmac.new(secret, timestamp.encode() + b"." + raw, hashlib.sha256).hexdigest()
     verified = HMACResultEvidenceVerifier({(source, "key-1"): secret}).verify(
@@ -77,12 +77,15 @@ def report_evidence(ledger):
 def test_verifies_exact_account_audit_and_emits_report_proof():
     ledger = settled_ledger()
     verifier = AccountSettlementAuditVerifier(ledger=ledger, policy=policy())
-    result = verifier.verify_account_settlements(
+    audit_result = verifier.verify_account_settlements(
         account_id="acct-a", market_id="over_2_5", candidate_id="champion",
         settlement_evidence=report_evidence(ledger),
+        authenticated_results={
+            report_evidence(ledger)[0]["settlement_id"]: [result("provider-a"), result("provider-b")]
+        },
     )
-    assert result["status"] == "verified_audit_backed"
-    proof = result["verified_settlements"][0]
+    assert audit_result["status"] == "verified_audit_backed"
+    proof = audit_result["verified_settlements"][0]
     assert proof["account_id"] == "acct-a"
     assert proof["verification"] == "verified"
     assert proof["verified_source_ids"] == ["provider-a", "provider-b"]
@@ -140,6 +143,7 @@ def test_rejects_tampered_provenance_and_unknown_source():
         verifier.verify_account_settlements(
             account_id="acct-a", market_id="over_2_5", candidate_id="champion",
             settlement_evidence=report_evidence(ledger),
+            authenticated_results={report_evidence(ledger)[0]["settlement_id"]: [result("provider-a"), result("provider-b")]},
         )
     ledger.close()
 
@@ -157,3 +161,37 @@ def test_rejects_wrong_market_and_candidate_scope():
         settlement_evidence=[],
     )["verified_settlements"] == []
     ledger.close()
+
+
+
+def test_rejects_provenance_only_without_authenticated_result_records():
+    ledger = settled_ledger()
+    verifier = AccountSettlementAuditVerifier(ledger=ledger, policy=policy())
+    with pytest.raises(PermissionError, match="authenticated independent"):
+        verifier.verify_account_settlements(
+            account_id="acct-a", market_id="over_2_5", candidate_id="champion",
+            settlement_evidence=report_evidence(ledger), authenticated_results={},
+        )
+    ledger.close()
+
+
+def test_rejects_authenticated_result_for_different_fixture():
+    from dataclasses import replace
+    ledger = settled_ledger()
+    verifier = AccountSettlementAuditVerifier(ledger=ledger, policy=policy())
+    evidence = report_evidence(ledger)
+    settlement_id = evidence[0]["settlement_id"]
+    original = result("provider-a")
+    bad_record = replace(original.match_record, match_id="different-fixture")
+    with pytest.raises(PermissionError, match="signed provider payload"):
+        replace(original, canonical_match_id="different-fixture", match_record=bad_record)
+    ledger.close()
+
+
+
+def test_rejects_normalized_score_not_bound_to_signed_payload():
+    from dataclasses import replace
+    original = result("provider-a")
+    altered_record = replace(original.match_record, home_goals=9)
+    with pytest.raises(PermissionError, match="signed provider payload"):
+        replace(original, match_record=altered_record)
