@@ -72,7 +72,7 @@ def test_detects_fixture_overlap_between_splits():
 
 def test_detects_post_kickoff_and_post_prediction_features():
     records = fixture_records()
-    records[2]["features"][0]["available_at"] = "2026-01-05T00:00:00+00:00"
+    records[2]["features"][0]["available_at"] = "2026-01-05T00:01:00+00:00"
     report = audit(records)
     codes = {item["code"] for item in report["findings"]}
     assert "feature_available_after_prediction" in codes
