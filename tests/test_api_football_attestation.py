@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from omegaplus_engine.data.api_football import ApiFootballResponseEvidence
+from omegaplus_engine.data.api_football import ApiFootballClient, ApiFootballResponseEvidence
 from omegaplus_engine.data.api_football_attestation import sign_api_football_capture
 from omegaplus_engine.data.result_evidence import HMACResultEvidenceVerifier
 
@@ -14,15 +14,32 @@ UTC = timezone.utc
 SECRET = b"omegaplus-internal-attestation-test-key-32-bytes"
 
 
-def _evidence(status=200):
-    raw = json.dumps({"errors": [], "response": [{"fixture": {"id": 123}}]}).encode()
-    return ApiFootballResponseEvidence(
-        request_url="https://v3.football.api-sports.io/fixtures?date=2026-12-19",
-        request_correlation_id="correlation-123", status_code=status,
-        retrieved_at_utc=datetime(2026, 12, 19, 10, 0, tzinfo=UTC),
-        raw_body=raw, sha256=hashlib.sha256(raw).hexdigest(),
-        response_headers=(("content-type", "application/json"),),
+class _FakeResponse:
+    def __init__(self, raw, status=200):
+        self._raw = raw
+        self.status = status
+        self.headers = {"content-type": "application/json"}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self):
+        return self._raw
+
+
+def _evidence(status=200, raw=None):
+    if raw is None:
+        raw = json.dumps({"errors": [], "response": [{"fixture": {"id": 123}}]}).encode()
+    client = ApiFootballClient(
+        api_key="test-key", max_retries=0,
+        opener=lambda request, timeout: _FakeResponse(raw, status),
+        clock=lambda: datetime(2026, 12, 19, 10, 0, tzinfo=UTC),
     )
+    _, evidence = client._get_json_with_evidence("fixtures", {"date": "2026-12-19"})
+    return evidence
 
 
 def test_attestation_binds_exact_capture_metadata_and_raw_bytes():
@@ -39,8 +56,10 @@ def test_attestation_binds_exact_capture_metadata_and_raw_bytes():
     envelope = json.loads(verified.raw_body)
     assert envelope["attestation_schema"] == "omegaplus.api-football.capture.v1"
     assert envelope["source_id"] == "api-football"
-    assert envelope["request_correlation_id"] == "correlation-123"
+    assert envelope["request_correlation_id"] == evidence.request_correlation_id
     assert envelope["http_status"] == 200
+    assert envelope["request_url"] == "https://v3.football.api-sports.io/fixtures"
+    assert "?" not in envelope["request_url"] and "#" not in envelope["request_url"]
     assert envelope["response_sha256"] == evidence.sha256
     assert base64.b64decode(envelope["response_body_base64"]) == evidence.raw_body
 
@@ -58,7 +77,7 @@ def test_attestation_rejects_capture_digest_mismatch():
         raw_body=evidence.raw_body + b"tampered", sha256=evidence.sha256,
         response_headers=evidence.response_headers,
     )
-    with pytest.raises(ValueError, match="digest mismatch"):
+    with pytest.raises(PermissionError, match="issued unchanged by the API-Football client"):
         sign_api_football_capture(tampered, key_id="key", secret=SECRET)
 
 
@@ -82,12 +101,7 @@ def test_capture_attestation_verifies_into_account_final_result():
         }],
     }
     raw = json.dumps(response, separators=(",", ":")).encode()
-    evidence = ApiFootballResponseEvidence(
-        request_url="https://v3.football.api-sports.io/fixtures?date=2026-12-19",
-        request_correlation_id="trusted-correlation", status_code=200,
-        retrieved_at_utc=datetime(2026, 12, 19, 10, 0, tzinfo=UTC),
-        raw_body=raw, sha256=hashlib.sha256(raw).hexdigest(), response_headers=(),
-    )
+    evidence = _evidence(raw=raw)
     signed = sign_api_football_capture(
         evidence, key_id="internal-key-1", secret=SECRET,
         issued_at_utc=datetime(2026, 12, 19, 10, 1, tzinfo=UTC),
@@ -139,27 +153,18 @@ def test_capture_attestation_rejects_tampered_embedded_response_even_with_recomp
         )
 
 
-def test_attestation_strips_query_and_fragment_from_signed_request_url():
+def test_capture_seal_rejects_modified_request_url_metadata():
     from dataclasses import replace
     evidence = replace(_evidence(), request_url="https://v3.football.api-sports.io/fixtures?token=private-secret&account_id=private-account#private-fragment")
-    signed = sign_api_football_capture(evidence, key_id="internal-key-1", secret=SECRET,
-                                       issued_at_utc=datetime(2026, 12, 19, 10, 1, tzinfo=UTC))
-    verified = HMACResultEvidenceVerifier({("api-football", "internal-key-1"): SECRET}).verify(
-        source_id=signed.source_id, key_id=signed.key_id, timestamp=signed.timestamp,
-        signature_hex=signed.signature_hex, raw_body=signed.raw_body,
-        now=datetime(2026, 12, 19, 10, 1, tzinfo=UTC),
-    )
-    envelope = json.loads(verified.raw_body)
-    assert envelope["request_url"] == "https://v3.football.api-sports.io/fixtures"
-    assert "private-secret" not in verified.raw_body.decode()
-    assert "private-account" not in verified.raw_body.decode()
-    assert "private-fragment" not in verified.raw_body.decode()
+    with pytest.raises(PermissionError, match="issued unchanged by the API-Football client"):
+        sign_api_football_capture(evidence, key_id="internal-key-1", secret=SECRET,
+                                  issued_at_utc=datetime(2026, 12, 19, 10, 1, tzinfo=UTC))
 
 
-def test_attestation_rejects_url_embedded_credentials():
+def test_capture_seal_rejects_credentials_in_modified_request_url_metadata():
     from dataclasses import replace
     evidence = replace(_evidence(), request_url="https://user:password@v3.football.api-sports.io/fixtures")
-    with pytest.raises(ValueError, match="credential-free HTTPS"):
+    with pytest.raises(PermissionError, match="issued unchanged by the API-Football client"):
         sign_api_football_capture(evidence, key_id="internal-key-1", secret=SECRET)
 
 
@@ -192,27 +197,27 @@ def test_attestation_rejects_modified_embedded_response_even_if_inner_digest_is_
         "https://v3.football.api-sports.io/not-fixtures",
     ],
 )
-def test_attestation_rejects_noncanonical_api_football_endpoints(request_url):
+def test_capture_seal_rejects_modified_noncanonical_endpoint_metadata(request_url):
     from dataclasses import replace
 
     evidence = replace(_evidence(), request_url=request_url)
-    with pytest.raises(ValueError, match="API-Football HTTPS fixtures endpoint"):
+    with pytest.raises(PermissionError, match="issued unchanged by the API-Football client"):
         sign_api_football_capture(evidence, key_id="internal-key-1", secret=SECRET)
 
 
-def test_attestation_rejects_missing_capture_correlation_id():
+def test_capture_seal_rejects_modified_correlation_id_metadata():
     from dataclasses import replace
 
     evidence = replace(_evidence(), request_correlation_id=" ")
-    with pytest.raises(ValueError, match="correlation ID"):
+    with pytest.raises(PermissionError, match="issued unchanged by the API-Football client"):
         sign_api_football_capture(evidence, key_id="internal-key-1", secret=SECRET)
 
 
-def test_attestation_rejects_naive_capture_retrieval_timestamp():
+def test_capture_seal_rejects_modified_retrieval_timestamp_metadata():
     from dataclasses import replace
 
     evidence = replace(_evidence(), retrieved_at_utc=datetime(2026, 12, 19, 10, 0))
-    with pytest.raises(ValueError, match="timezone-aware"):
+    with pytest.raises(PermissionError, match="issued unchanged by the API-Football client"):
         sign_api_football_capture(evidence, key_id="internal-key-1", secret=SECRET)
 
 
@@ -223,3 +228,26 @@ def test_attestation_rejects_issue_time_before_response_retrieval():
             evidence, key_id="internal-key-1", secret=SECRET,
             issued_at_utc=datetime(2026, 12, 19, 9, 59, tzinfo=UTC),
         )
+
+
+def test_attestation_rejects_manually_constructed_capture_evidence():
+    evidence = _evidence()
+    forged = ApiFootballResponseEvidence(
+        request_url=evidence.request_url, request_correlation_id=evidence.request_correlation_id,
+        status_code=evidence.status_code, retrieved_at_utc=evidence.retrieved_at_utc,
+        raw_body=evidence.raw_body, sha256=evidence.sha256,
+        response_headers=evidence.response_headers,
+    )
+    with pytest.raises(PermissionError, match="issued unchanged by the API-Football client"):
+        sign_api_football_capture(forged, key_id="internal-key-1", secret=SECRET,
+                                 issued_at_utc=datetime(2026, 12, 19, 10, 1, tzinfo=UTC))
+
+
+def test_attestation_rejects_modified_client_capture_even_if_digest_is_recomputed():
+    from dataclasses import replace
+    evidence = _evidence()
+    altered = evidence.raw_body + b" forged"
+    forged = replace(evidence, raw_body=altered, sha256=hashlib.sha256(altered).hexdigest())
+    with pytest.raises(PermissionError, match="issued unchanged by the API-Football client"):
+        sign_api_football_capture(forged, key_id="internal-key-1", secret=SECRET,
+                                 issued_at_utc=datetime(2026, 12, 19, 10, 1, tzinfo=UTC))
