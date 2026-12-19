@@ -171,3 +171,65 @@ def test_cli_can_emit_historical_season_audit(monkeypatch, capsys):
     assert result == 0
     assert payload["historical_season_audit"]["coverage_status"] == "incomplete"
     assert payload["historical_season_audit"]["matches"][0]["missing_required_seasons"] == [2023]
+
+
+def test_discovery_preserves_per_season_statistics_and_odds_coverage():
+    class Client:
+        def _get_json(self, path, params):
+            return {
+                "response": [{
+                    "league": {"id": 39, "name": "Example League", "type": "League"},
+                    "country": {"name": "Example", "code": "EX"},
+                    "seasons": [
+                        {
+                            "year": 2024, "current": False,
+                            "coverage": {
+                                "fixtures": {"statistics_fixtures": True, "events": True},
+                                "odds": False,
+                            },
+                        },
+                        {
+                            "year": 2025, "current": True,
+                            "coverage": {
+                                "fixtures": {"statistics_fixtures": False, "events": True},
+                                "odds": True,
+                            },
+                        },
+                    ],
+                }],
+                "paging": {"total": 1},
+            }
+
+    rows = discover_competitions(Client())
+    assert rows[0].season_coverage[0].season == 2024
+    assert rows[0].season_coverage[0].fixture_statistics is True
+    assert rows[0].season_coverage[1].fixture_statistics is False
+    report = coverage_report(rows, target_countries=("Example",), target_terms=())
+    assert report["target_competitions_observed"][0]["season_coverage"][1] == {
+        "season": 2025,
+        "fixture_statistics": False,
+        "fixture_events": True,
+        "odds": True,
+    }
+
+
+def test_discovery_rejects_malformed_season_coverage_flags():
+    from omegaplus_engine.data.api_football import ApiFootballError
+    import pytest
+
+    class Client:
+        def _get_json(self, path, params):
+            return {
+                "response": [{
+                    "league": {"id": 39, "name": "Example League", "type": "League"},
+                    "country": {"name": "Example"},
+                    "seasons": [{
+                        "year": 2025,
+                        "coverage": {"fixtures": {"statistics_fixtures": "yes"}},
+                    }],
+                }],
+                "paging": {"total": 1},
+            }
+
+    with pytest.raises(ApiFootballError, match="coverage flag"):
+        discover_competitions(Client())
