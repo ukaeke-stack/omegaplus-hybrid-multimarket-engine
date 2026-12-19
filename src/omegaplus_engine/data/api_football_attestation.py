@@ -40,6 +40,13 @@ def sign_api_football_capture(
         raise ValueError("only successful HTTP 200 captures can be attested")
     if not evidence.raw_body:
         raise ValueError("empty response bodies cannot be attested")
+    from urllib.parse import urlsplit, urlunsplit
+
+    parsed_url = urlsplit(evidence.request_url)
+    if parsed_url.scheme != "https" or not parsed_url.hostname or parsed_url.username or parsed_url.password:
+        raise ValueError("capture request URL must be a credential-free HTTPS URL")
+    # Never persist query parameters or fragments in signed audit evidence.
+    safe_request_url = urlunsplit((parsed_url.scheme, parsed_url.netloc, parsed_url.path, "", ""))
     digest = hashlib.sha256(evidence.raw_body).hexdigest()
     if not hmac.compare_digest(digest, evidence.sha256):
         raise ValueError("captured response digest mismatch")
@@ -56,7 +63,7 @@ def sign_api_football_capture(
         "attestation_schema": "omegaplus.api-football.capture.v1",
         "source_id": "api-football",
         "key_id": key_id.strip(),
-        "request_url": evidence.request_url,
+        "request_url": safe_request_url,
         "request_correlation_id": evidence.request_correlation_id,
         "http_status": evidence.status_code,
         "retrieved_at_utc": evidence.retrieved_at_utc.astimezone(timezone.utc).isoformat(),
