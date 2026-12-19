@@ -56,13 +56,15 @@ class AdminAuthorizationStore:
     def close(self) -> None:
         self._db.close()
 
-    def load_principal(self, subject_id: str, *, active: bool, mfa_verified: bool) -> Principal | None:
-        """Build claims from stored assignments, never from request payloads."""
-        if not subject_id or not active:
+    def load_principal(
+        self, subject_id: str, *, account_id: str, active: bool, mfa_verified: bool
+    ) -> Principal | None:
+        """Build one-account claims from storage, never from request payloads."""
+        if not subject_id or not account_id or not active:
             return None
         rows = self._db.execute(
-            "SELECT account_id, role FROM admin_role_assignments WHERE subject_id = ?",
-            (subject_id,),
+            "SELECT role FROM admin_role_assignments WHERE subject_id = ? AND account_id = ?",
+            (subject_id, account_id),
         ).fetchall()
         if not rows:
             return None
@@ -70,8 +72,7 @@ class AdminAuthorizationStore:
             roles = frozenset(Role(row["role"]) for row in rows)
         except ValueError:
             return None
-        scopes = frozenset(row["account_id"] for row in rows)
-        return Principal(subject_id, roles, scopes, active=True, mfa_verified=mfa_verified)
+        return Principal(subject_id, roles, frozenset({account_id}), active=True, mfa_verified=mfa_verified)
 
     def assign_role(
         self,
