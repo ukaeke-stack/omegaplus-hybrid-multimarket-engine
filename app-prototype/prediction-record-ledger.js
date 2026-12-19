@@ -6,7 +6,12 @@
  "use strict";
  const isObject=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
  const clone=v=>JSON.parse(JSON.stringify(v));
- const iso=v=>typeof v==="string"&&Number.isFinite(Date.parse(v))&&/^\d{4}-\d{2}-\d{2}T/.test(v);
+ const iso=v=>{
+  if(typeof v!=="string"||!/^\\d{4}-\\d{2}-\\d{2}T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,9})?(?:Z|[+-](?:0\\d|1[0-4]):[0-5]\\d)$/.test(v))return false;
+  const [year,month,day]=v.slice(0,10).split("-").map(Number);
+  const days=new Date(Date.UTC(year,month,0)).getUTCDate();
+  return month>=1&&month<=12&&day>=1&&day<=days&&Number.isFinite(Date.parse(v));
+ };
  function validateEvidence(items){
   return Array.isArray(items)&&items.length>0&&items.every(item=>isObject(item)&&typeof item.source==="string"&&item.source.trim()&&typeof item.reference==="string"&&item.reference.trim()&&iso(item.captured_at));
  }
