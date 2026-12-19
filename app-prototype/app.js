@@ -343,7 +343,7 @@ function renderRequestHistory(){
   const actions=record.status==="prepared"?'<button class="text-button" data-request-download="'+escapeHistoryText(record.request_id)+'">Download again</button>':"";
   const cancel=["draft","validated","prepared","rejected"].includes(record.status)?'<button class="text-button" data-request-cancel="'+escapeHistoryText(record.request_id)+'">Cancel</button>':"";
   return '<article class="history-card"><div class="history-top"><div><b>'+escapeHistoryText(record.request_id)+'</b><small>'+escapeHistoryText(record.created_at)+' · '+escapeHistoryText(record.correlation_id)+'</small></div><span class="history-status status-'+escapeHistoryText(record.status)+'">'+escapeHistoryText(record.status.replaceAll("_"," "))+'</span></div><p>'+escapeHistoryText(summary)+'</p><div class="history-actions"><button class="text-button" data-request-inspect="'+escapeHistoryText(record.request_id)+'">Inspect</button>'+actions+cancel+'</div></article>';
- }).join(""):'<div class="empty-state">'+(all.length?"No requests match the current search and status filters.":"No research requests have been prepared in this browser session.")+'</div>';
+ }).join(""):'<div class="empty-state">'+(all.length?"No request records match the current search and status filters.":"No research requests have been prepared in this browser session.")+'</div>';
 }
 function escapeHistoryText(value){return escapeHTML(value);}
 function inspectResearchRequest(id){
