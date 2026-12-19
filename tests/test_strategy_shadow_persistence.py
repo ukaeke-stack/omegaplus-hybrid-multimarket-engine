@@ -72,7 +72,7 @@ def test_file_backed_shadow_ledger_survives_close_and_reopen(tmp_path):
         "over_2_5", candidate.candidate_id, benchmark_id=benchmark.candidate_id
     )
     assert evidence["evidence"].settled_count == 1
-    assert evidence["settled_fixture_ids"] == ["persistent-fixture"]
+    assert evidence["settled_fixture_ids"] == ("persistent-fixture",)
     replay = after_restart.settle_fixture(
         "over_2_5",
         candidate.candidate_id,
