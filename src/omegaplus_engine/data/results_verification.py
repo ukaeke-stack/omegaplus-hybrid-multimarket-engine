@@ -30,7 +30,12 @@ class ResultSourceTrustPolicy:
     policy_version: str = "result-source-trust-v1"
 
     def __post_init__(self) -> None:
-        raw_sources = tuple(self.trusted_source_ids)
+        if isinstance(self.trusted_source_ids, (str, bytes)):
+            raise ValueError("trusted_source_ids must be a collection, not a scalar string")
+        try:
+            raw_sources = tuple(self.trusted_source_ids)
+        except TypeError as exc:
+            raise ValueError("trusted_source_ids must be an iterable of source identifiers") from exc
         if not raw_sources or any(
             not isinstance(item, str) or not item.strip() for item in raw_sources
         ):
