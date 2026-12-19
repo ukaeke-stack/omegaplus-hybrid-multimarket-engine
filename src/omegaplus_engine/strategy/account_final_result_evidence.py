@@ -22,7 +22,7 @@ class AccountAuthenticatedFinalResult:
     provider_payload: VerifiedResultPayload
 
     def __post_init__(self):
-        if (not isinstance(self.provider_payload, VerifiedResultPayload)
+        if (type(self.provider_payload) is not VerifiedResultPayload
                 or not self.provider_payload.has_valid_verification_seal()):
             raise PermissionError("provider payload must be issued by the configured cryptographic verifier")
         if not isinstance(self.match_record, MatchRecord):

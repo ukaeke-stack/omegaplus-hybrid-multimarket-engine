@@ -214,3 +214,12 @@ def test_attestation_rejects_naive_capture_retrieval_timestamp():
     evidence = replace(_evidence(), retrieved_at_utc=datetime(2026, 12, 19, 10, 0))
     with pytest.raises(ValueError, match="timezone-aware"):
         sign_api_football_capture(evidence, key_id="internal-key-1", secret=SECRET)
+
+
+def test_attestation_rejects_issue_time_before_response_retrieval():
+    evidence = _evidence()
+    with pytest.raises(ValueError, match="cannot precede response retrieval"):
+        sign_api_football_capture(
+            evidence, key_id="internal-key-1", secret=SECRET,
+            issued_at_utc=datetime(2026, 12, 19, 9, 59, tzinfo=UTC),
+        )

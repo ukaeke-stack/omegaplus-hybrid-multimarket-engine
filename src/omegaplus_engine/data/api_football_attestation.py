@@ -80,6 +80,9 @@ def sign_api_football_capture(
     if not isinstance(issued, datetime) or issued.tzinfo is None or issued.utcoffset() is None:
         raise ValueError("issued_at_utc must be timezone-aware")
     issued = issued.astimezone(timezone.utc)
+    retrieved = evidence.retrieved_at_utc.astimezone(timezone.utc)
+    if issued < retrieved:
+        raise ValueError("attestation issue time cannot precede response retrieval time")
     timestamp = str(int(issued.timestamp()))
     envelope = {
         "attestation_schema": "omegaplus.api-football.capture.v1",

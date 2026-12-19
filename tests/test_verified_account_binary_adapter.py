@@ -264,3 +264,27 @@ def test_account_result_rejects_manually_constructed_verified_payload():
             home_team="Home", away_team="Away", kickoff_utc=KICKOFF,
             final_status="FT", match_record=record, provider_payload=forged,
         )
+
+
+def test_account_result_rejects_subclass_that_overrides_verification_seal():
+    from omegaplus_engine.data.result_evidence import VerifiedResultPayload
+
+    class ForgedVerifiedPayload(VerifiedResultPayload):
+        def has_valid_verification_seal(self):
+            return True
+
+    record = MatchRecord(
+        match_id="match-1", kickoff_utc=KICKOFF, competition="Test League",
+        home_team="Home", away_team="Away", home_goals=2, away_goals=1,
+        source="official-a", retrieved_at_utc=SETTLED,
+    )
+    forged = ForgedVerifiedPayload(
+        source_id="official-a", key_id="key-1", timestamp=str(int(SETTLED.timestamp())),
+        raw_body=b'{}', sha256=hashlib.sha256(b'{}').hexdigest(), verified_at_utc=SETTLED,
+    )
+    with pytest.raises(PermissionError, match="issued by the configured cryptographic verifier"):
+        AccountAuthenticatedFinalResult(
+            canonical_match_id="match-1", competition="Test League",
+            home_team="Home", away_team="Away", kickoff_utc=KICKOFF,
+            final_status="FT", match_record=record, provider_payload=forged,
+        )
