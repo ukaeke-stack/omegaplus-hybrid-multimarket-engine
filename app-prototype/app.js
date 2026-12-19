@@ -328,7 +328,6 @@ function renderForecastEvaluationDashboard(){
 function renderRequestHistory(){
  const all=requestLifecycle.list().sort((a,b)=>b.created_at.localeCompare(a.created_at)),host=$("request-history-list"),count=$("request-history-count"),countLabel=$("request-history-count-label");
  if(!host)return;
- if(count)count.textContent=String(all.length);
  const query=($("request-history-search")?.value||"").trim().toLowerCase(),status=$("request-history-status")?.value||"";
  const list=all.filter(record=>{
   if(status&&record.status!==status)return false;
@@ -337,6 +336,7 @@ function renderRequestHistory(){
   const eventText=(record.events||[]).flatMap(event=>[event.type,event.at,JSON.stringify(event.details||{})]).join(" ");
   return [record.request_id,record.correlation_id,record.status,record.created_at,record.updated_at,summary,eventText].some(value=>String(value||"").toLowerCase().includes(query));
  });
+ if(count)count.textContent=String(list.length);
  if(countLabel)countLabel.textContent="Showing "+list.length+" of "+all.length+" request(s)";
  host.innerHTML=list.length?list.map(record=>{
   const summary=record.request?.fixtures?.map(f=>f.home_team+" vs "+f.away_team).join(" · ")||"No fixture details";
