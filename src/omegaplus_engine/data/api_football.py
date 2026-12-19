@@ -161,7 +161,7 @@ class ApiFootballClient:
                     raise ApiFootballError("API-Football rejected the request; check key, plan and parameters.")
                 if not isinstance(payload.get("response"), list):
                     raise ApiFootballError("API-Football response is missing its result list.")
-                retrieved_at = datetime.now(timezone.utc)
+                retrieved_at = self._clock()
                 allowed_headers = tuple(sorted(self._allowlisted_response_headers(headers).items()))
                 body = bytes(raw)
                 digest = hashlib.sha256(body).hexdigest()
