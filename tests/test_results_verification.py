@@ -153,6 +153,8 @@ def test_shadow_settlement_accepts_reconciled_consensus_and_preserves_provenance
     ).fetchone()
     assert consensus.consensus_fingerprint in settlement_row["source_provenance"]
     assert "provider-a" in settlement_row["source_provenance"]
+    assert "provider-b" in settlement_row["source_provenance"]
+    assert "evidence_records" in settlement_row["source_provenance"]
     ledger.close()
 
 
