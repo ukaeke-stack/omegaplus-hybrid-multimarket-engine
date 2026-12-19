@@ -50,7 +50,7 @@ def build_verified_account_binary_forecasts(
     if market_id != "over_2_5":
         raise ValueError("verified account adapter currently supports over_2_5 only")
     if not isinstance(fold_assignments, Mapping) or not fold_assignments:
-        raise ValueError("predeclared fold_assignments are required")
+        raise ValueError("predeclared chronological fold_assignments are required")
     assignments: dict[str, str] = {}
     for match_id, fold_id in fold_assignments.items():
         if not isinstance(match_id, str) or not match_id.strip():
