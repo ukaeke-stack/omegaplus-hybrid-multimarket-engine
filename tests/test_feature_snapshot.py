@@ -1,4 +1,5 @@
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
+import hashlib
 from datetime import datetime, timezone
 
 import pytest
@@ -109,8 +110,8 @@ def test_rejects_non_json_feature_values():
 
 def test_snapshot_rejects_noncanonical_payload_even_if_digest_matches():
     snapshot = build()
-    spaced = snapshot.payload_json.replace(',"dataset_id"', ', "dataset_id"')
-    noncanonical = FeatureValueSnapshot(payload_json=spaced, sha256=__import__("hashlib").sha256(
-        spaced.encode("utf-8")).hexdigest())
+    spaced = snapshot.payload_json.replace('{"dataset_id"', '{ "dataset_id"', 1)
+    noncanonical = FeatureValueSnapshot(
+        payload_json=spaced, sha256=hashlib.sha256(spaced.encode("utf-8")).hexdigest())
     with pytest.raises(ValueError, match="canonically encoded"):
         verify_feature_value_snapshot(noncanonical)
