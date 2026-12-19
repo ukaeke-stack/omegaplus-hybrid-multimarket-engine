@@ -76,3 +76,28 @@
 .history-filterbar input,.history-filterbar select{width:100%;min-width:0;min-height:40px;padding:8px 10px;border:1px solid var(--border,#d0d5dd);border-radius:8px;background:var(--surface,#fff);color:inherit;font:inherit}
 .history-filterbar input:focus,.history-filterbar select:focus{outline:2px solid var(--focus,#6477d8);outline-offset:2px}
 @media(max-width:640px){.history-filterbar{grid-template-columns:1fr 1fr}.history-filterbar label:nth-of-type(2){grid-column:1}.history-filterbar select{grid-column:2}}
+
+
+/* Keyboard and narrow-screen usability */
+#workspace-screen :is(button,input,select,textarea):focus-visible,
+#ow-navigation .ow-nav-item:focus-visible{
+ outline:3px solid #746ce2;
+ outline-offset:2px;
+}
+#workspace-screen,
+#workspace-screen *{min-width:0}
+#workspace-screen :is(.ow-panel,.ow-stat,.ow-feature-grid article,.ow-tool-grid button){overflow-wrap:anywhere}
+@media(max-width:650px){
+ #workspace-screen .ow-tabbar{
+  width:100%;
+  overflow-x:auto;
+  overscroll-behavior-x:contain;
+  scrollbar-width:thin;
+ }
+ #workspace-screen .ow-tabbar button{flex:0 0 auto;white-space:nowrap;min-height:36px}
+ #workspace-screen .ow-datebar input{min-width:0;max-width:100%;flex:1 1 145px}
+ #workspace-screen .ow-datebar>.ow-status-tabs{flex:1 1 100%;min-width:0}
+ #workspace-screen .ow-panel-head{flex-wrap:wrap}
+ #workspace-screen .ow-panel-head>.ow-button{max-width:100%;white-space:normal}
+ #workspace-screen .ow-chat-message{max-width:100%;overflow-wrap:anywhere}
+}
