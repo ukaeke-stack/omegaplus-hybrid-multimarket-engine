@@ -34,3 +34,26 @@ def test_shots_settlement_contracts_require_provider_semantics() -> None:
     assert "blocked shots" in shots_on_target.description
     assert "no prediction" in total_shots.description
     assert "no prediction" in shots_on_target.description
+
+
+def test_team_and_half_shots_markets_are_dormant_planned_contracts() -> None:
+    expected_ids = {
+        "home_team_shots_over_under",
+        "away_team_shots_over_under",
+        "home_team_shots_on_target_over_under",
+        "away_team_shots_on_target_over_under",
+        "home_team_shots_first_half_over_under",
+        "away_team_shots_first_half_over_under",
+        "home_team_shots_second_half_over_under",
+        "away_team_shots_second_half_over_under",
+    }
+    planned_ids = {market.market_id for market in list_markets(status="planned")}
+    research_ids = {market.market_id for market in list_markets(status="research")}
+
+    assert expected_ids <= planned_ids
+    assert expected_ids.isdisjoint(research_ids)
+    for market_id in expected_ids:
+        market = get_market(market_id)
+        assert market.probability_kind == "binary"
+        assert market.outcomes == ("over", "under")
+        assert "no prediction" in market.description
