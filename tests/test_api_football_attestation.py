@@ -137,3 +137,27 @@ def test_capture_attestation_rejects_tampered_embedded_response_even_with_recomp
             home_team="Home", away_team="Away", kickoff_utc=record.kickoff_utc,
             final_status="FT", match_record=record, provider_payload=verified,
         )
+
+
+def test_attestation_strips_query_and_fragment_from_signed_request_url():
+    from dataclasses import replace
+    evidence = replace(_evidence(), request_url="https://v3.football.api-sports.io/fixtures?token=private-secret&account_id=private-account#private-fragment")
+    signed = sign_api_football_capture(evidence, key_id="internal-key-1", secret=SECRET,
+                                       issued_at_utc=datetime(2026, 12, 19, 10, 1, tzinfo=UTC))
+    verified = HMACResultEvidenceVerifier({("api-football", "internal-key-1"): SECRET}).verify(
+        source_id=signed.source_id, key_id=signed.key_id, timestamp=signed.timestamp,
+        signature_hex=signed.signature_hex, raw_body=signed.raw_body,
+        now=datetime(2026, 12, 19, 10, 1, tzinfo=UTC),
+    )
+    envelope = json.loads(verified.raw_body)
+    assert envelope["request_url"] == "https://v3.football.api-sports.io/fixtures"
+    assert "private-secret" not in verified.raw_body.decode()
+    assert "private-account" not in verified.raw_body.decode()
+    assert "private-fragment" not in verified.raw_body.decode()
+
+
+def test_attestation_rejects_url_embedded_credentials():
+    from dataclasses import replace
+    evidence = replace(_evidence(), request_url="https://user:password@v3.football.api-sports.io/fixtures")
+    with pytest.raises(ValueError, match="credential-free HTTPS"):
+        sign_api_football_capture(evidence, key_id="internal-key-1", secret=SECRET)
