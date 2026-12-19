@@ -126,3 +126,66 @@ def test_snapshot_rejects_noncanonical_payload_even_if_digest_matches():
         payload_json=spaced, sha256=hashlib.sha256(spaced.encode("utf-8")).hexdigest())
     with pytest.raises(ValueError, match="canonically encoded"):
         verify_feature_value_snapshot(noncanonical)
+
+
+
+def _rehash_payload(payload):
+    encoded = __import__("json").dumps(
+        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    return FeatureValueSnapshot(
+        payload_json=encoded,
+        sha256=hashlib.sha256(encoded.encode("utf-8")).hexdigest(),
+    )
+
+
+def test_verifier_rejects_missing_payload_metadata_even_with_valid_digest():
+    payload = build().as_dict()
+    del payload["dataset_id"]
+    with pytest.raises(ValueError, match="missing or unexpected fields"):
+        verify_feature_value_snapshot(_rehash_payload(payload))
+
+
+@pytest.mark.parametrize("bad_count", [True, 0, 99, "2"])
+def test_verifier_rejects_invalid_example_count(bad_count):
+    payload = build().as_dict()
+    payload["example_count"] = bad_count
+    with pytest.raises(ValueError, match="example_count"):
+        verify_feature_value_snapshot(_rehash_payload(payload))
+
+
+def test_verifier_rejects_duplicate_fixture_ids_even_with_valid_digest():
+    payload = build().as_dict()
+    payload["examples"][1]["match_id"] = payload["examples"][0]["match_id"]
+    with pytest.raises(ValueError, match="duplicate match_id"):
+        verify_feature_value_snapshot(_rehash_payload(payload))
+
+
+def test_verifier_rejects_outcome_labels_in_model_input_snapshot():
+    payload = build().as_dict()
+    payload["examples"][0]["target_over_2_5"] = True
+    with pytest.raises(ValueError, match="missing or unexpected fields"):
+        verify_feature_value_snapshot(_rehash_payload(payload))
+
+
+def test_verifier_rejects_naive_or_non_utc_kickoff():
+    payload = build().as_dict()
+    payload["examples"][0]["kickoff_utc"] = "2025-08-01T15:00:00"
+    with pytest.raises(ValueError, match="timezone-aware"):
+        verify_feature_value_snapshot(_rehash_payload(payload))
+    payload["examples"][0]["kickoff_utc"] = "2025-08-01T16:00:00+01:00"
+    with pytest.raises(ValueError, match="normalized to UTC"):
+        verify_feature_value_snapshot(_rehash_payload(payload))
+
+
+def test_verifier_rejects_empty_or_non_object_features():
+    payload = build().as_dict()
+    payload["examples"][0]["features"] = []
+    with pytest.raises(ValueError, match="non-empty object"):
+        verify_feature_value_snapshot(_rehash_payload(payload))
+
+
+def test_verifier_rejects_examples_out_of_canonical_order():
+    payload = build().as_dict()
+    payload["examples"].reverse()
+    with pytest.raises(ValueError, match="canonical kickoff order"):
+        verify_feature_value_snapshot(_rehash_payload(payload))
