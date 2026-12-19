@@ -22,8 +22,9 @@ class AccountAuthenticatedFinalResult:
     provider_payload: VerifiedResultPayload
 
     def __post_init__(self):
-        if not isinstance(self.provider_payload, VerifiedResultPayload):
-            raise PermissionError("provider payload must be cryptographically verified")
+        if (not isinstance(self.provider_payload, VerifiedResultPayload)
+                or not self.provider_payload.has_valid_verification_seal()):
+            raise PermissionError("provider payload must be issued by the configured cryptographic verifier")
         if not isinstance(self.match_record, MatchRecord):
             raise PermissionError("result must contain a normalized MatchRecord")
         for name, value in (("kickoff_utc", self.kickoff_utc),

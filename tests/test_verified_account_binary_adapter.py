@@ -244,3 +244,23 @@ def test_authenticated_result_rejects_api_football_payload_metadata_mismatch():
 def test_authenticated_result_rejects_non_integer_api_football_scores(bad_score):
     with pytest.raises(PermissionError, match="invalid fixture, status, or score"):
         _api_football_authenticated_result(home_score=bad_score)
+
+
+def test_account_result_rejects_manually_constructed_verified_payload():
+    from omegaplus_engine.data.result_evidence import VerifiedResultPayload
+
+    record = MatchRecord(
+        match_id="match-1", kickoff_utc=KICKOFF, competition="Test League",
+        home_team="Home", away_team="Away", home_goals=2, away_goals=1,
+        source="official-a", retrieved_at_utc=SETTLED,
+    )
+    forged = VerifiedResultPayload(
+        source_id="official-a", key_id="key-1", timestamp=str(int(SETTLED.timestamp())),
+        raw_body=b'{}', sha256=hashlib.sha256(b'{}').hexdigest(), verified_at_utc=SETTLED,
+    )
+    with pytest.raises(PermissionError, match="issued by the configured cryptographic verifier"):
+        AccountAuthenticatedFinalResult(
+            canonical_match_id="match-1", competition="Test League",
+            home_team="Home", away_team="Away", kickoff_utc=KICKOFF,
+            final_status="FT", match_record=record, provider_payload=forged,
+        )

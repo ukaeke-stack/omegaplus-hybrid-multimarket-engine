@@ -5,10 +5,13 @@ shared key. It does not independently prove provider identity or data truth.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
 import hmac
+
+
+_VERIFICATION_SEAL = object()
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +25,11 @@ class VerifiedResultPayload:
     sha256: str
     verified_at_utc: datetime
     verification_method: str = "hmac-sha256"
+    _verification_seal: object = field(default=None, repr=False, compare=False)
+
+    def has_valid_verification_seal(self) -> bool:
+        """Return whether this instance was issued by this module verifier."""
+        return self._verification_seal is _VERIFICATION_SEAL
 
 
 class HMACResultEvidenceVerifier:
@@ -105,4 +113,5 @@ class HMACResultEvidenceVerifier:
             raw_body=raw_body,
             sha256=hashlib.sha256(raw_body).hexdigest(),
             verified_at_utc=current,
+            _verification_seal=_VERIFICATION_SEAL,
         )
