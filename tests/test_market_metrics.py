@@ -26,7 +26,8 @@ def test_scores_one_market_and_reports_reliability_without_promotion():
     ], market_id="btts", minimum_samples=3)
     assert result["market_id"] == "btts"
     assert result["sample_size"] == 3
-    assert result["brier_score"] == pytest.approx(0.03)
+    # Mean squared error: (0.2² + 0.2² + 0.3²) / 3.
+    assert result["brier_score"] == pytest.approx(0.05666666666666667)
     assert result["promotion_eligible"] is False
     assert result["evaluation_status"] == "research_only"
     assert result["calibration"]["bin_count"] == 10
