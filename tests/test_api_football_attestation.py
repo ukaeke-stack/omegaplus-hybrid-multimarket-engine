@@ -161,3 +161,24 @@ def test_attestation_rejects_url_embedded_credentials():
     evidence = replace(_evidence(), request_url="https://user:password@v3.football.api-sports.io/fixtures")
     with pytest.raises(ValueError, match="credential-free HTTPS"):
         sign_api_football_capture(evidence, key_id="internal-key-1", secret=SECRET)
+
+
+def test_attestation_rejects_modified_embedded_response_even_if_inner_digest_is_recomputed():
+    signed = sign_api_football_capture(
+        _evidence(), key_id="internal-key-1", secret=SECRET,
+        issued_at_utc=datetime(2026, 12, 19, 10, 1, tzinfo=UTC),
+    )
+    envelope = json.loads(signed.raw_body)
+    original = base64.b64decode(envelope["response_body_base64"])
+    modified = original.replace(b"123", b"999", 1)
+    assert modified != original
+    envelope["response_body_base64"] = base64.b64encode(modified).decode("ascii")
+    envelope["response_sha256"] = hashlib.sha256(modified).hexdigest()
+    tampered_body = json.dumps(envelope, sort_keys=True, separators=(",", ":")).encode()
+    verifier = HMACResultEvidenceVerifier({("api-football", "internal-key-1"): SECRET})
+    with pytest.raises(PermissionError, match="signature verification failed"):
+        verifier.verify(
+            source_id=signed.source_id, key_id=signed.key_id, timestamp=signed.timestamp,
+            signature_hex=signed.signature_hex, raw_body=tampered_body,
+            now=datetime(2026, 12, 19, 10, 1, tzinfo=UTC),
+        )
