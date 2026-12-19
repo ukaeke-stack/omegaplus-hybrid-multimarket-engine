@@ -103,3 +103,80 @@ def test_file_backed_ledger_reapplies_immutability_guards_after_reopen(tmp_path)
     with pytest.raises(sqlite3.IntegrityError, match="shadow forecasts are immutable"):
         reopened._connection.execute("DELETE FROM shadow_forecasts")
     reopened.close()
+
+
+
+def test_settlement_rows_are_immutable_after_persistence(tmp_path):
+    database = tmp_path / "immutable-settlements.sqlite3"
+    candidate = _candidate(90)
+    benchmark = _candidate(180)
+    ledger = ShadowForecastLedger(database)
+    _record(ledger, candidate, benchmark)
+    kickoff = NOW + timedelta(days=1)
+    ledger.settle_fixture(
+        "over_2_5",
+        candidate.candidate_id,
+        "persistent-fixture",
+        outcome=True,
+        source_provenance="independent-results:test",
+        settled_at_utc=kickoff + timedelta(hours=3),
+        retrieved_at_utc=kickoff + timedelta(hours=3, minutes=5),
+    )
+    ledger.close()
+
+    reopened = ShadowForecastLedger(database)
+    with pytest.raises(sqlite3.IntegrityError, match="shadow settlements are immutable"):
+        reopened._connection.execute(
+            "UPDATE shadow_settlements SET outcome = 0"
+        )
+    with pytest.raises(sqlite3.IntegrityError, match="shadow settlements are immutable"):
+        reopened._connection.execute("DELETE FROM shadow_settlements")
+    reopened.close()
+
+
+def test_conflicting_settlement_replay_is_rejected_without_replacing_original(tmp_path):
+    database = tmp_path / "settlement-conflict.sqlite3"
+    candidate = _candidate(90)
+    benchmark = _candidate(180)
+    ledger = ShadowForecastLedger(database)
+    _record(ledger, candidate, benchmark)
+    kickoff = NOW + timedelta(days=1)
+    settled_at = kickoff + timedelta(hours=3)
+    retrieved_at = settled_at + timedelta(minutes=5)
+
+    first = ledger.settle_fixture(
+        "over_2_5",
+        candidate.candidate_id,
+        "persistent-fixture",
+        outcome=True,
+        source_provenance="independent-results:source-a",
+        settled_at_utc=settled_at,
+        retrieved_at_utc=retrieved_at,
+    )
+    with pytest.raises(ValueError, match="conflicting shadow settlement"):
+        ledger.settle_fixture(
+            "over_2_5",
+            candidate.candidate_id,
+            "persistent-fixture",
+            outcome=False,
+            source_provenance="independent-results:source-b",
+            settled_at_utc=settled_at,
+            retrieved_at_utc=retrieved_at,
+        )
+
+    evidence = ledger.build_evidence(
+        "over_2_5", candidate.candidate_id, benchmark_id=benchmark.candidate_id
+    )
+    assert evidence["evidence"].settled_count == 1
+    assert evidence["evidence_fingerprint"]
+    replay = ledger.settle_fixture(
+        "over_2_5",
+        candidate.candidate_id,
+        "persistent-fixture",
+        outcome=True,
+        source_provenance="independent-results:source-a",
+        settled_at_utc=settled_at,
+        retrieved_at_utc=retrieved_at,
+    )
+    assert replay["settlement_fingerprint"] == first["settlement_fingerprint"]
+    ledger.close()
