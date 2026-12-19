@@ -36,6 +36,7 @@ def _evidence(status=200, raw=None):
     client = ApiFootballClient(
         api_key="test-key", max_retries=0,
         opener=lambda request, timeout: _FakeResponse(raw, status),
+        clock=lambda: datetime(2026, 12, 19, 10, 0, tzinfo=UTC),
     )
     _, evidence = client._get_json_with_evidence("fixtures", {"date": "2026-12-19"})
     return evidence
