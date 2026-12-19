@@ -48,3 +48,23 @@ test("Tips and Results reads browser-local prediction ledger records without cla
 test("Tips and Results labels local accuracy as non-authoritative and withholds ROI without odds and stakes",()=>{const js=read("app-prototype/full-workspace.js");assert.match(js,/Local-only · void excluded/);assert.match(js,/voids:outcomes\.filter/);assert.match(js,/const decided=wins\+losses/);assert.match(js,/Requires verified odds and stake records/);assert.match(js,/ROI is unavailable/);assert.match(js,/settled: \{title:/);});
 
 test("Tips & Results reads the local prediction ledger and exposes both publication and settlement evidence",()=>{const js=read("app-prototype/full-workspace.js");assert.match(js,/omegaplus\.prediction-ledger\.v1/);assert.match(js,/LOCAL BROWSER RECORDS ONLY/);assert.match(js,/Publication evidence:/);assert.match(js,/Settlement evidence:/);assert.match(js,/Correction: supersedes/);assert.match(js,/Model:/);});
+
+test("Admin Control Centre is reachable and covers core operational administration domains",()=>{
+ const js=read("app-prototype/full-workspace.js"),css=read("app-prototype/full-workspace.css");
+ assert.match(js,/\["admin","Admin Control Centre"/);
+ assert.match(js,/admin:renderAdmin/);
+ for(const label of ["Identity & access","Users & moderation","Plans, billing & entitlements","Data providers & API credentials","Collection & scheduling","Models & release governance","Markets & prediction policy","Performance & settlement","Security & audit","Operations & recovery","Application configuration"]) assert.ok(js.includes(label),label);
+ assert.match(js,/no administrative actions are active/);
+ assert.match(js,/does not grant admin privileges/);
+ assert.match(js,/Autonomous wagering/);
+ assert.match(css,/\.ow-admin-grid/);
+});
+test("Admin Control Centre does not expose pretend live controls or client-side privilege escalation",()=>{
+ const js=read("app-prototype/full-workspace.js");
+ const start=js.indexOf("function renderAdmin()");
+ const end=js.indexOf("function renderHistory()",start);
+ const admin=js.slice(start,end);
+ assert.doesNotMatch(admin,/<input|<select|<form|data-workspace-action/);
+ assert.match(admin,/server-side permissions/);
+ assert.match(admin,/[Aa]ppend-only audit events/);
+});

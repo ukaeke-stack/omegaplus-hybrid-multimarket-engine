@@ -31,7 +31,7 @@ test("application browser workflow: navigation, selection, export, history, reco
    localStorage.setItem("omegaplus.prediction-ledger.v1",JSON.stringify({schema_version:1,events}));
   });
   await page.goto("http://127.0.0.1:"+server.address().port+"/index.html");
-  await page.getByRole("heading",{name:"Football matchday"}).waitFor();
+  await page.getByRole("heading",{name:"Football matchday"}).waitFor().catch(async error=>{const state=await page.evaluate(()=>({readyState:document.readyState,workspace:document.querySelector("#workspace-screen")?.innerHTML?.slice(0,1800),scripts:[...document.scripts].map(s=>({src:s.src,loaded:!!s.dataset.loaded}))})).catch(()=>({inspection:"failed"}));throw new Error("Workspace failed to render matchday heading. Browser errors: "+pageErrors.join(" | ")+"; state: "+JSON.stringify(state)+"; cause: "+error.message);});
   await page.locator('[data-workspace-view="tips"]').click();
   await page.getByText("Alpha FC vs Beta FC").waitFor();
   await page.getByText("LOCAL BROWSER RECORDS ONLY").waitFor();
