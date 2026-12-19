@@ -87,10 +87,14 @@ class AdminAuthorizationStore:
         """Assign a role only when the verified actor has scoped, MFA-backed authority."""
         if not allowed(actor, Permission.ROLES_ASSIGN, account_id=account_id):
             raise PermissionError("role assignment is not authorized")
-        if not target_subject_id.strip() or not reason.strip():
-            raise ValueError("target subject and reason are required")
-        if not isinstance(role, Role):
-            raise ValueError("role must be a known Role")
+        if not isinstance(target_subject_id, str) or not target_subject_id.strip():
+            raise ValueError("target subject is required")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("reason is required")
+        if not isinstance(role, Role) or role is Role.SUPER_ADMIN:
+            raise ValueError("role must be a known, non-root administrative role")
+        if target_subject_id == actor.subject_id:
+            raise ValueError("administrators cannot grant roles to themselves")
         when = occurred_at_utc or datetime.now(timezone.utc)
         if when.tzinfo is None or when.utcoffset() is None:
             raise ValueError("occurred_at_utc must be timezone-aware")
@@ -131,10 +135,12 @@ class AdminAuthorizationStore:
         """Revoke an assignment and append its audit event atomically."""
         if not allowed(actor, Permission.ROLES_ASSIGN, account_id=account_id):
             raise PermissionError("role revocation is not authorized")
-        if not target_subject_id.strip() or not reason.strip():
-            raise ValueError("target subject and reason are required")
-        if not isinstance(role, Role):
-            raise ValueError("role must be a known Role")
+        if not isinstance(target_subject_id, str) or not target_subject_id.strip():
+            raise ValueError("target subject is required")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("reason is required")
+        if not isinstance(role, Role) or role is Role.SUPER_ADMIN:
+            raise ValueError("role must be a known, non-root administrative role")
         when = occurred_at_utc or datetime.now(timezone.utc)
         if when.tzinfo is None or when.utcoffset() is None:
             raise ValueError("occurred_at_utc must be timezone-aware")
