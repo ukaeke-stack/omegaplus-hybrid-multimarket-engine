@@ -32,6 +32,7 @@ _METRIC_CODES = {
     "goalkeeper saves": "goalkeeper_saves",
 }
 _COUNT_METRICS = frozenset(_METRIC_CODES.values())
+MAX_STATISTICS_BATCH_SIZE = 50
 
 
 @dataclass(frozen=True, slots=True)
@@ -281,8 +282,14 @@ def import_fixture_statistics(
         raise ValueError("fixture_ids must be a sequence")
     if not fixture_ids:
         raise ValueError("fixture_ids must not be empty")
-    if isinstance(max_fixtures, bool) or not isinstance(max_fixtures, int) or max_fixtures < 1:
-        raise ValueError("max_fixtures must be a positive integer")
+    if (
+        isinstance(max_fixtures, bool)
+        or not isinstance(max_fixtures, int)
+        or not 1 <= max_fixtures <= MAX_STATISTICS_BATCH_SIZE
+    ):
+        raise ValueError(
+            f"max_fixtures must be between 1 and {MAX_STATISTICS_BATCH_SIZE}"
+        )
     if len(fixture_ids) > max_fixtures:
         raise ValueError("fixture_ids exceeds the configured batch limit")
     if any(
