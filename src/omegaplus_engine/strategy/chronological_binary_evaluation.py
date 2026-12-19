@@ -45,9 +45,11 @@ def evaluate_chronological_binary_market(
 ) -> dict:
     """Score one market across predeclared, non-overlapping chronological folds.
 
-    Each forecast must have been issued before its fold's fit cutoff, and its
-    kickoff must lie inside that fold's evaluation interval. Forecasts are
-    already settled; their source adjudication remains an upstream obligation.
+    Each forecast must be issued at or after its fold's fit cutoff and strictly
+    before kickoff. Its kickoff must lie inside that fold's evaluation interval.
+    This enforces the correct temporal order: fit cutoff <= forecast issue time
+    < kickoff. Forecasts are already settled; source adjudication remains an
+    upstream obligation.
     """
     for name, value in (
         ("minimum_samples_per_fold", minimum_samples_per_fold),
@@ -89,8 +91,8 @@ def evaluate_chronological_binary_market(
         if row.fold_id not in fold_map:
             raise ValueError(f"forecast references unknown fold_id: {row.fold_id}")
         fold = fold_map[row.fold_id]
-        if row.forecasted_at_utc >= fold.fit_cutoff_utc:
-            raise ValueError("forecast must be issued strictly before its fold fit cutoff")
+        if row.forecasted_at_utc < fold.fit_cutoff_utc:
+            raise ValueError("forecast must be issued at or after its fold fit cutoff")
         if not fold.evaluation_start_utc <= row.kickoff_utc < fold.evaluation_end_utc:
             raise ValueError("forecast kickoff must fall inside its assigned evaluation fold")
         if row.match_id in seen_fixture_ids:
