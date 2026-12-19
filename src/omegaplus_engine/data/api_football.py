@@ -82,6 +82,7 @@ class ApiFootballClient:
         max_retries: int = 2,
         opener: Callable = urlopen,
         sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     ) -> None:
         key = api_key if api_key is not None else os.getenv("APIFOOTBALL_KEY")
         if not isinstance(key, str) or not key.strip():
@@ -96,6 +97,7 @@ class ApiFootballClient:
         self._max_retries = max_retries
         self._opener = opener
         self._sleep = sleep
+        self._clock = clock
         self._last_quota: dict[str, str] = {}
 
     @property
@@ -135,7 +137,7 @@ class ApiFootballClient:
                         }
                 if status == 204:
                     payload = {"errors": [], "response": [], "paging": {"current": 1, "total": 1}}
-                    retrieved_at = datetime.now(timezone.utc)
+                    retrieved_at = self._clock()
                     allowed_headers = tuple(sorted(self._allowlisted_response_headers(headers).items()))
                     body = bytes(raw)
                     digest = hashlib.sha256(body).hexdigest()
