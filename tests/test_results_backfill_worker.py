@@ -217,3 +217,32 @@ def test_results_worker_renews_lease_before_each_persisted_fixture(tmp_path):
     assert result.status == "page_imported"
     # One renewal per fixture, in addition to any lease maintenance elsewhere.
     assert len(renewals) >= 3
+
+
+def test_results_worker_renews_lease_across_slow_per_record_persistence(tmp_path, monkeypatch):
+    clock = Clock()
+    client = FakeClient({
+        ("2026-12-19", 1): ([fixture(110), fixture(111), fixture(112)], 1),
+    })
+    worker, match_db, _ = make_worker(tmp_path, client, clock)
+    original_record = CanonicalMatchStore.record_observation
+    persisted_ids = []
+
+    def slow_record(store, record):
+        result = original_record(store, record)
+        persisted_ids.append(record.match_id)
+        # Three writes take 105 seconds, longer than the 60-second lease.
+        # Each next per-record renewal must extend the lease before it expires.
+        clock.advance(35)
+        return result
+
+    monkeypatch.setattr(CanonicalMatchStore, "record_observation", slow_record)
+    result = worker.run_once()
+
+    assert result.status == "page_imported"
+    assert result.completed_results_new == 3
+    assert len(persisted_ids) == 3
+    assert clock() - START == timedelta(seconds=105)
+    store = CanonicalMatchStore(match_db)
+    assert store.observation_count() == 3
+    store.close()
