@@ -49,6 +49,8 @@ class AccountAuthenticatedFinalResult:
             if not isinstance(payload, dict):
                 raise TypeError("payload must be an object")
             if "response" in payload:
+                if self.provider_payload.source_id != "api-football":
+                    raise TypeError("API-Football payload must use the configured api-football source identity")
                 response = payload["response"]
                 errors = payload.get("errors", [])
                 if not isinstance(response, list) or len(response) != 1 or errors not in ([], {}, None):
