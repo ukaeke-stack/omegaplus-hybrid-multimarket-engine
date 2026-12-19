@@ -52,6 +52,7 @@ def test_clean_manifest_passes_structural_and_timing_checks_only():
     assert report["structural_audit_passed"] is True
     assert report["feature_timing_checks_passed"] is True
     assert report["split_separation_passed"] is True
+    assert report["collection_completeness_passed"] is True
     assert report["source_authenticity_verified"] is False
     assert report["holdout_custody_verified"] is False
     assert report["artifact_immutability_verified"] is False
@@ -78,14 +79,29 @@ def test_detects_post_kickoff_and_post_prediction_features():
     assert report["feature_timing_checks_passed"] is False
 
 
-def test_detects_prediction_timestamp_after_kickoff_and_late_cutoff():
+def test_detects_prediction_timestamp_after_kickoff():
     records = fixture_records()
     records[0]["prediction_at"] = "2026-01-04T00:00:00+00:00"
     report = audit(records, cutoff="2026-01-05T00:00:00+00:00")
     assert any(item["code"] == "prediction_not_pre_match"
                for item in report["findings"])
-    assert any(item["code"] == "collection_cutoff_after_prediction"
+
+
+def test_historical_collection_after_prediction_is_valid_when_settlements_are_included():
+    records = fixture_records()
+    report = audit(records, cutoff="2026-01-10T00:00:00+00:00")
+    assert report["feature_timing_checks_passed"] is True
+    assert report["collection_completeness_passed"] is True
+    assert not any(item["code"] == "collection_cutoff_before_settlement"
+                   for item in report["findings"])
+
+
+def test_detects_collection_cutoff_before_fixture_settlement():
+    records = fixture_records()
+    report = audit(records, cutoff="2026-01-03T00:00:00+00:00")
+    assert any(item["code"] == "collection_cutoff_before_settlement"
                for item in report["findings"])
+    assert report["collection_completeness_passed"] is False
 
 
 def test_requires_all_three_splits_and_exact_artifact_manifest():
