@@ -107,6 +107,23 @@ test("application browser workflow: navigation, selection, export, history, reco
   assert.equal(await page.locator("#menu-toggle").getAttribute("aria-expanded"),"true");
   await page.locator("#main-navigation [data-workspace-view='matchday']").click();
   assert.equal(await page.locator("#menu-toggle").getAttribute("aria-expanded"),"false");
+  // Verify the new workspace itself, not only the legacy mobile navigation.
+  const matchdayLayout=await page.locator("#workspace-screen").evaluate(el=>({
+   clientWidth:el.clientWidth,scrollWidth:el.scrollWidth,
+   dateVisible:!!el.querySelector("#ow-date") && el.querySelector("#ow-date").getBoundingClientRect().width>0,
+   datebarWidth:el.querySelector(".ow-datebar")?.getBoundingClientRect().width
+  }));
+  assert.ok(matchdayLayout.clientWidth>0,"full workspace should be visible on mobile");
+  assert.ok(matchdayLayout.scrollWidth<=matchdayLayout.clientWidth+1,"matchday workspace must not create horizontal page overflow");
+  assert.equal(matchdayLayout.dateVisible,true,"matchday date control should remain visible on mobile");
+  await page.locator("#main-navigation [data-workspace-view='tips']").click();
+  const mobileTabs=page.locator("#workspace-screen .ow-tabbar");
+  await mobileTabs.waitFor({state:"visible"});
+  const tabLayout=await mobileTabs.evaluate(el=>({clientWidth:el.clientWidth,scrollWidth:el.scrollWidth,overflowX:getComputedStyle(el).overflowX}));
+  assert.ok(tabLayout.clientWidth>0,"workspace tabs should be visible on mobile");
+  assert.ok(["auto","scroll"].includes(tabLayout.overflowX),"workspace tabs should support horizontal scrolling");
+  assert.ok(tabLayout.scrollWidth>=tabLayout.clientWidth,"tab content should fit or be horizontally scrollable");
+  await page.locator("#main-navigation [data-workspace-view='matchday']").click();
   assert.deepEqual(pageErrors,[]);
   assert.equal(await page.evaluate(()=>window.escapeHTML('<img src=x onerror=alert(1)>')), '&lt;img src=x onerror=alert(1)&gt;');
   const corrupted=await context.newPage(),corruptErrors=[];
