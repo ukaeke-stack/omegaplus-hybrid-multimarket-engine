@@ -112,6 +112,19 @@ class Over25ShadowLedger:
             raise KeyError(f"unknown forecast_id: {forecast_id}")
         return json.loads(row["forecast_json"])
 
+    def get_forecast_for_fixture(self, fixture_id: str) -> dict[str, Any] | None:
+        """Find an existing immutable forecast so interrupted executions can recover."""
+        if not isinstance(fixture_id, str) or not fixture_id.strip():
+            raise ValueError("fixture_id must be non-empty")
+        with self._lock:
+            row = self._db.execute(
+                "SELECT forecast_id, forecast_json FROM shadow_forecasts WHERE fixture_id=?",
+                (fixture_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return {"forecast_id": row["forecast_id"], **json.loads(row["forecast_json"])}
+
     def settle(
         self, forecast_id: str, *, settled_at_utc: datetime, over25_result: int,
         result_source_url: str, publisher: str,

@@ -161,3 +161,54 @@ def test_mismatched_training_dataset_is_rejected(tmp_path):
             maximum_model_age=timedelta(days=5),
         )
     assert ledger.summary()["pending_fixtures"] == 0
+
+
+
+def test_shadow_execution_persists_receipt_and_replay_is_idempotent(tmp_path):
+    prepared = prepare(tmp_path)
+    first, ledger, journal = execute(tmp_path, prepared)
+    runs = prepared[4]
+    receipt = runs.get_execution_receipt(prepared[5])
+    assert receipt is not None
+    assert receipt["forecast_id"] == first["forecast_id"]
+    second, _, _ = execute(tmp_path, prepared)
+    assert second["forecast_id"] == first["forecast_id"]
+    assert second["status"] == "shadow_forecast_recovered"
+    assert ledger.summary()["pending_fixtures"] == 1
+    assert journal.counts()["success"] == 1
+
+
+def test_interrupted_forecast_write_recovers_before_receipt(tmp_path, monkeypatch):
+    prepared = prepare(tmp_path)
+    fixture, sources, model_path, snapshot_path, runs, claim_id = prepared
+    ledger = Over25ShadowLedger(tmp_path / "shadow.sqlite")
+    journal = ShadowOperationsJournal(tmp_path / "ops.sqlite")
+    original = runs.record_execution_receipt
+    calls = {"count": 0}
+
+    def fail_once(**kwargs):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise RuntimeError("simulated interruption after forecast persistence")
+        return original(**kwargs)
+
+    monkeypatch.setattr(runs, "record_execution_receipt", fail_once)
+    args = dict(
+        claim_id=claim_id, fixture=fixture, current_provider_status="scheduled",
+        source_registry=sources, model_artifact_path=model_path,
+        dataset_snapshot_path=snapshot_path, fixture_run_ledger=runs,
+        shadow_ledger=ledger, operations_journal=journal, run_id="recovery-run",
+        now_utc=NOW, maximum_feed_age=timedelta(hours=1),
+        maximum_model_age=timedelta(days=5),
+    )
+    with pytest.raises(RuntimeError, match="simulated interruption"):
+        execute_claimed_shadow_run(**args)
+    assert ledger.summary()["pending_fixtures"] == 1
+    assert runs.get_execution_receipt(claim_id) is None
+
+    monkeypatch.setattr(runs, "record_execution_receipt", original)
+    recovered = execute_claimed_shadow_run(**args)
+    assert recovered["status"] == "shadow_forecast_recorded"
+    assert runs.get_execution_receipt(claim_id)["forecast_id"] == recovered["forecast_id"]
+    assert ledger.summary()["pending_fixtures"] == 1
+    assert journal.counts()["success"] == 1

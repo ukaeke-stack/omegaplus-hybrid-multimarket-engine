@@ -40,11 +40,15 @@ verification from the actual persisted artifacts.
   independently certify the legal meaning or continued validity of contracts.
 - The model artifact loader currently supports persisted time-decayed
   Poisson/Dixon-Coles models only. Expected-goals artifacts are rejected.
-- The one-forecast-per-fixture uniqueness constraint prevents duplicate
-  forecasts. A retry after a successful insert but interrupted response will
-  receive a duplicate rejection; the operator should inspect the shadow ledger
-  before retrying. There is not yet a transactional cross-database execution
-  receipt linking the claim and forecast.
+- The claim ledger now stores an append-only execution intent before the
+  forecast write and a completion receipt after it. If a process stops after
+  the forecast is persisted but before the receipt, a retry verifies the
+  existing forecast against the same intent and completes the receipt rather
+  than inserting a duplicate.
+- The claim/receipt store and forecast store remain separate SQLite databases;
+  this is a recoverable intent/receipt protocol, not a cross-database atomic
+  transaction. If either store is unavailable, execution remains incomplete
+  until a retry reconciles the persisted state.
 - SHA-256 and SQLite triggers are tamper-evident/append-only controls, not
   signed WORM storage or distributed locking.
 - Tests are added in this PR; they are not represented as passing until CI or
