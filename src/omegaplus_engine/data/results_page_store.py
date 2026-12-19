@@ -212,6 +212,37 @@ class ResultsPageStore:
         payload_json = _canonical(normalized_payload)
         payload_digest = "sha256:" + hashlib.sha256(payload_json.encode("utf-8")).hexdigest()
         items = list(observations)
+        # Validate the complete page before opening the transaction. Do not coerce
+        # strings, booleans, naive timestamps, or negative scores into canonical data.
+        for index, item in enumerate(items):
+            if not isinstance(item, Mapping):
+                raise ValueError(f"observation {index} must be a mapping")
+            required = ("fixture_id", "kickoff_utc", "competition", "home_team", "away_team",
+                        "home_goals", "away_goals", "source", "retrieved_at_utc")
+            if any(key not in item for key in required):
+                raise ValueError("result observation is missing required fields")
+            for field in ("fixture_id", "competition", "home_team", "away_team", "source"):
+                value = item[field]
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError(f"observation {index} {field} must be a non-empty string")
+            for field in ("home_goals", "away_goals"):
+                value = item[field]
+                if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                    raise ValueError(f"observation {index} {field} must be a non-negative integer")
+            parsed_times = {}
+            for field in ("kickoff_utc", "retrieved_at_utc"):
+                value = item[field]
+                if not isinstance(value, str):
+                    raise ValueError(f"observation {index} {field} must be an ISO timestamp")
+                try:
+                    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                except ValueError as exc:
+                    raise ValueError(f"observation {index} {field} is invalid") from exc
+                if parsed.tzinfo is None or parsed.utcoffset() is None:
+                    raise ValueError(f"observation {index} {field} must be timezone-aware")
+                parsed_times[field] = parsed.astimezone(timezone.utc)
+            if parsed_times["retrieved_at_utc"] < parsed_times["kickoff_utc"]:
+                raise ValueError(f"observation {index} retrieval precedes kickoff")
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             lease = db.execute(
@@ -268,8 +299,6 @@ class ResultsPageStore:
                 required = ("fixture_id", "kickoff_utc", "competition", "home_team",
                             "away_team", "home_goals", "away_goals", "source",
                             "retrieved_at_utc")
-                if any(key not in item for key in required):
-                    raise ValueError("result observation is missing required fields")
                 result_content = {key: item[key] for key in required if key != "retrieved_at_utc"}
                 fingerprint = _digest(result_content)
                 prior = db.execute(
@@ -282,10 +311,10 @@ class ResultsPageStore:
                        (fixture_id,kickoff_utc,competition,home_team,away_team,home_goals,
                         away_goals,source,retrieved_at_utc,result_fingerprint,page_receipt_id)
                        VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-                    (str(item["fixture_id"]), str(item["kickoff_utc"]),
-                     str(item["competition"]), str(item["home_team"]), str(item["away_team"]),
-                     int(item["home_goals"]), int(item["away_goals"]), str(item["source"]),
-                     str(item["retrieved_at_utc"]), fingerprint, receipt_id),
+                    (item["fixture_id"], item["kickoff_utc"],
+                     item["competition"], item["home_team"], item["away_team"],
+                     item["home_goals"], item["away_goals"], item["source"],
+                     item["retrieved_at_utc"], fingerprint, receipt_id),
                 )
                 if inserted.rowcount == 1:
                     if prior is None:
