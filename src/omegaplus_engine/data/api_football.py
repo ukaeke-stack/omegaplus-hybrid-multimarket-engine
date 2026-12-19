@@ -86,6 +86,8 @@ class ApiFootballClient:
                             for name in allowed_quota_headers
                             if headers.get(name) is not None
                         }
+                if status == 204:
+                    return {"errors": [], "response": [], "paging": {"current": 1, "total": 1}}
                 if status != 200:
                     raise ApiFootballError(f"API-Football returned HTTP {status}.")
                 try:
@@ -181,6 +183,28 @@ class ApiFootballClient:
         return self.fetch_completed_fixtures(
             date, timezone_name=timezone_name, max_pages=max_pages
         )
+
+
+    def fetch_fixture_statistics(
+        self, fixture_id: int, *, include_halves: bool = False
+    ) -> list[dict]:
+        """Fetch provider-reported team statistics for one fixture.
+
+        API-Football may return no content when statistics are unavailable.
+        Competition coverage and account entitlement must be checked separately.
+        """
+        if isinstance(fixture_id, bool) or not isinstance(fixture_id, int) or fixture_id <= 0:
+            raise ValueError("fixture_id must be a positive integer")
+        if not isinstance(include_halves, bool):
+            raise ValueError("include_halves must be a boolean")
+        params: dict[str, str | int] = {"fixture": fixture_id}
+        if include_halves:
+            params["half"] = "true"
+        payload = self._get_json("fixtures/statistics", params)
+        rows = payload["response"]
+        if any(not isinstance(row, dict) for row in rows):
+            raise ApiFootballError("API-Football returned a malformed fixture-statistics entry.")
+        return rows
 
 
 
