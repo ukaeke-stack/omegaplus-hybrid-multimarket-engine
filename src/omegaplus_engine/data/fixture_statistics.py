@@ -177,6 +177,31 @@ class FixtureStatisticsStore:
             raise ValueError("fixture_id, team_name and source must be non-empty")
         if isinstance(record.team_id, bool) or not isinstance(record.team_id, int) or record.team_id <= 0:
             raise ValueError("team_id must be a positive integer")
+        if not isinstance(record.statistics, tuple):
+            raise ValueError("statistics must be a tuple")
+        for item in record.statistics:
+            if not isinstance(item, FixtureStatistic):
+                raise ValueError("statistics entries must be FixtureStatistic values")
+            if not isinstance(item.provider_label, str) or not item.provider_label.strip():
+                raise ValueError("provider statistic labels must be non-empty")
+            expected_code = _METRIC_CODES.get(item.provider_label.casefold())
+            if item.metric_code != expected_code:
+                raise ValueError("metric_code does not match the provider statistic label")
+            if isinstance(item.raw_value, bool) or not (
+                item.raw_value is None or isinstance(item.raw_value, (str, int, float))
+            ):
+                raise ValueError("raw statistic value must be a JSON scalar or null")
+            if isinstance(item.raw_value, float) and not math.isfinite(item.raw_value):
+                raise ValueError("raw statistic value must be finite")
+            expected_numeric = (
+                item.raw_value
+                if item.metric_code in _COUNT_METRICS and isinstance(item.raw_value, int)
+                else None
+            )
+            if item.numeric_value != expected_numeric:
+                raise ValueError("numeric_value is inconsistent with the raw provider value")
+            if expected_numeric is not None and expected_numeric < 0:
+                raise ValueError("count statistic cannot be negative")
         inserted = reused = 0
         with self._lock:
             for item in record.statistics:
@@ -253,6 +278,11 @@ def import_fixture_statistics(
         raise ValueError("max_fixtures must be a positive integer")
     if len(fixture_ids) > max_fixtures:
         raise ValueError("fixture_ids exceeds the configured batch limit")
+    if any(
+        isinstance(value, bool) or not isinstance(value, int) or value <= 0
+        for value in fixture_ids
+    ):
+        raise ValueError("fixture_ids must contain positive integers")
     if len(set(fixture_ids)) != len(fixture_ids):
         raise ValueError("fixture_ids must be unique")
     if not isinstance(include_halves, bool):
