@@ -45,16 +45,30 @@ class AccountAuthenticatedFinalResult:
         # Require a canonical signed payload contract so those values cannot diverge.
         try:
             payload = json.loads(self.provider_payload.raw_body)
+            if not isinstance(payload, dict):
+                raise TypeError("payload must be an object")
             fixture = payload["fixture"]
             score = payload["score"]
             status = payload["status"]
-            payload_match_id = fixture if isinstance(fixture, str) else fixture["id"]
+            if isinstance(fixture, str):
+                payload_match_id = fixture
+            elif isinstance(fixture, dict):
+                payload_match_id = fixture["id"]
+            else:
+                raise TypeError("fixture must be an identifier or object")
             if isinstance(score, dict):
                 home_score, away_score = score["home"], score["away"]
-            else:
+            elif isinstance(score, list) and len(score) == 2:
                 home_score, away_score = score
+            else:
+                raise TypeError("score must contain exactly two goals")
         except (TypeError, ValueError, KeyError, IndexError) as exc:
             raise PermissionError("signed provider payload does not match the canonical result schema") from exc
+        if (not isinstance(payload_match_id, str) or not payload_match_id.strip()
+                or not isinstance(status, str) or status != "FT"
+                or any(isinstance(goal, bool) or not isinstance(goal, int) or goal < 0
+                       for goal in (home_score, away_score))):
+            raise PermissionError("signed provider payload contains invalid fixture, status, or score values")
         if (payload_match_id != self.canonical_match_id or status != self.final_status
                 or (home_score, away_score) != (
                     self.match_record.home_goals, self.match_record.away_goals
