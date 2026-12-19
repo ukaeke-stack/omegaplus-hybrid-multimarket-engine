@@ -215,6 +215,10 @@ def recover_staged_results_activation(*, journal_path: str | Path) -> dict[str, 
     if backup.exists() and not active.exists():
         # Crash after moving the old DB but before promoting the staged DB.
         return {"status": "restore_backup_required", "backup_database": str(backup)}
+    if active.exists() and not stage.exists() and _digest_file(active) == payload.get("stage_digest"):
+        # The staged file was promoted but the final journal update was interrupted.
+        return {"status": "activation_completed_journal_pending",
+                "active_database": str(active), "backup_database": str(backup) if backup.exists() else None}
     if active.exists() and stage.exists() and state in {"staged", "activating"}:
         return {"status": "staged_not_activated", "active_database": str(active)}
     if active.exists() and backup.exists() and state in {"backup_moved", "activating"}:
