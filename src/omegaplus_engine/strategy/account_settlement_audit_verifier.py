@@ -76,6 +76,13 @@ class AccountSettlementAuditVerifier:
             if row["outcome"] != int(record.home_goals + record.away_goals >= 3):
                 raise PermissionError("settlement outcome does not match authenticated full-time score")
             actual_sources = sorted(consensus.source_ids)
+            supplied_payload_hashes = sorted(item.provider_payload.sha256 for item in supplied)
+            if supplied_payload_hashes != sorted(provenance.get("provider_payload_sha256", [])):
+                raise PermissionError("authenticated provider payload hashes do not match stored settlement provenance")
+            if provenance.get("consensus_fingerprint") != consensus.consensus_fingerprint:
+                raise PermissionError("authenticated result consensus does not match stored settlement provenance")
+            if provenance.get("policy_version") != self.policy.policy_version:
+                raise PermissionError("settlement trust policy version does not match current audit policy")
             if actual_sources != sorted(claimed_sources):
                 raise PermissionError("authenticated source identities do not match stored provenance")
             groups = sorted({self.policy.source_independence_groups[s] for s in actual_sources})
