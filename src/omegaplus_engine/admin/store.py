@@ -60,7 +60,12 @@ class AdminAuthorizationStore:
         self, subject_id: str, *, account_id: str, active: bool, mfa_verified: bool
     ) -> Principal | None:
         """Build one-account claims from storage, never from request payloads."""
-        if not subject_id or not account_id or not active:
+        if (
+            not isinstance(subject_id, str) or not subject_id.strip()
+            or not isinstance(account_id, str) or not account_id.strip()
+            or not isinstance(active, bool) or not active
+            or not isinstance(mfa_verified, bool)
+        ):
             return None
         rows = self._db.execute(
             "SELECT role FROM admin_role_assignments WHERE subject_id = ? AND account_id = ?",
@@ -169,7 +174,12 @@ class AdminAuthorizationStore:
             raise
         return event_id
 
-    def list_audit_events(self, *, account_id: str) -> tuple[dict, ...]:
+    def list_audit_events(
+        self, actor: Principal | None, *, account_id: str
+    ) -> tuple[dict, ...]:
+        """Return audit events only to an authorized, account-scoped auditor."""
+        if not allowed(actor, Permission.AUDIT_READ, account_id=account_id):
+            raise PermissionError("audit access is not authorized")
         rows = self._db.execute(
             """SELECT event_id, actor_subject_id, target_subject_id, account_id,
                       action, role, reason, occurred_at_utc, metadata_json
