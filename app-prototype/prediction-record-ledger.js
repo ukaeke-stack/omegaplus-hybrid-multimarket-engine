@@ -1,0 +1,86 @@
+(function(root,factory){
+ const api=factory();
+ if(typeof module==="object"&&module.exports)module.exports=api;
+ if(root)root.OmegaPredictionRecordLedger=api;
+})(typeof globalThis!=="undefined"?globalThis:this,function(){
+ "use strict";
+ const isObject=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
+ const clone=v=>JSON.parse(JSON.stringify(v));
+ const iso=v=>typeof v==="string"&&Number.isFinite(Date.parse(v))&&/^\\d{4}-\\d{2}-\\d{2}T/.test(v);
+ function validateEvidence(items){
+  return Array.isArray(items)&&items.length>0&&items.every(item=>isObject(item)&&typeof item.source==="string"&&item.source.trim()&&typeof item.reference==="string"&&item.reference.trim()&&iso(item.captured_at));
+ }
+ function createPredictionRecordLedger(options){
+  const config=options||{},repository=config.repository;
+  const idFactory=config.idFactory,clock=config.clock||(()=>new Date().toISOString());
+  if(!repository||typeof repository.append!=="function"||typeof repository.get!=="function"||typeof repository.list!=="function")throw new Error("An append-only ledger repository is required.");
+  if(typeof idFactory!=="function")throw new Error("An explicit ID factory is required.");
+  function append(event){
+   const saved=repository.append(clone(event));
+   return {ok:true,event:clone(saved||event)};
+  }
+  function publish(input){
+   if(!isObject(input))return {ok:false,error:{code:"invalid_record"}};
+   const required=["fixture_id","competition","home_team","away_team","kickoff_at","market","selection"];
+   const errors=required.filter(k=>typeof input[k]!=="string"||!input[k].trim()).map(k=>"missing_"+k);
+   if(!iso(input.kickoff_at))errors.push("invalid_kickoff_at");
+   if(!Number.isFinite(input.confidence)||input.confidence<0||input.confidence>100)errors.push("invalid_confidence");
+   if(!validateEvidence(input.evidence))errors.push("invalid_publication_evidence");
+   if(errors.length)return {ok:false,error:{code:"invalid_publication",details:errors}};
+   const publishedAt=clock();
+   if(!iso(publishedAt))throw new Error("Clock must return an ISO timestamp.");
+   const record={
+    event_id:idFactory(),event_type:"selection_published",record_id:idFactory(),
+    fixture_id:input.fixture_id.trim(),competition:input.competition.trim(),
+    home_team:input.home_team.trim(),away_team:input.away_team.trim(),
+    kickoff_at:input.kickoff_at,market:input.market.trim(),selection:input.selection.trim(),
+    confidence:input.confidence,published_at:publishedAt,
+    evidence:clone(input.evidence),model_version:typeof input.model_version==="string"?input.model_version:null,
+    source_snapshot:isObject(input.source_snapshot)?clone(input.source_snapshot):null
+   };
+   return append(record);
+  }
+  function settle(input){
+   if(!isObject(input)||typeof input.record_id!=="string"||!input.record_id.trim())return {ok:false,error:{code:"invalid_settlement_reference"}};
+   const original=repository.list().find(e=>e.event_type==="selection_published"&&e.record_id===input.record_id);
+   if(!original)return {ok:false,error:{code:"published_selection_not_found"}};
+   const previous=repository.list().filter(e=>e.event_type==="selection_settled"&&e.record_id===input.record_id);
+   const supersedes=input.supersedes_event_id;
+   if(previous.length&&!previous.some(e=>e.event_id===supersedes))return {ok:false,error:{code:"settlement_already_exists"}};
+   if(supersedes&&!previous.some(e=>e.event_id===supersedes))return {ok:false,error:{code:"superseded_settlement_not_found"}};
+   if(supersedes&&(typeof input.correction_reason!=="string"||!input.correction_reason.trim()))return {ok:false,error:{code:"correction_reason_required"}};
+   if(!Number.isInteger(input.home_score)||input.home_score<0||!Number.isInteger(input.away_score)||input.away_score<0)return {ok:false,error:{code:"invalid_final_score"}};
+   if(!["won","lost","void"].includes(input.outcome))return {ok:false,error:{code:"invalid_settlement_outcome"}};
+   if(!validateEvidence(input.evidence))return {ok:false,error:{code:"invalid_settlement_evidence"}};
+   const settledAt=clock();
+   if(!iso(settledAt))throw new Error("Clock must return an ISO timestamp.");
+   return append({
+    event_id:idFactory(),event_type:"selection_settled",record_id:original.record_id,
+    fixture_id:original.fixture_id,home_score:input.home_score,away_score:input.away_score,
+    outcome:input.outcome,settled_at:settledAt,evidence:clone(input.evidence),
+    supersedes_event_id:supersedes||null,correction_reason:supersedes?input.correction_reason.trim():null
+   });
+  }
+  function get(recordId){
+   const events=repository.list().filter(e=>e.record_id===recordId);
+   const publication=events.find(e=>e.event_type==="selection_published");
+   if(!publication)return null;
+   const settlements=events.filter(e=>e.event_type==="selection_settled");
+   const latest=settlements.length?settlements[settlements.length-1]:null;
+   return {publication:clone(publication),settlement:latest?clone(latest):null,history:clone(events)};
+  }
+  return Object.freeze({publish,settle,get,list:()=>repository.list().map(clone)});
+ }
+ function createMemoryRepository(){
+  const events=[];
+  return Object.freeze({
+   append(event){
+    if(events.some(item=>item.event_id===event.event_id))throw new Error("Duplicate ledger event ID.");
+    const stored=clone(event);events.push(stored);return clone(stored);
+   },
+   get(id){const item=events.find(e=>e.event_id===id);return item?clone(item):null;},
+   list(){return events.map(clone);}
+  });
+ }
+ return Object.freeze({createPredictionRecordLedger,createMemoryRepository,validateEvidence});
+});
