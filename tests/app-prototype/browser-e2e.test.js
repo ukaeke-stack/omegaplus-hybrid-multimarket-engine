@@ -35,6 +35,10 @@ test("application browser workflow: navigation, selection, export, history, reco
   await page.locator("#workspace-screen [data-date-today]").click();
   const lagosToday=await page.evaluate(()=>new Intl.DateTimeFormat("en-CA",{timeZone:"Africa/Lagos",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date()).reduce((o,p)=>(o[p.type]=p.value,o),{}));
   assert.equal(await matchdayDate.inputValue(),lagosToday.year+"-"+lagosToday.month+"-"+lagosToday.day,"Today should use the Africa/Lagos calendar date");
+  await matchdayDate.fill("2026-02-14");
+  await page.locator('[data-workspace-view="tips"]').click();
+  await page.locator('[data-workspace-view="matchday"]').click();
+  assert.equal(await page.locator("#ow-date").inputValue(),"2026-02-14","selected matchday date should survive workspace navigation");
   // Exercise the legacy shell's exported canonical navigator directly.
   // Full-workspace action wiring is covered by workspace contract tests.
   await page.waitForFunction(() => typeof window.OmegaLegacyFixtureView?.showFixtures === "function", null, {timeout:5000}).catch(() => { throw new Error("Legacy fixture bridge was not initialized. Browser errors: " + pageErrors.join(" | ")); });
