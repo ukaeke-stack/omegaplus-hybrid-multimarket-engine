@@ -41,8 +41,16 @@ def make_sources(tmp_path):
                VALUES ('2026-12-18',1,'page_imported',1,0,0,?)""",
             (NOW.isoformat(),),
         )
-        # Statistics polling state belongs to the other collector and must not
-        # be copied, rewritten, or deleted by this results-only migration.
+        # Model the independent statistics collector's scheduler table in
+        # this shared legacy scheduler fixture. The results migration must leave it untouched.
+        db.execute(
+            """CREATE TABLE provider_poll_state (
+                provider_id TEXT PRIMARY KEY,
+                interval_seconds INTEGER NOT NULL,
+                next_poll_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )"""
+        )
         db.execute(
             """INSERT INTO provider_poll_state
                (provider_id,interval_seconds,next_poll_at,updated_at)
