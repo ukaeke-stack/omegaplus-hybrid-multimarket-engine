@@ -6,7 +6,7 @@ and per-fixture team statistics through explicit endpoint methods.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -23,6 +23,7 @@ from omegaplus_engine.data.match_store import CanonicalMatchStore
 
 DEFAULT_BASE_URL = "https://v3.football.api-sports.io"
 COMPLETED_STATUSES = frozenset({"FT", "AET", "PEN"})
+_CAPTURE_EVIDENCE_SEAL = object()
 
 
 class ApiFootballError(RuntimeError):
@@ -48,6 +49,15 @@ class ApiFootballResponseEvidence:
     raw_body: bytes
     sha256: str
     response_headers: tuple[tuple[str, str], ...]
+    _capture_seal: object = field(default=None, repr=False, compare=False)
+
+    def has_valid_capture_seal(self) -> bool:
+        expected = (
+            _CAPTURE_EVIDENCE_SEAL, self.request_url, self.request_correlation_id,
+            self.status_code, self.retrieved_at_utc, self.raw_body, self.sha256,
+            self.response_headers,
+        )
+        return self._capture_seal == expected
 
     def to_ingest_evidence(self):
         """Adapt captured bytes to the shared raw-ingestion evidence contract."""
@@ -125,10 +135,14 @@ class ApiFootballClient:
                         }
                 if status == 204:
                     payload = {"errors": [], "response": [], "paging": {"current": 1, "total": 1}}
+                    retrieved_at = datetime.now(timezone.utc)
+                    allowed_headers = tuple(sorted(self._allowlisted_response_headers(headers).items()))
+                    body = bytes(raw)
+                    digest = hashlib.sha256(body).hexdigest()
                     evidence = ApiFootballResponseEvidence(
-                        request_url=url, request_correlation_id=request_correlation_id, status_code=status, retrieved_at_utc=datetime.now(timezone.utc),
-                        raw_body=bytes(raw), sha256=hashlib.sha256(raw).hexdigest(),
-                        response_headers=tuple(sorted(self._allowlisted_response_headers(headers).items())),
+                        request_url=url, request_correlation_id=request_correlation_id, status_code=status, retrieved_at_utc=retrieved_at,
+                        raw_body=body, sha256=digest, response_headers=allowed_headers,
+                        _capture_seal=(_CAPTURE_EVIDENCE_SEAL, url, request_correlation_id, status, retrieved_at, body, digest, allowed_headers),
                     )
                     return payload, evidence
                 if status != 200:
@@ -145,11 +159,15 @@ class ApiFootballClient:
                     raise ApiFootballError("API-Football rejected the request; check key, plan and parameters.")
                 if not isinstance(payload.get("response"), list):
                     raise ApiFootballError("API-Football response is missing its result list.")
+                retrieved_at = datetime.now(timezone.utc)
+                allowed_headers = tuple(sorted(self._allowlisted_response_headers(headers).items()))
+                body = bytes(raw)
+                digest = hashlib.sha256(body).hexdigest()
                 evidence = ApiFootballResponseEvidence(
                     request_url=url, request_correlation_id=request_correlation_id,
-                    status_code=status, retrieved_at_utc=datetime.now(timezone.utc),
-                    raw_body=bytes(raw), sha256=hashlib.sha256(raw).hexdigest(),
-                    response_headers=tuple(sorted(self._allowlisted_response_headers(headers).items())),
+                    status_code=status, retrieved_at_utc=retrieved_at,
+                    raw_body=body, sha256=digest, response_headers=allowed_headers,
+                    _capture_seal=(_CAPTURE_EVIDENCE_SEAL, url, request_correlation_id, status, retrieved_at, body, digest, allowed_headers),
                 )
                 return payload, evidence
             except HTTPError as exc:
