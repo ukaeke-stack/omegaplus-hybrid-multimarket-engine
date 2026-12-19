@@ -603,3 +603,28 @@ def test_existing_page_api_remains_backward_compatible():
         sleep=lambda _: None,
     )
     assert client.fetch_completed_fixtures_page("2026-12-19") == ([], 1)
+
+
+def test_api_football_response_evidence_adapts_to_shared_ingestion_contract():
+    raw = json.dumps({
+        "errors": [], "paging": {"current": 1, "total": 1}, "response": [],
+    }).encode("utf-8")
+    attempts = []
+
+    def opener(request, timeout):
+        attempts.append(request)
+        if len(attempts) == 1:
+            raise HTTPError(request.full_url, 503, "temporary", None, None)
+        return FakeResponse(json.loads(raw.decode("utf-8")))
+
+    client = ApiFootballClient("test-key", opener=opener, sleep=lambda _: None)
+    _, _, response_evidence = client.fetch_completed_fixtures_page_with_evidence("2026-12-19")
+    shared = response_evidence.to_ingest_evidence()
+
+    assert response_evidence.request_correlation_id
+    assert shared.source_id == "api-football"
+    assert shared.request_correlation_id == response_evidence.request_correlation_id
+    assert shared.raw_body == raw
+    assert shared.body_sha256 == response_evidence.sha256
+    assert shared.retrieved_at_utc == response_evidence.retrieved_at_utc
+    assert dict(shared.response_headers) == dict(response_evidence.response_headers)
