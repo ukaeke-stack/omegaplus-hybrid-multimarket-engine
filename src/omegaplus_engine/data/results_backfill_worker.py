@@ -718,7 +718,14 @@ def main() -> int:
             )
         worker = TransactionalResultsBackfillWorker(
             database=os.getenv("OMEGAPLUS_MATCH_DB", "omegaplus-matches.sqlite"),
+            scheduler_database=os.getenv(
+                "OMEGAPLUS_SCHEDULER_DB", "omegaplus-scheduler.sqlite"
+            ),
             start_date=start_date,
+            interval_seconds=int(os.getenv(
+                "OMEGAPLUS_RESULTS_BACKFILL_INTERVAL_SECONDS",
+                str(DEFAULT_INTERVAL_SECONDS),
+            )),
             timezone_name=timezone_name,
             lease_seconds=lease_seconds,
         )
