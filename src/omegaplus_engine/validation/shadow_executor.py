@@ -236,6 +236,16 @@ def execute_claimed_shadow_run(
         ):
             if receipt.get(key) != expected:
                 raise ValueError("stored execution receipt does not match verified inputs")
+        persisted_forecast = shadow_ledger.get_forecast_for_fixture(fixture.match_id)
+        if persisted_forecast is None or persisted_forecast.get("forecast_id") != receipt.get("forecast_id"):
+            raise ValueError("execution receipt does not resolve to its persisted forecast")
+        if any(persisted_forecast.get(key) != expected for key, expected in (
+            ("competition_id", fixture.competition_id),
+            ("kickoff_utc", kickoff.isoformat().replace("+00:00", "Z")),
+            ("over25_probability", float(probability)), ("model_sha256", model_sha),
+            ("dataset_sha256", snapshot.content_sha256),
+        )):
+            raise ValueError("persisted forecast conflicts with its execution receipt")
         return {
             "forecast_id": receipt["forecast_id"], "claim_id": claim_id,
             "fixture_id": fixture.match_id, "market": "over_2_5_goals",
