@@ -109,3 +109,36 @@ def test_adapter_rejects_post_kickoff_forecast_timestamp():
             fold_assignments={"match-1": "fold-1"},
         )
     ledger.close()
+
+
+
+def test_adapter_rejects_verifier_bound_to_a_different_ledger():
+    ledger = AccountScopedForecastLedger()
+    other_ledger = AccountScopedForecastLedger()
+    evidence = _verified_fixture(ledger)
+    with pytest.raises(PermissionError, match="exact same ledger instance"):
+        build_verified_account_binary_forecasts(
+            other_ledger, _verifier(ledger), account_id="acct", market_id="over_2_5",
+            candidate_id="candidate", settlement_evidence=evidence,
+            fold_assignments={"match-1": "fold-1"},
+        )
+    ledger.close()
+    other_ledger.close()
+
+
+def test_adapter_rejects_published_payload_digest_mismatch():
+    ledger = AccountScopedForecastLedger()
+    evidence = _verified_fixture(ledger)
+    ledger._db.execute("DROP TRIGGER published_forecasts_no_update")
+    ledger._db.execute(
+        "UPDATE published_forecasts SET payload_json=? WHERE account_id=? AND forecast_id=?",
+        ('{"model_fingerprint":"sha256:forged","probability":0.99}', "acct", "forecast-1"),
+    )
+    ledger._db.commit()
+    with pytest.raises(PermissionError, match="payload digest"):
+        build_verified_account_binary_forecasts(
+            ledger, _verifier(ledger), account_id="acct", market_id="over_2_5",
+            candidate_id="candidate", settlement_evidence=evidence,
+            fold_assignments={"match-1": "fold-1"},
+        )
+    ledger.close()
