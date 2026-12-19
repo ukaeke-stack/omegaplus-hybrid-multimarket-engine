@@ -63,7 +63,7 @@
   function renderTips() {
     return hero("PREDICTION RECORD","Tips & Results","Review published OMEGAPLUS selections, inspect their evidence and track verified settlements.") +
       sourceBanner() +
-      '<div class="ow-tabbar" role="tablist"><button class="active" data-local-tab="daily">Daily Picks</button><button data-local-tab="settled">Settled Record</button><button data-local-tab="performance">Performance</button></div>' +
+      '<div class="ow-tabbar" role="tablist" aria-label="Prediction records"><button type="button" role="tab" aria-selected="true" tabindex="0" class="active" data-local-tab="daily">Daily Picks</button><button type="button" role="tab" aria-selected="false" tabindex="-1" data-local-tab="settled">Settled Record</button><button type="button" role="tab" aria-selected="false" tabindex="-1" data-local-tab="performance">Performance</button></div>' +
       '<div id="ow-tips-panel">' + panel("Daily OMEGAPLUS picks","Only selections published by the OMEGAPLUS engine will appear here.",emptyState("No published picks available","No connected publication feed is configured. This screen will not substitute external provider tips or fabricated selections.","PICK REGISTRY · NOT CONNECTED")) + '</div>' +
       '<div class="ow-stat-grid">' + stat("Published selections","—","No publication records") + stat("Settled selections","—","No verified settlements") + stat("Accuracy","—","Requires settled denominators") + stat("Return / ROI","—","Requires price and stake ledger") + '</div>';
   }
@@ -87,7 +87,7 @@
   }
   function renderProjections() {
     return hero("MODEL OUTPUTS","Projections","Inspect OMEGAPLUS match and player forecasts, uncertainty, model version and evidence.") + sourceBanner() +
-      '<div class="ow-tabbar" role="tablist"><button class="active" data-projection-tab="matches">Match projections</button><button data-projection-tab="players">Player projections</button><button data-projection-tab="edges">Form edges</button><button data-projection-tab="ratings">Ratings & card risk</button></div>' +
+      '<div class="ow-tabbar" role="tablist" aria-label="Projection categories"><button type="button" role="tab" aria-selected="true" tabindex="0" class="active" data-projection-tab="matches">Match projections</button><button type="button" role="tab" aria-selected="false" tabindex="-1" data-projection-tab="players">Player projections</button><button type="button" role="tab" aria-selected="false" tabindex="-1" data-projection-tab="edges">Form edges</button><button type="button" role="tab" aria-selected="false" tabindex="-1" data-projection-tab="ratings">Ratings & card risk</button></div>' +
       '<div id="ow-projection-panel">' + panel("Match projections","Match outcome and goal-market estimates will be generated only by approved OMEGAPLUS model services.",emptyState("No OMEGAPLUS projections available","The forecast endpoint is not connected. Third-party predictions and model outputs are explicitly excluded from the production prediction path.","OMEGAPLUS MODEL · OFFLINE")) + '</div>' +
       '<div class="ow-note"><b>Model integrity</b><span>Probability, confidence and value are separate fields. A projection must include model version, input snapshot, timestamp, calibration status and abstention reason when applicable.</span></div>';
   }
@@ -179,6 +179,18 @@
     }, true);
     document.addEventListener("click", handleActions);
     document.addEventListener("change", handleChanges);
+    document.addEventListener("keydown", (event) => {
+      const tab = event.target.closest("#workspace-screen [role=\"tab\"]");
+      if (!tab) return;
+      const tabs = Array.from(tab.parentElement.querySelectorAll("[role=\"tab\"]"));
+      const index = tabs.indexOf(tab);
+      let next = null;
+      if (event.key === "ArrowRight") next = tabs[(index + 1) % tabs.length];
+      else if (event.key === "ArrowLeft") next = tabs[(index - 1 + tabs.length) % tabs.length];
+      else if (event.key === "Home") next = tabs[0];
+      else if (event.key === "End") next = tabs[tabs.length - 1];
+      if (next) { event.preventDefault(); next.focus(); next.click(); }
+    });
     document.addEventListener("submit", handleSubmit);
     document.addEventListener("click", handlePrompt);
     show("matchday");
@@ -242,7 +254,7 @@
     if (status) status.parentElement.querySelectorAll("button").forEach((b) => { const selected = b === status; b.classList.toggle("active", selected); b.setAttribute("aria-pressed", String(selected)); });
     const tab = event.target.closest("[data-local-tab],[data-projection-tab],[data-news-tab],[data-saved-tab],[data-builder-tab]");
     if (tab) {
-      tab.parentElement.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === tab));
+      tab.parentElement.querySelectorAll("button").forEach((b) => { const selected = b === tab; b.classList.toggle("active", selected); if (b.getAttribute("role") === "tab") { b.setAttribute("aria-selected", String(selected)); b.tabIndex = selected ? 0 : -1; } });
       const key = tab.dataset.localTab || tab.dataset.projectionTab || tab.dataset.newsTab || tab.dataset.savedTab || tab.dataset.builderTab;
       const host = $("ow-tips-panel") || $("ow-projection-panel") || $("ow-builder-panel");
       if (host && tab.dataset.localTab) host.innerHTML = panel(key === "settled" ? "Settled prediction record" : key === "performance" ? "Performance analysis" : "Daily OMEGAPLUS picks", "Read-only records from the OMEGAPLUS publication ledger.", emptyState("No verified records","The publication and settlement ledger is not connected. No external tips are displayed."));
