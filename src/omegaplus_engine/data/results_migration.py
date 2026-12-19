@@ -248,4 +248,6 @@ def migrate_legacy_results(
             return {"status": "migrated", "migration_id": migration_id,
                     "source_digest": source_digest, "row_counts": counts}
         finally:
-            store.close()
+            # ResultsPageStore opens short-lived connections per operation;
+            # it has no persistent connection or close() lifecycle.
+            pass
