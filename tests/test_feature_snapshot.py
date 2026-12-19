@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 import hashlib
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -55,6 +55,17 @@ def test_snapshot_contains_actual_feature_values_and_is_deterministic():
     assert payload["examples"][1]["features"]["home"]["goals_for_per_match"] == 1.25
     assert "target_over_2_5" not in payload["examples"][0]
     verify_feature_value_snapshot(first, expected_sha256=first.sha256)
+
+
+def test_equivalent_timezone_offsets_produce_identical_utc_snapshot():
+    utc_row = examples()[0]
+    offset_row = examples()[0]
+    offset_row.kickoff_utc = datetime(
+        2025, 8, 2, 16, tzinfo=timezone(timedelta(hours=1)))
+    assert build([utc_row]) == build([offset_row])
+    assert build([offset_row]).as_dict()["examples"][0]["kickoff_utc"] == (
+        "2025-08-02T15:00:00+00:00"
+    )
 
 
 def test_changed_feature_value_changes_digest():
