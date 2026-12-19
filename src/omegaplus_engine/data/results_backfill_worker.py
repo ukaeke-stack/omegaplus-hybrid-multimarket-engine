@@ -18,7 +18,10 @@ from omegaplus_engine.data.api_football import (
 )
 from omegaplus_engine.data.match_store import CanonicalMatchStore, _payload as _canonical_payload
 from omegaplus_engine.data.results_page_store import ResultsPageStore
-from omegaplus_engine.data.results_maintenance_lock import shared_worker_operation
+from omegaplus_engine.data.results_maintenance_lock import (
+    results_maintenance_lock,
+    shared_worker_operation,
+)
 from omegaplus_engine.markets.polling import ProviderPollingRegistry
 from omegaplus_engine.markets.provider_sources import (
     FailureDisposition,
@@ -252,10 +255,11 @@ class ResultsBackfillWorker:
         self.clock = clock
         self.heartbeat_interval_seconds = float(heartbeat_interval_seconds)
         self.enabled = enabled
-        self.polling = ProviderPollingRegistry(
-            self.scheduler_database, lease_seconds=lease_seconds
-        )
-        self.cursor = ResultsBackfillCursor(self.scheduler_database)
+        with results_maintenance_lock(self.scheduler_database, exclusive=False):
+            self.polling = ProviderPollingRegistry(
+                self.scheduler_database, lease_seconds=lease_seconds
+            )
+            self.cursor = ResultsBackfillCursor(self.scheduler_database)
 
     def _heartbeat_fetch(self, client: ApiFootballClient, requested_date: str, page: int, token: str):
         """Renew the provider lease while a potentially slow page request is in flight."""
@@ -473,10 +477,11 @@ class TransactionalResultsBackfillWorker:
         self.interval_seconds = interval_seconds
         self.client_factory = client_factory
         self.clock = clock
-        self.store = ResultsPageStore(self.database, lease_seconds=lease_seconds)
-        self.polling = ProviderPollingRegistry(
-            self.scheduler_database, lease_seconds=lease_seconds
-        )
+        with results_maintenance_lock(self.scheduler_database, exclusive=False):
+            self.store = ResultsPageStore(self.database, lease_seconds=lease_seconds)
+            self.polling = ProviderPollingRegistry(
+                self.scheduler_database, lease_seconds=lease_seconds
+            )
 
     def _finish_poll(self, token: str, *, success: bool, error_code: str | None = None) -> None:
         self.polling.finish(
