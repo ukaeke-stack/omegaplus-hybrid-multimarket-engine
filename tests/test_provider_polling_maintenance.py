@@ -172,3 +172,17 @@ def test_unresponsive_worker_cycle_keeps_maintenance_not_ready(tmp_path):
     )
     assert readiness["ready"] is False
     assert readiness["active_worker_cycles"][0]["worker_instance_id"] == "unresponsive-worker"
+
+def test_legacy_maintenance_acquisition_refuses_active_worker_cycle(tmp_path):
+    polling = registry(tmp_path)
+    assert polling.begin_worker_cycle(
+        worker_kind="results-backfill",
+        worker_instance_id="active-results-worker",
+        cycle_token="active-cycle",
+        now=NOW,
+    )
+
+    with pytest.raises(RuntimeError, match="active leases or cycles"):
+        polling.acquire_maintenance(owner="migration-708", now=NOW)
+
+    assert polling.maintenance_status() is None
