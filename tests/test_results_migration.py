@@ -196,3 +196,28 @@ def test_migration_digest_includes_results_schema_changes(tmp_path):
         )
     with pytest.raises(ValueError, match="different source digests"):
         migrate_legacy_results(**kwargs)
+
+
+
+@pytest.mark.parametrize(
+    "ddl",
+    [
+        "CREATE INDEX idx_unapproved_results ON match_observations(match_id)",
+        """CREATE TRIGGER unapproved_results_trigger
+           BEFORE INSERT ON match_observations
+           BEGIN SELECT RAISE(ABORT, 'blocked'); END""",
+    ],
+)
+def test_migration_rejects_unapproved_results_schema_objects(tmp_path, ddl):
+    match_path, scheduler_path = make_sources(tmp_path)
+    with sqlite3.connect(match_path) as db:
+        db.execute(ddl)
+
+    with pytest.raises(ValueError, match="unsupported legacy results schema contract"):
+        migrate_legacy_results(
+            match_database=match_path,
+            scheduler_database=scheduler_path,
+            destination_database=tmp_path / "new-results.sqlite",
+            migration_id="migration-unapproved-schema",
+            now=NOW,
+        )
