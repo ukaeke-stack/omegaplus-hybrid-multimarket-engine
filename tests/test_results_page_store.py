@@ -1,9 +1,10 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
 from omegaplus_engine.data.results_page_store import ResultsPageStore
 from omegaplus_engine.data.match_store import CanonicalMatchStore
+from omegaplus_engine.data.fixture_statistics_cli import _completed_fixture_ids
 
 
 NOW = datetime(2026, 12, 19, 12, tzinfo=timezone.utc)
@@ -242,3 +243,31 @@ def test_invalid_observation_values_are_rejected_without_partial_commit(tmp_path
     with sqlite3.connect(store.path) as db:
         assert db.execute("SELECT COUNT(*) FROM results_page_receipts").fetchone()[0] == 0
         assert db.execute("SELECT COUNT(*) FROM results_page_observations").fetchone()[0] == 0
+
+def test_statistics_candidate_reader_sees_new_canonical_page_results(tmp_path):
+    store, lease = setup_store(tmp_path)
+    item = observation()
+    item["fixture_id"] = "api-football:123456"
+    token, generation = lease
+    result = store.commit_page(
+        requested_date="2026-12-19",
+        page=1,
+        pages_total=1,
+        normalized_payload={"fixtures": [{"fixture_id": "123456", "score": "2-1"}]},
+        observations=[item],
+        token=token,
+        generation=generation,
+        now=NOW,
+    )
+    assert result["status"] == "committed"
+
+    canonical = CanonicalMatchStore(store.path)
+    rows = canonical.all_observations()
+    fixture_ids, invalid_ids = _completed_fixture_ids(
+        rows,
+        requested_date=date.fromisoformat("2026-12-19"),
+        timezone_name="Africa/Lagos",
+    )
+    assert fixture_ids == [123456]
+    assert invalid_ids == 0
+    canonical.close()
