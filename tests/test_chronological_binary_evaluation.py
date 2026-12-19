@@ -68,7 +68,7 @@ def test_rejects_forecast_outside_assigned_fold_and_duplicate_fixture():
         evaluate_chronological_binary_market(rows, valid_folds(), market_id="btts")
 
     rows = valid_rows()
-    rows[1] = forecast("m1", "f1", 12, 7, 0.2, False)
+    rows[1] = forecast("m1", "f1", 12, 9, 0.2, False)
     with pytest.raises(ValueError, match="only once"):
         evaluate_chronological_binary_market(rows, valid_folds(), market_id="btts")
 
