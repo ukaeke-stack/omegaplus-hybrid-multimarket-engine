@@ -34,8 +34,8 @@ def sign_api_football_capture(
     The HMAC proves integrity and possession of this internal key only. It does
     not prove API-Football signed the response or that its contents are true.
     """
-    if not isinstance(evidence, ApiFootballResponseEvidence):
-        raise TypeError("evidence must be ApiFootballResponseEvidence")
+    if type(evidence) is not ApiFootballResponseEvidence or not evidence.has_valid_capture_seal():
+        raise PermissionError("capture evidence must be issued unchanged by the API-Football client")
     if evidence.status_code != 200:
         raise ValueError("only successful HTTP 200 captures can be attested")
     if not evidence.raw_body:
