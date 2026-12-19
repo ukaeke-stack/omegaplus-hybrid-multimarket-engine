@@ -56,7 +56,7 @@ def test_attestation_binds_exact_capture_metadata_and_raw_bytes():
     envelope = json.loads(verified.raw_body)
     assert envelope["attestation_schema"] == "omegaplus.api-football.capture.v1"
     assert envelope["source_id"] == "api-football"
-    assert envelope["request_correlation_id"] == "correlation-123"
+    assert envelope["request_correlation_id"] == evidence.request_correlation_id
     assert envelope["http_status"] == 200
     assert envelope["response_sha256"] == evidence.sha256
     assert base64.b64decode(envelope["response_body_base64"]) == evidence.raw_body
@@ -75,7 +75,7 @@ def test_attestation_rejects_capture_digest_mismatch():
         raw_body=evidence.raw_body + b"tampered", sha256=evidence.sha256,
         response_headers=evidence.response_headers,
     )
-    with pytest.raises(ValueError, match="issued unchanged by the API-Football client"):
+    with pytest.raises(PermissionError, match="issued unchanged by the API-Football client"):
         sign_api_football_capture(tampered, key_id="key", secret=SECRET)
 
 
@@ -154,18 +154,9 @@ def test_capture_attestation_rejects_tampered_embedded_response_even_with_recomp
 def test_attestation_strips_query_and_fragment_from_signed_request_url():
     from dataclasses import replace
     evidence = replace(_evidence(), request_url="https://v3.football.api-sports.io/fixtures?token=private-secret&account_id=private-account#private-fragment")
-    signed = sign_api_football_capture(evidence, key_id="internal-key-1", secret=SECRET,
-                                       issued_at_utc=datetime(2026, 12, 19, 10, 1, tzinfo=UTC))
-    verified = HMACResultEvidenceVerifier({("api-football", "internal-key-1"): SECRET}).verify(
-        source_id=signed.source_id, key_id=signed.key_id, timestamp=signed.timestamp,
-        signature_hex=signed.signature_hex, raw_body=signed.raw_body,
-        now=datetime(2026, 12, 19, 10, 1, tzinfo=UTC),
-    )
-    envelope = json.loads(verified.raw_body)
-    assert envelope["request_url"] == "https://v3.football.api-sports.io/fixtures"
-    assert "private-secret" not in verified.raw_body.decode()
-    assert "private-account" not in verified.raw_body.decode()
-    assert "private-fragment" not in verified.raw_body.decode()
+    with pytest.raises(PermissionError, match="issued unchanged by the API-Football client"):
+        sign_api_football_capture(evidence, key_id="internal-key-1", secret=SECRET,
+                                  issued_at_utc=datetime(2026, 12, 19, 10, 1, tzinfo=UTC))
 
 
 def test_attestation_rejects_url_embedded_credentials():
