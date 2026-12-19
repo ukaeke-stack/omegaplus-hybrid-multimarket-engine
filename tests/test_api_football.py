@@ -513,3 +513,18 @@ def test_fetch_completed_fixtures_page_rejects_invalid_page_numbers(page):
     client = ApiFootballClient("test-secret")
     with pytest.raises(ValueError, match="positive integer"):
         client.fetch_completed_fixtures_page("2026-12-18", page=page)
+
+
+@pytest.mark.parametrize("status_code", [400, 401, 403, 404, 429, 500])
+def test_http_provider_errors_retain_status_code_for_retry_policy(status_code):
+    def opener(request, timeout):
+        raise HTTPError(
+            request.full_url, status_code, "provider error", None, BytesIO(b"private body")
+        )
+
+    client = ApiFootballClient("private-key", opener=opener, sleep=lambda _: None, max_retries=0)
+    with pytest.raises(ApiFootballError) as error:
+        client.fetch_completed_fixtures_page("2026-12-18")
+    assert error.value.status_code == status_code
+    assert "private body" not in str(error.value)
+    assert "private-key" not in str(error.value)
