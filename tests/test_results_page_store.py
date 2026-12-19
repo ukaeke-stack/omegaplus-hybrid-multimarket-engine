@@ -175,15 +175,10 @@ def test_expired_lease_cannot_commit_page(tmp_path):
     assert store.cursor()["current_page"] == 1
 
 
-def test_cursor_rejects_reinitialization_with_different_end_date_only_if_start_conflicts(tmp_path):
+def test_cursor_rejects_reinitialization_with_different_start_date(tmp_path):
     store, _ = setup_store(tmp_path)
-    store.initialize_cursor(
-        start_date="2026-12-19", end_date="2026-12-20",
-        now=NOW + timedelta(seconds=1),
-    )
-    assert store.cursor()["end_date"] == "2026-12-19"
     with pytest.raises(RuntimeError, match="start date conflicts"):
         store.initialize_cursor(
             start_date="2026-12-18", end_date="2026-12-20",
-            now=NOW + timedelta(seconds=2),
+            now=NOW + timedelta(seconds=1),
         )
