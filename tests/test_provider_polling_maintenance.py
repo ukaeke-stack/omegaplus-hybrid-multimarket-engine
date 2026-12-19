@@ -84,3 +84,91 @@ def test_expired_provider_lease_does_not_prevent_maintenance(tmp_path):
         PROVIDER, authorized_providers=ALLOWLIST,
         now=NOW + timedelta(seconds=62),
     ) is None
+
+def test_requested_maintenance_drains_active_worker_and_records_exact_ack(tmp_path):
+    polling = registry(tmp_path)
+    instance = "results-worker-instance-1"
+    cycle = "cycle-token-1"
+    assert polling.begin_worker_cycle(
+        worker_kind="results-backfill",
+        worker_instance_id=instance,
+        cycle_token=cycle,
+        now=NOW,
+    )
+
+    maintenance = polling.request_maintenance(owner="migration-708", now=NOW)
+    assert polling.claim_due(
+        PROVIDER, authorized_providers=ALLOWLIST, now=NOW
+    ) is None
+    assert not polling.begin_worker_cycle(
+        worker_kind="statistics-backfill",
+        worker_instance_id="statistics-worker-instance-1",
+        cycle_token="cycle-token-2",
+        now=NOW,
+    )
+
+    readiness = polling.maintenance_readiness(
+        maintenance_token=maintenance, now=NOW
+    )
+    assert readiness["ready"] is False
+    assert readiness["active_worker_cycles"] == [{
+        "worker_instance_id": instance,
+        "worker_kind": "results-backfill",
+        "started_at": NOW.isoformat(),
+    }]
+    assert readiness["acknowledgements"] == []
+
+    polling.end_worker_cycle(
+        worker_instance_id=instance, cycle_token=cycle,
+        now=NOW + timedelta(seconds=1),
+    )
+    readiness = polling.maintenance_readiness(
+        maintenance_token=maintenance, now=NOW + timedelta(seconds=1)
+    )
+    assert readiness["ready"] is True
+    assert readiness["active_worker_cycles"] == []
+    assert readiness["acknowledgements"] == [{
+        "worker_instance_id": instance,
+        "worker_kind": "results-backfill",
+        "acknowledged_at": (NOW + timedelta(seconds=1)).isoformat(),
+    }]
+
+
+def test_worker_cycle_stale_token_cannot_acknowledge_maintenance(tmp_path):
+    polling = registry(tmp_path)
+    assert polling.begin_worker_cycle(
+        worker_kind="statistics-backfill",
+        worker_instance_id="statistics-worker-instance-1",
+        cycle_token="current-cycle",
+        now=NOW,
+    )
+    maintenance = polling.request_maintenance(owner="migration-708", now=NOW)
+
+    with pytest.raises(RuntimeError, match="stale"):
+        polling.end_worker_cycle(
+            worker_instance_id="statistics-worker-instance-1",
+            cycle_token="stale-cycle",
+            now=NOW + timedelta(seconds=1),
+        )
+
+    assert polling.maintenance_readiness(
+        maintenance_token=maintenance, now=NOW + timedelta(seconds=1)
+    )["ready"] is False
+
+
+def test_unresponsive_worker_cycle_keeps_maintenance_not_ready(tmp_path):
+    polling = registry(tmp_path)
+    assert polling.begin_worker_cycle(
+        worker_kind="results-backfill",
+        worker_instance_id="unresponsive-worker",
+        cycle_token="cycle-token",
+        now=NOW,
+    )
+    maintenance = polling.request_maintenance(owner="migration-708", now=NOW)
+
+    # No timeout or lease expiry silently removes an unresponsive worker.
+    readiness = polling.maintenance_readiness(
+        maintenance_token=maintenance, now=NOW + timedelta(hours=2)
+    )
+    assert readiness["ready"] is False
+    assert readiness["active_worker_cycles"][0]["worker_instance_id"] == "unresponsive-worker"
