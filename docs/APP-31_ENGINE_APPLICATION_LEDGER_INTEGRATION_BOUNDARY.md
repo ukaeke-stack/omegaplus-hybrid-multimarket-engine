@@ -8,7 +8,7 @@ Architecture contract only. This document does not connect the browser prototype
 
 The repository contains two distinct record systems with different purposes:
 
-1. `src/omegaplus_engine/strategy/shadow.py` implements a Python SQLite paired shadow-forecast ledger. It records candidate and benchmark probabilities before kickoff, then accepts a supplied settlement with provenance. It is used for prospective model comparison. Its settlement provenance is supplied by an upstream process; the ledger does not independently authenticate that source.
+1. `src/omegaplus_engine/strategy/shadow.py` implements a Python SQLite paired shadow-forecast ledger. It records candidate and benchmark probabilities before kickoff, then accepts a supplied settlement with provenance. It is used for prospective model comparison. Its settlement provenance is supplied by an upstream process; the ledger does not independently authenticate that source. The `src/omegaplus_engine/data/results_verification.py` reconciliation layer can require agreement from multiple operator-allowlisted source IDs, reject fixture/score disagreement, and fingerprint the consensus. `ShadowForecastLedger.settle_from_verified_consensus` preserves that consensus metadata. This is a consistency and policy gate, not proof of provider ownership or HTTP-response authenticity; adapters must establish those properties before records enter reconciliation.
 2. `app-prototype/prediction-record-ledger.js` implements a browser-local publication and settlement event ledger for the interface. Its storage adapter uses browser storage and is not authoritative, synchronized, tamper-resistant, or suitable for production performance reporting.
 
 These systems are not connected. Similar concepts or matching fixture labels do not establish shared identity, common provenance, or equivalence of records.
@@ -44,7 +44,7 @@ A match name and kickoff timestamp alone are not a safe join key. Identity resol
 3. **Implement server persistence:** implement the APP-30 append-only record/event model with transactional idempotency, object-level authorization, immutable evidence references, and correction concurrency controls.
 4. **Build a one-way research export:** expose read-only, explicitly labelled shadow-evaluation summaries to the model evaluation service. Do not allow the UI to write to research tables.
 5. **Build controlled publication:** only a validated, approved production model may publish a user-facing prediction through the authenticated server API. Preserve the exact model and feature snapshot used.
-6. **Build settlement ingestion:** accept results only from an approved results adapter or authorized adjudication workflow. Validate the recorded market rule against the final score and preserve source evidence.
+6. **Build settlement ingestion:** accept results only from an approved results adapter or authorized adjudication workflow. Require a configured source-trust policy, independent source agreement, exact fixture identity and score agreement, and a consensus fingerprint before using the verified-consensus shadow settlement path. Validate the recorded market rule against the final score and preserve source evidence. The source allowlist must be operationally governed; adding an identifier to it does not authenticate the provider.
 7. **Reconcile and monitor:** compare research, publication, and settlement cohorts by stable IDs; report unmatched, late, corrected, and disputed records separately.
 8. **Release only after gates:** require integration tests, authorization tests, concurrency tests, backup/restore evidence, monitoring, and security review.
 
@@ -58,6 +58,7 @@ A match name and kickoff timestamp alone are not a safe join key. Identity resol
 - No performance metric that combines shadow, browser-local, and server-confirmed cohorts without a labelled, documented calculation.
 - No ROI calculation without captured odds and stake data for the same selection and timestamp policy.
 - No live or production claim based solely on local tests or synthetic fixtures.
+- No source consensus is treated as provider authentication unless the adapter separately verifies transport, account/source identity, and response integrity.
 
 ## Verification checklist
 
