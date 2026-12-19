@@ -41,35 +41,79 @@ class AccountAuthenticatedFinalResult:
             ):
             raise PermissionError("result fixture metadata mismatch")
 
-        # The HMAC authenticates bytes, not the caller's separate MatchRecord.
-        # Require a canonical signed payload contract so those values cannot diverge.
+        # The signature authenticates bytes, not the caller's separate MatchRecord.
+        # Accept the internal canonical envelope or one unambiguous API-Football
+        # fixture response; bind every normalized field to the signed bytes.
         try:
             payload = json.loads(self.provider_payload.raw_body)
             if not isinstance(payload, dict):
                 raise TypeError("payload must be an object")
-            fixture = payload["fixture"]
-            score = payload["score"]
-            status = payload["status"]
-            if isinstance(fixture, str):
-                payload_match_id = fixture
-            elif isinstance(fixture, dict):
-                payload_match_id = fixture["id"]
+            if "response" in payload:
+                response = payload["response"]
+                errors = payload.get("errors", [])
+                if not isinstance(response, list) or len(response) != 1 or errors not in ([], {}, None):
+                    raise TypeError("provider response must contain exactly one clean fixture")
+                item = response[0]
+                if not isinstance(item, dict):
+                    raise TypeError("provider fixture must be an object")
+                fixture, league, teams, goals = (
+                    item["fixture"], item["league"], item["teams"], item["goals"]
+                )
+                if not all(isinstance(part, dict) for part in (fixture, league, teams, goals)):
+                    raise TypeError("provider fixture fields must be objects")
+                fixture_id = fixture["id"]
+                if isinstance(fixture_id, bool) or not isinstance(fixture_id, int) or fixture_id <= 0:
+                    raise TypeError("provider fixture ID is invalid")
+                payload_match_id = f"api-football:{fixture_id}"
+                status = fixture["status"]["short"]
+                home_score, away_score = goals["home"], goals["away"]
+                competition = league["name"]
+                home_team = teams["home"]["name"]
+                away_team = teams["away"]["name"]
+                kickoff = datetime.fromisoformat(str(fixture["date"]).replace("Z", "+00:00"))
             else:
-                raise TypeError("fixture must be an identifier or object")
-            if isinstance(score, dict):
-                home_score, away_score = score["home"], score["away"]
-            elif isinstance(score, list) and len(score) == 2:
-                home_score, away_score = score
-            else:
-                raise TypeError("score must contain exactly two goals")
-        except (TypeError, ValueError, KeyError, IndexError) as exc:
-            raise PermissionError("signed provider payload does not match the canonical result schema") from exc
+                fixture, score, status = payload["fixture"], payload["score"], payload["status"]
+                if isinstance(fixture, str):
+                    payload_match_id = fixture
+                elif isinstance(fixture, dict):
+                    payload_match_id = fixture["id"]
+                else:
+                    raise TypeError("fixture must be an identifier or object")
+                if isinstance(score, dict):
+                    home_score, away_score = score["home"], score["away"]
+                elif isinstance(score, list) and len(score) == 2:
+                    home_score, away_score = score
+                else:
+                    raise TypeError("score must contain exactly two goals")
+                competition = payload.get("competition", self.competition)
+                home_team = payload.get("home_team", self.home_team)
+                away_team = payload.get("away_team", self.away_team)
+                kickoff = (
+                    datetime.fromisoformat(str(payload["kickoff_utc"]).replace("Z", "+00:00"))
+                    if "kickoff_utc" in payload else self.kickoff_utc
+                )
+        except (TypeError, ValueError, KeyError, IndexError, AttributeError) as exc:
+            raise PermissionError("signed provider payload does not match a supported final-result schema") from exc
+
         if (not isinstance(payload_match_id, str) or not payload_match_id.strip()
                 or not isinstance(status, str) or status != "FT"
                 or any(isinstance(goal, bool) or not isinstance(goal, int) or goal < 0
-                       for goal in (home_score, away_score))):
+                       for goal in (home_score, away_score))
+                or not isinstance(competition, str) or not isinstance(home_team, str)
+                or not isinstance(away_team, str)
+                or not isinstance(kickoff, datetime) or kickoff.tzinfo is None
+                or kickoff.utcoffset() is None):
             raise PermissionError("signed provider payload contains invalid fixture, status, or score values")
-        if (payload_match_id != self.canonical_match_id or status != self.final_status
+
+        signed_fixture = (
+            payload_match_id, competition, home_team, away_team,
+            kickoff.astimezone(timezone.utc),
+        )
+        normalized_fixture = (
+            self.canonical_match_id, self.competition, self.home_team, self.away_team,
+            self.kickoff_utc.astimezone(timezone.utc),
+        )
+        if (signed_fixture != normalized_fixture or status != self.final_status
                 or (home_score, away_score) != (
                     self.match_record.home_goals, self.match_record.away_goals
                 )):
