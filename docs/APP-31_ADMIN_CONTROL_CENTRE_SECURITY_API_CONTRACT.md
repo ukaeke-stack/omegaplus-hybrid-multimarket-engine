@@ -28,7 +28,7 @@ Roles are permission bundles, not trusted client labels. Assignments are scoped 
 | Billing administrator | Manage plans, invoices, entitlements and reconciliations through approved billing APIs | Cannot change roles, providers or model releases |
 | Auditor / analyst | Read scoped audit events, configuration history and evidence-backed reports | No write, approve, secret-read or privileged execution permissions |
 
-Permission checks must be granular (for example `users.suspend`, `roles.assign`, `providers.configure`, `collectors.pause`, `models.release.request`, `models.release.approve`, `billing.refund`, `audit.read`). Avoid a single unrestricted `admin=true` flag.
+Permission checks must be granular (for example `users.suspend`, `roles.assign`, `providers.configure`, `collectors.pause`, `models.release.request`, `models.release.approve`, `billing.refund`, `audit.read`). Avoid a single unrestricted `admin=true` flag. Ordinary role-management APIs must reject self-grants and must not create or revoke `super_admin` assignments. Root administrator bootstrap and emergency root-role changes require a separate, audited, dual-control procedure outside the ordinary assignment endpoint.
 
 ## Proposed API surface
 All routes require authenticated HTTPS requests and server-side authorization. These route names are proposals pending backend/runtime selection.
@@ -67,7 +67,7 @@ Every privileged request records: event ID, actor principal, effective role/perm
 ## Acceptance criteria before production
 1. Unauthenticated and expired sessions cannot access admin APIs.
 2. Every API rejects missing permissions and cross-scope resource IDs.
-3. Role changes cannot grant permissions the actor does not possess.
+3. Role changes cannot grant permissions the actor does not possess; ordinary role APIs reject self-grants and root-role changes.
 4. Step-up authentication expires and is revalidated for high-impact actions.
 5. Secret values are write-only and never appear in API responses, browser storage, logs or audit payloads.
 6. Concurrent configuration edits detect revision conflicts.
