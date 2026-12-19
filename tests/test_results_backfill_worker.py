@@ -281,3 +281,48 @@ def test_transactional_results_worker_leaves_cursor_unchanged_on_fetch_failure(t
     canonical = CanonicalMatchStore(worker.database)
     assert canonical.observation_count() == 0
     canonical.close()
+
+
+
+def test_transactional_worker_recovers_after_commit_before_acknowledgement(tmp_path):
+    clock = Clock()
+    client = FakeClient({
+        ("2026-12-19", 1): ([fixture(301)], 2),
+        ("2026-12-19", 2): ([fixture(302)], 2),
+    })
+    database = tmp_path / "transactional-ack-loss.sqlite"
+    worker = TransactionalResultsBackfillWorker(
+        database=database,
+        start_date="2026-12-19",
+        lease_seconds=60,
+        client_factory=lambda: client,
+        clock=clock,
+    )
+    original_commit = worker.store.commit_page
+    injected = {"done": False}
+
+    def commit_then_lose_acknowledgement(**kwargs):
+        result = original_commit(**kwargs)
+        if not injected["done"]:
+            injected["done"] = True
+            raise RuntimeError("simulated process loss after durable commit")
+        return result
+
+    worker.store.commit_page = commit_then_lose_acknowledgement
+    first = worker.run_once()
+    assert first.status == "failed"
+    assert worker.store.cursor()["current_page"] == 2
+    canonical = CanonicalMatchStore(database)
+    assert canonical.observation_count() == 1
+    canonical.close()
+
+    # The first transaction is durable; a restarted worker resumes at page two.
+    clock.advance(61)
+    worker.store.commit_page = original_commit
+    second = worker.run_once()
+    assert second.status == "page_imported"
+    assert second.requested_date == "2026-12-19"
+    assert second.page == 2
+    canonical = CanonicalMatchStore(database)
+    assert canonical.observation_count() == 2
+    canonical.close()
