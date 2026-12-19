@@ -188,3 +188,51 @@ def test_verifier_rejects_model_training_rows_above_dataset_count(tmp_path):
     path.write_bytes(_canonical_bytes(envelope))
     with pytest.raises(ValueError, match="exceeds verified dataset"):
         verify_research_model_artifact(path)
+
+
+def test_verifier_rejects_source_approval_provenance_mismatch_even_with_recomputed_envelope(tmp_path):
+    import hashlib
+    import json
+    from omegaplus_engine.models.artifacts import _canonical_bytes
+
+    data = tmp_path / "data.json"
+    make_data(data)
+    run = train_expected_goals_from_verified_artifact(
+        data, fit_cutoff_utc=datetime(2025, 3, 1, tzinfo=timezone.utc),
+        code_version="git:abc123",
+    )
+    path = tmp_path / "model.json"
+    create_research_model_artifact(run, path)
+    envelope = json.loads(path.read_text(encoding="utf-8"))
+    envelope["payload"]["training_provenance"]["source_approval_references"] = [
+        ["unapproved-source", "approval-v1"]
+    ]
+    envelope["artifact_sha256"] = hashlib.sha256(
+        _canonical_bytes(envelope["payload"])
+    ).hexdigest()
+    path.write_bytes(_canonical_bytes(envelope))
+    with pytest.raises(ValueError, match="source approvals do not match"):
+        verify_research_model_artifact(path)
+
+
+def test_verifier_rejects_naive_dataset_creation_timestamp_even_with_recomputed_envelope(tmp_path):
+    import hashlib
+    import json
+    from omegaplus_engine.models.artifacts import _canonical_bytes
+
+    data = tmp_path / "data.json"
+    make_data(data)
+    run = train_expected_goals_from_verified_artifact(
+        data, fit_cutoff_utc=datetime(2025, 3, 1, tzinfo=timezone.utc),
+        code_version="git:abc123",
+    )
+    path = tmp_path / "model.json"
+    create_research_model_artifact(run, path)
+    envelope = json.loads(path.read_text(encoding="utf-8"))
+    envelope["payload"]["training_provenance"]["dataset_created_at_utc"] = "2025-02-01T00:00:00"
+    envelope["artifact_sha256"] = hashlib.sha256(
+        _canonical_bytes(envelope["payload"])
+    ).hexdigest()
+    path.write_bytes(_canonical_bytes(envelope))
+    with pytest.raises(ValueError, match="must include a timezone"):
+        verify_research_model_artifact(path)
