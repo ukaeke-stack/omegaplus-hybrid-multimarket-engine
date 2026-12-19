@@ -255,3 +255,20 @@ def test_statistics_worker_closes_both_stores_before_releasing_provider_lease(
 
     assert result.status == "complete"
     assert finish_observations == [{"match": True, "statistics": True}]
+
+def test_statistics_worker_refuses_cycle_after_maintenance_request(tmp_path):
+    from omegaplus_engine.markets.polling import ProviderPollingRegistry
+
+    clock = Clock()
+    client = FakeClient(statistics_response())
+    worker, _, scheduler_db = make_worker(tmp_path, client, clock)
+    polling = ProviderPollingRegistry(scheduler_db, lease_seconds=60)
+    maintenance = polling.request_maintenance(owner="migration-708", now=clock())
+
+    result = worker.run_once()
+
+    assert result.status == "maintenance_requested"
+    assert client.calls == []
+    assert polling.maintenance_readiness(
+        maintenance_token=maintenance, now=clock()
+    )["ready"] is True
