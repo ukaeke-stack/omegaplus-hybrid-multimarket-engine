@@ -63,7 +63,7 @@ def test_rejects_forecast_issued_before_fit_cutoff():
 
 def test_rejects_forecast_outside_assigned_fold_and_duplicate_fixture():
     rows = valid_rows()
-    rows[0] = forecast("m1", "f1", 19, 7, 0.8, True)
+    rows[0] = forecast("m1", "f1", 19, 9, 0.8, True)
     with pytest.raises(ValueError, match="inside its assigned evaluation fold"):
         evaluate_chronological_binary_market(rows, valid_folds(), market_id="btts")
 
