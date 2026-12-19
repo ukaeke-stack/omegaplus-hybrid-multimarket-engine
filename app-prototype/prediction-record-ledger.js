@@ -72,6 +72,33 @@
   }
   return Object.freeze({publish,settle,get,list:()=>repository.list().map(clone)});
  }
+ function createStorageRepository(storage,key){
+  if(!storage||typeof storage.getItem!=="function"||typeof storage.setItem!=="function")throw new Error("A compatible storage adapter is required.");
+  if(typeof key!=="string"||!key.trim())throw new Error("A non-empty storage key is required.");
+  const version=1;
+  function read(){
+   const raw=storage.getItem(key);
+   if(raw===null)return [];
+   let envelope;
+   try{envelope=JSON.parse(raw);}catch(_){throw new Error("Stored prediction ledger data is malformed.");}
+   if(!isObject(envelope)||envelope.schema_version!==version||!Array.isArray(envelope.events))throw new Error("Stored prediction ledger envelope is unsupported.");
+   if(envelope.events.some(e=>!isObject(e)||typeof e.event_id!=="string"||typeof e.record_id!=="string"||!["selection_published","selection_settled"].includes(e.event_type)))throw new Error("Stored prediction ledger contains invalid events.");
+   const ids=new Set();
+   for(const event of envelope.events){if(ids.has(event.event_id))throw new Error("Stored prediction ledger contains duplicate event IDs.");ids.add(event.event_id);}
+   return envelope.events;
+  }
+  return Object.freeze({
+   append(event){
+    const events=read();
+    if(events.some(item=>item.event_id===event.event_id))throw new Error("Duplicate ledger event ID.");
+    const saved=clone(event);events.push(saved);
+    storage.setItem(key,JSON.stringify({schema_version:version,events}));
+    return clone(saved);
+   },
+   get(id){const event=read().find(item=>item.event_id===id);return event?clone(event):null;},
+   list(){return read().map(clone);}
+  });
+ }
  function createMemoryRepository(){
   const events=[];
   return Object.freeze({
@@ -83,5 +110,5 @@
    list(){return events.map(clone);}
   });
  }
- return Object.freeze({createPredictionRecordLedger,createMemoryRepository,validateEvidence});
+ return Object.freeze({createPredictionRecordLedger,createMemoryRepository,createStorageRepository,validateEvidence});
 });
