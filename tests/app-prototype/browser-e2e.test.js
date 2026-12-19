@@ -125,6 +125,14 @@ test("application browser workflow: navigation, selection, export, history, reco
   await page.locator("#main-navigation [data-workspace-view='tips']").click();
   const mobileTabs=page.locator("#workspace-screen .ow-tabbar");
   await mobileTabs.waitFor({state:"visible"});
+  const dailyTab=page.getByRole("tab",{name:"Daily Picks"});
+  const settledTab=page.getByRole("tab",{name:"Settled Record"});
+  assert.equal(await dailyTab.getAttribute("aria-selected"),"true");
+  await dailyTab.press("ArrowRight");
+  assert.equal(await settledTab.getAttribute("aria-selected"),"true");
+  assert.equal(await settledTab.getAttribute("tabindex"),"0");
+  await settledTab.press("Home");
+  assert.equal(await dailyTab.getAttribute("aria-selected"),"true");
   const tabLayout=await mobileTabs.evaluate(el=>({clientWidth:el.clientWidth,scrollWidth:el.scrollWidth,overflowX:getComputedStyle(el).overflowX}));
   assert.ok(tabLayout.clientWidth>0,"workspace tabs should be visible on mobile");
   assert.ok(["auto","scroll"].includes(tabLayout.overflowX),"workspace tabs should support horizontal scrolling");
