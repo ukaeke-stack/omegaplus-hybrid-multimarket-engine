@@ -243,6 +243,8 @@ def test_invalid_observation_values_are_rejected_without_partial_commit(tmp_path
     with sqlite3.connect(store.path) as db:
         assert db.execute("SELECT COUNT(*) FROM results_page_receipts").fetchone()[0] == 0
         assert db.execute("SELECT COUNT(*) FROM results_page_observations").fetchone()[0] == 0
+        assert db.execute("SELECT COUNT(*) FROM match_observations").fetchone()[0] == 0
+
 
 def test_statistics_candidate_reader_sees_new_canonical_page_results(tmp_path):
     store, lease = setup_store(tmp_path)
