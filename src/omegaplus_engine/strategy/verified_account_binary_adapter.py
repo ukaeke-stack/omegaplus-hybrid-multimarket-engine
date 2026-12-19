@@ -7,6 +7,8 @@ hashes, or settlement presence alone.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
+import json
 from typing import Mapping
 
 from omegaplus_engine.strategy.account_forecast_ledger import AccountScopedForecastLedger
@@ -47,6 +49,8 @@ def build_verified_account_binary_forecasts(
         raise ValueError("ledger must be an AccountScopedForecastLedger")
     if not isinstance(verifier, AccountSettlementAuditVerifier):
         raise ValueError("verifier must be an AccountSettlementAuditVerifier")
+    if verifier.ledger is not ledger:
+        raise PermissionError("audit verifier and adapter must use the exact same ledger instance")
     if market_id != "over_2_5":
         raise ValueError("verified account adapter currently supports over_2_5 only")
     if not isinstance(fold_assignments, Mapping) or not fold_assignments:
@@ -87,15 +91,24 @@ def build_verified_account_binary_forecasts(
         published = ledger.get_published_forecast_for_account(account_id, proof["forecast_id"])
         if published is None:
             raise PermissionError("verified settlement has no published forecast in this account")
+        if (published.get("market_id"), published.get("candidate_id")) != (market_id, candidate_id):
+            raise PermissionError("published forecast market or candidate does not match the requested evaluation")
         payload = published.get("payload")
         if not isinstance(payload, dict):
             raise ValueError("published forecast payload is missing")
+        try:
+            canonical_payload = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("published forecast payload is not canonical JSON") from exc
+        payload_digest = hashlib.sha256(canonical_payload.encode()).hexdigest()
+        if published.get("payload_sha256") != payload_digest:
+            raise PermissionError("published forecast payload digest does not match its persisted digest")
         model_fingerprint = payload.get("model_fingerprint")
         probability = payload.get("probability")
         if not isinstance(model_fingerprint, str) or not model_fingerprint.strip():
             raise ValueError("published forecast must contain its exact model_fingerprint")
-        if isinstance(probability, bool) or not isinstance(probability, (int, float)):
-            raise ValueError("published forecast must contain a numeric probability")
+        if isinstance(probability, bool) or not isinstance(probability, (int, float)) or not 0.0 <= probability <= 1.0:
+            raise ValueError("published forecast must contain a probability between zero and one")
 
         binding = ledger.get_fixture_binding_for_account(account_id, proof["forecast_id"])
         if not binding or binding.get("canonical_match_id") != canonical_match_id:
