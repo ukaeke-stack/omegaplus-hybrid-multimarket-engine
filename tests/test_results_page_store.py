@@ -139,3 +139,51 @@ def test_same_result_under_new_page_receipt_is_not_duplicated(tmp_path):
     with sqlite3.connect(store.path) as db:
         assert db.execute("SELECT COUNT(*) FROM results_page_receipts").fetchone()[0] == 2
         assert db.execute("SELECT COUNT(*) FROM results_page_observations").fetchone()[0] == 1
+
+
+def test_invalid_later_observation_rolls_back_earlier_fixture_insert(tmp_path):
+    store, lease = setup_store(tmp_path)
+    token, generation = lease
+    first = observation()
+    invalid = observation(home_goals=4)
+    invalid.pop("source")
+    with pytest.raises(ValueError, match="missing required fields"):
+        store.commit_page(
+            requested_date="2026-12-19",
+            page=1,
+            pages_total=1,
+            normalized_payload={"fixtures": [first, invalid]},
+            observations=[first, invalid],
+            token=token,
+            generation=generation,
+            now=NOW,
+        )
+
+    assert store.cursor()["current_page"] == 1
+    import sqlite3
+    with sqlite3.connect(store.path) as db:
+        assert db.execute("SELECT COUNT(*) FROM results_page_receipts").fetchone()[0] == 0
+        assert db.execute("SELECT COUNT(*) FROM results_page_observations").fetchone()[0] == 0
+        assert db.execute("SELECT COUNT(*) FROM results_page_events").fetchone()[0] == 0
+
+
+def test_expired_lease_cannot_commit_page(tmp_path):
+    store, lease = setup_store(tmp_path)
+    with pytest.raises(RuntimeError, match="stale or expired"):
+        commit(store, lease, now=NOW + timedelta(seconds=31))
+
+    assert store.cursor()["current_page"] == 1
+
+
+def test_cursor_rejects_reinitialization_with_different_end_date_only_if_start_conflicts(tmp_path):
+    store, _ = setup_store(tmp_path)
+    store.initialize_cursor(
+        start_date="2026-12-19", end_date="2026-12-20",
+        now=NOW + timedelta(seconds=1),
+    )
+    assert store.cursor()["end_date"] == "2026-12-19"
+    with pytest.raises(RuntimeError, match="start date conflicts"):
+        store.initialize_cursor(
+            start_date="2026-12-18", end_date="2026-12-20",
+            now=NOW + timedelta(seconds=2),
+        )
