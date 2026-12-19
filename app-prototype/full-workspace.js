@@ -258,7 +258,16 @@
       tab.parentElement.querySelectorAll("button").forEach((b) => { const selected = b === tab; b.classList.toggle("active", selected); if (b.getAttribute("role") === "tab") { b.setAttribute("aria-selected", String(selected)); b.tabIndex = selected ? 0 : -1; } });
       const key = tab.dataset.localTab || tab.dataset.projectionTab || tab.dataset.newsTab || tab.dataset.savedTab || tab.dataset.builderTab;
       const host = $("ow-tips-panel") || $("ow-projection-panel") || $("ow-builder-panel");
-      if (host && tab.dataset.localTab) { host.innerHTML = panel(key === "settled" ? "Settled prediction record" : key === "performance" ? "Performance analysis" : "Daily OMEGAPLUS picks", "Read-only records from the OMEGAPLUS publication ledger.", emptyState("No verified records","The publication and settlement ledger is not connected. No external tips are displayed.")); host.setAttribute("aria-labelledby", tab.id); }
+      if (host && tab.dataset.localTab) {
+        const recordViews = {
+          daily: {title:"Daily OMEGAPLUS picks", description:"Selections published by the OMEGAPLUS engine, with their original publication timestamps and evidence snapshots.", emptyTitle:"No published picks available", emptyBody:"The OMEGAPLUS publication registry is not connected. No external tips or reconstructed selections are displayed.", status:"PICK REGISTRY · NOT CONNECTED"},
+          settled: {title:"Settled prediction record", description:"Final scores and win, loss or void settlements linked to the original immutable selection records.", emptyTitle:"No verified settlements available", emptyBody:"The settlement ledger is not connected. A match result alone is not treated as proof of a selection's settlement.", status:"SETTLEMENT LEDGER · NOT CONNECTED"},
+          performance: {title:"Prediction performance", description:"Accuracy, market-level performance and return metrics calculated from published selections with verified settlement and price records.", emptyTitle:"Performance cannot yet be calculated", emptyBody:"Verified published selections, settled outcomes and recorded odds are required. No accuracy or ROI figure is estimated from incomplete records.", status:"PERFORMANCE DATA · INSUFFICIENT"}
+        };
+        const view = recordViews[key] || recordViews.daily;
+        host.innerHTML = panel(view.title, view.description, emptyState(view.emptyTitle, view.emptyBody, view.status));
+        host.setAttribute("aria-labelledby", tab.id);
+      }
       if (host && tab.dataset.projectionTab) { host.innerHTML = panel(tab.textContent, "OMEGAPLUS model research", emptyState("No model output available","The production model endpoint is not connected.")); host.setAttribute("aria-labelledby", tab.id); }
       if (host && tab.dataset.builderTab) host.innerHTML = panel(tab.textContent, "Builder workflow", emptyState("Market and price data required","This builder requires a verified fixture, supported market catalogue, independently sourced prices and correlation-aware calculations. No prices or probabilities are fabricated."), action("Open research-set builder","legacy-builder","primary"));
     }
