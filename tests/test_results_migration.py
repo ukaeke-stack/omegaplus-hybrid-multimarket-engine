@@ -176,3 +176,23 @@ def test_migration_rejects_destination_aliasing_source(tmp_path):
             migration_id="bad-path",
             now=NOW,
         )
+
+
+def test_migration_digest_includes_results_schema_changes(tmp_path):
+    match_path, scheduler_path = make_sources(tmp_path)
+    destination = tmp_path / "new-results.sqlite"
+    kwargs = dict(
+        match_database=match_path,
+        scheduler_database=scheduler_path,
+        destination_database=destination,
+        migration_id="migration-schema-conflict",
+        now=NOW,
+    )
+    migrate_legacy_results(**kwargs)
+    # A new index changes the results-owned schema even when all rows are identical.
+    with sqlite3.connect(match_path) as db:
+        db.execute(
+            "CREATE INDEX idx_test_schema_change ON match_observations(match_id)"
+        )
+    with pytest.raises(ValueError, match="different source digests"):
+        migrate_legacy_results(**kwargs)
