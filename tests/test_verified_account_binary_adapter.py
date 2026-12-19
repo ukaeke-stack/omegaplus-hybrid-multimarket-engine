@@ -39,7 +39,7 @@ def _authenticated_result(source, score=(2, 1)):
     )
     record = MatchRecord(
         match_id="match-1", kickoff_utc=KICKOFF, competition="Test League",
-        home_team="Home", away_team="Away", home_goals=2, away_goals=1,
+        home_team="Home", away_team="Away", home_goals=score[0], away_goals=score[1],
         source=source, retrieved_at_utc=SETTLED,
     )
     return AccountAuthenticatedFinalResult(
