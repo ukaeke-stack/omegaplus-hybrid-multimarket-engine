@@ -169,6 +169,37 @@ def migrate_legacy_results(
                     if prior["source_digest"] != source_digest:
                         db.rollback()
                         raise ValueError("migration ID already exists with different source digests")
+                    # A matching migration marker alone is not proof of a complete
+                    # destination. Verify its manifest, per-table archive counts,
+                    # and database integrity before treating a retry as successful.
+                    manifest = db.execute(
+                        """SELECT source_digest,row_counts_json FROM legacy_results_migration_manifest
+                           WHERE migration_id=?""",
+                        (migration_id,),
+                    ).fetchone()
+                    if manifest is None or manifest["source_digest"] != source_digest:
+                        db.rollback()
+                        raise RuntimeError("existing migration manifest is missing or inconsistent")
+                    try:
+                        recorded_counts = json.loads(manifest["row_counts_json"])
+                    except (TypeError, json.JSONDecodeError) as exc:
+                        db.rollback()
+                        raise RuntimeError("existing migration row-count manifest is invalid") from exc
+                    if recorded_counts != counts:
+                        db.rollback()
+                        raise RuntimeError("existing migration row-count manifest does not match sources")
+                    actual_rows = db.execute(
+                        """SELECT source_table,COUNT(*) AS n FROM legacy_results_migration_rows
+                           WHERE migration_id=? GROUP BY source_table""",
+                        (migration_id,),
+                    ).fetchall()
+                    actual_counts = {row["source_table"]: int(row["n"]) for row in actual_rows}
+                    if actual_counts != counts:
+                        db.rollback()
+                        raise RuntimeError("existing migration archive is incomplete or inconsistent")
+                    if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                        db.rollback()
+                        raise RuntimeError("existing destination SQLite integrity check failed")
                     db.commit()
                     return {"status": "already_migrated", "migration_id": migration_id,
                             "source_digest": source_digest, "row_counts": counts}
