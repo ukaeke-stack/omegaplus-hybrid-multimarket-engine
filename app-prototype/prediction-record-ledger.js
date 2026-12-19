@@ -104,7 +104,10 @@
      const validCorrection=prior
       ? correction===prior.event_id&&typeof event.correction_reason==="string"&&!!event.correction_reason.trim()
       : correction===null&&event.correction_reason===null;
-     if(!publication||event.fixture_id!==publication.fixture_id||!iso(event.settled_at)||!Number.isInteger(event.home_score)||event.home_score<0||!Number.isInteger(event.away_score)||event.away_score<0||!["won","lost","void"].includes(event.outcome)||!validateEvidence(event.evidence)||!validCorrection)throw new Error("Stored prediction ledger contains an invalid settlement event.");
+     const isOver25=publication&&(publication.market==="over_2_5"||publication.selection.toLowerCase().includes("over 2.5"));
+     const expectedOutcome=isOver25?(event.home_score+event.away_score>2?"won":"lost"):null;
+     const outcomeMatches=expectedOutcome===null||event.outcome==="void"||event.outcome===expectedOutcome;
+     if(!publication||event.fixture_id!==publication.fixture_id||!iso(event.settled_at)||!Number.isInteger(event.home_score)||event.home_score<0||!Number.isInteger(event.away_score)||event.away_score<0||!["won","lost","void"].includes(event.outcome)||!outcomeMatches||!validateEvidence(event.evidence)||!validCorrection)throw new Error("Stored prediction ledger contains an invalid settlement event.");
      history.push(event);
     }else throw new Error("Stored prediction ledger contains an unsupported event type.");
    }
