@@ -74,6 +74,14 @@ class ShadowOperationsJournal:
                 alert_code TEXT NOT NULL,
                 details_json TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS operation_event_keys (
+                event_key TEXT PRIMARY KEY,
+                event_id INTEGER NOT NULL UNIQUE REFERENCES operation_events(event_id)
+            );
+            CREATE TRIGGER IF NOT EXISTS operation_event_keys_no_update
+              BEFORE UPDATE ON operation_event_keys BEGIN SELECT RAISE(ABORT, 'event keys are append-only'); END;
+            CREATE TRIGGER IF NOT EXISTS operation_event_keys_no_delete
+              BEFORE DELETE ON operation_event_keys BEGIN SELECT RAISE(ABORT, 'event keys are append-only'); END;
             CREATE TRIGGER IF NOT EXISTS operation_events_no_update
               BEFORE UPDATE ON operation_events BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
             CREATE TRIGGER IF NOT EXISTS operation_events_no_delete
@@ -103,6 +111,55 @@ class ShadowOperationsJournal:
                  run_id, event_type, status, error_code, int(retryable), attempt, payload),
             )
             return int(cursor.lastrowid)
+
+    def record_once(self, *, event_key: str, occurred_at_utc: datetime, run_id: str,
+                    event_type: str, status: str, error_code: str | None = None,
+                    retryable: bool = False, attempt: int = 1,
+                    details: Mapping[str, Any] | None = None) -> int:
+        """Append an operational event once; identical recovery calls are idempotent."""
+        if not isinstance(event_key, str) or not event_key.strip():
+            raise ValueError("event_key must be non-empty")
+        if occurred_at_utc.tzinfo is None or occurred_at_utc.utcoffset() is None:
+            raise ValueError("occurred_at_utc must be timezone-aware")
+        if not run_id.strip() or not event_type.strip() or not status.strip():
+            raise ValueError("run_id, event_type and status are required")
+        if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 1:
+            raise ValueError("attempt must be a positive integer")
+        payload = json.dumps(dict(details or {}), sort_keys=True, separators=(",", ":"), allow_nan=False)
+        occurred = occurred_at_utc.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                existing = self._db.execute(
+                    """SELECT e.event_id,e.occurred_at_utc,e.run_id,e.event_type,e.status,
+                              e.error_code,e.retryable,e.attempt,e.details_json
+                       FROM operation_event_keys k JOIN operation_events e USING(event_id)
+                       WHERE k.event_key=?""", (event_key,)
+                ).fetchone()
+                expected = (occurred, run_id, event_type, status, error_code,
+                            int(retryable), attempt, payload)
+                if existing is not None:
+                    actual = tuple(existing[key] for key in (
+                        "occurred_at_utc", "run_id", "event_type", "status",
+                        "error_code", "retryable", "attempt", "details_json"))
+                    if actual != expected:
+                        raise ValueError("event_key already exists with different event content")
+                    self._db.execute("COMMIT")
+                    return int(existing["event_id"])
+                cursor = self._db.execute(
+                    """INSERT INTO operation_events
+                       (occurred_at_utc,run_id,event_type,status,error_code,retryable,attempt,details_json)
+                       VALUES (?,?,?,?,?,?,?,?)""",
+                    (occurred, run_id, event_type, status, error_code, int(retryable), attempt, payload),
+                )
+                event_id = int(cursor.lastrowid)
+                self._db.execute("INSERT INTO operation_event_keys VALUES (?,?)", (event_key, event_id))
+                self._db.execute("COMMIT")
+                return event_id
+            except Exception:
+                if self._db.in_transaction:
+                    self._db.execute("ROLLBACK")
+                raise
 
     def alert(self, *, occurred_at_utc: datetime, severity: str,
               alert_code: str, details: Mapping[str, Any]) -> int:
