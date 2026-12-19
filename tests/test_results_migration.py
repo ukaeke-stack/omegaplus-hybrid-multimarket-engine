@@ -221,3 +221,53 @@ def test_migration_rejects_unapproved_results_schema_objects(tmp_path, ddl):
             migration_id="migration-unapproved-schema",
             now=NOW,
         )
+
+def test_migration_rejects_changed_table_check_constraint(tmp_path):
+    match_path, scheduler_path = make_sources(tmp_path)
+    with sqlite3.connect(match_path) as db:
+        db.execute("ALTER TABLE match_observations RENAME TO match_observations_legacy")
+        db.execute(
+            """CREATE TABLE match_observations (
+                observation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                match_id TEXT NOT NULL,
+                kickoff_utc TEXT NOT NULL,
+                competition TEXT NOT NULL,
+                home_team TEXT NOT NULL,
+                away_team TEXT NOT NULL,
+                home_goals INTEGER NOT NULL CHECK(home_goals > 0),
+                away_goals INTEGER NOT NULL CHECK(away_goals >= 0),
+                source TEXT NOT NULL,
+                retrieved_at_utc TEXT NOT NULL,
+                observation_fingerprint TEXT NOT NULL UNIQUE,
+                inserted_at_utc TEXT NOT NULL DEFAULT
+                    (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+            )"""
+        )
+        db.execute(
+            """INSERT INTO match_observations
+               SELECT * FROM match_observations_legacy"""
+        )
+        db.execute("DROP TABLE match_observations_legacy")
+        db.execute(
+            """CREATE INDEX idx_match_observations_match_source
+               ON match_observations(match_id, source, retrieved_at_utc)"""
+        )
+        db.execute(
+            """CREATE TRIGGER match_observations_no_update
+               BEFORE UPDATE ON match_observations
+               BEGIN SELECT RAISE(ABORT, 'match observations are append-only'); END"""
+        )
+        db.execute(
+            """CREATE TRIGGER match_observations_no_delete
+               BEFORE DELETE ON match_observations
+               BEGIN SELECT RAISE(ABORT, 'match observations are append-only'); END"""
+        )
+
+    with pytest.raises(ValueError, match="unsupported legacy results schema contract"):
+        migrate_legacy_results(
+            match_database=match_path,
+            scheduler_database=scheduler_path,
+            destination_database=tmp_path / "new-results.sqlite",
+            migration_id="migration-changed-check",
+            now=NOW,
+        )
