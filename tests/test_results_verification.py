@@ -299,6 +299,80 @@ def test_verified_consensus_rejects_missing_or_relabelled_evidence():
         replace(valid, source_ids=("provider-a", "provider-c"))
 
 
+def test_persisted_consensus_snapshot_rejects_tampered_score_source_and_timestamp():
+    from dataclasses import replace
+
+    valid = reconcile_result_sources(
+        [result("provider-a"), result("provider-b")], policy()
+    )
+    snapshot = {
+        "consensus_fingerprint": valid.consensus_fingerprint,
+        "policy_version": valid.policy_version,
+        "source_ids": list(valid.source_ids),
+        "evidence_records": [
+            {
+                "source_id": item.source,
+                "match_id": item.match_id,
+                "competition": item.competition,
+                "home_team": item.home_team,
+                "away_team": item.away_team,
+                "kickoff_utc": item.kickoff_utc.isoformat(),
+                "home_goals": item.home_goals,
+                "away_goals": item.away_goals,
+                "retrieved_at_utc": item.retrieved_at_utc.isoformat(),
+            }
+            for item in valid.evidence_records
+        ],
+    }
+
+    def restore(data):
+        records = tuple(
+            MatchRecord(
+                match_id=item["match_id"],
+                kickoff_utc=datetime.fromisoformat(item["kickoff_utc"]),
+                competition=item["competition"],
+                home_team=item["home_team"],
+                away_team=item["away_team"],
+                home_goals=item["home_goals"],
+                away_goals=item["away_goals"],
+                source=item["source_id"],
+                retrieved_at_utc=datetime.fromisoformat(item["retrieved_at_utc"]),
+            )
+            for item in data["evidence_records"]
+        )
+        first = records[0]
+        canonical = MatchRecord(
+            match_id=first.match_id, kickoff_utc=first.kickoff_utc,
+            competition=first.competition, home_team=first.home_team,
+            away_team=first.away_team, home_goals=first.home_goals,
+            away_goals=first.away_goals,
+            source=f"consensus:{data['consensus_fingerprint']}",
+            retrieved_at_utc=max(item.retrieved_at_utc for item in records),
+        )
+        return VerifiedResultConsensus(
+            match_record=canonical, source_ids=tuple(data["source_ids"]),
+            consensus_fingerprint=data["consensus_fingerprint"],
+            policy_version=data["policy_version"], evidence_records=records,
+        )
+
+    assert restore(json.loads(json.dumps(snapshot))).consensus_fingerprint == valid.consensus_fingerprint
+    tampered_score = json.loads(json.dumps(snapshot))
+    tampered_score["evidence_records"][0]["home_goals"] += 1
+    with pytest.raises(ValueError, match="disagree on full-time score"):
+        restore(tampered_score)
+
+    tampered_source = json.loads(json.dumps(snapshot))
+    tampered_source["evidence_records"][0]["source_id"] = "provider-c"
+    with pytest.raises(ValueError, match="source_ids must exactly match"):
+        restore(tampered_source)
+
+    tampered_time = json.loads(json.dumps(snapshot))
+    tampered_time["evidence_records"][0]["retrieved_at_utc"] = (
+        KICKOFF + timedelta(hours=9)
+    ).isoformat()
+    with pytest.raises(ValueError, match="fingerprint does not match"):
+        restore(tampered_time)
+
 def test_verified_consensus_rejects_retrieval_before_kickoff():
     from dataclasses import replace
 
