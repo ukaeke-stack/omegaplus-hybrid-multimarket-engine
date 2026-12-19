@@ -333,6 +333,62 @@ class ShadowForecastLedger:
                 self._connection.execute("ROLLBACK")
                 raise
 
+    def settle_from_verified_consensus(
+        self,
+        market_id: str,
+        candidate_id: str,
+        consensus: object,
+    ) -> dict:
+        """Settle only from a result consensus produced by the reconciliation layer.
+
+        This enforces the application boundary and preserves the consensus
+        fingerprint and contributing source IDs in settlement provenance.
+        It does not replace authentication inside the provider adapters.
+        """
+        from omegaplus_engine.data.results_verification import VerifiedResultConsensus
+
+        if not isinstance(consensus, VerifiedResultConsensus):
+            raise ValueError("consensus must be a VerifiedResultConsensus")
+        if (
+            not isinstance(consensus.consensus_fingerprint, str)
+            or not consensus.consensus_fingerprint.startswith("sha256:")
+            or len(consensus.consensus_fingerprint) != 71
+            or not isinstance(consensus.policy_version, str)
+            or not consensus.policy_version.strip()
+            or not isinstance(consensus.source_ids, tuple)
+            or len(consensus.source_ids) < 2
+            or len(set(consensus.source_ids)) != len(consensus.source_ids)
+            or any(not isinstance(source, str) or not source.strip() for source in consensus.source_ids)
+        ):
+            raise ValueError("consensus provenance metadata is invalid")
+        expected_source = f"consensus:{consensus.consensus_fingerprint}"
+        if consensus.match_record.source != expected_source:
+            raise ValueError("consensus record fingerprint does not match its provenance metadata")
+        provenance = json.dumps(
+            {
+                "consensus_fingerprint": consensus.consensus_fingerprint,
+                "policy_version": consensus.policy_version,
+                "source_ids": list(consensus.source_ids),
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        return self.settle_from_match_record(
+            market_id,
+            candidate_id,
+            MatchRecord(
+                match_id=consensus.match_record.match_id,
+                kickoff_utc=consensus.match_record.kickoff_utc,
+                competition=consensus.match_record.competition,
+                home_team=consensus.match_record.home_team,
+                away_team=consensus.match_record.away_team,
+                home_goals=consensus.match_record.home_goals,
+                away_goals=consensus.match_record.away_goals,
+                source=f"verified-consensus:{provenance}",
+                retrieved_at_utc=consensus.match_record.retrieved_at_utc,
+            ),
+        )
+
     def settle_from_match_record(
         self,
         market_id: str,
