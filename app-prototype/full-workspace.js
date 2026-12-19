@@ -200,14 +200,14 @@
       const name = actionEl.dataset.workspaceAction;
       if (name === "legacy-fixtures" || name === "legacy-builder" || name === "legacy-history" || name === "legacy-command") {
         const view = name === "legacy-fixtures" ? "fixtures" : name === "legacy-builder" ? "builder" : name === "legacy-history" ? "history" : "command";
-        if (view === "fixtures" && typeof window.OmegaLegacyFixtureView?.showFixtures === "function") {
-          // Delegate the handoff to the legacy shell's canonical navigator so
-          // visibility, navigation state and fixture rendering stay in sync.
-          window.OmegaLegacyFixtureView.showFixtures();
+        if (typeof window.OmegaLegacyFixtureView?.showView === "function") {
+          // Delegate every legacy handoff to the canonical navigator so view
+          // visibility, active navigation, page title and view initialization stay in sync.
+          window.OmegaLegacyFixtureView.showView(view);
         } else {
           document.querySelectorAll(".content > .view").forEach((el) => el.classList.toggle("active", el.id === "view-" + view));
           document.querySelectorAll(".sidebar .nav-item").forEach((el) => el.classList.toggle("active", el.dataset.view === view));
-          $("page-name").textContent = view === "fixtures" ? "Fixtures" : "Multi-Match Builder";
+          $("page-name").textContent = view === "fixtures" ? "Fixtures" : view === "history" ? "Request History" : view === "command" ? "Command Centre" : "Multi-Match Builder";
           window.scrollTo({top:0,behavior:"auto"});
         }
       } else if (name === "clear-chat") {
