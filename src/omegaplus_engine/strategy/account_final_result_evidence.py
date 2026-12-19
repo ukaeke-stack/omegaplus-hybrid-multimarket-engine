@@ -1,7 +1,10 @@
 """Account settlement input bound to the signed canonical provider payload."""
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import base64
+import hashlib
 import json
+from urllib.parse import urlsplit
 
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.data.result_evidence import VerifiedResultPayload
@@ -48,8 +51,32 @@ class AccountAuthenticatedFinalResult:
             payload = json.loads(self.provider_payload.raw_body)
             if not isinstance(payload, dict):
                 raise TypeError("payload must be an object")
-            if "response" in payload:
-                if self.provider_payload.source_id != "api-football":
+            if payload.get("attestation_schema") == "omegaplus.api-football.capture.v1":
+                if self.provider_payload.source_id != "api-football" or payload.get("source_id") != "api-football":
+                    raise TypeError("capture attestation source identity mismatch")
+                if payload.get("key_id") != self.provider_payload.key_id or payload.get("http_status") != 200:
+                    raise TypeError("capture attestation key or HTTP status mismatch")
+                correlation = payload.get("request_correlation_id")
+                if not isinstance(correlation, str) or not correlation.strip():
+                    raise TypeError("capture attestation correlation ID is missing")
+                request_url = payload.get("request_url")
+                parsed_url = urlsplit(request_url) if isinstance(request_url, str) else None
+                if parsed_url is None or parsed_url.scheme != "https" or parsed_url.hostname != "v3.football.api-sports.io":
+                    raise TypeError("capture attestation request URL is not the API-Football HTTPS endpoint")
+                retrieved = datetime.fromisoformat(str(payload.get("retrieved_at_utc", "")).replace("Z", "+00:00"))
+                if retrieved.tzinfo is None or retrieved.utcoffset() is None or retrieved.astimezone(timezone.utc) > self.provider_payload.verified_at_utc:
+                    raise TypeError("capture attestation retrieval time is invalid")
+                encoded_body = payload.get("response_body_base64")
+                if not isinstance(encoded_body, str):
+                    raise TypeError("capture attestation response bytes are missing")
+                response_body = base64.b64decode(encoded_body, validate=True)
+                response_digest = hashlib.sha256(response_body).hexdigest()
+                if payload.get("response_sha256") != response_digest:
+                    raise TypeError("capture attestation response digest mismatch")
+                payload = json.loads(response_body)
+                if not isinstance(payload, dict):
+                    raise TypeError("attested provider response must be an object")
+            if "response" in payload:                if self.provider_payload.source_id != "api-football":
                     raise TypeError("API-Football payload must use the configured api-football source identity")
                 response = payload["response"]
                 errors = payload.get("errors", [])
