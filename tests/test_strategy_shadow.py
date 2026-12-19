@@ -325,3 +325,30 @@ def test_health_window_fingerprint_is_scoped_to_selected_fixture_window():
     assert second.sample_size == 4
     assert first.evidence_fingerprint != second.evidence_fingerprint
     ledger.close()
+
+
+
+def test_settlement_integrity_audit_detects_persisted_column_and_fingerprint_tampering():
+    ledger = ShadowForecastLedger()
+    item, benchmark = candidate(), candidate(180)
+    record(ledger, item, benchmark, 0)
+    kickoff = NOW + timedelta(days=1)
+    ledger.settle_fixture(
+        item.market_id, item.candidate_id, "fixture-0",
+        outcome=True, source_provenance="official-results:test",
+        settled_at_utc=kickoff + timedelta(hours=3),
+        retrieved_at_utc=kickoff + timedelta(hours=4),
+    )
+    clean = ledger.audit_settlement_integrity(item.market_id, item.candidate_id)
+    assert clean["valid"] is True
+    assert clean["forecast_count"] == clean["settlement_count"] == 1
+
+    ledger._connection.execute("DROP TRIGGER shadow_settlements_no_update")
+    ledger._connection.execute(
+        "UPDATE shadow_settlements SET outcome=0 WHERE market_id=? AND candidate_id=? AND match_id=?",
+        (item.market_id, item.candidate_id, "fixture-0"),
+    )
+    tampered = ledger.audit_settlement_integrity(item.market_id, item.candidate_id)
+    assert tampered["valid"] is False
+    assert any("fingerprint mismatch" in error["error"] for error in tampered["errors"])
+    ledger.close()
