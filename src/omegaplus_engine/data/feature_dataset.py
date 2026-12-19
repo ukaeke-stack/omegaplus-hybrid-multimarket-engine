@@ -11,6 +11,9 @@ from datetime import datetime
 from typing import Sequence
 
 from omegaplus_engine.data.schema_v2 import CanonicalMatchV2, to_feature_match_record
+from omegaplus_engine.data.feature_snapshot import (
+    FeatureValueSnapshot, build_feature_value_snapshot,
+)
 from omegaplus_engine.data.team_mapping import TeamMapping
 from omegaplus_engine.features.pre_match import build_team_form_features
 
@@ -117,4 +120,26 @@ def build_v2_feature_dataset(
         input_rows=len(records),
         timestamped_rows=len(timestamped),
         date_only_excluded=len(records) - len(timestamped),
+    )
+
+
+def snapshot_feature_dataset(
+    dataset: FeatureDataset,
+    *,
+    dataset_id: str,
+    feature_generation_version: str,
+    source_dataset_sha256: str,
+) -> FeatureValueSnapshot:
+    """Create a model-input-only integrity snapshot from a built feature dataset.
+
+    The snapshot builder selects pre-match identity/features and deliberately
+    excludes target labels and final scores held on FeatureExample.
+    """
+    if not isinstance(dataset, FeatureDataset):
+        raise ValueError("dataset must be a FeatureDataset")
+    return build_feature_value_snapshot(
+        dataset.examples,
+        dataset_id=dataset_id,
+        feature_generation_version=feature_generation_version,
+        source_dataset_sha256=source_dataset_sha256,
     )
