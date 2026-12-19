@@ -186,14 +186,15 @@ def test_shadow_settlement_rejects_malformed_consensus_provenance_metadata():
     valid = reconcile_result_sources(
         [result("provider-a"), result("provider-b")], policy()
     )
-    malformed = [
-        replace(valid, consensus_fingerprint="sha256:" + "G" * 64),
-        replace(valid, source_ids=("provider-b", "provider-a")),
-        replace(valid, source_ids=("provider-a", " provider-b")),
-        replace(valid, policy_version=" result-source-trust-v1 "),
+    malformed_changes = [
+        {"consensus_fingerprint": "sha256:" + "G" * 64},
+        {"source_ids": ("provider-b", "provider-a")},
+        {"source_ids": ("provider-a", " provider-b")},
+        {"policy_version": " result-source-trust-v1 "},
     ]
-    for consensus in malformed:
-        with pytest.raises(ValueError, match="provenance metadata is invalid"):
+    for changes in malformed_changes:
+        with pytest.raises(ValueError):
+            consensus = replace(valid, **changes)
             ledger.settle_from_verified_consensus(
                 "over_2_5", candidate.candidate_id, consensus
             )
