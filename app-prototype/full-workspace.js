@@ -63,22 +63,35 @@
   }
   function readLocalPredictionEvents() {
     try {
-      if (!window.OmegaPredictionRecordLedger || !window.localStorage) return [];
-      return window.OmegaPredictionRecordLedger.createStorageRepository(window.localStorage, "omegaplus.prediction-ledger.v1").list();
-    } catch (_) { return []; }
+      if (!window.OmegaPredictionRecordLedger || !window.localStorage) return {available:false,events:[],error:"Prediction ledger module or browser storage is unavailable."};
+      return {available:true,events:window.OmegaPredictionRecordLedger.createStorageRepository(window.localStorage, "omegaplus.prediction-ledger.v1").list()};
+    } catch (error) {
+      return {available:false,events:[],error:error && error.message ? error.message : "Stored prediction ledger could not be validated."};
+    }
+  }
+  function predictionAccuracy(records) {
+    const outcomes=records.map((record)=>record.settlement).filter(Boolean);
+    const wins=outcomes.filter((item)=>item.outcome==="won").length;
+    const losses=outcomes.filter((item)=>item.outcome==="lost").length;
+    const decided=wins+losses;
+    return {wins,losses,voids:outcomes.filter((item)=>item.outcome==="void").length,decided,accuracy:decided?((wins/decided)*100).toFixed(1)+"%":"—"};
   }
   function predictionRecordsPanel(key) {
-    const events = readLocalPredictionEvents();
+    const snapshot = readLocalPredictionEvents();
+    const events = snapshot.events;
+    if (!snapshot.available) return panel("Prediction ledger unavailable","The local ledger could not be read safely.",emptyState("Local records unavailable",snapshot.error,"LOCAL LEDGER · VALIDATION FAILED"));
     const publications = events.filter((event) => event.event_type === "selection_published");
     const settlements = events.filter((event) => event.event_type === "selection_settled");
     const latest = new Map();
     settlements.forEach((event) => latest.set(event.record_id, event));
     const records = publications.map((publication) => ({publication, settlement:latest.get(publication.record_id)}));
     const visible = key === "settled" ? records.filter((record) => record.settlement) : records;
-    const title = key === "settled" ? "Settled prediction record" : "Daily OMEGAPLUS picks";
-    const description = key === "settled" ? "Local settlement events linked to their original publication records." : "Selections recorded in this browser's local prediction ledger.";
+    const title = key === "settled" ? "Settled prediction record" : key === "performance" ? "Local prediction performance" : "Daily OMEGAPLUS picks";
+    const description = key === "settled" ? "Local settlement events linked to their original publication records." : key === "performance" ? "Descriptive accuracy calculated only from this browser's local ledger. It is not server-verified." : "Selections recorded in this browser's local prediction ledger.";
+    const metrics = predictionAccuracy(records);
     let body = '<div class="ow-source-banner"><b>LOCAL BROWSER RECORDS ONLY</b><span>These records are stored on this device. They are not server-confirmed, synchronized, tamper-resistant or production performance data.</span></div>';
-    if (!visible.length) body += emptyState(key === "settled" ? "No locally recorded settlements" : "No locally published picks", "No matching publication events exist in this browser's ledger. No external tips or reconstructed selections are displayed.", "BROWSER LOCAL STORAGE");
+    if (key === "performance") body += '<div class="ow-stat-grid">' + stat("Decided outcomes",String(metrics.decided),"Wins and losses · void excluded") + stat("Wins",String(metrics.wins),"Local settlement events") + stat("Losses",String(metrics.losses),"Local settlement events") + stat("Accuracy",metrics.accuracy,"Local-only · not independently verified") + '</div><div class="ow-note"><b>ROI is unavailable</b><span>Odds and stake records are not part of this ledger. No return figure is estimated.</span></div>';
+    if (!visible.length) body += emptyState(key === "settled" ? "No locally recorded settlements" : key === "performance" ? "No settled selections to evaluate" : "No locally published picks", "No matching publication events exist in this browser's ledger. No external tips or reconstructed selections are displayed.", "BROWSER LOCAL STORAGE");
     else body += '<div class="ow-feature-grid">' + visible.map(({publication:p,settlement:s}) => {
       const evidence = (p.evidence || []).map((item) => '<small>Publication evidence: ' + safe(item.source) + ' · Captured ' + safe(item.captured_at) + ' · Ref: ' + safe(item.reference) + '</small>').join("");
       const settlementEvidence = s ? (s.evidence || []).map((item) => '<small>Settlement evidence: ' + safe(item.source) + ' · Captured ' + safe(item.captured_at) + ' · Ref: ' + safe(item.reference) + '</small>').join("") : "";
@@ -88,13 +101,17 @@
     return panel(title, description, body);
   }
   function renderTips() {
-    const events = readLocalPredictionEvents();
+    const snapshot = readLocalPredictionEvents();
+    const events = snapshot.events;
     const published = events.filter((event) => event.event_type === "selection_published");
     const settled = events.filter((event) => event.event_type === "selection_settled");
+    const records = published.map((publication) => ({publication,settlement:settled.filter((event)=>event.record_id===publication.record_id).slice(-1)[0] || null}));
+    const metrics = predictionAccuracy(records);
     return hero("PREDICTION RECORD","Tips & Results","Review locally recorded OMEGAPLUS selections, inspect their evidence and track verified settlements.") +
+      '<div class="ow-source-banner"><b>'+(snapshot.available?"LOCAL BROWSER LEDGER":"LOCAL LEDGER UNAVAILABLE")+'</b><span>'+(snapshot.available?"Records are device-local and are not server-confirmed or synchronized.":"The local ledger could not be validated: "+safe(snapshot.error))+'</span></div>' +
       '<div class="ow-tabbar" role="tablist" aria-label="Prediction records"><button type="button" id="ow-tips-tab-daily" role="tab" aria-selected="true" aria-controls="ow-tips-panel" tabindex="0" class="active" data-local-tab="daily">Daily Picks</button><button type="button" id="ow-tips-tab-settled" role="tab" aria-selected="false" aria-controls="ow-tips-panel" tabindex="-1" data-local-tab="settled">Settled Record</button><button type="button" id="ow-tips-tab-performance" role="tab" aria-selected="false" aria-controls="ow-tips-panel" tabindex="-1" data-local-tab="performance">Performance</button></div>' +
       '<div id="ow-tips-panel" role="tabpanel" aria-labelledby="ow-tips-tab-daily" tabindex="0">' + predictionRecordsPanel("daily") + '</div>' +
-      '<div class="ow-stat-grid">' + stat("Published selections",String(published.length),"Local ledger only") + stat("Settled selections",String(settled.length),"Local ledger only") + stat("Accuracy","—","Requires server-verified settlements") + stat("Return / ROI","—","Requires verified odds and stake records") + '</div>';
+      '<div class="ow-stat-grid" id="ow-tips-summary">' + stat("Published selections",snapshot.available?String(published.length):"—","Local ledger only") + stat("Settled selections",snapshot.available?String(settled.length):"—","Local ledger only") + stat("Accuracy",snapshot.available?metrics.accuracy:"—",snapshot.available?"Local-only · void excluded":"Ledger unavailable") + stat("Return / ROI","—","Requires verified odds and stake records") + '</div>';
   }
   function renderCompetitions() {
     return hero("COMPETITION CENTRE","Competitions","Explore league tables, fixtures, form, statistical leaders and season trends.") + sourceBanner() +
@@ -293,7 +310,7 @@
           performance: {title:"Prediction performance", description:"Accuracy, market-level performance and return metrics calculated from published selections with verified settlement and price records.", emptyTitle:"Performance cannot yet be calculated", emptyBody:"Verified published selections, settled outcomes and recorded odds are required. No accuracy or ROI figure is estimated from incomplete records.", status:"PERFORMANCE DATA · INSUFFICIENT"}
         };
         const view = recordViews[key] || recordViews.daily;
-        host.innerHTML = key === "daily" || key === "settled" ? predictionRecordsPanel(key) : panel(view.title, view.description, emptyState(view.emptyTitle, view.emptyBody, view.status));
+        host.innerHTML = predictionRecordsPanel(key);
         host.setAttribute("aria-labelledby", tab.id);
       }
       if (host && tab.dataset.projectionTab) { host.innerHTML = panel(tab.textContent, "OMEGAPLUS model research", emptyState("No model output available","The production model endpoint is not connected.")); host.setAttribute("aria-labelledby", tab.id); }
