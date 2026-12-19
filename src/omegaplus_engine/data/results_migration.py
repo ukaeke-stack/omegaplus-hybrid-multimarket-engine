@@ -111,8 +111,12 @@ def migrate_legacy_results(
     if not isinstance(migration_id, str) or not migration_id.strip():
         raise ValueError("migration_id must be non-empty")
     stamp = _stamp(now)
-    match_path = Path(match_database).resolve()
-    scheduler_path = Path(scheduler_database).resolve()
+    raw_match_path = Path(match_database)
+    raw_scheduler_path = Path(scheduler_database)
+    if raw_match_path.is_symlink() or raw_scheduler_path.is_symlink():
+        raise ValueError("legacy source database paths must not be symlinks")
+    match_path = raw_match_path.resolve()
+    scheduler_path = raw_scheduler_path.resolve()
     destination_path = Path(destination_database).resolve()
     if len({match_path, scheduler_path, destination_path}) != 3:
         raise ValueError("source and destination database paths must be distinct")
