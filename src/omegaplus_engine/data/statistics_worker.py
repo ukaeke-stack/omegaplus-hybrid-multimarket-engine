@@ -14,7 +14,7 @@ import os
 from pathlib import Path
 import sqlite3
 import threading
-import time
+from contextlib import closing
 from typing import Callable
 from zoneinfo import ZoneInfo
 
@@ -55,7 +55,7 @@ class StatisticsBackfillState:
         if str(database_path) == ":memory:":
             raise ValueError("statistics worker state requires durable file-backed SQLite")
         self.path = str(database_path)
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS statistics_fixture_state (
                     fixture_id INTEGER PRIMARY KEY CHECK(fixture_id > 0),
@@ -310,7 +310,8 @@ class StatisticsBackfillWorker:
                     any(row["team_id"] == team_id for row in snapshot)
                     for team_id in teams
                 ):
-                    self.state.record(fixture_id, status="complete", now=now)
+                    if self.state.is_due(fixture_id, now=now):
+                        self.state.record(fixture_id, status="complete", now=now)
                     continue
                 if self.state.is_due(fixture_id, now=now):
                     selected = fixture_id
