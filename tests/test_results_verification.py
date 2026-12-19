@@ -198,3 +198,37 @@ def test_shadow_settlement_rejects_malformed_consensus_provenance_metadata():
                 "over_2_5", candidate.candidate_id, consensus
             )
     ledger.close()
+
+
+def test_verified_consensus_rejects_forged_or_malformed_metadata_at_construction():
+    from dataclasses import replace
+    from omegaplus_engine.data.results_verification import VerifiedResultConsensus
+
+    valid = reconcile_result_sources(
+        [result("provider-a"), result("provider-b")], policy()
+    )
+    invalid = [
+        {"consensus_fingerprint": "sha256:" + "G" * 64},
+        {"policy_version": " untrimmed "},
+        {"source_ids": ("provider-b", "provider-a")},
+        {"source_ids": ("provider-a", "provider-a")},
+        {"source_ids": ["provider-a", "provider-b"]},
+        {"match_record": result("provider-a")},
+    ]
+    for changes in invalid:
+        with pytest.raises(ValueError):
+            replace(valid, **changes)
+
+
+def test_verified_consensus_rejects_retrieval_before_kickoff():
+    from dataclasses import replace
+
+    valid = reconcile_result_sources(
+        [result("provider-a"), result("provider-b")], policy()
+    )
+    malformed_record = replace(
+        valid.match_record,
+        retrieved_at_utc=KICKOFF - timedelta(seconds=1),
+    )
+    with pytest.raises(ValueError, match="retrieval must not precede kickoff"):
+        replace(valid, match_record=malformed_record)
