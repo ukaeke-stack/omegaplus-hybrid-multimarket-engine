@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 import math
@@ -16,10 +17,30 @@ from collections.abc import Iterable
 
 
 _TOKEN = re.compile(r"[^a-z0-9]+")
+_NUMERIC_LINE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$")
 
 
 def _token(value: str) -> str:
     return _TOKEN.sub("_", value.strip().lower()).strip("_")
+
+
+def _canonical_line(value: str | None) -> str:
+    """Normalize numeric provider lines without enumerating allowed thresholds.
+
+    Numeric formatting variants such as 20.50 and 20.5 describe the same line.
+    Non-numeric provider labels remain distinct normalized text contracts.
+    """
+    if value is None or not value.strip():
+        return ""
+    raw = value.strip()
+    if _NUMERIC_LINE.fullmatch(raw):
+        try:
+            number = Decimal(raw)
+        except InvalidOperation:
+            return _token(raw)
+        if number.is_finite():
+            return format(number.normalize(), "f")
+    return _token(raw)
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +74,8 @@ class ProviderMarketOffer:
         for name in ("provider", "external_market_id", "event_scope", "family", "period", "settlement_rules"):
             if not getattr(self, name).strip():
                 raise ValueError(f"{name} must be non-empty")
+        if self.line is not None and (not isinstance(self.line, str) or not self.line.strip()):
+            raise ValueError("line must be None or a non-empty provider line string")
         if not self.selection_schema or len(set(self.selection_schema)) != len(self.selection_schema):
             raise ValueError("selection_schema must contain unique selections")
         for name in ("data_coverage", "settlement_reliability", "source_quality", "competition_coverage", "usefulness"):
@@ -102,7 +125,7 @@ def canonical_contract(offer: ProviderMarketOffer) -> str:
         "event_scope": _token(offer.event_scope),
         "family": _token(offer.family),
         "selection_schema": sorted(_token(x) for x in offer.selection_schema),
-        "line": _token(offer.line or ""),
+        "line": _canonical_line(offer.line),
         "period": _token(offer.period),
         "settlement_rules": _token(offer.settlement_rules),
     }
@@ -130,8 +153,6 @@ def discover_markets(
     discovered: list[DiscoveredMarket] = []
     for contract, rows in grouped.items():
         reasons: list[str] = []
-        # Unapproved listings cannot poison or improve the evidence of an
-        # otherwise valid contract. Only authorized feeds contribute to gates.
         trusted_rows = [
             row for row in rows
             if row.source_authorized and row.provider in policy.authorized_providers
@@ -139,9 +160,6 @@ def discover_markets(
         if not trusted_rows:
             reasons.append("provider_not_in_admin_allowlist")
         evidence_rows = trusted_rows or rows
-        # Conservative aggregation: weakest authorized-provider evidence governs
-        # quality gates; sample size uses the strongest independently verified
-        # feed because cross-provider samples may overlap.
         coverage = min(row.data_coverage for row in evidence_rows)
         reliability = min(row.settlement_reliability for row in evidence_rows)
         sample_size = max(row.sample_size for row in evidence_rows)
