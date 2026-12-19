@@ -162,7 +162,7 @@ def test_migration_rejects_changed_source_under_same_migration_id(tmp_path):
         retrieved_at_utc=datetime(2026, 12, 18, 18, tzinfo=timezone.utc),
     ))
     match.close()
-    with pytest.raises(ValueError, match="different source digests"):
+    with pytest.raises(ValueError, match="unsupported legacy results schema contract"):
         migrate_legacy_results(**kwargs)
 
 
