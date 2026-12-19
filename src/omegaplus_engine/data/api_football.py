@@ -146,7 +146,8 @@ class ApiFootballClient:
                 if not isinstance(payload.get("response"), list):
                     raise ApiFootballError("API-Football response is missing its result list.")
                 evidence = ApiFootballResponseEvidence(
-                    request_url=url, status_code=status, retrieved_at_utc=datetime.now(timezone.utc),
+                    request_url=url, request_correlation_id=request_correlation_id,
+                    status_code=status, retrieved_at_utc=datetime.now(timezone.utc),
                     raw_body=bytes(raw), sha256=hashlib.sha256(raw).hexdigest(),
                     response_headers=tuple(sorted(self._allowlisted_response_headers(headers).items())),
                 )
