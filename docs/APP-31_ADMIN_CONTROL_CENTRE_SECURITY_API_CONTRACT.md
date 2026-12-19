@@ -1,7 +1,7 @@
 # APP-31 — Admin Control Centre security and API contract
 
 ## Status
-Architecture contract only. The Admin Control Centre screen is a UI preview. No admin authentication, role enforcement, configuration API, audit database, provider secret store, billing API, or production operation is implemented by this document.
+Architecture contract only. The Admin Control Centre screen is a UI preview. The repository currently has no declared HTTP framework, API server entry point, deployment manifest, production database adapter or identity-provider integration. The SQLite authorization store is a development/test persistence primitive, not a production service. No admin authentication, complete HTTP API, provider secret store, billing API or production operation is implemented.
 
 ## Security invariants
 1. The server is the only authority for identity, roles, permissions, tenant/account scope and effective configuration.
@@ -54,7 +54,7 @@ All routes require authenticated HTTPS requests and server-side authorization. T
 Store configuration by environment and service, with schema version, revision, owner, change reason, creation time and effective time. Separate ordinary configuration from secret references. Use compare-and-swap revision checks to prevent overwriting concurrent changes. Support draft, review, approved, active and rolled-back states. Never let a browser edit production configuration directly.
 
 ## Audit event contract
-Every privileged request records: event ID, actor principal, effective role/permissions, action, resource type/ID, environment, request correlation ID, timestamp, outcome, reason, approval chain, before/after configuration hashes and source IP/device risk metadata where lawful. Do not record passwords, access tokens, raw API keys, payment card data or unnecessary personal data. Audit storage must be append-only to the application identity, access-controlled, backed up and monitored for gaps.
+Every privileged request records: event ID, actor principal, effective role/permissions, action, resource type/ID, environment, request correlation ID, timestamp, outcome, reason, approval chain, before/after configuration hashes and source IP/device risk metadata where lawful. Do not record passwords, access tokens, raw API keys, payment card data or unnecessary personal data. Audit storage must be append-only to the application identity, access-controlled, backed up and monitored for gaps. Audit reads must themselves require `audit.read` permission and matching account scope; an internal storage method must not expose unguarded audit retrieval.
 
 ## Model and collector safety
 - Provider onboarding requires documented data rights, supported endpoints, credentials reference, quotas, attribution/provenance fields, timeout/retry policy and kill switch.
@@ -80,7 +80,9 @@ Every privileged request records: event ID, actor principal, effective role/perm
 13. UI clearly distinguishes unavailable, draft, approved and active server state.
 14. No route or control enables autonomous wagering or movement of funds.
 
-## Dependencies
+## Repository implementation status and dependencies
+- The current Python package declares no runtime dependencies and has no `Procfile`, `render.yaml`, `railway.json` or API entry point. Do not treat the prototype as a running backend.
+- The development SQLite store now persists scoped role assignments, enforces permission checks on audit reads, and prevents application-level audit updates/deletes. It does not provide authentication, HTTP routing, distributed transactions or tamper-proof storage against a database administrator.
 - Select and implement a backend runtime and production database.
 - Select an identity provider supporting MFA and session revocation.
 - Implement server-side RBAC/permission checks and scope model.
