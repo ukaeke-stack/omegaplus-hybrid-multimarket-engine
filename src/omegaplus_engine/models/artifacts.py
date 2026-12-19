@@ -2,6 +2,7 @@
 from __future__ import annotations
 import hashlib, json, os, re, tempfile
 from dataclasses import asdict
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from omegaplus_engine.models.expected_goals import ExpectedGoalsModel
@@ -93,6 +94,12 @@ def verify_research_model_artifact(path: str | Path) -> dict[str, Any]:
         raise ValueError("model artifact dataset digest must be a lowercase SHA-256")
     if provenance["code_version"] == "unversioned":
         raise ValueError("model artifact lacks a concrete code version")
+    try:
+        fit_cutoff = datetime.fromisoformat(provenance["fit_cutoff_utc"].replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError("model artifact fit cutoff must be a valid ISO-8601 timestamp") from exc
+    if fit_cutoff.tzinfo is None or fit_cutoff.utcoffset() is None:
+        raise ValueError("model artifact fit cutoff must include a timezone")
     count = provenance.get("dataset_record_count")
     if isinstance(count, bool) or not isinstance(count, int) or count <= 0:
         raise ValueError("model artifact has an invalid dataset record count")
