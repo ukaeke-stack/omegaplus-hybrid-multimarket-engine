@@ -2,7 +2,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from omegaplus_engine.data.feature_dataset import build_v2_feature_dataset
+from omegaplus_engine.data.feature_dataset import build_v2_feature_dataset, snapshot_feature_dataset
 from omegaplus_engine.data.schema_v2 import CanonicalMatchV2
 from omegaplus_engine.data.team_mapping import TeamMapping
 
@@ -73,3 +73,24 @@ def test_builder_rejects_duplicate_ids():
 def test_builder_rejects_invalid_window():
     with pytest.raises(ValueError, match="positive"):
         build_v2_feature_dataset([match("m1", 1, "A", "B", 1, 0)], window=0)
+
+
+def test_feature_dataset_snapshot_excludes_outcome_labels_and_scores():
+    rows = [
+        match("m1", 1, "A", "B", 2, 0),
+        match("m2", 10, "A", "C", 1, 2),
+    ]
+    dataset = build_v2_feature_dataset(rows)
+    snapshot = snapshot_feature_dataset(
+        dataset,
+        dataset_id="canonical-v2-test",
+        feature_generation_version="team-form-v1",
+        source_dataset_sha256="a" * 64,
+    )
+    payload = snapshot.as_dict()
+    assert payload["example_count"] == 2
+    for example in payload["examples"]:
+        assert "features" in example
+        assert "target_over_2_5" not in example
+        assert "home_goals" not in example
+        assert "away_goals" not in example
