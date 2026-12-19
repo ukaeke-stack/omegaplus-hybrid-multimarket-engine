@@ -223,6 +223,9 @@ def test_shadow_settlement_accepts_reconciled_consensus_and_preserves_provenance
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
     fingerprint = "sha256:" + hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    # Simulate out-of-band database-file tampering that bypasses the
+    # application-level immutability trigger; the audit remains the backstop.
+    ledger._connection.execute("DROP TRIGGER shadow_settlements_no_update")
     ledger._connection.execute(
         "UPDATE shadow_settlements SET source_provenance=?, payload_json=?, "
         "settlement_fingerprint=?",
