@@ -1,0 +1,116 @@
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
+
+import pytest
+
+from omegaplus_engine.data.feature_snapshot import (
+    FeatureValueSnapshot,
+    build_feature_value_snapshot,
+    verify_feature_value_snapshot,
+)
+
+
+@dataclass
+class Example:
+    match_id: str
+    kickoff_utc: datetime
+    competition_id: str
+    home_team: str
+    away_team: str
+    features: dict
+
+
+def examples():
+    return [
+        Example(
+            "fixture-b", datetime(2025, 8, 2, 15, tzinfo=timezone.utc),
+            "league-1", "Home B", "Away B",
+            {"home": {"matches": 3, "goals_for_per_match": 1.25}, "flags": [True, None]},
+        ),
+        Example(
+            "fixture-a", datetime(2025, 8, 1, 15, tzinfo=timezone.utc),
+            "league-1", "Home A", "Away A",
+            {"home": {"matches": 5, "goals_for_per_match": 2.0}},
+        ),
+    ]
+
+
+def build(rows=None):
+    return build_feature_value_snapshot(
+        examples() if rows is None else rows,
+        dataset_id="over25-historical-v1",
+        feature_generation_version="team-form-v3",
+        source_dataset_sha256="a" * 64,
+    )
+
+
+def test_snapshot_contains_actual_feature_values_and_is_deterministic():
+    first = build()
+    second = build(list(reversed(examples())))
+    assert first == second
+    payload = first.as_dict()
+    assert payload["example_count"] == 2
+    assert payload["examples"][0]["match_id"] == "fixture-a"
+    assert payload["examples"][1]["features"]["home"]["goals_for_per_match"] == 1.25
+    assert "target_over_2_5" not in payload["examples"][0]
+    verify_feature_value_snapshot(first, expected_sha256=first.sha256)
+
+
+def test_changed_feature_value_changes_digest():
+    original = build()
+    changed = examples()
+    changed[0].features["home"]["goals_for_per_match"] = 9.75
+    revised = build(changed)
+    assert original.sha256 != revised.sha256
+
+
+def test_payload_tampering_is_detected():
+    original = build()
+    altered = original.payload_json.replace("1.25", "1.75")
+    tampered = FeatureValueSnapshot(payload_json=altered, sha256=original.sha256)
+    with pytest.raises(ValueError, match="SHA-256 verification failed"):
+        verify_feature_value_snapshot(tampered)
+
+
+def test_expected_digest_mismatch_is_detected():
+    snapshot = build()
+    with pytest.raises(ValueError, match="expected SHA-256"):
+        verify_feature_value_snapshot(snapshot, expected_sha256="b" * 64)
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_non_finite_feature_values_are_rejected(bad):
+    rows = examples()
+    rows[0].features["bad"] = bad
+    with pytest.raises(ValueError, match="non-finite"):
+        build(rows)
+
+
+def test_rejects_naive_kickoff_timestamp():
+    rows = examples()
+    rows[0].kickoff_utc = datetime(2025, 8, 2, 15)
+    with pytest.raises(ValueError, match="timezone-aware"):
+        build(rows)
+
+
+def test_rejects_duplicate_fixture_ids():
+    rows = examples()
+    rows[1].match_id = rows[0].match_id
+    with pytest.raises(ValueError, match="duplicate match_id"):
+        build(rows)
+
+
+def test_rejects_non_json_feature_values():
+    rows = examples()
+    rows[0].features["unsupported"] = object()
+    with pytest.raises(ValueError, match="not JSON-compatible"):
+        build(rows)
+
+
+def test_snapshot_rejects_noncanonical_payload_even_if_digest_matches():
+    snapshot = build()
+    spaced = snapshot.payload_json.replace(',"dataset_id"', ', "dataset_id"')
+    noncanonical = FeatureValueSnapshot(payload_json=spaced, sha256=__import__("hashlib").sha256(
+        spaced.encode("utf-8")).hexdigest())
+    with pytest.raises(ValueError, match="canonically encoded"):
+        verify_feature_value_snapshot(noncanonical)
