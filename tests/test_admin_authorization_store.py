@@ -99,3 +99,36 @@ def test_unknown_account_has_no_admin_principal():
         "support-1", account_id="account-b", active=True, mfa_verified=False
     ) is None
     store.close()
+
+
+
+def test_store_blocks_self_grants_and_root_role_grants():
+    store = AdminAuthorizationStore()
+    with pytest.raises(ValueError, match="cannot grant roles to themselves"):
+        store.assign_role(
+            root_admin(), target_subject_id="root-1", account_id="account-a",
+            role=Role.SUPPORT_ADMIN, reason="Self grant attempt",
+        )
+    with pytest.raises(ValueError, match="non-root"):
+        store.assign_role(
+            root_admin(), target_subject_id="new-root", account_id="account-a",
+            role=Role.SUPER_ADMIN, reason="Root grant attempt",
+        )
+    assert store.list_audit_events(account_id="account-a") == ()
+    store.close()
+
+
+def test_store_rejects_malformed_actor_and_invalid_reason():
+    store = AdminAuthorizationStore()
+    with pytest.raises(PermissionError):
+        store.assign_role(
+            None, target_subject_id="support-1", account_id="account-a",
+            role=Role.SUPPORT_ADMIN, reason="No actor",
+        )
+    with pytest.raises(ValueError, match="reason is required"):
+        store.assign_role(
+            root_admin(), target_subject_id="support-1", account_id="account-a",
+            role=Role.SUPPORT_ADMIN, reason=" ",
+        )
+    assert store.list_audit_events(account_id="account-a") == ()
+    store.close()
