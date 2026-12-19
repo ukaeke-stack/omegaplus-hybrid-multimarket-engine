@@ -85,7 +85,7 @@
     const latest = new Map();
     settlements.forEach((event) => latest.set(event.record_id, event));
     const records = publications.map((publication) => ({publication, settlement:latest.get(publication.record_id)}));
-    const visible = key === "settled" ? records.filter((record) => record.settlement) : records;
+    const visible = key === "settled" || key === "performance" ? records.filter((record) => record.settlement) : records;
     const title = key === "settled" ? "Settled prediction record" : key === "performance" ? "Local prediction performance" : "Daily OMEGAPLUS picks";
     const description = key === "settled" ? "Local settlement events linked to their original publication records." : key === "performance" ? "Descriptive accuracy calculated only from this browser's local ledger. It is not server-verified." : "Selections recorded in this browser's local prediction ledger.";
     const metrics = predictionAccuracy(records);
