@@ -469,3 +469,62 @@ def test_fixture_to_record_rejects_malformed_fixture_id(bad_fixture_id):
     bad["fixture"]["id"] = bad_fixture_id
     with pytest.raises(ApiFootballError, match="provider ID"):
         fixture_to_record(bad, retrieved_at_utc=NOW)
+
+
+def test_fetch_completed_fixtures_page_returns_one_page_and_total():
+    requests = []
+
+    def opener(request, timeout):
+        requests.append(request)
+        return FakeResponse({
+            "errors": [],
+            "paging": {"current": 2, "total": 3},
+            "response": [fixture(fixture_id=222)],
+        })
+
+    client = ApiFootballClient("test-secret", opener=opener, sleep=lambda _: None)
+    rows, total = client.fetch_completed_fixtures_page(
+        "2026-12-18", page=2, timezone_name="Africa/Lagos"
+    )
+    assert len(rows) == 1
+    assert rows[0]["fixture"]["id"] == 222
+    assert total == 3
+    assert len(requests) == 1
+    assert "page=2" in requests[0].full_url
+    assert "timezone=Africa%2FLagos" in requests[0].full_url
+
+
+def test_fetch_completed_fixtures_page_rejects_inconsistent_pagination():
+    client = ApiFootballClient(
+        "test-secret",
+        opener=lambda request, timeout: FakeResponse({
+            "errors": [],
+            "paging": {"current": 1, "total": 0},
+            "response": [],
+        }),
+        sleep=lambda _: None,
+    )
+    with pytest.raises(ApiFootballError, match="inconsistent pagination"):
+        client.fetch_completed_fixtures_page("2026-12-18", page=1)
+
+
+@pytest.mark.parametrize("page", [0, -1, True, 1.5])
+def test_fetch_completed_fixtures_page_rejects_invalid_page_numbers(page):
+    client = ApiFootballClient("test-secret")
+    with pytest.raises(ValueError, match="positive integer"):
+        client.fetch_completed_fixtures_page("2026-12-18", page=page)
+
+
+@pytest.mark.parametrize("status_code", [400, 401, 403, 404, 429, 500])
+def test_http_provider_errors_retain_status_code_for_retry_policy(status_code):
+    def opener(request, timeout):
+        raise HTTPError(
+            request.full_url, status_code, "provider error", None, BytesIO(b"private body")
+        )
+
+    client = ApiFootballClient("private-key", opener=opener, sleep=lambda _: None, max_retries=0)
+    with pytest.raises(ApiFootballError) as error:
+        client.fetch_completed_fixtures_page("2026-12-18")
+    assert error.value.status_code == status_code
+    assert "private body" not in str(error.value)
+    assert "private-key" not in str(error.value)

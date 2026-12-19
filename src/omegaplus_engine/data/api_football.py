@@ -24,7 +24,11 @@ COMPLETED_STATUSES = frozenset({"FT", "AET", "PEN"})
 
 
 class ApiFootballError(RuntimeError):
-    """Safe-to-display provider integration error."""
+    """Safe-to-display provider integration error with optional HTTP status."""
+
+    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class ApiFootballClient:
@@ -108,7 +112,8 @@ class ApiFootballClient:
                 code = exc.code
                 if code in (401, 403):
                     raise ApiFootballError(
-                        f"API-Football authentication/permission failed (HTTP {code}); verify the key and subscription."
+                        f"API-Football authentication/permission failed (HTTP {code}); verify the key and subscription.",
+                        status_code=code,
                     ) from None
                 if code == 429 and attempt < self._max_retries:
                     retry_after = exc.headers.get("Retry-After") if exc.headers else None
@@ -121,7 +126,10 @@ class ApiFootballClient:
                 if 500 <= code <= 599 and attempt < self._max_retries:
                     self._sleep(min(2 ** attempt, 8))
                     continue
-                raise ApiFootballError(f"API-Football request failed with HTTP {code}.") from None
+                raise ApiFootballError(
+                    f"API-Football request failed with HTTP {code}.",
+                    status_code=code,
+                ) from None
             except (URLError, OSError):
                 # urlopen may raise socket.timeout, ConnectionResetError, or other
                 # OSError subclasses directly rather than wrapping them in URLError.
@@ -130,6 +138,44 @@ class ApiFootballClient:
                     continue
                 raise ApiFootballError("Could not reach API-Football after retrying.") from None
         raise ApiFootballError("API-Football request exhausted its retry budget.")
+
+    def fetch_completed_fixtures_page(
+        self, date: str, *, page: int = 1, timezone_name: str = "Africa/Lagos"
+    ) -> tuple[list[dict], int]:
+        """Fetch exactly one validated results page for durable backfill cursors."""
+        try:
+            parsed_date = datetime.strptime(date, "%Y-%m-%d").date()
+        except (TypeError, ValueError) as exc:
+            raise ValueError("date must use YYYY-MM-DD format") from exc
+        if parsed_date.isoformat() != date:
+            raise ValueError("date must use YYYY-MM-DD format")
+        if isinstance(page, bool) or not isinstance(page, int) or page < 1:
+            raise ValueError("page must be a positive integer")
+        if not isinstance(timezone_name, str) or not timezone_name.strip():
+            raise ValueError("timezone_name must be a non-empty IANA timezone name")
+
+        payload = self._get_json(
+            "fixtures", {"date": date, "timezone": timezone_name, "page": page}
+        )
+        fixtures = payload["response"]
+        if any(not isinstance(item, dict) for item in fixtures):
+            raise ApiFootballError("API-Football returned a malformed fixture entry.")
+        paging = payload.get("paging", {})
+        if not isinstance(paging, dict):
+            raise ApiFootballError("API-Football returned invalid pagination metadata.")
+        current_page = paging.get("current", page)
+        total_pages = paging.get("total", page)
+        if (
+            isinstance(current_page, bool)
+            or not isinstance(current_page, int)
+            or current_page != page
+            or isinstance(total_pages, bool)
+            or not isinstance(total_pages, int)
+            or total_pages < 1
+            or total_pages < page
+        ):
+            raise ApiFootballError("API-Football returned inconsistent pagination metadata.")
+        return fixtures, total_pages
 
     def fetch_completed_fixtures(
         self, date: str, *, timezone_name: str = "Africa/Lagos", max_pages: int = 100
