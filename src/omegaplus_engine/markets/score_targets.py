@@ -114,3 +114,52 @@ def derive_score_market_target(
     return ScoreMarketTarget(
         contract=contract, home_goals=home, away_goals=away, target=bool(outcome)
     )
+
+
+@dataclass(frozen=True, slots=True)
+class MarketTargetLabel:
+    """One post-match label keyed to a fixture and exact market contract."""
+
+    match_id: str
+    contract: ScoreMarketContract
+    target: bool
+
+
+def derive_score_market_targets(
+    examples,
+    *,
+    contracts: tuple[ScoreMarketContract, ...],
+) -> tuple[MarketTargetLabel, ...]:
+    """Derive independent market labels from completed-score feature examples.
+
+    Only fixture identity and final scores are read. Pre-match feature values
+    are not modified, and labels are returned in a separate collection.
+    """
+    if not isinstance(contracts, tuple) or not contracts:
+        raise ValueError("contracts must be a non-empty tuple")
+    if len(set(contracts)) != len(contracts):
+        raise ValueError("duplicate market contracts are not allowed")
+    if not examples:
+        raise ValueError("examples must not be empty")
+    labels: list[MarketTargetLabel] = []
+    seen_ids: set[str] = set()
+    for index, example in enumerate(examples):
+        try:
+            match_id = example.match_id
+            home_goals = example.home_goals
+            away_goals = example.away_goals
+        except AttributeError as exc:
+            raise ValueError(f"examples[{index}] is missing fixture identity or final scores") from exc
+        if not isinstance(match_id, str) or not match_id.strip():
+            raise ValueError(f"examples[{index}].match_id must be non-empty")
+        if match_id in seen_ids:
+            raise ValueError(f"duplicate fixture id in target examples: {match_id}")
+        seen_ids.add(match_id)
+        for contract in contracts:
+            outcome = derive_score_market_target(
+                contract, home_goals=home_goals, away_goals=away_goals
+            )
+            labels.append(MarketTargetLabel(
+                match_id=match_id, contract=contract, target=outcome.target
+            ))
+    return tuple(labels)
