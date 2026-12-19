@@ -121,3 +121,21 @@ def test_retrieval_timestamp_does_not_change_page_identity(tmp_path):
 
     assert first["status"] == "committed"
     assert replay["status"] == "replayed"
+
+
+def test_same_result_under_new_page_receipt_is_not_duplicated(tmp_path):
+    store, lease = setup_store(tmp_path)
+    first = commit(store, lease, payload={"provider_revision": 1}, score=(2, 1))
+    repeated_content = commit(
+        store, lease, payload={"provider_revision": 2}, score=(2, 1),
+        now=NOW + timedelta(seconds=1),
+    )
+
+    assert first["status"] == "committed"
+    assert repeated_content["status"] == "corrected"
+    assert repeated_content["newly_recorded"] == 0
+    assert repeated_content["corrected"] == 0
+    import sqlite3
+    with sqlite3.connect(store.path) as db:
+        assert db.execute("SELECT COUNT(*) FROM results_page_receipts").fetchone()[0] == 2
+        assert db.execute("SELECT COUNT(*) FROM results_page_observations").fetchone()[0] == 1
