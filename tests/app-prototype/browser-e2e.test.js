@@ -69,8 +69,11 @@ test("application browser workflow: navigation, selection, export, history, reco
   assert.doesNotMatch(await tipsPanel.textContent(),/Server-confirmed settlement/);
   await page.getByRole("tab",{name:"Performance"}).click();
   assert.equal(await tipsPanel.getAttribute("aria-labelledby"),"ow-tips-tab-performance");
-  assert.match(await tipsPanel.textContent(),/Performance cannot yet be calculated/);
-  assert.match(await tipsPanel.textContent(),/No accuracy or ROI figure is estimated/);
+  assert.match(await tipsPanel.textContent(),/50\.0%/);
+  assert.match(await tipsPanel.textContent(),/Local-only · not independently verified/);
+  assert.match(await tipsPanel.textContent(),/ROI is unavailable/);
+  assert.match(await tipsPanel.textContent(),/No return figure is estimated/);
+  assert.match(await tipsPanel.textContent(),/LOCAL BROWSER RECORDS ONLY/);
   await page.getByRole("tab",{name:"Daily Picks"}).click();
   assert.equal(await tipsPanel.getAttribute("aria-labelledby"),"ow-tips-tab-daily");
   await page.locator('[data-workspace-view="matchday"]').click();
