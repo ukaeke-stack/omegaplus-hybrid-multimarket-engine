@@ -191,11 +191,17 @@ def _fixture_candidates(
             observations, requested_date=requested_date, timezone_name=timezone_name
         )
         for fixture_id in fixture_ids:
-            candidates[fixture_id] = next(
-                datetime.fromisoformat(str(row["kickoff_utc"]).replace("Z", "+00:00"))
-                for row in observations
+            matching_rows = [
+                row for row in observations
                 if row.get("match_id") == f"api-football:{fixture_id}"
                 and row.get("source") == "api-football"
+            ]
+            latest_row = max(
+                matching_rows,
+                key=lambda row: str(row.get("retrieved_at_utc", "")),
+            )
+            candidates[fixture_id] = datetime.fromisoformat(
+                str(latest_row["kickoff_utc"]).replace("Z", "+00:00")
             )
     return sorted(
         ((kickoff.astimezone(timezone.utc), fixture_id)
@@ -307,7 +313,12 @@ class StatisticsBackfillWorker:
                 )
                 teams = {row["team_id"] for row in snapshot}
                 if len(teams) == 2 and all(
-                    any(row["team_id"] == team_id for row in snapshot)
+                    any(
+                        row["team_id"] == team_id
+                        and isinstance(row.get("numeric_value"), int)
+                        and not isinstance(row.get("numeric_value"), bool)
+                        for row in snapshot
+                    )
                     for team_id in teams
                 ):
                     if self.state.is_due(fixture_id, now=now):
@@ -341,7 +352,16 @@ class StatisticsBackfillWorker:
                 inserted += counts["observations_new"]
                 reused += counts["observations_reused"]
 
-            if len(records) == 2:
+            complete_response = len(records) == 2 and all(
+                any(
+                    statistic.metric_code is not None
+                    and isinstance(statistic.numeric_value, int)
+                    and not isinstance(statistic.numeric_value, bool)
+                    for statistic in record.statistics
+                )
+                for record in records
+            )
+            if complete_response:
                 self.state.record(selected, status="complete", now=fetched_at)
                 status = "complete"
             elif records:
