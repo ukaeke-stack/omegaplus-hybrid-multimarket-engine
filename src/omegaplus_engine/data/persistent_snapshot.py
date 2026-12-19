@@ -70,6 +70,15 @@ def _record_from_json(value: dict[str, Any]) -> CanonicalMatchV2:
     )
 
 
+def _validate_canonical_record_order(records: tuple[CanonicalMatchV2, ...]) -> None:
+    identifiers = [record.match_id for record in records]
+    if len(identifiers) != len(set(identifiers)):
+        raise ValueError("snapshot contains duplicate match identifiers")
+    expected = tuple(sorted(records, key=lambda row: (row.kickoff_utc, row.source, row.match_id)))
+    if records != expected:
+        raise ValueError("snapshot records are not in canonical kickoff order")
+
+
 def persist_verified_snapshot(
     snapshot: VerifiedDatasetSnapshot,
     path: str | Path,
@@ -83,6 +92,7 @@ def persist_verified_snapshot(
     """
     if not snapshot.records or isinstance(snapshot.record_count, bool) or snapshot.record_count != len(snapshot.records):
         raise ValueError("snapshot record count is inconsistent")
+    _validate_canonical_record_order(snapshot.records)
     actual_sources = tuple(sorted({row.source for row in snapshot.records}))
     if snapshot.source_ids != actual_sources:
         raise ValueError("snapshot source identifiers do not match records")
@@ -167,6 +177,7 @@ def load_verified_snapshot(path: str | Path) -> tuple[VerifiedDatasetSnapshot, d
         records = tuple(_record_from_json(row) for row in raw_records)
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError(f"snapshot contains an invalid record: {exc}") from exc
+    _validate_canonical_record_order(records)
     source_ids = tuple(sorted({row.source for row in records}))
     if isinstance(manifest.get("record_count"), bool) or manifest.get("record_count") != len(records):
         raise ValueError("snapshot record count verification failed")
