@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import math
+import re
 from pathlib import Path
 import sqlite3
 import threading
@@ -349,19 +350,24 @@ class ShadowForecastLedger:
 
         if not isinstance(consensus, VerifiedResultConsensus):
             raise ValueError("consensus must be a VerifiedResultConsensus")
+        if not isinstance(consensus.match_record, MatchRecord):
+            raise ValueError("consensus match_record must be a MatchRecord")
+        fingerprint = consensus.consensus_fingerprint
         if (
-            not isinstance(consensus.consensus_fingerprint, str)
-            or not consensus.consensus_fingerprint.startswith("sha256:")
-            or len(consensus.consensus_fingerprint) != 71
+            not isinstance(fingerprint, str)
+            or re.fullmatch(r"sha256:[0-9a-f]{64}", fingerprint) is None
             or not isinstance(consensus.policy_version, str)
             or not consensus.policy_version.strip()
+            or consensus.policy_version != consensus.policy_version.strip()
             or not isinstance(consensus.source_ids, tuple)
             or len(consensus.source_ids) < 2
+            or any(not isinstance(source, str) or not source.strip()
+                   or source != source.strip() for source in consensus.source_ids)
             or len(set(consensus.source_ids)) != len(consensus.source_ids)
-            or any(not isinstance(source, str) or not source.strip() for source in consensus.source_ids)
+            or tuple(sorted(consensus.source_ids)) != consensus.source_ids
         ):
             raise ValueError("consensus provenance metadata is invalid")
-        expected_source = f"consensus:{consensus.consensus_fingerprint}"
+        expected_source = f"consensus:{fingerprint}"
         if consensus.match_record.source != expected_source:
             raise ValueError("consensus record fingerprint does not match its provenance metadata")
         provenance = json.dumps(
