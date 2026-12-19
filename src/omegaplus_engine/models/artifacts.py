@@ -95,6 +95,53 @@ def verify_research_model_artifact(path: str | Path) -> dict[str, Any]:
     if provenance["code_version"] == "unversioned":
         raise ValueError("model artifact lacks a concrete code version")
     try:
+        dataset_created = datetime.fromisoformat(
+            provenance["dataset_created_at_utc"].replace("Z", "+00:00")
+        )
+    except (KeyError, AttributeError, TypeError, ValueError) as exc:
+        raise ValueError("model artifact has an invalid dataset creation timestamp") from exc
+    if dataset_created.tzinfo is None or dataset_created.utcoffset() is None:
+        raise ValueError("dataset creation timestamp must include a timezone")
+    source_ids = provenance.get("source_ids")
+    if (
+        not isinstance(source_ids, list)
+        or not source_ids
+        or any(not isinstance(source, str) or not source.strip() for source in source_ids)
+        or len(source_ids) != len(set(source_ids))
+    ):
+        raise ValueError("model artifact has invalid or duplicate source identifiers")
+    approval_pairs = provenance.get("source_approval_references")
+    if not isinstance(approval_pairs, list):
+        raise ValueError("model artifact has invalid source approval provenance")
+    approvals = {}
+    for pair in approval_pairs:
+        if (
+            not isinstance(pair, list)
+            or len(pair) != 2
+            or not isinstance(pair[0], str)
+            or not pair[0].strip()
+            or not isinstance(pair[1], str)
+            or not pair[1].strip()
+            or pair[0] in approvals
+        ):
+            raise ValueError("model artifact has invalid source approval provenance")
+        approvals[pair[0]] = pair[1]
+    if set(approvals) != set(source_ids):
+        raise ValueError("model artifact source approvals do not match source identifiers")
+    reconciliation_source = provenance.get("reconciliation_reference_source")
+    reconciliation_sources = provenance.get("reconciliation_sources")
+    if (
+        not isinstance(reconciliation_source, str)
+        or not reconciliation_source.strip()
+        or not isinstance(reconciliation_sources, list)
+        or not reconciliation_sources
+        or any(not isinstance(source, str) or not source.strip() for source in reconciliation_sources)
+        or len(reconciliation_sources) != len(set(reconciliation_sources))
+        or reconciliation_source not in reconciliation_sources
+        or not set(source_ids).issubset(reconciliation_sources)
+    ):
+        raise ValueError("model artifact has invalid reconciliation provenance")
+    try:
         fit_cutoff = datetime.fromisoformat(provenance["fit_cutoff_utc"].replace("Z", "+00:00"))
     except ValueError as exc:
         raise ValueError("model artifact fit cutoff must be a valid ISO-8601 timestamp") from exc
