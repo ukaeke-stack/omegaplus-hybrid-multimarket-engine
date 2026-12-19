@@ -84,6 +84,121 @@ def _schema_and_rows(db: sqlite3.Connection, expected: dict[str, tuple[str, ...]
     return result
 
 
+def _normalize_schema_sql(value: str | None) -> str:
+    """Normalize formatting only; retain identifiers, clauses and constraints."""
+    return " ".join((value or "").split()).casefold()
+
+
+# Exact legacy DDL emitted by the supported CanonicalMatchStore and
+# ResultsBackfillCursor implementations. Exact table SQL also pins CHECK and
+# PRIMARY KEY constraints, while explicit indexes/triggers are allowlisted below.
+EXPECTED_SCHEMA_SQL = {
+    "table:match_observations": """CREATE TABLE match_observations (
+        observation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        match_id TEXT NOT NULL,
+        kickoff_utc TEXT NOT NULL,
+        competition TEXT NOT NULL,
+        home_team TEXT NOT NULL,
+        away_team TEXT NOT NULL,
+        home_goals INTEGER NOT NULL CHECK(home_goals >= 0),
+        away_goals INTEGER NOT NULL CHECK(away_goals >= 0),
+        source TEXT NOT NULL,
+        retrieved_at_utc TEXT NOT NULL,
+        observation_fingerprint TEXT NOT NULL UNIQUE,
+        inserted_at_utc TEXT NOT NULL DEFAULT
+            (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    )""",
+    "index:idx_match_observations_match_source": """CREATE INDEX idx_match_observations_match_source
+        ON match_observations(match_id, source, retrieved_at_utc)""",
+    "trigger:match_observations_no_update": """CREATE TRIGGER match_observations_no_update
+        BEFORE UPDATE ON match_observations
+        BEGIN SELECT RAISE(ABORT, 'match observations are append-only'); END""",
+    "trigger:match_observations_no_delete": """CREATE TRIGGER match_observations_no_delete
+        BEFORE DELETE ON match_observations
+        BEGIN SELECT RAISE(ABORT, 'match observations are append-only'); END""",
+    "table:results_backfill_cursor": """CREATE TABLE results_backfill_cursor (
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+        start_date TEXT NOT NULL,
+        end_date TEXT NOT NULL,
+        current_date TEXT NOT NULL,
+        current_page INTEGER NOT NULL CHECK(current_page > 0),
+        completed INTEGER NOT NULL CHECK(completed IN (0,1)),
+        updated_at TEXT NOT NULL
+    )""",
+    "table:results_backfill_events": """CREATE TABLE results_backfill_events (
+        event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        requested_date TEXT NOT NULL,
+        page INTEGER NOT NULL,
+        event_type TEXT NOT NULL,
+        completed_results_new INTEGER NOT NULL,
+        completed_results_reused INTEGER NOT NULL,
+        non_final_or_unsettled_skipped INTEGER NOT NULL,
+        occurred_at TEXT NOT NULL
+    )""",
+    "trigger:results_backfill_events_no_update": """CREATE TRIGGER results_backfill_events_no_update
+        BEFORE UPDATE ON results_backfill_events
+        BEGIN SELECT RAISE(ABORT, 'results backfill events are append-only'); END""",
+    "trigger:results_backfill_events_no_delete": """CREATE TRIGGER results_backfill_events_no_delete
+        BEFORE DELETE ON results_backfill_events
+        BEGIN SELECT RAISE(ABORT, 'results backfill events are append-only'); END""",
+}
+
+
+def _validate_schema_contract(
+    db: sqlite3.Connection, expected: dict[str, tuple[str, ...]]
+) -> None:
+    """Reject unknown DDL on results-owned tables; unrelated scheduler objects remain untouched."""
+    expected_tables = set(expected)
+    actual_objects = db.execute(
+        """SELECT type,name,tbl_name,sql FROM sqlite_master
+           WHERE (type='table' AND name IN ({tables}))
+              OR (type IN ('index','trigger') AND tbl_name IN ({tables}))
+           ORDER BY type,name""".format(
+               tables=",".join("?" for _ in expected_tables)
+           ),
+        tuple(sorted(expected_tables)),
+    ).fetchall()
+    actual: dict[str, str] = {}
+    for row in actual_objects:
+        if row["sql"] is None:  # SQLite's implicit autoindexes are checked via table SQL.
+            continue
+        key = f'{row["type"]}:{row["name"]}'
+        actual[key] = _normalize_schema_sql(row["sql"])
+
+    allowed = {
+        key: _normalize_schema_sql(sql)
+        for key, sql in EXPECTED_SCHEMA_SQL.items()
+        if key.split(":", 1)[1] in expected_tables
+        or (
+            key.startswith(("index:", "trigger:"))
+            and any(table in sql for table in expected_tables)
+        )
+    }
+    # Match only objects owned by this database's requested results tables.
+    allowed = {
+        key: value for key, value in allowed.items()
+        if key.split(":", 1)[1] in expected_tables
+        or any(
+            row["tbl_name"] in expected_tables and key == f'{row["type"]}:{row["name"]}'
+            for row in actual_objects
+        )
+    }
+    if actual != allowed:
+        missing = sorted(set(allowed) - set(actual))
+        unexpected = sorted(set(actual) - set(allowed))
+        changed = sorted(
+            key for key in set(actual) & set(allowed)
+            if actual[key] != allowed[key]
+        )
+        raise ValueError(
+            "unsupported legacy results schema contract "
+            f"(missing={missing}, unexpected={unexpected}, changed={changed})"
+        )
+    for table in expected_tables:
+        foreign_keys = list(db.execute(f'PRAGMA foreign_key_list("{table}")'))
+        if foreign_keys:
+            raise ValueError(f"unsupported foreign keys on legacy results table {table}")
+
 def _digest(value: object) -> str:
     encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
                          allow_nan=False)
@@ -131,6 +246,7 @@ def _read_snapshot(
     _snapshot(source, target)
     with closing(_connect_readonly(target)) as db:
         data = _schema_and_rows(db, expected)
+        _validate_schema_contract(db, expected)
         schema = _schema_manifest(db, set(expected))
     return data, schema
 
