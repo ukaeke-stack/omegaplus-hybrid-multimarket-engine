@@ -4,6 +4,8 @@
 - Publication and settlement are separate append-only event types.
 - Publication requires timestamped evidence and a confidence value in the 0–100 range.
 - Settlement requires an existing publication, a non-negative final score, a supported outcome and timestamped evidence.
+- Over 2.5 selections are settled against the recorded full-time score: three or more total goals is a win; fewer than three is a loss. A contradictory outcome is rejected (void remains a separately evidenced exception).
+- Tips & Results reads the local ledger and displays publication/settlement evidence, model version and correction linkage while explicitly labelling the data as browser-local and non-authoritative.
 - Corrections must identify the latest settlement and provide a correction reason; earlier events remain in the event history.
 - Stored event streams are validated in order: each settlement must follow its publication, match its fixture ID, and either be the first settlement or supersede the immediately preceding settlement with a non-empty correction reason. Invalid or tampered chains fail closed.
 - The repository supports an in-memory adapter and an injected versioned storage adapter. The storage adapter validates its envelope, rejects duplicate event IDs and fails closed on malformed or unsupported stored data.
