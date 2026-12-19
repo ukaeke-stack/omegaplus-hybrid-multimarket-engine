@@ -151,9 +151,63 @@ def verify_feature_value_snapshot(
         raise ValueError("feature snapshot payload is not valid JSON") from exc
     if not isinstance(payload, dict) or payload.get("snapshot_schema") != SNAPSHOT_SCHEMA:
         raise ValueError("unsupported feature snapshot schema")
-    if expected_sha256 is not None and actual != expected_sha256:
-        raise ValueError("feature snapshot does not match expected SHA-256")
+    if expected_sha256 is not None:
+        if not isinstance(expected_sha256, str) or not _SHA256_RE.fullmatch(expected_sha256):
+            raise ValueError("expected_sha256 must be a lowercase SHA-256 hex digest")
+        if actual != expected_sha256:
+            raise ValueError("feature snapshot does not match expected SHA-256")
     canonical = json.dumps(
         payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     if canonical != snapshot.payload_json:
         raise ValueError("feature snapshot payload is not canonically encoded")
+
+    required_payload_keys = {
+        "snapshot_schema", "dataset_id", "feature_generation_version",
+        "source_dataset_sha256", "example_count", "examples",
+    }
+    if set(payload) != required_payload_keys:
+        raise ValueError("feature snapshot payload has missing or unexpected fields")
+    _required_text(payload["dataset_id"], "dataset_id")
+    _required_text(payload["feature_generation_version"], "feature_generation_version")
+    source_digest = payload["source_dataset_sha256"]
+    if not isinstance(source_digest, str) or not _SHA256_RE.fullmatch(source_digest):
+        raise ValueError("source_dataset_sha256 must be a lowercase SHA-256 hex digest")
+    count = payload["example_count"]
+    rows = payload["examples"]
+    if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+        raise ValueError("example_count must be a positive integer")
+    if not isinstance(rows, list) or not rows or count != len(rows):
+        raise ValueError("example_count must match a non-empty examples list")
+
+    seen_ids: set[str] = set()
+    sort_keys: list[tuple[str, str]] = []
+    required_example_keys = {
+        "match_id", "kickoff_utc", "competition_id", "home_team", "away_team", "features",
+    }
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict) or set(row) != required_example_keys:
+            raise ValueError(f"examples[{index}] has missing or unexpected fields")
+        match_id = _required_text(row["match_id"], f"examples[{index}].match_id")
+        if match_id in seen_ids:
+            raise ValueError(f"duplicate match_id in feature snapshot: {match_id}")
+        seen_ids.add(match_id)
+        kickoff_text = row["kickoff_utc"]
+        if not isinstance(kickoff_text, str):
+            raise ValueError(f"examples[{index}].kickoff_utc must be a string")
+        try:
+            kickoff = datetime.fromisoformat(kickoff_text)
+        except ValueError as exc:
+            raise ValueError(f"examples[{index}].kickoff_utc is invalid") from exc
+        if kickoff.tzinfo is None or kickoff.utcoffset() is None:
+            raise ValueError(f"examples[{index}].kickoff_utc must be timezone-aware")
+        if kickoff.astimezone(timezone.utc).isoformat() != kickoff_text:
+            raise ValueError(f"examples[{index}].kickoff_utc must be normalized to UTC")
+        _required_text(row["competition_id"], f"examples[{index}].competition_id")
+        _required_text(row["home_team"], f"examples[{index}].home_team")
+        _required_text(row["away_team"], f"examples[{index}].away_team")
+        if not isinstance(row["features"], dict) or not row["features"]:
+            raise ValueError(f"examples[{index}].features must be a non-empty object")
+        _canonical_value(row["features"], f"examples[{index}].features")
+        sort_keys.append((kickoff_text, match_id))
+    if sort_keys != sorted(sort_keys):
+        raise ValueError("feature snapshot examples are not in canonical kickoff order")
