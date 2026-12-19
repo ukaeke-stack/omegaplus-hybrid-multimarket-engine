@@ -52,7 +52,7 @@
   function renderMatchday() {
     return hero("MATCHDAY INTELLIGENCE","Football matchday","Navigate the match calendar, monitor match status and open the full Match Centre.",action("Open fixture discovery","legacy-fixtures","primary")) +
       sourceBanner() +
-      '<div class="ow-datebar"><button type="button" data-date-shift="-1" aria-label="Previous day">‹</button><input type="date" id="ow-date" aria-label="Matchday date"><button type="button" data-date-shift="1" aria-label="Next day">›</button><button type="button" data-date-today>Today</button><div class="ow-status-tabs" role="group" aria-label="Fixture status"><button class="active" data-match-status="all">All</button><button data-match-status="upcoming">Upcoming</button><button data-match-status="live">Live</button><button data-match-status="finished">Finished</button></div></div>' +
+      '<div class="ow-datebar"><button type="button" data-date-shift="-1" aria-label="Previous day">‹</button><input type="date" id="ow-date" aria-label="Matchday date"><button type="button" data-date-shift="1" aria-label="Next day">›</button><button type="button" data-date-today>Today</button><div class="ow-status-tabs" role="group" aria-label="Fixture status"><button class="active" type="button" aria-pressed="true" data-match-status="all">All</button><button type="button" aria-pressed="false" data-match-status="upcoming">Upcoming</button><button type="button" aria-pressed="false" data-match-status="live">Live</button><button type="button" aria-pressed="false" data-match-status="finished">Finished</button></div></div>' +
       '<div class="ow-stat-grid">' + stat("Scheduled fixtures","—","Awaiting verified feed") + stat("Live matches","—","Live event feed unavailable") + stat("Finished matches","—","Results provider unavailable") + stat("Competitions","—","Competition catalogue unavailable") + '</div>' +
       panel("Fixtures by competition","Fixtures will be grouped by competition after the verified fixture feed is configured.",filterBar("Search teams or competitions",'<select aria-label="Competition filter" disabled><option>All competitions</option></select>') + emptyState("No verified fixtures to display","The prototype's inherited sample fixtures are deliberately not promoted into this matchday screen. Connect an approved fixture source to populate the calendar.","FIXTURE PROVIDER · NOT CONFIGURED")) +
       '<div class="ow-two-col">' +
@@ -239,7 +239,7 @@
       if (input) input.value = lagosDateInputValue();
     }
     const status = event.target.closest("[data-match-status]");
-    if (status) status.parentElement.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === status));
+    if (status) status.parentElement.querySelectorAll("button").forEach((b) => { const selected = b === status; b.classList.toggle("active", selected); b.setAttribute("aria-pressed", String(selected)); });
     const tab = event.target.closest("[data-local-tab],[data-projection-tab],[data-news-tab],[data-saved-tab],[data-builder-tab]");
     if (tab) {
       tab.parentElement.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === tab));
