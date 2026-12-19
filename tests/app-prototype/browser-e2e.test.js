@@ -116,6 +116,8 @@ test("application browser workflow: navigation, selection, export, history, reco
   assert.ok(matchdayLayout.clientWidth>0,"full workspace should be visible on mobile");
   assert.ok(matchdayLayout.scrollWidth<=matchdayLayout.clientWidth+1,"matchday workspace must not create horizontal page overflow");
   assert.equal(matchdayLayout.dateVisible,true,"matchday date control should remain visible on mobile");
+  await page.locator("#menu-toggle").click();
+  assert.equal(await page.locator("#menu-toggle").getAttribute("aria-expanded"),"true");
   await page.locator("#main-navigation [data-workspace-view='tips']").click();
   const mobileTabs=page.locator("#workspace-screen .ow-tabbar");
   await mobileTabs.waitFor({state:"visible"});
