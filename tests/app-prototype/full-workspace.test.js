@@ -42,3 +42,7 @@ test("request history and command centre are reachable through workspace handoff
  const js=read("app-prototype/full-workspace.js");
  for(const action of ["legacy-history","legacy-command","Open request history","Open command interface"]) assert.ok(js.includes(action),action);
 });
+
+
+test("Tips and Results reads browser-local prediction ledger records without claiming server confirmation",()=>{const js=read("app-prototype/full-workspace.js");const html=read("app-prototype/index.html");assert.match(js,/readLocalPredictionEvents/);assert.match(js,/omegaplus\.prediction-ledger\.v1/);assert.match(js,/LOCAL BROWSER RECORDS ONLY/);assert.match(js,/not server-confirmed, synchronized, tamper-resistant or production performance data/);assert.match(js,/predictionRecordsPanel\(key\)/);assert.ok(html.indexOf("prediction-record-ledger.js")<html.indexOf("full-workspace.js"));});
+test("Tips and Results keeps accuracy and ROI unavailable without complete verified records",()=>{const js=read("app-prototype/full-workspace.js");assert.match(js,/Requires server-verified settlements/);assert.match(js,/Requires verified odds and stake records/);assert.match(js,/settled: \{title:/);});
