@@ -77,7 +77,12 @@ def reconcile_result_sources(
     """
     if not isinstance(policy, ResultSourceTrustPolicy):
         raise ValueError("policy must be a ResultSourceTrustPolicy")
-    rows = tuple(records)
+    if isinstance(records, (str, bytes, bytearray)):
+        raise ValueError("records must be an iterable of MatchRecord objects, not scalar text")
+    try:
+        rows = tuple(records)
+    except TypeError as exc:
+        raise ValueError("records must be an iterable of MatchRecord objects") from exc
     if len(rows) < policy.minimum_independent_sources:
         raise ValueError(
             f"at least {policy.minimum_independent_sources} independent result sources are required"
