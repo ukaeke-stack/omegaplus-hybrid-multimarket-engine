@@ -1,0 +1,139 @@
+from datetime import datetime, timezone
+import sqlite3
+
+import pytest
+
+from omegaplus_engine.data.match_store import CanonicalMatchStore
+from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.results_backfill_worker import ResultsBackfillCursor
+from omegaplus_engine.data.results_migration import migrate_legacy_results
+from omegaplus_engine.data.results_page_store import ResultsPageStore
+
+
+NOW = datetime(2026, 12, 19, 12, tzinfo=timezone.utc)
+
+
+def make_sources(tmp_path):
+    match_path = tmp_path / "legacy-matches.sqlite"
+    scheduler_path = tmp_path / "legacy-scheduler.sqlite"
+    match = CanonicalMatchStore(match_path)
+    record = MatchRecord(
+        match_id="fixture-77",
+        kickoff_utc=datetime(2026, 12, 18, 15, tzinfo=timezone.utc),
+        competition="Test League",
+        home_team="Home",
+        away_team="Away",
+        home_goals=2,
+        away_goals=1,
+        source="api-football",
+        retrieved_at_utc=datetime(2026, 12, 18, 17, tzinfo=timezone.utc),
+    )
+    match.record_observation(record)
+    match.close()
+
+    cursor = ResultsBackfillCursor(scheduler_path)
+    cursor.initialize(start_date="2026-12-18", today=NOW.date(), now=NOW)
+    with sqlite3.connect(scheduler_path) as db:
+        db.execute(
+            """INSERT INTO results_backfill_events
+               (requested_date,page,event_type,completed_results_new,
+                completed_results_reused,non_final_or_unsettled_skipped,occurred_at)
+               VALUES ('2026-12-18',1,'page_imported',1,0,0,?)""",
+            (NOW.isoformat(),),
+        )
+        # Statistics polling state belongs to the other collector and must not
+        # be copied, rewritten, or deleted by this results-only migration.
+        db.execute(
+            """INSERT INTO provider_poll_state
+               (provider_id,interval_seconds,next_poll_at,updated_at)
+               VALUES ('statistics-collector',900,?,?)""",
+            (NOW.isoformat(), NOW.isoformat()),
+        )
+    return match_path, scheduler_path
+
+
+def test_migration_preserves_legacy_evidence_and_restores_cursor(tmp_path):
+    match_path, scheduler_path = make_sources(tmp_path)
+    destination = tmp_path / "new-results.sqlite"
+
+    result = migrate_legacy_results(
+        match_database=match_path,
+        scheduler_database=scheduler_path,
+        destination_database=destination,
+        migration_id="migration-test-1",
+        now=NOW,
+    )
+
+    assert result["status"] == "migrated"
+    assert result["row_counts"] == {
+        "match_observations": 1,
+        "results_backfill_cursor": 1,
+        "results_backfill_events": 1,
+    }
+    store = ResultsPageStore(destination)
+    cursor = store.cursor()
+    assert cursor["start_date"] == "2026-12-18"
+    assert cursor["current_date"] == "2026-12-18"
+    assert cursor["current_page"] == 1
+    with sqlite3.connect(destination) as db:
+        archived = db.execute(
+            """SELECT row_json FROM legacy_results_migration_rows
+               WHERE migration_id='migration-test-1' AND source_table='match_observations'"""
+        ).fetchone()[0]
+        assert '"observation_fingerprint"' in archived
+        assert db.execute(
+            "SELECT COUNT(*) FROM legacy_results_migration_rows WHERE source_table='results_backfill_events'"
+        ).fetchone()[0] == 1
+    store.close()
+
+    # Statistics collector state remains in its original scheduler database.
+    with sqlite3.connect(scheduler_path) as db:
+        assert db.execute(
+            "SELECT COUNT(*) FROM provider_poll_state WHERE provider_id='statistics-collector'"
+        ).fetchone()[0] == 1
+
+
+def test_migration_retry_is_idempotent_for_same_source_digest(tmp_path):
+    match_path, scheduler_path = make_sources(tmp_path)
+    destination = tmp_path / "new-results.sqlite"
+    kwargs = dict(
+        match_database=match_path,
+        scheduler_database=scheduler_path,
+        destination_database=destination,
+        migration_id="migration-retry",
+        now=NOW,
+    )
+    first = migrate_legacy_results(**kwargs)
+    second = migrate_legacy_results(**kwargs)
+    assert first["status"] == "migrated"
+    assert second["status"] == "already_migrated"
+    assert first["source_digest"] == second["source_digest"]
+
+
+def test_migration_rejects_changed_source_under_same_migration_id(tmp_path):
+    match_path, scheduler_path = make_sources(tmp_path)
+    destination = tmp_path / "new-results.sqlite"
+    kwargs = dict(
+        match_database=match_path,
+        scheduler_database=scheduler_path,
+        destination_database=destination,
+        migration_id="migration-conflict",
+        now=NOW,
+    )
+    migrate_legacy_results(**kwargs)
+    with sqlite3.connect(match_path) as db:
+        db.execute("UPDATE match_observations SET home_goals=3")
+    with pytest.raises(ValueError, match="different source digests"):
+        migrate_legacy_results(**kwargs)
+
+
+def test_migration_rejects_destination_aliasing_source(tmp_path):
+    match_path, scheduler_path = make_sources(tmp_path)
+    with pytest.raises(ValueError, match="distinct"):
+        migrate_legacy_results(
+            match_database=match_path,
+            scheduler_database=scheduler_path,
+            destination_database=match_path,
+            migration_id="bad-path",
+            now=NOW,
+        )
