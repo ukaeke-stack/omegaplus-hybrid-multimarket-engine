@@ -111,3 +111,30 @@ def test_rejects_naive_timestamps_and_duplicate_feature_names():
     records[0]["features"].append(records[0]["features"][0])
     with pytest.raises(ValueError, match="duplicate feature name"):
         audit(records)
+
+
+
+def test_detects_non_chronological_split_boundaries():
+    records = fixture_records()
+    # Move the first holdout fixture into the training period while keeping
+    # fixture identity unique; disjoint IDs must not hide temporal leakage.
+    records[2]["kickoff_at"] = "2026-01-02T12:00:00+00:00"
+    records[2]["prediction_at"] = "2026-01-02T10:00:00+00:00"
+    records[2]["features"][0]["available_at"] = "2026-01-01T12:00:00+00:00"
+    records[2]["features"][1]["available_at"] = "2026-01-02T09:00:00+00:00"
+    report = audit(records)
+    assert any(item["code"] == "split_temporal_order_violation"
+               for item in report["findings"])
+    assert report["split_separation_passed"] is False
+
+
+def test_chronological_split_requires_strict_non_overlapping_boundaries():
+    records = fixture_records()
+    # Equal boundary timestamps are not a valid chronological separation.
+    records[1]["kickoff_at"] = records[0]["kickoff_at"]
+    records[1]["prediction_at"] = "2026-01-02T10:00:00+00:00"
+    records[1]["features"][0]["available_at"] = "2026-01-01T12:00:00+00:00"
+    records[1]["features"][1]["available_at"] = "2026-01-02T09:00:00+00:00"
+    report = audit(records)
+    assert any(item["code"] == "split_temporal_order_violation"
+               for item in report["findings"])

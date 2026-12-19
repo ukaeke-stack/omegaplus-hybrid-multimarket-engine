@@ -70,6 +70,7 @@ def audit_over25_holdout_provenance(
         "settlement_at", "settlement_source", "source_record_id", "features",
     }
     seen_fixtures: dict[str, str] = {}
+    split_kickoffs: dict[str, list[datetime]] = {split: [] for split in _SPLITS}
     split_counts = {split: 0 for split in sorted(_SPLITS)}
     findings: list[dict[str, str]] = []
     normalized = []
@@ -95,6 +96,7 @@ def audit_over25_holdout_provenance(
         kickoff = _timestamp(raw["kickoff_at"], f"records[{index}].kickoff_at")
         prediction = _timestamp(raw["prediction_at"], f"records[{index}].prediction_at")
         settlement = _timestamp(raw["settlement_at"], f"records[{index}].settlement_at")
+        split_kickoffs[split].append(kickoff)
         if prediction >= kickoff:
             findings.append({"code": "prediction_not_pre_match", "fixture_id": fixture_id,
                              "detail": "prediction timestamp must precede kickoff"})
@@ -148,6 +150,18 @@ def audit_over25_holdout_provenance(
             "features": sorted(normalized_features, key=lambda item: item["name"]),
         })
 
+    # A leakage-safe temporal holdout requires every split to occur strictly
+    # after the preceding split; disjoint fixture IDs alone are insufficient.
+    ordered_splits = ("train", "validation", "holdout")
+    for earlier, later in zip(ordered_splits, ordered_splits[1:]):
+        if split_kickoffs[earlier] and split_kickoffs[later]:
+            if max(split_kickoffs[earlier]) >= min(split_kickoffs[later]):
+                findings.append({
+                    "code": "split_temporal_order_violation",
+                    "fixture_id": "",
+                    "detail": f"{earlier} kickoff range overlaps or follows {later}",
+                })
+
     for required_split in sorted(_SPLITS):
         if split_counts[required_split] == 0:
             findings.append({"code": "missing_split", "fixture_id": "",
@@ -172,7 +186,8 @@ def audit_over25_holdout_provenance(
             } for item in findings),
         "split_separation_passed": not any(
             item["code"] in {"cross_split_fixture_overlap", "duplicate_fixture_record",
-                             "missing_split"} for item in findings),
+                             "missing_split", "split_temporal_order_violation"}
+            for item in findings),
         "source_authenticity_verified": False,
         "settlement_authenticity_verified": False,
         "holdout_custody_verified": False,
