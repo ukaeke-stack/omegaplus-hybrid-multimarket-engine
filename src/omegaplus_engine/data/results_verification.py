@@ -62,17 +62,17 @@ class ResultSourceTrustPolicy:
 
 @dataclass(frozen=True, slots=True)
 class VerifiedResultConsensus:
-    """Canonical score record plus auditable source agreement metadata.
+    """Canonical score plus the source records used to derive its fingerprint.
 
-    Construction validates internal consistency, not source authenticity.
-    Only the reconciliation layer can establish agreement from configured
-    records; adapters remain responsible for authenticating provider responses.
+    Construction verifies internal consistency and recomputes the digest from
+    the retained evidence. It does not authenticate provider ownership or data.
     """
 
     match_record: MatchRecord
     source_ids: tuple[str, ...]
     consensus_fingerprint: str
     policy_version: str
+    evidence_records: tuple[MatchRecord, ...]
 
     def __post_init__(self) -> None:
         if not isinstance(self.match_record, MatchRecord):
@@ -82,25 +82,99 @@ class VerifiedResultConsensus:
             or re.fullmatch(r"sha256:[0-9a-f]{64}", self.consensus_fingerprint) is None
         ):
             raise ValueError("consensus_fingerprint must be a SHA-256 fingerprint")
-        if not isinstance(self.policy_version, str) or not self.policy_version.strip() or self.policy_version != self.policy_version.strip():
+        if (
+            not isinstance(self.policy_version, str)
+            or not self.policy_version.strip()
+            or self.policy_version != self.policy_version.strip()
+        ):
             raise ValueError("policy_version must be non-empty and trimmed")
+        if not isinstance(self.evidence_records, tuple) or len(self.evidence_records) < 2:
+            raise ValueError("evidence_records must be a tuple containing at least two source records")
+
+        normalized = []
+        for index, record in enumerate(self.evidence_records):
+            if not isinstance(record, MatchRecord):
+                raise ValueError(f"evidence_records[{index}] must be a MatchRecord")
+            source = record.source
+            if not isinstance(source, str) or not source.strip() or source != source.strip():
+                raise ValueError("evidence source identifiers must be non-empty and trimmed")
+            for name in ("match_id", "competition", "home_team", "away_team"):
+                value = getattr(record, name)
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError(f"evidence_records[{index}].{name} must be non-empty")
+            for name in ("home_goals", "away_goals"):
+                value = getattr(record, name)
+                if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                    raise ValueError(f"evidence_records[{index}].{name} must be a non-negative integer")
+            kickoff = _utc(record.kickoff_utc, f"evidence_records[{index}].kickoff_utc")
+            retrieved = _utc(record.retrieved_at_utc, f"evidence_records[{index}].retrieved_at_utc")
+            if retrieved < kickoff:
+                raise ValueError("evidence record retrieval must not precede kickoff")
+            normalized.append((record, source, kickoff, retrieved))
+
+        evidence_sources = tuple(sorted(item[1] for item in normalized))
         if (
             not isinstance(self.source_ids, tuple)
-            or len(self.source_ids) < 2
-            or any(not isinstance(source, str) or not source.strip() or source != source.strip()
-                   for source in self.source_ids)
-            or len(set(self.source_ids)) != len(self.source_ids)
-            or tuple(sorted(self.source_ids)) != self.source_ids
+            or self.source_ids != evidence_sources
+            or len(set(evidence_sources)) != len(evidence_sources)
         ):
-            raise ValueError("source_ids must be a sorted tuple of unique, trimmed source identifiers")
-        if self.match_record.source != f"consensus:{self.consensus_fingerprint}":
-            raise ValueError("match_record source must match the consensus fingerprint")
-        if not isinstance(self.match_record.retrieved_at_utc, datetime) or not isinstance(self.match_record.kickoff_utc, datetime):
-            raise ValueError("match_record timestamps must be datetimes")
-        if _utc(self.match_record.retrieved_at_utc, "match_record.retrieved_at_utc") < _utc(
-            self.match_record.kickoff_utc, "match_record.kickoff_utc"
-        ):
-            raise ValueError("match_record retrieval must not precede kickoff")
+            raise ValueError("source_ids must exactly match unique evidence source identifiers")
+
+        first, first_source, kickoff, _ = normalized[0]
+        identity = (
+            first.match_id.strip(), first.competition.strip(),
+            first.home_team.strip(), first.away_team.strip(), kickoff,
+        )
+        score = (first.home_goals, first.away_goals)
+        for record, source, source_kickoff, _ in normalized[1:]:
+            other_identity = (
+                record.match_id.strip(), record.competition.strip(),
+                record.home_team.strip(), record.away_team.strip(), source_kickoff,
+            )
+            if other_identity != identity:
+                raise ValueError(f"evidence sources disagree on fixture identity: {first_source} vs {source}")
+            if (record.home_goals, record.away_goals) != score:
+                raise ValueError(f"evidence sources disagree on full-time score: {first_source} vs {source}")
+
+        latest_retrieval = max(item[3] for item in normalized)
+        payload = {
+            "policy_version": self.policy_version,
+            "fixture": {
+                "match_id": identity[0],
+                "competition": identity[1],
+                "home_team": identity[2],
+                "away_team": identity[3],
+                "kickoff_utc": kickoff.isoformat().replace("+00:00", "Z"),
+                "home_goals": score[0],
+                "away_goals": score[1],
+            },
+            "sources": [
+                {
+                    "source_id": source,
+                    "retrieved_at_utc": retrieved.isoformat().replace("+00:00", "Z"),
+                }
+                for _, source, _, retrieved in sorted(normalized, key=lambda item: item[1])
+            ],
+        }
+        expected_fingerprint = "sha256:" + hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        ).hexdigest()
+        if self.consensus_fingerprint != expected_fingerprint:
+            raise ValueError("consensus fingerprint does not match retained source evidence")
+
+        expected_record = MatchRecord(
+            match_id=identity[0],
+            kickoff_utc=kickoff,
+            competition=identity[1],
+            home_team=identity[2],
+            away_team=identity[3],
+            home_goals=score[0],
+            away_goals=score[1],
+            source=f"consensus:{expected_fingerprint}",
+            retrieved_at_utc=latest_retrieval,
+        )
+        if self.match_record != expected_record:
+            raise ValueError("canonical match_record does not match retained source evidence")
 
 
 def reconcile_result_sources(
@@ -214,4 +288,5 @@ def reconcile_result_sources(
         source_ids=source_ids,
         consensus_fingerprint=fingerprint,
         policy_version=policy.policy_version,
+        evidence_records=tuple(item[0] for item in sorted(normalized, key=lambda item: item[1])),
     )
