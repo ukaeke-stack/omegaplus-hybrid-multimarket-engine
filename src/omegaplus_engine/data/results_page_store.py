@@ -15,6 +15,9 @@ import sqlite3
 from contextlib import closing
 from typing import Iterable, Mapping
 
+from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.match_store import _fingerprint as _canonical_fingerprint, _payload as _canonical_payload
+
 
 PROVIDER_ID = "api-football-results-backfill"
 
@@ -107,6 +110,29 @@ class ResultsPageStore:
                     lease_until TEXT,
                     updated_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS match_observations (
+                    observation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    match_id TEXT NOT NULL,
+                    kickoff_utc TEXT NOT NULL,
+                    competition TEXT NOT NULL,
+                    home_team TEXT NOT NULL,
+                    away_team TEXT NOT NULL,
+                    home_goals INTEGER NOT NULL CHECK(home_goals >= 0),
+                    away_goals INTEGER NOT NULL CHECK(away_goals >= 0),
+                    source TEXT NOT NULL,
+                    retrieved_at_utc TEXT NOT NULL,
+                    observation_fingerprint TEXT NOT NULL UNIQUE,
+                    inserted_at_utc TEXT NOT NULL DEFAULT
+                        (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                );
+                CREATE INDEX IF NOT EXISTS idx_match_observations_match_source
+                    ON match_observations(match_id, source, retrieved_at_utc);
+                CREATE TRIGGER IF NOT EXISTS match_observations_no_update
+                    BEFORE UPDATE ON match_observations
+                    BEGIN SELECT RAISE(ABORT, 'match observations are append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS match_observations_no_delete
+                    BEFORE DELETE ON match_observations
+                    BEGIN SELECT RAISE(ABORT, 'match observations are append-only'); END;
                 CREATE TABLE IF NOT EXISTS results_page_migrations (
                     migration_id TEXT PRIMARY KEY,
                     source_digest TEXT NOT NULL,
@@ -317,6 +343,40 @@ class ResultsPageStore:
                      item["retrieved_at_utc"], fingerprint, receipt_id),
                 )
                 if inserted.rowcount == 1:
+                    # The canonical projection is part of this same SQLite transaction.
+                    # Its fingerprint and timestamp normalization must remain identical
+                    # to CanonicalMatchStore so existing readers need no changes.
+                    record = MatchRecord(
+                        match_id=item["fixture_id"],
+                        kickoff_utc=datetime.fromisoformat(
+                            item["kickoff_utc"].replace("Z", "+00:00")
+                        ),
+                        competition=item["competition"],
+                        home_team=item["home_team"],
+                        away_team=item["away_team"],
+                        home_goals=item["home_goals"],
+                        away_goals=item["away_goals"],
+                        source=item["source"],
+                        retrieved_at_utc=datetime.fromisoformat(
+                            item["retrieved_at_utc"].replace("Z", "+00:00")
+                        ),
+                    )
+                    canonical = _canonical_payload(record)
+                    canonical_fingerprint = _canonical_fingerprint(canonical)
+                    db.execute(
+                        """INSERT INTO match_observations
+                           (match_id,kickoff_utc,competition,home_team,away_team,
+                            home_goals,away_goals,source,retrieved_at_utc,
+                            observation_fingerprint)
+                           VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                        (
+                            canonical["match_id"], canonical["kickoff_utc"],
+                            canonical["competition"], canonical["home_team"],
+                            canonical["away_team"], canonical["home_goals"],
+                            canonical["away_goals"], canonical["source"],
+                            canonical["retrieved_at_utc"], canonical_fingerprint,
+                        ),
+                    )
                     if prior is None:
                         newly += 1
                     elif (int(prior["home_goals"]), int(prior["away_goals"])) != (
