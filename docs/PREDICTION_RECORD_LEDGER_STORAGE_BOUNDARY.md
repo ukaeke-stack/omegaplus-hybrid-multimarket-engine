@@ -1,0 +1,22 @@
+# Prediction record ledger — storage boundary
+
+## Current implementation
+- Publication and settlement are separate append-only event types.
+- Publication requires timestamped evidence and a confidence value in the 0–100 range.
+- Settlement requires an existing publication, a non-negative final score, a supported outcome and timestamped evidence.
+- Corrections must identify the latest settlement and provide a correction reason; earlier events remain in the event history.
+- The repository supports an in-memory adapter and an injected versioned storage adapter. The storage adapter validates its envelope, rejects duplicate event IDs and fails closed on malformed or unsupported stored data.
+
+## Browser persistence limitation
+The injected storage adapter is only a client-side persistence seam. If backed by browser localStorage, it is local to one browser profile/device, can be cleared or edited by the user, and does not provide transactional multi-writer safety, server authorization, backups or tamper resistance. It must not be represented as the permanent authoritative prediction ledger.
+
+## Production requirements before authoritative use
+- Server-side database with append-only permissions and transactionally enforced unique event IDs.
+- Authenticated account/engine scope enforced on every read and write by the server.
+- Idempotency keys for publication and settlement requests.
+- Immutable evidence snapshots with source identity, retrieval time and content fingerprint.
+- Audited correction workflow; correction events must supersede only the current settlement.
+- Backups, restore tests, retention policy, monitoring and security review.
+- UI must distinguish local draft/history from server-confirmed records.
+
+No live prediction provider, betting endpoint or autonomous wagering capability is enabled by this module.
