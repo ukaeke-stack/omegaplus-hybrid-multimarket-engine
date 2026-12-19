@@ -1,9 +1,9 @@
 """Explicit, lossless migration of legacy results evidence into ResultsPageStore.
 
-The source databases are snapshotted through SQLite's backup API. Only the
-results-owned tables are copied; provider polling/statistics tables are never
-modified or imported. Legacy rows are retained verbatim in dedicated archive
-tables rather than being re-fingerprinted or collapsed into the new model.
+The source databases are snapshotted through SQLite's backup API. Legacy
+canonical observations are copied verbatim into the active canonical table and
+also retained in dedicated archive tables. Only results-owned scheduler tables
+are copied; provider polling/statistics tables are never modified or imported.
 """
 from __future__ import annotations
 
@@ -259,10 +259,12 @@ def migrate_legacy_results(
     migration_id: str,
     now: datetime,
 ) -> dict[str, object]:
-    """Snapshot, validate, and losslessly archive the legacy results tables.
+    """Snapshot, validate, and losslessly migrate legacy results tables.
 
-    This operation does not activate or switch a worker. Run only while the
-    legacy results worker is stopped and after taking operator-controlled backups.
+    Canonical observations are copied exactly and separately archived; results
+    cursor/events are migrated into the new store. This operation does not activate
+    or switch a worker. Run only while the legacy results worker is stopped and
+    after taking operator-controlled backups.
     """
     for name, value in (("match_database", match_database),
                         ("scheduler_database", scheduler_database),
