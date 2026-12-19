@@ -156,7 +156,8 @@ class ShadowScheduleLeaseStore:
             # A single conditional UPDATE closes the read/replace race: an old
             # owner cannot expire a lease acquired by a newer fencing token.
             cursor = self._db.execute(
-                """UPDATE shadow_scheduler_leases SET expires_at_utc=?
+                """UPDATE shadow_scheduler_leases
+                   SET fencing_token=fencing_token+1,expires_at_utc=?
                    WHERE scheduler_id=? AND owner_id=? AND fencing_token=? AND expires_at_utc>?""",
                 (_iso(now), scheduler, owner, fencing_token, _iso(now)),
             )
@@ -168,6 +169,8 @@ class ShadowScheduleLeaseStore:
                         now_utc: datetime) -> dict[str, Any]:
         scheduler, owner = _required(scheduler_id, "scheduler_id"), _required(owner_id, "owner_id")
         slot, run = _required(slot_key, "slot_key"), _required(run_id, "run_id")
+        if isinstance(fencing_token, bool) or not isinstance(fencing_token, int) or fencing_token < 1:
+            raise ValueError("fencing_token must be a positive integer")
         now = _utc(now_utc, "now_utc")
         if (not isinstance(input_fingerprint, str) or len(input_fingerprint) != 64
                 or any(ch not in "0123456789abcdef" for ch in input_fingerprint)):
