@@ -162,7 +162,7 @@ def test_attestation_strips_query_and_fragment_from_signed_request_url():
 def test_attestation_rejects_url_embedded_credentials():
     from dataclasses import replace
     evidence = replace(_evidence(), request_url="https://user:password@v3.football.api-sports.io/fixtures")
-    with pytest.raises(ValueError, match="issued unchanged by the API-Football client"):
+    with pytest.raises(PermissionError, match="issued unchanged by the API-Football client"):
         sign_api_football_capture(evidence, key_id="internal-key-1", secret=SECRET)
 
 
@@ -199,7 +199,7 @@ def test_attestation_rejects_noncanonical_api_football_endpoints(request_url):
     from dataclasses import replace
 
     evidence = replace(_evidence(), request_url=request_url)
-    with pytest.raises(ValueError, match="issued unchanged by the API-Football client"):
+    with pytest.raises(PermissionError, match="issued unchanged by the API-Football client"):
         sign_api_football_capture(evidence, key_id="internal-key-1", secret=SECRET)
 
 
@@ -207,7 +207,7 @@ def test_attestation_rejects_missing_capture_correlation_id():
     from dataclasses import replace
 
     evidence = replace(_evidence(), request_correlation_id=" ")
-    with pytest.raises(ValueError, match="issued unchanged by the API-Football client"):
+    with pytest.raises(PermissionError, match="issued unchanged by the API-Football client"):
         sign_api_football_capture(evidence, key_id="internal-key-1", secret=SECRET)
 
 
@@ -215,7 +215,7 @@ def test_attestation_rejects_naive_capture_retrieval_timestamp():
     from dataclasses import replace
 
     evidence = replace(_evidence(), retrieved_at_utc=datetime(2026, 12, 19, 10, 0))
-    with pytest.raises(ValueError, match="issued unchanged by the API-Football client"):
+    with pytest.raises(PermissionError, match="issued unchanged by the API-Football client"):
         sign_api_football_capture(evidence, key_id="internal-key-1", secret=SECRET)
 
 
