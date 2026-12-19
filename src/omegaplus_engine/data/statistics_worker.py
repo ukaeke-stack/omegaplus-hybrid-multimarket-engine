@@ -364,7 +364,7 @@ class StatisticsBackfillWorker:
             if complete_response:
                 self.state.record(selected, status="complete", now=fetched_at)
                 status = "complete"
-            elif records:
+            elif any(record.statistics for record in records):
                 self.state.record(
                     selected, status="partial", now=fetched_at,
                     retry_after_seconds=86400,
