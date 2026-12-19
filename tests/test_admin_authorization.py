@@ -62,3 +62,8 @@ def test_unknown_permission_and_empty_scope_are_denied():
     admin = principal(Role.SUPER_ADMIN, mfa_verified=True, account_scopes=frozenset({"*"}))
     assert not allowed(admin, "system.root", account_id="account-a")
     assert not allowed(admin, Permission.AUDIT_READ, account_id="")
+
+
+def test_unknown_role_claim_fails_closed_without_raising():
+    malformed = principal(Role.AUDITOR, roles=frozenset({"unknown_admin_role"}))
+    assert not allowed(malformed, Permission.AUDIT_READ, account_id="account-a")
