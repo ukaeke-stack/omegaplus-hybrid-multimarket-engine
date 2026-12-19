@@ -9,13 +9,14 @@
   const navGroups = [
     {label:"MATCHDAY",items:[["matchday","Matchday","◷"],["tips","Tips & Results","✳"],["competitions","Competitions","▦"]]},
     {label:"RESEARCH",items:[["teams","Teams","⌂"],["players","Players","♙"],["projections","Projections","⌁"],["builders","Bet Builders","▤"],["research","Research Tools","⌕"],["history","Request History","◫"]]},
-    {label:"ENGAGEMENT",items:[["assistant","OMEGAPLUS Assistant","✧"],["newsroom","Newsroom","▤"],["saved","Saved Workspace","☆"],["notifications","Notifications","♧"],["command","Command Centre","⌘"],["account","Account & Settings","⚙"]]}
+    {label:"ENGAGEMENT",items:[["assistant","OMEGAPLUS Assistant","✧"],["newsroom","Newsroom","▤"],["saved","Saved Workspace","☆"],["notifications","Notifications","♧"],["command","Command Centre","⌘"],["account","Account & Settings","⚙"]]},
+    {label:"ADMINISTRATION",items:[["admin","Admin Control Centre","▣"]]}
   ];
   const titles = {
     matchday:"Matchday",tips:"Tips & Results",competitions:"Competitions",teams:"Team Directory",
     players:"Player Directory",projections:"Projections",builders:"Bet Builders",research:"Research Tools",
     assistant:"OMEGAPLUS Assistant",newsroom:"Newsroom",saved:"Saved Workspace",
-    notifications:"Notifications",history:"Request History",command:"Command Centre",account:"Account & Settings"
+    notifications:"Notifications",history:"Request History",command:"Command Centre",account:"Account & Settings",admin:"Admin Control Centre"
   };
   let current = "matchday";
   let selectedMatchdayDate = "";
@@ -190,6 +191,36 @@
       panel("Security & subscription","Authentication, multi-factor security, subscription plans and billing must be implemented server-side.",'<div class="ow-setting-row"><span><b>Sign-in and sessions</b><small>Authentication service not connected</small></span><span class="ow-state">Unavailable</span></div><div class="ow-setting-row"><span><b>Subscription and billing</b><small>No payment provider connected</small></span><span class="ow-state">Unavailable</span></div><div class="ow-setting-row"><span><b>Privacy and data export</b><small>Account data service not connected</small></span><span class="ow-state">Unavailable</span></div>') +
       '</div>';
   }
+  function renderAdmin() {
+    const areas = [
+      ["Identity & access","Admin accounts, role assignments, MFA enforcement, session revocation and least-privilege policies.","AUTH SERVICE · NOT CONNECTED"],
+      ["Users & moderation","Account search, verification, suspension, reinstatement, abuse review and user-data requests.","USER API · NOT CONNECTED"],
+      ["Plans, billing & entitlements","Subscription catalogue, trials, renewals, payment reconciliation, refunds and entitlement overrides.","BILLING SERVICE · NOT CONNECTED"],
+      ["Data providers & API credentials","Provider registry, credential references, rate limits, quotas, health checks and source provenance.","PROVIDER ADAPTERS · NOT CONFIGURED"],
+      ["Collection & scheduling","Collector enablement, schedules, concurrency, retry limits, freshness thresholds and emergency pause controls.","COLLECTORS · DISABLED BY DEFAULT"],
+      ["Models & release governance","Model registry, training runs, evaluation gates, champion/challenger comparison, staged rollout and rollback.","MODEL DEPLOYMENT · NOT CONNECTED"],
+      ["Markets & prediction policy","Supported markets, settlement rules, confidence thresholds, abstention rules and publication limits.","POLICY SERVICE · NOT CONNECTED"],
+      ["Performance & settlement","Prediction cohorts, verified results, correction history, calibration, accuracy and ROI evidence checks.","AUTHORITATIVE LEDGER · NOT CONNECTED"],
+      ["Security & audit","Audit trail, privileged-action review, key rotation, access alerts, retention and incident controls.","SECURITY BACKEND · NOT CONNECTED"],
+      ["Operations & recovery","Service health, logs, alerts, backups, restore drills, maintenance mode and recovery procedures.","OPERATIONS API · NOT CONNECTED"],
+      ["Application configuration","Feature flags, environment settings, regional defaults, maintenance notices and release metadata.","CONFIGURATION API · NOT CONNECTED"]
+    ];
+    const cards = areas.map((item) => '<article class="ow-admin-card"><div class="ow-admin-card-top"><b>' + safe(item[0]) + '</b><span class="ow-state">' + safe(item[2]) + '</span></div><p>' + safe(item[1]) + '</p><small>Controls are unavailable until the authenticated admin API is implemented.</small></article>').join("");
+    return hero("RESTRICTED OPERATIONS","Admin Control Centre","Central administration for users, providers, model governance, security and application operations.") +
+      '<div class="ow-admin-warning"><b>Design preview · no administrative actions are active</b><span>Production authentication, authorization, backend configuration and audit storage are not connected. This screen does not grant admin privileges and cannot change production settings.</span></div>' +
+      '<div class="ow-stat-grid">' +
+      stat("Admin identity","Not verified","Admin authentication service unavailable") +
+      stat("Provider health","Unknown","No live health probes configured") +
+      stat("Collectors","Disabled","No collector can be started here") +
+      stat("Model release","Blocked","Deployment quality gates not connected") +
+      '</div>' +
+      panel("Administration modules","The planned control surface. Each module requires server-side permissions and audited APIs.",'<div class="ow-admin-grid">' + cards + '</div>') +
+      '<div class="ow-two-col">' +
+      panel("Global safety defaults","Target production defaults; values are descriptive until server-side policy enforcement exists.",'<div class="ow-setting-row"><span><b>Autonomous model research</b><small>Train and evaluate in isolated research environments</small></span><span class="ow-state">Policy required</span></div><div class="ow-setting-row"><span><b>Automatic production deployment</b><small>Only after all configured quality and rollback gates pass</small></span><span class="ow-state">Approval gate</span></div><div class="ow-setting-row"><span><b>External data collectors</b><small>Remain disabled until provider credentials and limits are approved</small></span><span class="ow-state">Disabled</span></div><div class="ow-setting-row"><span><b>Autonomous wagering</b><small>Placing bets or moving funds is outside system authorization</small></span><span class="ow-state">Prohibited</span></div>') +
+      panel("Required platform foundations","These dependencies must be implemented before this console can control live services.",'<ul class="ow-admin-dependencies"><li>Authenticated administrator identity and MFA</li><li>Server-enforced roles and granular permissions</li><li>Central configuration service with secret references</li><li>Append-only audit events for every privileged action</li><li>Provider health, model registry and deployment APIs</li><li>Backup, restore verification and emergency rollback</li></ul>') +
+      '</div>';
+  }
+
   function renderHistory() {
     return hero("RESEARCH AUDIT","Request History","Inspect prepared research requests, lifecycle events and saved forecast results from this browser session.") +
       panel("Local request records","History remains local to this browser session; no server-side account history is connected.",emptyState("Open local request history","Prepared request records and their lifecycle timeline are available in the existing request-history screen. No request is submitted from that screen."),action("Open request history","legacy-history","primary"));
@@ -198,7 +229,7 @@
     return hero("GUIDED NAVIGATION","Command Centre","Use the existing command interface to navigate the prototype and manage the local research set.") +
       panel("Prototype commands","Commands only affect local prototype navigation and session-scoped research data.",emptyState("Open command interface","The existing command interface is available in the legacy application shell. It does not connect to a live forecast service."),action("Open command interface","legacy-command","primary"));
   }
-  const renderers = {matchday:renderMatchday,tips:renderTips,competitions:renderCompetitions,teams:renderTeams,players:renderPlayers,projections:renderProjections,builders:renderBuilders,research:renderResearch,history:renderHistory,command:renderCommand,assistant:renderAssistant,newsroom:renderNewsroom,saved:renderSaved,notifications:renderNotifications,account:renderAccount};
+  const renderers = {matchday:renderMatchday,tips:renderTips,competitions:renderCompetitions,teams:renderTeams,players:renderPlayers,projections:renderProjections,builders:renderBuilders,research:renderResearch,history:renderHistory,command:renderCommand,assistant:renderAssistant,newsroom:renderNewsroom,saved:renderSaved,notifications:renderNotifications,account:renderAccount,admin:renderAdmin};
 
   function installNavigation() {
     const sidebar = document.querySelector(".sidebar");
