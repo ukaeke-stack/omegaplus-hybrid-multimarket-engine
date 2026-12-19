@@ -38,7 +38,7 @@ test("application browser workflow: navigation, selection, export, history, reco
   await page.getByRole("tab",{name:"Settled Record"}).click();
   await page.getByText("Settlement: won").waitFor();
   await page.getByRole("tab",{name:"Performance"}).click();
-  await page.getByText("50.0%").waitFor();
+  await page.locator("#ow-tips-panel").getByText("50.0%").waitFor();
   await page.getByText("ROI is unavailable").waitFor();
   await page.locator('[data-workspace-view="matchday"]').click();
   const liveStatus=page.locator("#workspace-screen [data-match-status=\"live\"]");
