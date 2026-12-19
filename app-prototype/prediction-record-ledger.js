@@ -82,9 +82,19 @@
    let envelope;
    try{envelope=JSON.parse(raw);}catch(_){throw new Error("Stored prediction ledger data is malformed.");}
    if(!isObject(envelope)||envelope.schema_version!==version||!Array.isArray(envelope.events))throw new Error("Stored prediction ledger envelope is unsupported.");
-   if(envelope.events.some(e=>!isObject(e)||typeof e.event_id!=="string"||typeof e.record_id!=="string"||!["selection_published","selection_settled"].includes(e.event_type)))throw new Error("Stored prediction ledger contains invalid events.");
-   const ids=new Set();
-   for(const event of envelope.events){if(ids.has(event.event_id))throw new Error("Stored prediction ledger contains duplicate event IDs.");ids.add(event.event_id);}
+   const ids=new Set(),publishedRecords=new Set();
+   for(const event of envelope.events){
+    if(!isObject(event)||typeof event.event_id!=="string"||!event.event_id.trim()||typeof event.record_id!=="string"||!event.record_id.trim())throw new Error("Stored prediction ledger contains invalid events.");
+    if(ids.has(event.event_id))throw new Error("Stored prediction ledger contains duplicate event IDs.");
+    ids.add(event.event_id);
+    if(event.event_type==="selection_published"){
+     const required=["fixture_id","competition","home_team","away_team","market","selection"];
+     if(required.some(key=>typeof event[key]!=="string"||!event[key].trim())||!iso(event.kickoff_at)||!iso(event.published_at)||!Number.isFinite(event.confidence)||event.confidence<0||event.confidence>100||!validateEvidence(event.evidence)||publishedRecords.has(event.record_id))throw new Error("Stored prediction ledger contains an invalid publication event.");
+     publishedRecords.add(event.record_id);
+    }else if(event.event_type==="selection_settled"){
+     if(!publishedRecords.has(event.record_id)||!iso(event.settled_at)||!Number.isInteger(event.home_score)||event.home_score<0||!Number.isInteger(event.away_score)||event.away_score<0||!["won","lost","void"].includes(event.outcome)||!validateEvidence(event.evidence))throw new Error("Stored prediction ledger contains an invalid settlement event.");
+    }else throw new Error("Stored prediction ledger contains an unsupported event type.");
+   }
    return envelope.events;
   }
   return Object.freeze({
