@@ -182,3 +182,35 @@ def test_attestation_rejects_modified_embedded_response_even_if_inner_digest_is_
             signature_hex=signed.signature_hex, raw_body=tampered_body,
             now=datetime(2026, 12, 19, 10, 1, tzinfo=UTC),
         )
+
+
+@pytest.mark.parametrize(
+    "request_url",
+    [
+        "https://attacker.example/fixtures",
+        "https://v3.football.api-sports.io:8443/fixtures",
+        "https://v3.football.api-sports.io/not-fixtures",
+    ],
+)
+def test_attestation_rejects_noncanonical_api_football_endpoints(request_url):
+    from dataclasses import replace
+
+    evidence = replace(_evidence(), request_url=request_url)
+    with pytest.raises(ValueError, match="API-Football HTTPS fixtures endpoint"):
+        sign_api_football_capture(evidence, key_id="internal-key-1", secret=SECRET)
+
+
+def test_attestation_rejects_missing_capture_correlation_id():
+    from dataclasses import replace
+
+    evidence = replace(_evidence(), request_correlation_id=" ")
+    with pytest.raises(ValueError, match="correlation ID"):
+        sign_api_football_capture(evidence, key_id="internal-key-1", secret=SECRET)
+
+
+def test_attestation_rejects_naive_capture_retrieval_timestamp():
+    from dataclasses import replace
+
+    evidence = replace(_evidence(), retrieved_at_utc=datetime(2026, 12, 19, 10, 0))
+    with pytest.raises(ValueError, match="timezone-aware"):
+        sign_api_football_capture(evidence, key_id="internal-key-1", secret=SECRET)
