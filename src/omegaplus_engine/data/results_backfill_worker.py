@@ -16,7 +16,8 @@ from omegaplus_engine.data.api_football import (
     ApiFootballError,
     completed_fixture_to_match_record,
 )
-from omegaplus_engine.data.match_store import CanonicalMatchStore
+from omegaplus_engine.data.match_store import CanonicalMatchStore, _payload as _canonical_payload
+from omegaplus_engine.data.results_page_store import ResultsPageStore
 from omegaplus_engine.markets.polling import ProviderPollingRegistry
 from omegaplus_engine.markets.provider_sources import (
     FailureDisposition,
@@ -439,6 +440,138 @@ class ResultsBackfillWorker:
                 match_store.close()
 
 
+
+class TransactionalResultsBackfillWorker:
+    """Results-page worker using one SQLite transaction for observations and cursor.
+
+    This worker is opt-in until migration and recovery gates are approved.
+    Provider polling/backoff state remains separate; the page-store lease is
+    the fencing authority for every durable result-page commit.
+    """
+
+    def __init__(
+        self, *, database: str | Path, start_date: str,
+        timezone_name: str = DEFAULT_TIMEZONE,
+        lease_seconds: int = DEFAULT_LEASE_SECONDS,
+        client_factory: Callable[[], ApiFootballClient] = ApiFootballClient,
+        clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    ) -> None:
+        _date(start_date, "start_date")
+        ZoneInfo(timezone_name)
+        self.database = str(database)
+        self.start_date = start_date
+        self.timezone_name = timezone_name
+        self.lease_seconds = lease_seconds
+        self.client_factory = client_factory
+        self.clock = clock
+        self.interval_seconds = DEFAULT_INTERVAL_SECONDS
+        self.store = ResultsPageStore(self.database, lease_seconds=lease_seconds)
+
+    def run_once(self) -> ResultsBackfillResult:
+        now = _utc(self.clock())
+        today = now.astimezone(ZoneInfo(self.timezone_name)).date()
+        self.store.initialize_cursor(
+            start_date=self.start_date, end_date=today.isoformat(), now=now
+        )
+        lease = self.store.claim_lease(now=now)
+        if lease is None:
+            return ResultsBackfillResult("not_due_or_lease_held")
+        token, generation = lease
+        cursor = self.store.cursor()
+        if cursor["completed"]:
+            return ResultsBackfillResult("backfill_current")
+        requested_date = str(cursor["current_date"])
+        page = int(cursor["current_page"])
+        stop = threading.Event()
+        failures: list[BaseException] = []
+
+        def heartbeat() -> None:
+            interval = max(1.0, min(20.0, self.lease_seconds / 3))
+            while not stop.wait(interval):
+                try:
+                    self.store.renew_lease(
+                        token=token, generation=generation, now=_utc(self.clock())
+                    )
+                except BaseException as exc:
+                    failures.append(exc)
+                    stop.set()
+                    return
+
+        thread = threading.Thread(
+            target=heartbeat, name="omegaplus-transactional-results-heartbeat",
+            daemon=True,
+        )
+        thread.start()
+        try:
+            fixtures, pages_total = self.client_factory().fetch_completed_fixtures_page(
+                requested_date, page=page, timezone_name=self.timezone_name
+            )
+        except Exception as exc:
+            stop.set()
+            thread.join()
+            return ResultsBackfillResult(
+                "failed", requested_date, page, error_code="provider_fetch_failed"
+            )
+        finally:
+            stop.set()
+            thread.join()
+        if failures:
+            return ResultsBackfillResult(
+                "lease_lost", requested_date=requested_date, page=page,
+                error_code="page_lease_heartbeat_failed",
+            )
+
+        fetched_at = _utc(self.clock())
+        observations = []
+        skipped = 0
+        for fixture in fixtures:
+            record = completed_fixture_to_match_record(
+                fixture, retrieved_at_utc=fetched_at
+            )
+            if record is None:
+                skipped += 1
+                continue
+            payload = _canonical_payload(record)
+            observations.append({
+                "fixture_id": payload["match_id"],
+                "kickoff_utc": payload["kickoff_utc"],
+                "competition": payload["competition"],
+                "home_team": payload["home_team"],
+                "away_team": payload["away_team"],
+                "home_goals": payload["home_goals"],
+                "away_goals": payload["away_goals"],
+                "source": payload["source"],
+                "retrieved_at_utc": payload["retrieved_at_utc"],
+            })
+        try:
+            self.store.renew_lease(
+                token=token, generation=generation, now=fetched_at
+            )
+            result = self.store.commit_page(
+                requested_date=requested_date,
+                page=page,
+                pages_total=pages_total,
+                normalized_payload={"fixtures": fixtures},
+                observations=observations,
+                token=token,
+                generation=generation,
+                now=_utc(self.clock()),
+                skipped=skipped,
+            )
+            status = str(result["status"])
+            return ResultsBackfillResult(
+                "page_imported" if status in {"committed", "corrected", "replayed"} else status,
+                requested_date, page, pages_total,
+                int(result["newly_recorded"]), int(result["replayed"]),
+                skipped,
+            )
+        except Exception:
+            return ResultsBackfillResult(
+                "failed", requested_date, page,
+                error_code="transactional_page_commit_failed",
+            )
+
+
 def main() -> int:
     start_date = os.getenv("OMEGAPLUS_RESULTS_BACKFILL_START_DATE", "").strip()
     enabled = (
@@ -451,17 +584,38 @@ def main() -> int:
         )
     if not start_date:
         start_date = datetime.now(timezone.utc).date().isoformat()
-    worker = ResultsBackfillWorker(
-        match_database=os.getenv("OMEGAPLUS_MATCH_DB", "omegaplus-matches.sqlite"),
-        scheduler_database=os.getenv("OMEGAPLUS_SCHEDULER_DB", "omegaplus-scheduler.sqlite"),
-        start_date=start_date,
-        interval_seconds=int(os.getenv(
-            "OMEGAPLUS_RESULTS_BACKFILL_INTERVAL_SECONDS", str(DEFAULT_INTERVAL_SECONDS)
-        )),
-        lease_seconds=int(os.getenv("OMEGAPLUS_RESULTS_BACKFILL_LEASE_SECONDS", str(DEFAULT_LEASE_SECONDS))),
-        timezone_name=os.getenv("OMEGAPLUS_RESULTS_BACKFILL_TIMEZONE", DEFAULT_TIMEZONE),
-        enabled=enabled,
+    transactional_enabled = (
+        os.getenv("OMEGAPLUS_RESULTS_PAGE_STORE_ENABLED", "false")
+        .strip().lower() in {"1", "true", "yes"}
     )
+    timezone_name = os.getenv("OMEGAPLUS_RESULTS_BACKFILL_TIMEZONE", DEFAULT_TIMEZONE)
+    lease_seconds = int(os.getenv(
+        "OMEGAPLUS_RESULTS_BACKFILL_LEASE_SECONDS", str(DEFAULT_LEASE_SECONDS)
+    ))
+    if transactional_enabled:
+        if not enabled:
+            raise SystemExit(
+                "Transactional results page store requires "
+                "OMEGAPLUS_API_FOOTBALL_RESULTS_BACKFILL_ENABLED=true."
+            )
+        worker = TransactionalResultsBackfillWorker(
+            database=os.getenv("OMEGAPLUS_MATCH_DB", "omegaplus-matches.sqlite"),
+            start_date=start_date,
+            timezone_name=timezone_name,
+            lease_seconds=lease_seconds,
+        )
+    else:
+        worker = ResultsBackfillWorker(
+            match_database=os.getenv("OMEGAPLUS_MATCH_DB", "omegaplus-matches.sqlite"),
+            scheduler_database=os.getenv("OMEGAPLUS_SCHEDULER_DB", "omegaplus-scheduler.sqlite"),
+            start_date=start_date,
+            interval_seconds=int(os.getenv(
+                "OMEGAPLUS_RESULTS_BACKFILL_INTERVAL_SECONDS", str(DEFAULT_INTERVAL_SECONDS)
+            )),
+            lease_seconds=lease_seconds,
+            timezone_name=timezone_name,
+            enabled=enabled,
+        )
     import time
     while True:
         result = worker.run_once()
