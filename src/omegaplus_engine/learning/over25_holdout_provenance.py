@@ -103,10 +103,10 @@ def audit_over25_holdout_provenance(
         if settlement < kickoff:
             findings.append({"code": "settlement_precedes_kickoff", "fixture_id": fixture_id,
                              "detail": "settlement timestamp precedes kickoff"})
-        if cutoff > prediction:
-            findings.append({"code": "collection_cutoff_after_prediction",
+        if cutoff < settlement:
+            findings.append({"code": "collection_cutoff_before_settlement",
                              "fixture_id": fixture_id,
-                             "detail": "dataset collection cutoff is later than prediction"})
+                             "detail": "dataset collection cutoff precedes this fixture settlement"})
         settlement_source = _required_text(
             raw["settlement_source"], f"records[{index}].settlement_source")
         source_record_id = _required_text(
@@ -179,12 +179,15 @@ def audit_over25_holdout_provenance(
         "structural_audit_passed": not findings,
         "feature_timing_checks_passed": not any(
             item["code"] in {
-                "prediction_not_pre_match", "collection_cutoff_after_prediction",
-                "feature_available_after_prediction", "post_kickoff_feature",
+                "prediction_not_pre_match", "feature_available_after_prediction",
+                "post_kickoff_feature",
             } for item in findings),
         "split_separation_passed": not any(
             item["code"] in {"cross_split_fixture_overlap", "duplicate_fixture_record",
                              "missing_split", "split_temporal_order_violation"}
+            for item in findings),
+        "collection_completeness_passed": not any(
+            item["code"] == "collection_cutoff_before_settlement"
             for item in findings),
         "source_authenticity_verified": False,
         "settlement_authenticity_verified": False,
