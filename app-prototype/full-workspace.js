@@ -18,6 +18,7 @@
     notifications:"Notifications",history:"Request History",command:"Command Centre",account:"Account & Settings"
   };
   let current = "matchday";
+  let selectedMatchdayDate = "";
   let assistantHistory = [];
   try { assistantHistory = JSON.parse(sessionStorage.getItem("omegaplus.assistant.history.v1") || "[]"); if (!Array.isArray(assistantHistory)) assistantHistory = []; } catch (_) { assistantHistory = []; }
   let alertPrefs = {};
@@ -208,7 +209,7 @@
     window.scrollTo({top:0,behavior:"auto"});
     if (key === "matchday") {
       const input = $("ow-date");
-      if (input && !input.value) input.value = lagosDateInputValue();
+      if (input) input.value = selectedMatchdayDate || (selectedMatchdayDate = lagosDateInputValue());
     }
   }
   function handleActions(event) {
@@ -244,11 +245,11 @@
     if (dateShift) {
       const input = $("ow-date"), date = input && input.value ? new Date(input.value + "T12:00:00") : new Date(lagosDateInputValue() + "T12:00:00");
       date.setDate(date.getDate() + Number(dateShift.dataset.dateShift));
-      if (input) input.value = date.getFullYear()+"-"+String(date.getMonth()+1).padStart(2,"0")+"-"+String(date.getDate()).padStart(2,"0");
+      if (input) input.value = selectedMatchdayDate = date.getFullYear()+"-"+String(date.getMonth()+1).padStart(2,"0")+"-"+String(date.getDate()).padStart(2,"0");
     }
     if (event.target.closest("[data-date-today]")) {
       const input = $("ow-date");
-      if (input) input.value = lagosDateInputValue();
+      if (input) input.value = selectedMatchdayDate = lagosDateInputValue();
     }
     const status = event.target.closest("[data-match-status]");
     if (status) status.parentElement.querySelectorAll("button").forEach((b) => { const selected = b === status; b.classList.toggle("active", selected); b.setAttribute("aria-pressed", String(selected)); });
@@ -263,6 +264,7 @@
     }
   }
   function handleChanges(event) {
+    if (event.target.matches("#ow-date") && event.target.value) selectedMatchdayDate = event.target.value;
     const pref = event.target.closest("[data-alert-pref]");
     if (pref) {
       alertPrefs[pref.dataset.alertPref] = pref.checked;
