@@ -105,7 +105,19 @@ def allowed(
     Unknown permissions, missing identities, inactive users, empty account IDs,
     missing scope, and privileged actions without step-up MFA are denied.
     """
-    if principal is None or not principal.active or not principal.subject_id:
+    if not isinstance(principal, Principal):
+        return False
+    if (
+        not isinstance(principal.subject_id, str)
+        or not principal.subject_id.strip()
+        or not isinstance(principal.active, bool)
+        or not principal.active
+        or not isinstance(principal.mfa_verified, bool)
+    ):
+        return False
+    if not isinstance(principal.roles, frozenset) or not isinstance(principal.account_scopes, frozenset):
+        return False
+    if any(not isinstance(scope, str) or not scope.strip() for scope in principal.account_scopes):
         return False
     if not isinstance(account_id, str) or not account_id.strip():
         return False
@@ -114,7 +126,7 @@ def allowed(
     except (TypeError, ValueError):
         return False
 
-    if not principal.roles or any(role not in _ROLE_PERMISSIONS for role in principal.roles):
+    if not principal.roles or any(not isinstance(role, Role) or role not in _ROLE_PERMISSIONS for role in principal.roles):
         return False
     granted = set().union(*(_ROLE_PERMISSIONS[role] for role in principal.roles))
     if requested not in granted:
