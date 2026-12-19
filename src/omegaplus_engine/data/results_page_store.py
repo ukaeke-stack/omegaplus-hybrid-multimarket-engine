@@ -78,7 +78,7 @@ class ResultsPageStore:
                     retrieved_at_utc TEXT NOT NULL,
                     result_fingerprint TEXT NOT NULL,
                     page_receipt_id INTEGER NOT NULL REFERENCES results_page_receipts(receipt_id),
-                    UNIQUE(fixture_id, result_fingerprint, page_receipt_id)
+                    UNIQUE(fixture_id, result_fingerprint)
                 );
                 CREATE INDEX IF NOT EXISTS idx_results_page_obs_fixture
                     ON results_page_observations(fixture_id, retrieved_at_utc);
@@ -271,7 +271,7 @@ class ResultsPageStore:
                        WHERE fixture_id=? ORDER BY observation_id DESC LIMIT 1""",
                     (str(item["fixture_id"]),),
                 ).fetchone()
-                db.execute(
+                inserted = db.execute(
                     """INSERT OR IGNORE INTO results_page_observations
                        (fixture_id,kickoff_utc,competition,home_team,away_team,home_goals,
                         away_goals,source,retrieved_at_utc,result_fingerprint,page_receipt_id)
@@ -281,12 +281,13 @@ class ResultsPageStore:
                      int(item["home_goals"]), int(item["away_goals"]), str(item["source"]),
                      str(item["retrieved_at_utc"]), fingerprint, receipt_id),
                 )
-                if prior is None:
-                    newly += 1
-                elif (int(prior["home_goals"]), int(prior["away_goals"])) != (
-                    int(item["home_goals"]), int(item["away_goals"])
-                ):
-                    corrected += 1
+                if inserted.rowcount == 1:
+                    if prior is None:
+                        newly += 1
+                    elif (int(prior["home_goals"]), int(prior["away_goals"])) != (
+                        int(item["home_goals"]), int(item["away_goals"])
+                    ):
+                        corrected += 1
 
             if not correction:
                 if current_key != requested_key:
