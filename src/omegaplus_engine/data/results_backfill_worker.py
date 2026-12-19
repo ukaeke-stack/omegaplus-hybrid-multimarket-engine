@@ -330,15 +330,25 @@ class ResultsBackfillWorker:
         except Exception as exc:
             decision = classify_provider_failure(exc)
             error_code = decision.error_code
-            if isinstance(exc, ApiFootballError) and (
-                "authentication/permission failed" in str(exc)
-            ):
-                decision = type(decision)(
-                    FailureDisposition.STOP_AND_REVIEW,
-                    "api_football_auth_or_plan",
-                    False,
-                )
-                error_code = decision.error_code
+            if isinstance(exc, ApiFootballError):
+                message = str(exc).casefold()
+                if "authentication/permission failed" in message:
+                    decision = type(decision)(
+                        FailureDisposition.STOP_AND_REVIEW,
+                        "api_football_auth_or_plan",
+                        False,
+                    )
+                    error_code = decision.error_code
+                elif any(term in message for term in (
+                    "malformed", "missing required fields", "inconsistent pagination",
+                    "invalid pagination", "unexpected response shape", "invalid json",
+                )):
+                    decision = type(decision)(
+                        FailureDisposition.QUARANTINE,
+                        "api_football_response_integrity",
+                        False,
+                    )
+                    error_code = decision.error_code
             current = _utc(self.clock())
             if self.polling.owns_active_lease(
                 PROVIDER_ID, lease_token=token, now=current
