@@ -114,9 +114,10 @@ def allowed(
     except (TypeError, ValueError):
         return False
 
-    if not principal.roles or not any(role in _ROLE_PERMISSIONS for role in principal.roles):
+    if not principal.roles or any(role not in _ROLE_PERMISSIONS for role in principal.roles):
         return False
-    if requested not in set().union(*(_ROLE_PERMISSIONS[role] for role in principal.roles)):
+    granted = set().union(*(_ROLE_PERMISSIONS[role] for role in principal.roles))
+    if requested not in granted:
         return False
     if "*" not in principal.account_scopes and account_id not in principal.account_scopes:
         return False
