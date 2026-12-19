@@ -207,6 +207,7 @@ def rollback_staged_results_activation(
     return payload
 
 
+@exclusive_journal_operation
 def recover_staged_results_activation(*, journal_path: str | Path) -> dict[str, Any]:
     """Classify an interrupted cutover without guessing or deleting any database."""
     journal = Path(journal_path).resolve()
