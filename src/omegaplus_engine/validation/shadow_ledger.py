@@ -51,6 +51,17 @@ class Over25ShadowLedger:
                 result_source_url TEXT NOT NULL, publisher TEXT NOT NULL,
                 settlement_json TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS shadow_execution_receipts (
+                claim_id TEXT PRIMARY KEY,
+                forecast_id TEXT NOT NULL UNIQUE REFERENCES shadow_forecasts(forecast_id),
+                execution_sha256 TEXT NOT NULL,
+                receipt_json TEXT NOT NULL,
+                recorded_at_utc TEXT NOT NULL
+            );
+            CREATE TRIGGER IF NOT EXISTS shadow_execution_receipts_no_update
+              BEFORE UPDATE ON shadow_execution_receipts BEGIN SELECT RAISE(ABORT, 'execution receipts are append-only'); END;
+            CREATE TRIGGER IF NOT EXISTS shadow_execution_receipts_no_delete
+              BEFORE DELETE ON shadow_execution_receipts BEGIN SELECT RAISE(ABORT, 'execution receipts are append-only'); END;
             CREATE TRIGGER IF NOT EXISTS shadow_forecasts_no_update BEFORE UPDATE ON shadow_forecasts
                 BEGIN SELECT RAISE(ABORT, 'shadow forecasts are append-only'); END;
             CREATE TRIGGER IF NOT EXISTS shadow_forecasts_no_delete BEFORE DELETE ON shadow_forecasts
@@ -101,6 +112,99 @@ class Over25ShadowLedger:
                 raise ValueError("fixture already has a shadow forecast; forecasts cannot be overwritten") from exc
         return forecast_id
 
+    def record_forecast_with_execution_receipt(
+        self, *, claim_id: str, execution_fingerprint: str,
+        fixture_fingerprint: str, run_id: str, source_id: str, attempt: int,
+        fixture_id: str, competition_id: str, kickoff_utc: datetime,
+        issued_at_utc: datetime, over25_probability: float,
+        model_sha256: str, dataset_sha256: str,
+    ) -> dict[str, Any]:
+        """Atomically persist a forecast and its claim receipt in this database.
+
+        Replaying the exact claim/fingerprint returns the original receipt;
+        reusing a claim with different execution inputs is rejected.
+        """
+        if not isinstance(claim_id, str) or not claim_id.strip():
+            raise ValueError("claim_id must be non-empty")
+        if not isinstance(fixture_fingerprint, str) or len(fixture_fingerprint) != 64:
+            raise ValueError("fixture_fingerprint must be a SHA-256 digest")
+        if not isinstance(run_id, str) or not run_id.strip() or not isinstance(source_id, str) or not source_id.strip():
+            raise ValueError("run_id and source_id must be non-empty")
+        if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 1:
+            raise ValueError("attempt must be a positive integer")
+        fingerprint = _digest(execution_fingerprint, "execution_fingerprint")
+        if not isinstance(fixture_id, str) or not fixture_id.strip():
+            raise ValueError("fixture_id must be non-empty")
+        if not isinstance(competition_id, str) or not competition_id.strip():
+            raise ValueError("competition_id must be non-empty")
+        kickoff, issued = _utc(kickoff_utc, "kickoff_utc"), _utc(issued_at_utc, "issued_at_utc")
+        if issued >= kickoff:
+            raise ValueError("shadow forecast must be issued before kickoff")
+        if isinstance(over25_probability, bool) or not isinstance(over25_probability, (int, float)):
+            raise ValueError("over25_probability must be finite and between 0 and 1")
+        probability = float(over25_probability)
+        if not math.isfinite(probability) or not 0 <= probability <= 1:
+            raise ValueError("over25_probability must be finite and between 0 and 1")
+        model, dataset = _digest(model_sha256, "model_sha256"), _digest(dataset_sha256, "dataset_sha256")
+        forecast_payload = {
+            "fixture_id": fixture_id.strip(), "competition_id": competition_id.strip(),
+            "kickoff_utc": kickoff, "issued_at_utc": issued,
+            "over25_probability": probability, "model_sha256": model,
+            "dataset_sha256": dataset, "market": "over_2_5_goals",
+        }
+        forecast_json = json.dumps(forecast_payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        forecast_id = "shadow_" + hashlib.sha256(forecast_json.encode("utf-8")).hexdigest()[:24]
+        receipt_payload = {
+            "claim_id": claim_id, "forecast_id": forecast_id,
+            "execution_sha256": fingerprint, "fixture_fingerprint": fixture_fingerprint,
+            "run_id": run_id, "source_id": source_id, "attempt": attempt,
+            "fixture_id": fixture_id.strip(), "market": "over_2_5_goals", "probability": probability,
+            "model_sha256": model, "dataset_sha256": dataset,
+            "issued_at_utc": issued, "kickoff_utc": kickoff,
+            "status": "shadow_forecast_recorded",
+        }
+        receipt_json = json.dumps(receipt_payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                existing = self._db.execute(
+                    "SELECT execution_sha256, receipt_json FROM shadow_execution_receipts WHERE claim_id=?",
+                    (claim_id,),
+                ).fetchone()
+                if existing is not None:
+                    if existing["execution_sha256"] != fingerprint:
+                        raise ValueError("claim already executed with different inputs")
+                    self._db.execute("COMMIT")
+                    return json.loads(existing["receipt_json"])
+                self._db.execute(
+                    "INSERT INTO shadow_forecasts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (forecast_id, fixture_id.strip(), competition_id.strip(), kickoff,
+                     issued, probability, model, dataset, forecast_json),
+                )
+                self._db.execute(
+                    "INSERT INTO shadow_execution_receipts VALUES (?, ?, ?, ?, ?)",
+                    (claim_id, forecast_id, fingerprint, receipt_json, issued),
+                )
+                self._db.execute("COMMIT")
+            except Exception:
+                if self._db.in_transaction:
+                    self._db.execute("ROLLBACK")
+                raise
+        return receipt_payload
+
+    def get_execution_receipt(self, claim_id: str) -> dict[str, Any]:
+        """Read the immutable execution receipt for a durable fixture claim."""
+        if not isinstance(claim_id, str) or not claim_id.strip():
+            raise ValueError("claim_id must be non-empty")
+        with self._lock:
+            row = self._db.execute(
+                "SELECT receipt_json FROM shadow_execution_receipts WHERE claim_id=?",
+                (claim_id,),
+            ).fetchone()
+        if row is None:
+            raise KeyError(f"no execution receipt for claim_id: {claim_id}")
+        return json.loads(row["receipt_json"])
+
     def get_forecast(self, forecast_id: str) -> dict[str, Any]:
         """Return immutable forecast metadata for downstream evidence binding."""
         with self._lock:
@@ -111,19 +215,6 @@ class Over25ShadowLedger:
         if row is None:
             raise KeyError(f"unknown forecast_id: {forecast_id}")
         return json.loads(row["forecast_json"])
-
-    def get_forecast_for_fixture(self, fixture_id: str) -> dict[str, Any] | None:
-        """Find an existing immutable forecast so interrupted executions can recover."""
-        if not isinstance(fixture_id, str) or not fixture_id.strip():
-            raise ValueError("fixture_id must be non-empty")
-        with self._lock:
-            row = self._db.execute(
-                "SELECT forecast_id, forecast_json FROM shadow_forecasts WHERE fixture_id=?",
-                (fixture_id,),
-            ).fetchone()
-        if row is None:
-            return None
-        return {"forecast_id": row["forecast_id"], **json.loads(row["forecast_json"])}
 
     def settle(
         self, forecast_id: str, *, settled_at_utc: datetime, over25_result: int,
