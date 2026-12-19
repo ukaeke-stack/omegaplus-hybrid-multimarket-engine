@@ -84,6 +84,12 @@ def test_migration_preserves_legacy_evidence_and_restores_cursor(tmp_path):
     assert cursor["start_date"] == "2026-12-18"
     assert cursor["current_date"] == "2026-12-18"
     assert cursor["current_page"] == 1
+    canonical = CanonicalMatchStore(destination)
+    legacy_canonical = CanonicalMatchStore(match_path)
+    assert canonical.all_observations() == legacy_canonical.all_observations()
+    assert canonical.observation_count() == 1
+    canonical.close()
+    legacy_canonical.close()
     with sqlite3.connect(destination) as db:
         archived = db.execute(
             """SELECT row_json FROM legacy_results_migration_rows
@@ -304,3 +310,30 @@ def test_migration_rejects_source_mutation_between_snapshots(tmp_path, monkeypat
             migration_id="migration-source-mutation",
             now=NOW,
         )
+
+def test_migration_refuses_nonempty_canonical_destination(tmp_path):
+    match_path, scheduler_path = make_sources(tmp_path)
+    destination = tmp_path / "new-results.sqlite"
+    destination_store = CanonicalMatchStore(destination)
+    destination_store.record_observation(MatchRecord(
+        match_id="unrelated",
+        kickoff_utc=datetime(2026, 12, 18, 15, tzinfo=timezone.utc),
+        competition="Test League",
+        home_team="Other Home",
+        away_team="Other Away",
+        home_goals=0,
+        away_goals=0,
+        source="existing",
+        retrieved_at_utc=datetime(2026, 12, 18, 17, tzinfo=timezone.utc),
+    ))
+    destination_store.close()
+
+    with pytest.raises(RuntimeError, match="not empty"):
+        migrate_legacy_results(
+            match_database=match_path,
+            scheduler_database=scheduler_path,
+            destination_database=destination,
+            migration_id="migration-nonempty-destination",
+            now=NOW,
+        )
+
