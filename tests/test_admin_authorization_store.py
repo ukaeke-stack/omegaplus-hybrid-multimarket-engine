@@ -150,3 +150,23 @@ def test_audit_reads_require_scoped_permission():
     with pytest.raises(PermissionError):
         store.list_audit_events(None, account_id="account-a")
     store.close()
+
+
+def test_role_assignment_rolls_back_if_audit_append_fails():
+    store = AdminAuthorizationStore()
+    store._db.execute("""
+        CREATE TRIGGER reject_test_audit
+        BEFORE INSERT ON admin_audit_events
+        WHEN NEW.target_subject_id = 'blocked-target'
+        BEGIN SELECT RAISE(ABORT, 'simulated audit storage failure'); END;
+    """)
+    with pytest.raises(sqlite3.IntegrityError, match="simulated audit storage failure"):
+        store.assign_role(
+            root_admin(), target_subject_id="blocked-target", account_id="account-a",
+            role=Role.SUPPORT_ADMIN, reason="Verify atomic audit requirement",
+        )
+    assert store.load_principal(
+        "blocked-target", account_id="account-a", active=True, mfa_verified=False
+    ) is None
+    assert store.list_audit_events(root_admin(), account_id="account-a") == ()
+    store.close()
