@@ -142,6 +142,19 @@ test("application browser workflow: navigation, selection, export, history, reco
   assert.ok(tabLayout.clientWidth>0,"workspace tabs should be visible on mobile");
   assert.ok(["auto","scroll"].includes(tabLayout.overflowX),"workspace tabs should support horizontal scrolling");
   assert.ok(tabLayout.scrollWidth>=tabLayout.clientWidth,"tab content should fit or be horizontally scrollable");
+  await page.locator("#menu-toggle").click();
+  assert.equal(await page.locator("#menu-toggle").getAttribute("aria-expanded"),"true");
+  await page.locator("#main-navigation [data-workspace-view='projections']").click();
+  const matchProjections=page.getByRole("tab",{name:"Match projections"});
+  const playerProjections=page.getByRole("tab",{name:"Player projections"});
+  const projectionPanel=page.locator("#ow-projection-panel");
+  assert.equal(await matchProjections.getAttribute("aria-controls"),"ow-projection-panel");
+  assert.equal(await projectionPanel.getAttribute("aria-labelledby"),await matchProjections.getAttribute("id"));
+  await matchProjections.press("ArrowRight");
+  assert.equal(await playerProjections.getAttribute("aria-selected"),"true");
+  assert.equal(await projectionPanel.getAttribute("aria-labelledby"),await playerProjections.getAttribute("id"));
+  await playerProjections.press("End");
+  assert.equal(await page.getByRole("tab",{name:"Ratings & card risk"}).getAttribute("aria-selected"),"true");
   // Workspace navigation closes the mobile drawer after each selection.
   await page.locator("#menu-toggle").click();
   assert.equal(await page.locator("#menu-toggle").getAttribute("aria-expanded"),"true");
