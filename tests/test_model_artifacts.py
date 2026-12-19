@@ -142,3 +142,49 @@ def test_verifier_rejects_naive_fit_cutoff_even_with_recomputed_envelope(tmp_pat
     path.write_bytes(_canonical_bytes(envelope))
     with pytest.raises(ValueError, match="include a timezone"):
         verify_research_model_artifact(path)
+
+
+def test_verifier_rejects_model_fit_cutoff_mismatch_even_with_recomputed_envelope(tmp_path):
+    import hashlib
+    import json
+    from omegaplus_engine.models.artifacts import _canonical_bytes
+
+    data = tmp_path / "data.json"
+    make_data(data)
+    run = train_expected_goals_from_verified_artifact(
+        data, fit_cutoff_utc=datetime(2025, 3, 1, tzinfo=timezone.utc),
+        code_version="git:abc123",
+    )
+    path = tmp_path / "model.json"
+    create_research_model_artifact(run, path)
+    envelope = json.loads(path.read_text(encoding="utf-8"))
+    envelope["payload"]["model"]["parameters"]["fit_cutoff_utc"] = "2025-03-02T00:00:00Z"
+    envelope["artifact_sha256"] = hashlib.sha256(
+        _canonical_bytes(envelope["payload"])
+    ).hexdigest()
+    path.write_bytes(_canonical_bytes(envelope))
+    with pytest.raises(ValueError, match="does not match training provenance"):
+        verify_research_model_artifact(path)
+
+
+def test_verifier_rejects_model_training_rows_above_dataset_count(tmp_path):
+    import hashlib
+    import json
+    from omegaplus_engine.models.artifacts import _canonical_bytes
+
+    data = tmp_path / "data.json"
+    make_data(data)
+    run = train_expected_goals_from_verified_artifact(
+        data, fit_cutoff_utc=datetime(2025, 3, 1, tzinfo=timezone.utc),
+        code_version="git:abc123",
+    )
+    path = tmp_path / "model.json"
+    create_research_model_artifact(run, path)
+    envelope = json.loads(path.read_text(encoding="utf-8"))
+    envelope["payload"]["model"]["parameters"]["training_rows"] = 999
+    envelope["artifact_sha256"] = hashlib.sha256(
+        _canonical_bytes(envelope["payload"])
+    ).hexdigest()
+    path.write_bytes(_canonical_bytes(envelope))
+    with pytest.raises(ValueError, match="exceeds verified dataset"):
+        verify_research_model_artifact(path)
