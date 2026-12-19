@@ -180,15 +180,13 @@ def load_verified_snapshot(path: str | Path) -> tuple[VerifiedDatasetSnapshot, d
     manifest = payload.get("manifest")
     raw_records = payload.get("records")
     expected_manifest_digest = payload.get("manifest_sha256")
-    if not isinstance(manifest, dict):
-        raise ValueError("snapshot manifest is missing or malformed")
+    if not isinstance(manifest, dict) or not isinstance(raw_records, list) or not raw_records:
+        raise ValueError("snapshot artifact is incomplete")
     if payload["artifact_version"] == ARTIFACT_VERSION:
         if not isinstance(expected_manifest_digest, str):
             raise ValueError("snapshot manifest checksum is missing or malformed")
         if _manifest_sha256(manifest) != expected_manifest_digest:
             raise ValueError("snapshot manifest checksum verification failed")
-    if not isinstance(manifest, dict) or not isinstance(raw_records, list) or not raw_records:
-        raise ValueError("snapshot artifact is incomplete")
     try:
         records = tuple(_record_from_json(row) for row in raw_records)
     except (KeyError, TypeError, ValueError) as exc:
