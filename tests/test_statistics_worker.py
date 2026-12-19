@@ -186,3 +186,17 @@ def test_worker_skips_fixtures_with_existing_complete_two_team_statistics(tmp_pa
     result = worker.run_once()
     assert result.status == "idle_no_due_fixtures"
     assert client.calls == []
+
+
+def test_two_empty_team_rows_are_not_mistaken_for_usable_statistics(tmp_path):
+    clock = Clock()
+    empty_rows = [
+        {"team": {"id": 10, "name": "Home FC"}, "statistics": []},
+        {"team": {"id": 20, "name": "Away FC"}, "statistics": []},
+    ]
+    client = FakeClient(empty_rows)
+    worker, _, _ = make_worker(tmp_path, client, clock)
+
+    result = worker.run_once()
+    assert result.status == "no_statistics"
+    assert worker.state.events(123)[-1]["event_type"] == "no_statistics"
