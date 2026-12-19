@@ -31,10 +31,10 @@ def forecast(match, fold_id, kickoff_day, issued_day, probability, outcome):
 
 def valid_rows():
     return [
-        forecast("m1", "f1", 11, 9, 0.8, True),
-        forecast("m2", "f1", 12, 9, 0.2, False),
-        forecast("m3", "f2", 21, 19, 0.7, True),
-        forecast("m4", "f2", 22, 19, 0.3, False),
+        forecast("m1", "f1", 11, 7, 0.8, True),
+        forecast("m2", "f1", 12, 7, 0.2, False),
+        forecast("m3", "f2", 21, 17, 0.7, True),
+        forecast("m4", "f2", 22, 17, 0.3, False),
     ]
 
 
@@ -63,12 +63,12 @@ def test_rejects_forecast_issued_after_fit_cutoff():
 
 def test_rejects_forecast_outside_assigned_fold_and_duplicate_fixture():
     rows = valid_rows()
-    rows[0] = forecast("m1", "f1", 19, 9, 0.8, True)
+    rows[0] = forecast("m1", "f1", 19, 7, 0.8, True)
     with pytest.raises(ValueError, match="inside its assigned evaluation fold"):
         evaluate_chronological_binary_market(rows, valid_folds(), market_id="btts")
 
     rows = valid_rows()
-    rows[1] = forecast("m1", "f1", 12, 9, 0.2, False)
+    rows[1] = forecast("m1", "f1", 12, 7, 0.2, False)
     with pytest.raises(ValueError, match="only once"):
         evaluate_chronological_binary_market(rows, valid_folds(), market_id="btts")
 
@@ -80,7 +80,7 @@ def test_rejects_overlapping_folds_unknown_fold_and_inadequate_fold_sample():
             market_id="btts",
         )
     rows = valid_rows()
-    rows[0] = forecast("m1", "unknown", 11, 9, 0.8, True)
+    rows[0] = forecast("m1", "unknown", 11, 7, 0.8, True)
     with pytest.raises(ValueError, match="unknown fold_id"):
         evaluate_chronological_binary_market(rows, valid_folds(), market_id="btts")
     with pytest.raises(ValueError, match="fewer than minimum_samples_per_fold"):
@@ -93,7 +93,7 @@ def test_rejects_overlapping_folds_unknown_fold_and_inadequate_fold_sample():
 def test_rejects_mixed_model_fingerprints():
     rows = valid_rows()
     rows[-1] = BinaryForecast(
-        "m4", "btts", BASE + timedelta(days=22), BASE + timedelta(days=19),
+        "m4", "btts", BASE + timedelta(days=22), BASE + timedelta(days=17),
         0.3, False, "different-model", "f2",
     )
     with pytest.raises(ValueError, match="single model fingerprint"):
