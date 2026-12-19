@@ -87,6 +87,14 @@ def test_trust_policy_normalizes_source_identifiers_and_rejects_normalized_dupli
         ResultSourceTrustPolicy(frozenset({"provider-a", " provider-a "}))
 
 
+def test_trust_policy_rejects_untrimmed_policy_version():
+    with pytest.raises(ValueError, match="non-empty and trimmed"):
+        ResultSourceTrustPolicy(
+            frozenset({"provider-a", "provider-b"}),
+            policy_version=" result-source-trust-v1 ",
+        )
+
+
 def test_trust_policy_rejects_scalar_string_instead_of_splitting_into_characters():
     with pytest.raises(ValueError, match="collection, not a scalar string"):
         ResultSourceTrustPolicy("provider-a")
