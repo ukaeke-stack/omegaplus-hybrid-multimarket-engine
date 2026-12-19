@@ -112,6 +112,50 @@ def execute(tmp_path, prepared):
     return result, ledger, journal
 
 
+def test_lease_guard_is_checked_before_forecast_side_effects(tmp_path):
+    prepared = prepare(tmp_path)
+    fixture, sources, model_path, snapshot_path, runs, claim_id = prepared
+    ledger = Over25ShadowLedger(tmp_path / "guarded-shadow.sqlite")
+    journal = ShadowOperationsJournal(tmp_path / "guarded-ops.sqlite")
+    calls = []
+
+    def guard():
+        calls.append("checked")
+
+    result = execute_claimed_shadow_run(
+        claim_id=claim_id, fixture=fixture, current_provider_status="scheduled",
+        source_registry=sources, model_artifact_path=model_path,
+        dataset_snapshot_path=snapshot_path, fixture_run_ledger=runs,
+        shadow_ledger=ledger, operations_journal=journal, run_id="guarded-run",
+        now_utc=NOW, maximum_feed_age=timedelta(hours=1),
+        maximum_model_age=timedelta(days=5), lease_guard=guard,
+    )
+    assert result["status"] == "shadow_forecast_recorded"
+    assert len(calls) >= 3
+    assert ledger.summary()["pending_fixtures"] == 1
+
+def test_lease_guard_failure_blocks_forecast_side_effects(tmp_path):
+    prepared = prepare(tmp_path)
+    fixture, sources, model_path, snapshot_path, runs, claim_id = prepared
+    ledger = Over25ShadowLedger(tmp_path / "blocked-shadow.sqlite")
+    journal = ShadowOperationsJournal(tmp_path / "blocked-ops.sqlite")
+
+    def lost_lease():
+        raise PermissionError("lease lost")
+
+    with pytest.raises(PermissionError, match="lease lost"):
+        execute_claimed_shadow_run(
+            claim_id=claim_id, fixture=fixture, current_provider_status="scheduled",
+            source_registry=sources, model_artifact_path=model_path,
+            dataset_snapshot_path=snapshot_path, fixture_run_ledger=runs,
+            shadow_ledger=ledger, operations_journal=journal, run_id="blocked-run",
+            now_utc=NOW, maximum_feed_age=timedelta(hours=1),
+            maximum_model_age=timedelta(days=5), lease_guard=lost_lease,
+        )
+    assert ledger.summary()["pending_fixtures"] == 0
+    assert journal.counts()["events"] == 0
+
+
 def test_verified_claim_executes_one_over25_shadow_forecast(tmp_path):
     prepared = prepare(tmp_path)
     result, ledger, _ = execute(tmp_path, prepared)
@@ -217,3 +261,36 @@ def test_replaying_completed_claim_does_not_duplicate_forecast_or_journal(tmp_pa
     assert ledger.summary()["pending_fixtures"] == 1
     assert journal.counts()["events"] == 1
 
+
+
+
+def test_lease_loss_after_atomic_receipt_recovers_journal_on_retry(tmp_path):
+    prepared = prepare(tmp_path)
+    fixture, sources, model_path, snapshot_path, runs, claim_id = prepared
+    ledger = Over25ShadowLedger(tmp_path / "lease-recovery-shadow.sqlite")
+    journal = ShadowOperationsJournal(tmp_path / "lease-recovery-ops.sqlite")
+    calls = {"count": 0}
+
+    def lose_after_receipt():
+        calls["count"] += 1
+        if calls["count"] == 3:
+            raise PermissionError("lease lost after receipt commit")
+
+    args = dict(
+        claim_id=claim_id, fixture=fixture, current_provider_status="scheduled",
+        source_registry=sources, model_artifact_path=model_path,
+        dataset_snapshot_path=snapshot_path, fixture_run_ledger=runs,
+        shadow_ledger=ledger, operations_journal=journal, run_id="lease-recovery-run",
+        now_utc=NOW, maximum_feed_age=timedelta(hours=1),
+        maximum_model_age=timedelta(days=5),
+    )
+    with pytest.raises(PermissionError, match="lease lost"):
+        execute_claimed_shadow_run(**args, lease_guard=lose_after_receipt)
+
+    receipt = ledger.get_execution_receipt(claim_id)
+    assert receipt["forecast_id"]
+    assert journal.counts()["events"] == 0
+    recovered = execute_claimed_shadow_run(**args, lease_guard=lambda: None)
+    assert recovered["forecast_id"] == receipt["forecast_id"]
+    assert recovered["recovered"] is True
+    assert journal.counts()["events"] == 1
