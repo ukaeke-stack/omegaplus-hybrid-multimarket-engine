@@ -77,15 +77,15 @@ def report_evidence(ledger):
 def test_verifies_exact_account_audit_and_emits_report_proof():
     ledger = settled_ledger()
     verifier = AccountSettlementAuditVerifier(ledger=ledger, policy=policy())
-    result = verifier.verify_account_settlements(
+    audit_result = verifier.verify_account_settlements(
         account_id="acct-a", market_id="over_2_5", candidate_id="champion",
         settlement_evidence=report_evidence(ledger),
         authenticated_results={
             report_evidence(ledger)[0]["settlement_id"]: [result("provider-a"), result("provider-b")]
         },
     )
-    assert result["status"] == "verified_audit_backed"
-    proof = result["verified_settlements"][0]
+    assert audit_result["status"] == "verified_audit_backed"
+    proof = audit_result["verified_settlements"][0]
     assert proof["account_id"] == "acct-a"
     assert proof["verification"] == "verified"
     assert proof["verified_source_ids"] == ["provider-a", "provider-b"]
@@ -143,6 +143,7 @@ def test_rejects_tampered_provenance_and_unknown_source():
         verifier.verify_account_settlements(
             account_id="acct-a", market_id="over_2_5", candidate_id="champion",
             settlement_evidence=report_evidence(ledger),
+            authenticated_results={report_evidence(ledger)[0]["settlement_id"]: [result("provider-a"), result("provider-b")]},
         )
     ledger.close()
 
@@ -182,13 +183,8 @@ def test_rejects_authenticated_result_for_different_fixture():
     settlement_id = evidence[0]["settlement_id"]
     original = result("provider-a")
     bad_record = replace(original.match_record, match_id="different-fixture")
-    bad_result = replace(original, canonical_match_id="different-fixture", match_record=bad_record)
-    with pytest.raises(PermissionError, match="reconciliation failed|reviewed fixture binding"):
-        verifier.verify_account_settlements(
-            account_id="acct-a", market_id="over_2_5", candidate_id="champion",
-            settlement_evidence=evidence,
-            authenticated_results={settlement_id: [bad_result, result("provider-b")]},
-        )
+    with pytest.raises(PermissionError, match="signed provider payload"):
+        replace(original, canonical_match_id="different-fixture", match_record=bad_record)
     ledger.close()
 
 
