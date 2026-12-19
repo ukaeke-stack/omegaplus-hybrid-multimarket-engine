@@ -18,16 +18,18 @@ Never overwrite or delete the only known-good active database or source evidence
 
 ## Worker exclusion protocol
 
-A filesystem lock alone is insufficient because a legacy worker that does not consult it can continue writing. Both legacy and transactional workers must implement the same maintenance protocol before migration is eligible:
+The current implementation adds a shared-scheduler-database maintenance handshake for cooperating worker versions:
 
-1. Worker startup acquires its normal provider/page lease and checks for a maintenance request before opening writable result stores.
-2. Migration requests maintenance using an exclusive create operation and records a unique owner token, host/process identity, creation time, and protocol version.
-3. Workers stop fetching new pages, finish or roll back their current transaction, release their leases, close writable SQLite connections, and acknowledge the exact maintenance token.
-4. Migration waits for acknowledgements from every configured worker instance and confirms leases are expired/released. Missing, stale, or ambiguous acknowledgements fail closed.
-5. The migration owner holds the maintenance lock throughout snapshot, staging, verification, activation, and final reconciliation.
-6. Workers refuse to start while a maintenance record exists unless recovery has explicitly resolved its journal state.
+1. A worker atomically registers a cycle in `provider_poll_worker_cycles` before it initializes or claims provider work. The same SQLite transaction checks for an existing maintenance request. A maintenance request and a new worker cycle therefore cannot both win.
+2. The migration owner calls `request_maintenance`, which inserts a unique token in `provider_poll_maintenance`. This immediately blocks new provider claims and new cooperating worker cycles, even while current cycles drain.
+3. A worker already in a cycle is allowed to finish its current fetch/persistence path. Its wrapper closes the stores and releases/abandons provider leases according to the existing worker logic before calling `end_worker_cycle`.
+4. `end_worker_cycle` deletes only the exact cycle token and appends an acknowledgement for the exact maintenance token that was current at that moment.
+5. The migration owner polls `maintenance_readiness`. It may proceed only when no worker cycles and no unexpired provider leases remain. A stale token, missing cycle token, or unresponsive worker fails closed. There is no automatic timeout cleanup of active cycles.
+6. The maintenance token must remain held throughout staging, verification, activation, and reconciliation. Workers refuse new cycles until the owner explicitly releases it.
 
-A process ID or a momentary SQLite lock probe is not proof of process death or writer exclusion. For the single-host SQLite deployment, the worker supervisor must guarantee one configured replica and the protocol must reject unknown host identities. If the old worker cannot participate in maintenance acknowledgement, migration must not proceed.
+The handshake is a coordination mechanism for workers running this protocol; it is not yet proof that every process capable of writing the legacy database is cooperating. A pre-upgrade or uncooperative worker can be invisible to the cycle table. Before migration, the supervisor must independently stop or upgrade every configured worker instance and verify the single-replica deployment state. Unknown or unverified worker processes must block migration. Do not treat a PID, an expired provider lease, or an empty cycle table alone as proof that an uncooperative process is dead.
+
+This increment does not yet implement a worker-instance registration/heartbeat inventory, supervisor attestation, staging database, activation journal, crash recovery, or rollback. It must not be used as authorization to migrate production data.
 
 ## Staging protocol
 
