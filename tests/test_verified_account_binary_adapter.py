@@ -10,6 +10,7 @@ from omegaplus_engine.data.result_evidence import HMACResultEvidenceVerifier
 from omegaplus_engine.data.results_verification import ResultSourceTrustPolicy
 from omegaplus_engine.strategy.account_final_result_evidence import AccountAuthenticatedFinalResult
 from omegaplus_engine.strategy.account_forecast_ledger import AccountScopedForecastLedger
+from omegaplus_engine.strategy.account_result_consensus_writer import AccountBoundResultConsensusWriter
 from omegaplus_engine.strategy.account_settlement_audit_verifier import AccountSettlementAuditVerifier
 from omegaplus_engine.strategy.verified_account_binary_adapter import build_verified_account_binary_forecasts
 
@@ -61,21 +62,17 @@ def _verified_fixture(ledger, issued=ISSUED):
         mapping_provenance="reviewed-source-map", reviewed_by="reviewer-1",
         bound_at_utc=issued.isoformat().replace("+00:00", "Z"),
     )
-    ledger.record_verified_settlement(
-        account_id="acct", settlement_id="settlement-1", forecast_id="forecast-1",
-        market_id="over_2_5", candidate_id="candidate", canonical_match_id="match-1",
-        home_goals=2, away_goals=1, outcome=1,
+    results = {"settlement-pending": [_authenticated_result("official-a"), _authenticated_result("independent-b")]}
+    settlement = AccountBoundResultConsensusWriter(ledger=ledger, policy=_policy()).settle_forecast(
+        account_id="acct", forecast_id="forecast-1", results=results["settlement-pending"],
         settled_at_utc=SETTLED.isoformat().replace("+00:00", "Z"),
-        source_provenance={
-            "verified_source_ids": ["official-a", "independent-b"],
-            "independence_group_ids": ["group-a", "group-b"],
-        },
     )
+    settlement_id = settlement["settlement_id"]
     evidence = [{
-        "settlement_id": "settlement-1", "forecast_id": "forecast-1",
+        "settlement_id": settlement_id, "forecast_id": "forecast-1",
         "home_goals": 2, "away_goals": 1, "outcome": 1,
     }]
-    results = {"settlement-1": [_authenticated_result("official-a"), _authenticated_result("independent-b")]}
+    results = {settlement_id: results["settlement-pending"]}
     return evidence, results
 
 
