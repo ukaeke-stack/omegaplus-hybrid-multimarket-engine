@@ -122,7 +122,10 @@ def main(argv: list[str] | None = None) -> int:
         if isinstance(args.limit, bool) or not 1 <= args.limit <= 50:
             raise ValueError("limit must be between 1 and 50")
         # Validate timezone before opening databases or making provider calls.
-        ZoneInfo(args.timezone)
+        try:
+            ZoneInfo(args.timezone)
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError("timezone must be a valid IANA timezone") from exc
 
         match_store = CanonicalMatchStore(args.match_database)
         fixture_ids, invalid_ids = _completed_fixture_ids(
