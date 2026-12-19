@@ -30,9 +30,15 @@ class ResultSourceTrustPolicy:
     policy_version: str = "result-source-trust-v1"
 
     def __post_init__(self) -> None:
-        sources = frozenset(self.trusted_source_ids)
-        if not sources or any(not isinstance(item, str) or not item.strip() for item in sources):
+        raw_sources = tuple(self.trusted_source_ids)
+        if not raw_sources or any(
+            not isinstance(item, str) or not item.strip() for item in raw_sources
+        ):
             raise ValueError("trusted_source_ids must contain non-empty source identifiers")
+        normalized_sources = tuple(item.strip() for item in raw_sources)
+        sources = frozenset(normalized_sources)
+        if len(sources) != len(normalized_sources):
+            raise ValueError("trusted_source_ids must be unique after whitespace normalization")
         if isinstance(self.minimum_independent_sources, bool) or not isinstance(
             self.minimum_independent_sources, int
         ) or self.minimum_independent_sources < 2:
