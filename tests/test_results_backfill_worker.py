@@ -377,3 +377,120 @@ def test_transactional_workers_cannot_process_same_provider_page_concurrently(tm
     canonical = CanonicalMatchStore(database)
     assert canonical.observation_count() == 1
     canonical.close()
+
+
+def test_results_worker_closes_canonical_store_before_releasing_provider_lease(
+    tmp_path, monkeypatch
+):
+    from omegaplus_engine.data import results_backfill_worker as worker_module
+
+    clock = Clock()
+    client = FakeClient({("2026-12-19", 1): ([fixture(501)], 1)})
+    worker, _, _ = make_worker(tmp_path, client, clock)
+    original_close = CanonicalMatchStore.close
+    state = {"closed": False}
+    finish_observations = []
+
+    def tracked_close(store):
+        original_close(store)
+        state["closed"] = True
+
+    original_finish = worker.polling.finish
+
+    def tracked_finish(*args, **kwargs):
+        finish_observations.append(state["closed"])
+        return original_finish(*args, **kwargs)
+
+    monkeypatch.setattr(CanonicalMatchStore, "close", tracked_close)
+    worker.polling.finish = tracked_finish
+
+    result = worker.run_once()
+
+    assert result.status == "page_imported"
+    assert finish_observations == [True]
+
+def test_legacy_results_worker_refuses_cycle_after_maintenance_request(tmp_path):
+    from omegaplus_engine.markets.polling import ProviderPollingRegistry
+
+    clock = Clock()
+    client = FakeClient({("2026-12-19", 1): ([fixture(901)], 1)})
+    worker, _, scheduler_db = make_worker(tmp_path, client, clock)
+    polling = ProviderPollingRegistry(scheduler_db, lease_seconds=60)
+    maintenance = polling.request_maintenance(owner="migration-708", now=clock())
+
+    result = worker.run_once()
+
+    assert result.status == "maintenance_requested"
+    assert client.calls == []
+    assert polling.maintenance_readiness(
+        maintenance_token=maintenance, now=clock()
+    )["ready"] is True
+
+
+def test_transactional_results_worker_refuses_cycle_after_maintenance_request(tmp_path):
+    from omegaplus_engine.markets.polling import ProviderPollingRegistry
+
+    clock = Clock()
+    client = FakeClient({("2026-12-19", 1): ([fixture(902)], 1)})
+    scheduler_db = tmp_path / "scheduler.sqlite"
+    worker = TransactionalResultsBackfillWorker(
+        database=tmp_path / "results.sqlite",
+        scheduler_database=scheduler_db,
+        start_date="2026-12-19",
+        interval_seconds=1,
+        timezone_name="Africa/Lagos",
+        lease_seconds=60,
+        client_factory=lambda: client,
+        clock=clock,
+    )
+    polling = ProviderPollingRegistry(scheduler_db, lease_seconds=60)
+    maintenance = polling.request_maintenance(owner="migration-708", now=clock())
+
+    result = worker.run_once()
+
+    assert result.status == "maintenance_requested"
+    assert client.calls == []
+    assert polling.maintenance_readiness(
+        maintenance_token=maintenance, now=clock()
+    )["ready"] is True
+
+def test_maintenance_requested_during_fetch_waits_for_results_worker_ack(tmp_path):
+    from omegaplus_engine.markets.polling import ProviderPollingRegistry
+
+    started = threading.Event()
+    proceed = threading.Event()
+
+    class BlockingClient(FakeClient):
+        def fetch_completed_fixtures_page(self, requested_date, *, page, timezone_name):
+            started.set()
+            assert proceed.wait(timeout=5)
+            return super().fetch_completed_fixtures_page(
+                requested_date, page=page, timezone_name=timezone_name
+            )
+
+    clock = Clock()
+    client = BlockingClient({("2026-12-19", 1): ([fixture(903)], 1)})
+    worker, _, scheduler_db = make_worker(tmp_path, client, clock)
+    polling = ProviderPollingRegistry(scheduler_db, lease_seconds=60)
+    outcomes = []
+    thread = threading.Thread(target=lambda: outcomes.append(worker.run_once()))
+    thread.start()
+    assert started.wait(timeout=5)
+
+    maintenance = polling.request_maintenance(owner="migration-708", now=clock())
+    readiness = polling.maintenance_readiness(
+        maintenance_token=maintenance, now=clock()
+    )
+    assert readiness["ready"] is False
+    assert len(readiness["active_worker_cycles"]) == 1
+
+    proceed.set()
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert outcomes[0].status == "page_imported"
+    readiness = polling.maintenance_readiness(
+        maintenance_token=maintenance, now=clock()
+    )
+    assert readiness["ready"] is True
+    assert readiness["active_worker_cycles"] == []
+    assert len(readiness["acknowledgements"]) == 1

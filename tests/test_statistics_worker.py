@@ -220,3 +220,55 @@ def test_worker_is_disabled_by_default_and_makes_no_provider_request(tmp_path):
     result = worker.run_once()
     assert result.status == "disabled_by_configuration"
     assert client.calls == []
+
+
+def test_statistics_worker_closes_both_stores_before_releasing_provider_lease(
+    tmp_path, monkeypatch
+):
+    clock = Clock()
+    client = FakeClient(statistics_response())
+    worker, _, _ = make_worker(tmp_path, client, clock)
+    original_match_close = CanonicalMatchStore.close
+    original_stats_close = FixtureStatisticsStore.close
+    closed = {"match": False, "statistics": False}
+    finish_observations = []
+
+    def close_match(store):
+        original_match_close(store)
+        closed["match"] = True
+
+    def close_statistics(store):
+        original_stats_close(store)
+        closed["statistics"] = True
+
+    original_finish = worker.polling.finish
+
+    def tracked_finish(*args, **kwargs):
+        finish_observations.append(dict(closed))
+        return original_finish(*args, **kwargs)
+
+    monkeypatch.setattr(CanonicalMatchStore, "close", close_match)
+    monkeypatch.setattr(FixtureStatisticsStore, "close", close_statistics)
+    worker.polling.finish = tracked_finish
+
+    result = worker.run_once()
+
+    assert result.status == "complete"
+    assert finish_observations == [{"match": True, "statistics": True}]
+
+def test_statistics_worker_refuses_cycle_after_maintenance_request(tmp_path):
+    from omegaplus_engine.markets.polling import ProviderPollingRegistry
+
+    clock = Clock()
+    client = FakeClient(statistics_response())
+    worker, _, scheduler_db = make_worker(tmp_path, client, clock)
+    polling = ProviderPollingRegistry(scheduler_db, lease_seconds=60)
+    maintenance = polling.request_maintenance(owner="migration-708", now=clock())
+
+    result = worker.run_once()
+
+    assert result.status == "maintenance_requested"
+    assert client.calls == []
+    assert polling.maintenance_readiness(
+        maintenance_token=maintenance, now=clock()
+    )["ready"] is True

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 import json
 import os
+import secrets
 from pathlib import Path
 import sqlite3
 import threading
@@ -250,6 +251,7 @@ class StatisticsBackfillWorker:
             raise ValueError("enabled must be a boolean")
         self.heartbeat_interval_seconds = heartbeat_interval_seconds
         self.enabled = enabled
+        self.worker_instance_id = secrets.token_urlsafe(18)
         self.polling = ProviderPollingRegistry(
             self.scheduler_database, lease_seconds=lease_seconds
         )
@@ -289,7 +291,7 @@ class StatisticsBackfillWorker:
             raise fetch_error
         return response
 
-    def run_once(self) -> StatisticsWorkerResult:
+    def _run_once_cycle(self) -> StatisticsWorkerResult:
         if not self.enabled:
             return StatisticsWorkerResult("disabled_by_configuration")
         now = _utc(self.clock())
@@ -335,6 +337,12 @@ class StatisticsBackfillWorker:
                     break
 
             if selected is None:
+                if statistics_store is not None:
+                    statistics_store.close()
+                    statistics_store = None
+                if match_store is not None:
+                    match_store.close()
+                    match_store = None
                 self.polling.finish(
                     PROVIDER_ID, lease_token=token, success=True, now=_utc(self.clock()),
                     actor="statistics-backfill-worker",
@@ -383,6 +391,14 @@ class StatisticsBackfillWorker:
                 )
                 status = "no_statistics"
 
+            # Close both result and statistics handles before releasing the
+            # shared provider lease so migration sees true worker quiescence.
+            if statistics_store is not None:
+                statistics_store.close()
+                statistics_store = None
+            if match_store is not None:
+                match_store.close()
+                match_store = None
             self.polling.finish(
                 PROVIDER_ID, lease_token=token, success=True, now=_utc(self.clock()),
                 actor="statistics-backfill-worker",
@@ -391,6 +407,12 @@ class StatisticsBackfillWorker:
                 status, selected, inserted, reused
             )
         except Exception as exc:
+            if statistics_store is not None:
+                statistics_store.close()
+                statistics_store = None
+            if match_store is not None:
+                match_store.close()
+                match_store = None
             decision = classify_provider_failure(exc)
             error_code = decision.error_code
             if isinstance(exc, ApiFootballError) and (
@@ -425,6 +447,27 @@ class StatisticsBackfillWorker:
                 statistics_store.close()
             if match_store is not None:
                 match_store.close()
+
+
+    def run_once(self) -> StatisticsWorkerResult:
+        if not self.enabled:
+            return StatisticsWorkerResult("disabled_by_configuration")
+        cycle_token = secrets.token_urlsafe(24)
+        if not self.polling.begin_worker_cycle(
+            worker_kind="statistics-backfill",
+            worker_instance_id=self.worker_instance_id,
+            cycle_token=cycle_token,
+            now=_utc(self.clock()),
+        ):
+            return StatisticsWorkerResult("maintenance_requested")
+        try:
+            return self._run_once_cycle()
+        finally:
+            self.polling.end_worker_cycle(
+                worker_instance_id=self.worker_instance_id,
+                cycle_token=cycle_token,
+                now=_utc(self.clock()),
+            )
 
     def run_forever(self, stop_event: threading.Event | None = None) -> None:
         stop = stop_event or threading.Event()
