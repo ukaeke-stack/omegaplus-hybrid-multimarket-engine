@@ -11,14 +11,16 @@ The engine uses one central market catalogue. Each market has its own target def
 | Team goals | `both_teams_to_score`, `home_team_over_0_5`, `away_team_over_0_5` | Planned |
 | Half-time | `half_time_result`, `half_time_full_time` | Planned |
 | Corners/cards | `total_corners_9_5`, `total_cards_4_5` | Planned; separate source governance required |
-| Shots | `total_shots_over_under`, `total_shots_on_target_over_under` | Dormant discovery candidates; no model, data feed or prediction activation |
+| Shots | `total_shots_over_under`, `total_shots_on_target_over_under`, `home_team_shots_over_under`, `away_team_shots_over_under`, `home_team_shots_on_target_over_under`, `away_team_shots_on_target_over_under`, `home_team_shots_first_half_over_under`, `away_team_shots_first_half_over_under`, `home_team_shots_second_half_over_under`, `away_team_shots_second_half_over_under` | Dormant discovery candidates; no model, data feed or prediction activation |
 | Scoreline/handicap | `correct_score`, `asian_handicap` | Planned; line/score-specific contracts required |
 
 ## Total-shots discovery boundary
 
-The two shots entries are deliberately catalogue-only additions inside the existing engine; they do not create a separate service, worker, schedule, model-training job or deployment target. They may be considered by future market-discovery evaluation when the existing discovery pipeline has capacity.
+The shots entries are deliberately catalogue-only additions inside the existing engine; they do not create a separate service, worker, schedule, model-training job or deployment target. They may be considered by future market-discovery evaluation when the existing discovery pipeline has capacity.
 
 - The bookmaker's numeric line is an offer-level field; different lines are distinct evaluation contracts.
+- Team-specific full-match shots and shots-on-target contracts are split by home/away side.
+- Half-specific team-shot contracts are split by home/away side and first/second half; first-half stoppage time belongs to the first half. The catalogue does not infer or merge a bookmaker's differently named period market.
 - The source's definition of a shot must be documented and consistent across historical and prospective data.
 - Shots-on-target rules require explicit reconciliation for blocked attempts, woodwork, goalkeeper saves and provider corrections.
 - Candidate discovery must record source identity, publisher group, licensing/access basis, competition coverage, timestamps, missingness and correction history.
