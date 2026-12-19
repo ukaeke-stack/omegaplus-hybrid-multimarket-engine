@@ -213,8 +213,12 @@ test("application browser workflow: navigation, selection, export, history, reco
    sessionStorage.setItem("omegaplus.research-set.v1",JSON.stringify({unexpected:true}));
    sessionStorage.setItem("omegaplus.market-assignments.v1",JSON.stringify(["unexpected"]));
    sessionStorage.setItem("omegaplus.fixture-order.v1",JSON.stringify({unexpected:true}));
+   localStorage.setItem("omegaplus.prediction-ledger.v1","{broken");
   });
   await corrupted.goto("http://127.0.0.1:"+server.address().port+"/index.html");
+  await corrupted.locator('[data-workspace-view="tips"]').click();
+  await corrupted.getByText("LOCAL LEDGER UNAVAILABLE").waitFor();
+  await corrupted.getByText(/could not be validated/i).waitFor();
   await corrupted.locator('[data-workspace-view="builders"]').click();
   await corrupted.getByRole("button",{name:"Open research-set builder"}).click();
   assert.equal(await corrupted.locator("#builder-total").textContent(),"0");
