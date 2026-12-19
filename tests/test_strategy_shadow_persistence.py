@@ -100,6 +100,6 @@ def test_file_backed_ledger_reapplies_immutability_guards_after_reopen(tmp_path)
         reopened._connection.execute(
             "UPDATE shadow_forecasts SET candidate_probability = 0.1"
         )
-    with pytest.raises(Exception, match="shadow forecasts are immutable"):
+    with pytest.raises(sqlite3.IntegrityError, match="shadow forecasts are immutable"):
         reopened._connection.execute("DELETE FROM shadow_forecasts")
     reopened.close()
