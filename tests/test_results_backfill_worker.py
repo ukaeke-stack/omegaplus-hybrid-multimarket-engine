@@ -232,7 +232,9 @@ def test_transactional_results_worker_commits_page_and_cursor_atomically(tmp_pat
     database = tmp_path / "transactional.sqlite"
     worker = TransactionalResultsBackfillWorker(
         database=database,
+        scheduler_database=tmp_path / "scheduler.sqlite",
         start_date="2026-12-19",
+        interval_seconds=1,
         timezone_name="Africa/Lagos",
         lease_seconds=60,
         client_factory=lambda: client,
@@ -269,7 +271,9 @@ def test_transactional_results_worker_leaves_cursor_unchanged_on_fetch_failure(t
 
     worker = TransactionalResultsBackfillWorker(
         database=tmp_path / "transactional-failure.sqlite",
+        scheduler_database=tmp_path / "scheduler-failure.sqlite",
         start_date="2026-12-19",
+        interval_seconds=1,
         lease_seconds=60,
         client_factory=BrokenClient,
         clock=Clock(),
