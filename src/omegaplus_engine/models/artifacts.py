@@ -39,11 +39,57 @@ def create_research_model_artifact(run: VerifiedTrainingRun, path: str | Path) -
         raise ValueError("training provenance is incomplete")
     if provenance["code_version"] == "unversioned":
         raise ValueError("a concrete code_version is required for reproducible artifacts")
-    if not isinstance(provenance.get("dataset_record_count"), int) or provenance["dataset_record_count"] <= 0:
+    count = provenance.get("dataset_record_count")
+    if isinstance(count, bool) or not isinstance(count, int) or count <= 0:
         raise ValueError("invalid dataset record count")
+    if not re.fullmatch(r"[0-9a-f]{64}", provenance["dataset_sha256"]):
+        raise ValueError("dataset digest must be a lowercase SHA-256")
+    for field in ("dataset_created_at_utc", "fit_cutoff_utc"):
+        try:
+            timestamp = datetime.fromisoformat(provenance[field].replace("Z", "+00:00"))
+        except (KeyError, AttributeError, TypeError, ValueError) as exc:
+            raise ValueError(f"{field} must be a valid ISO-8601 timestamp") from exc
+        if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+            raise ValueError(f"{field} must include a timezone")
+    source_ids = provenance.get("source_ids")
+    if (
+        not isinstance(source_ids, tuple) or not source_ids
+        or any(not isinstance(source, str) or not source.strip() for source in source_ids)
+        or len(source_ids) != len(set(source_ids))
+    ):
+        raise ValueError("invalid or duplicate source identifiers")
+    approvals = provenance.get("source_approval_references")
+    if (
+        not isinstance(approvals, tuple)
+        or any(
+            not isinstance(pair, tuple) or len(pair) != 2
+            or any(not isinstance(value, str) or not value.strip() for value in pair)
+            for pair in approvals
+        )
+        or len({pair[0] for pair in approvals}) != len(approvals)
+        or {pair[0] for pair in approvals} != set(source_ids)
+    ):
+        raise ValueError("source approvals do not match source identifiers")
+    reconciliation_source = provenance.get("reconciliation_reference_source")
+    reconciliation_sources = provenance.get("reconciliation_sources")
+    if (
+        not isinstance(reconciliation_source, str) or not reconciliation_source.strip()
+        or not isinstance(reconciliation_sources, tuple) or not reconciliation_sources
+        or any(not isinstance(source, str) or not source.strip() for source in reconciliation_sources)
+        or len(reconciliation_sources) != len(set(reconciliation_sources))
+        or reconciliation_source not in reconciliation_sources
+        or not set(source_ids).issubset(reconciliation_sources)
+    ):
+        raise ValueError("invalid reconciliation provenance")
     model = _model_payload(run.model)
     if model["family"] != provenance["model_family"]:
         raise ValueError("model family does not match training provenance")
+    training_rows = model["parameters"].get("training_rows")
+    if (
+        isinstance(training_rows, bool) or not isinstance(training_rows, int)
+        or training_rows <= 0 or training_rows > count
+    ):
+        raise ValueError("model training row count is inconsistent with verified dataset")
     payload = {"artifact_schema": ARTIFACT_SCHEMA, "lifecycle_status": "research_only",
         "promotion_eligible": False, "deployment_authorized": False,
         "training_provenance": provenance, "model": model}
