@@ -463,6 +463,115 @@ class ShadowForecastLedger:
             retrieved_at_utc=retrieved,
         )
 
+    def audit_settlement_integrity(self, market_id: str, candidate_id: str) -> dict:
+        """Recompute persisted forecast/settlement hashes and cross-check row identity.
+
+        This detects accidental or direct-database tampering; hashes are not
+        signatures and do not authenticate the upstream result provider.
+        """
+        if not isinstance(market_id, str) or not market_id.strip():
+            raise ValueError("market_id must be non-empty")
+        if not isinstance(candidate_id, str) or not candidate_id.strip():
+            raise ValueError("candidate_id must be non-empty")
+        with self._lock:
+            forecasts = self._connection.execute(
+                "SELECT * FROM shadow_forecasts WHERE market_id=? AND candidate_id=? ORDER BY match_id",
+                (market_id.strip(), candidate_id.strip()),
+            ).fetchall()
+            settlements = self._connection.execute(
+                "SELECT * FROM shadow_settlements WHERE market_id=? AND candidate_id=? ORDER BY match_id",
+                (market_id.strip(), candidate_id.strip()),
+            ).fetchall()
+        errors: list[dict] = []
+        forecast_ids = set()
+        for row in forecasts:
+            key = row["match_id"]
+            forecast_ids.add(key)
+            try:
+                payload = json.loads(row["payload_json"])
+                if not isinstance(payload, dict) or _json(payload) != row["payload_json"]:
+                    raise ValueError("forecast payload is not canonical JSON")
+                if _sha(payload) != row["forecast_fingerprint"]:
+                    raise ValueError("forecast fingerprint mismatch")
+                expected = {
+                    "market_id": row["market_id"], "candidate_id": row["candidate_id"],
+                    "match_id": row["match_id"], "benchmark_id": row["benchmark_id"],
+                    "competition": row["competition"], "home_team": row["home_team"],
+                    "away_team": row["away_team"], "kickoff_utc": row["kickoff_utc"],
+                    "forecast_at_utc": row["forecast_at_utc"],
+                    "candidate_frozen_at_utc": row["candidate_frozen_at_utc"],
+                    "research_dataset_fingerprint": row["research_dataset_fingerprint"],
+                    "candidate_artifact_fingerprint": row["candidate_artifact_fingerprint"],
+                    "benchmark_artifact_fingerprint": row["benchmark_artifact_fingerprint"],
+                    "candidate_probability": row["candidate_probability"],
+                    "benchmark_probability": row["benchmark_probability"],
+                }
+                if payload != expected:
+                    raise ValueError("forecast columns do not match payload")
+            except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                errors.append({"match_id": key, "record": "forecast", "error": str(exc)})
+        settlement_ids = set()
+        for row in settlements:
+            key = row["match_id"]
+            settlement_ids.add(key)
+            try:
+                payload = json.loads(row["payload_json"])
+                if not isinstance(payload, dict) or _json(payload) != row["payload_json"]:
+                    raise ValueError("settlement payload is not canonical JSON")
+                if _sha(payload) != row["settlement_fingerprint"]:
+                    raise ValueError("settlement fingerprint mismatch")
+                expected = {
+                    "market_id": row["market_id"], "candidate_id": row["candidate_id"],
+                    "match_id": row["match_id"], "outcome": row["outcome"],
+                    "source_provenance": row["source_provenance"],
+                    "settled_at_utc": row["settled_at_utc"],
+                    "retrieved_at_utc": row["retrieved_at_utc"],
+                }
+                if payload != expected:
+                    raise ValueError("settlement columns do not match payload")
+                if key not in forecast_ids:
+                    raise ValueError("settlement has no matching forecast")
+                if row["outcome"] not in (0, 1):
+                    raise ValueError("settlement outcome is not binary")
+                settled = datetime.fromisoformat(row["settled_at_utc"].replace("Z", "+00:00"))
+                retrieved = datetime.fromisoformat(row["retrieved_at_utc"].replace("Z", "+00:00"))
+                if retrieved < settled:
+                    raise ValueError("retrieval timestamp precedes settlement timestamp")
+                if row["source_provenance"].startswith("verified-consensus:"):
+                    provenance = json.loads(row["source_provenance"][len("verified-consensus:"):])
+                    records = provenance.get("evidence_records")
+                    source_ids = provenance.get("source_ids")
+                    if not isinstance(records, list) or len(records) < 2:
+                        raise ValueError("verified consensus evidence snapshot is incomplete")
+                    if not isinstance(source_ids, list) or len(source_ids) < 2:
+                        raise ValueError("verified consensus source IDs are incomplete")
+                    if sorted(set(source_ids)) != source_ids or sorted(
+                        item.get("source_id") for item in records
+                        if isinstance(item, dict)
+                    ) != source_ids:
+                        raise ValueError("verified consensus source IDs do not match evidence")
+                    scores = {(item.get("home_goals"), item.get("away_goals")) for item in records}
+                    identities = {
+                        (item.get("match_id"), item.get("competition"), item.get("home_team"),
+                         item.get("away_team"), item.get("kickoff_utc")) for item in records
+                    }
+                    if len(scores) != 1 or len(identities) != 1:
+                        raise ValueError("verified consensus evidence disagrees on fixture or score")
+                    home_goals, away_goals = next(iter(scores))
+                    if (int(home_goals) + int(away_goals) >= 3) != bool(row["outcome"]):
+                        raise ValueError("settlement outcome does not match verified score evidence")
+                    if provenance.get("consensus_fingerprint") != "sha256:" + "0" * 64 and not re.fullmatch(
+                        r"sha256:[0-9a-f]{64}", str(provenance.get("consensus_fingerprint", ""))
+                    ):
+                        raise ValueError("verified consensus fingerprint is malformed")
+            except (TypeError, ValueError, KeyError, json.JSONDecodeError) as exc:
+                errors.append({"match_id": key, "record": "settlement", "error": str(exc)})
+        return {
+            "market_id": market_id.strip(), "candidate_id": candidate_id.strip(),
+            "forecast_count": len(forecasts), "settlement_count": len(settlements),
+            "valid": not errors, "errors": errors,
+        }
+
     def build_evidence(
         self,
         market_id: str,
