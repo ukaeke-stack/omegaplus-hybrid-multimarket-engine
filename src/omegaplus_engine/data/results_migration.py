@@ -156,7 +156,7 @@ def _validate_schema_contract(
            ORDER BY type,name""".format(
                tables=",".join("?" for _ in expected_tables)
            ),
-        tuple(sorted(expected_tables)),
+        (*sorted(expected_tables), *sorted(expected_tables)),
     ).fetchall()
     actual: dict[str, str] = {}
     for row in actual_objects:
