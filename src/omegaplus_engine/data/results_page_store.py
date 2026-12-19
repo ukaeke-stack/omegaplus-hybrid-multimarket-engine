@@ -141,6 +141,12 @@ class ResultsPageStore:
             elif row["start_date"] != start_date:
                 db.rollback()
                 raise RuntimeError("configured start date conflicts with durable cursor")
+            elif end_date > row["end_date"]:
+                db.execute(
+                    """UPDATE results_page_cursor
+                       SET end_date=?, completed=0, updated_at=? WHERE singleton=1""",
+                    (end_date, stamp),
+                )
             db.commit()
 
     def claim_lease(self, *, now: datetime) -> tuple[str, int] | None:
