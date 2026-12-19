@@ -137,3 +137,55 @@ def test_cli_rejects_invalid_timezone(tmp_path, monkeypatch, capsys):
     ])
     assert code == 2
     assert "timezone" in capsys.readouterr().err
+
+
+def test_equal_time_conflicting_result_observations_are_rejected():
+    observations = [
+        {
+            "match_id": "api-football:1",
+            "kickoff_utc": "2026-12-19T00:30:00Z",
+            "retrieved_at_utc": "2026-12-19T01:00:00Z",
+            "source": "api-football",
+            "observation_fingerprint": "sha256:first",
+        },
+        {
+            "match_id": "api-football:1",
+            "kickoff_utc": "2026-12-19T00:30:00Z",
+            "retrieved_at_utc": "2026-12-19T01:00:00Z",
+            "source": "api-football",
+            "observation_fingerprint": "sha256:second",
+        },
+    ]
+    import pytest
+
+    with pytest.raises(ValueError, match="conflicting observations"):
+        fixture_statistics_cli._completed_fixture_ids(
+            observations,
+            requested_date=datetime(2026, 12, 19).date(),
+            timezone_name="Africa/Lagos",
+        )
+
+
+def test_cli_invokes_bounded_statistics_import_for_selected_completed_fixture(tmp_path, monkeypatch, capsys):
+    database = tmp_path / "matches.sqlite"
+    create_match_db(database, [
+        record("api-football:101", "2026-12-19T00:30:00+00:00"),
+    ])
+
+    class FakeClient:
+        def fetch_fixture_statistics(self, fixture_id, *, include_halves=False):
+            assert fixture_id == 101
+            assert include_halves is False
+            return []
+
+    monkeypatch.setattr(fixture_statistics_cli, "ApiFootballClient", FakeClient)
+    code = fixture_statistics_cli.main([
+        "--date", "2026-12-19",
+        "--match-database", str(database),
+        "--statistics-database", str(tmp_path / "stats.sqlite"),
+        "--limit", "1",
+    ])
+    report = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert report["statistics_import"]["provider_requests"] == 1
+    assert report["statistics_import"]["fixtures_without_statistics"] == 1
