@@ -1,7 +1,8 @@
-"""API-Football v3 adapter with bounded retries and canonical result mapping.
+"""API-Football v3 adapter with bounded retries and canonical data mapping.
 
 The adapter reads its credential from the environment and never includes the
-credential in exceptions or logs. It fetches completed fixture results only.
+credential in exceptions or logs. It fetches fixture metadata, completed scores,
+and per-fixture team statistics through explicit endpoint methods.
 """
 from __future__ import annotations
 
