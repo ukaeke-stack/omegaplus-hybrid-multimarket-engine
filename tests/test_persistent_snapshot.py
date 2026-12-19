@@ -126,3 +126,51 @@ def test_loader_rejects_non_object_json_root(tmp_path):
     path.write_text("[]", encoding="utf-8")
     with pytest.raises(ValueError, match="artifact version"):
         load_verified_snapshot(path)
+
+
+
+def test_persist_rejects_noncanonical_record_order(tmp_path):
+    from dataclasses import replace
+    from datetime import timedelta
+
+    original = _snapshot()
+    first = original.records[0]
+    second = replace(
+        first, match_id="provider-2",
+        kickoff_utc=first.kickoff_utc + timedelta(hours=1),
+    )
+    records = (second, first)
+    snapshot = replace(
+        original, records=records, record_count=2,
+        content_sha256=canonical_v2_sha256(records),
+    )
+    with pytest.raises(ValueError, match="canonical kickoff order"):
+        persist_verified_snapshot(
+            snapshot, tmp_path / "snapshot.json",
+            approval_references={"licensed-source": "review-1"},
+        )
+
+
+def test_loader_rejects_reordered_records_even_when_digest_is_order_independent(tmp_path):
+    import json
+    from dataclasses import replace
+    from datetime import timedelta
+
+    original = _snapshot()
+    first = original.records[0]
+    second = replace(
+        first, match_id="provider-2",
+        kickoff_utc=first.kickoff_utc + timedelta(hours=1),
+    )
+    ordered = tuple(sorted((first, second), key=lambda row: (row.kickoff_utc, row.source, row.match_id)))
+    snapshot = replace(
+        original, records=ordered, record_count=2,
+        content_sha256=canonical_v2_sha256(ordered),
+    )
+    path = tmp_path / "snapshot.json"
+    persist_verified_snapshot(snapshot, path, approval_references={"licensed-source": "review-1"})
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["records"].reverse()
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="canonical kickoff order"):
+        load_verified_snapshot(path)
