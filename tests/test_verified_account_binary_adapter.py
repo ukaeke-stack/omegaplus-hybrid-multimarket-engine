@@ -152,14 +152,14 @@ def test_adapter_rejects_provenance_without_authenticated_source_records():
 def test_adapter_rejects_conflicting_authenticated_source_scores():
     ledger = AccountScopedForecastLedger()
     evidence, results = _verified_fixture(ledger)
-    results["settlement-1"][1] = _authenticated_result("independent-b")
-    original = results["settlement-1"][1]
+    settlement_id = evidence[0]["settlement_id"]
+    original = results[settlement_id][1]
     bad_record = MatchRecord(
         match_id="match-1", kickoff_utc=KICKOFF, competition="Test League",
         home_team="Home", away_team="Away", home_goals=3, away_goals=1,
         source="independent-b", retrieved_at_utc=SETTLED,
     )
-    results["settlement-1"][1] = AccountAuthenticatedFinalResult(
+    results[settlement_id][1] = AccountAuthenticatedFinalResult(
         canonical_match_id="match-1", competition="Test League",
         home_team="Home", away_team="Away", kickoff_utc=KICKOFF,
         final_status="FT", match_record=bad_record, provider_payload=original.provider_payload,
