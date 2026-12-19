@@ -87,6 +87,7 @@ def make_worker(tmp_path, client, clock, *, interval=1):
         client_factory=lambda: client,
         clock=clock,
         heartbeat_interval_seconds=10,
+        enabled=True,
     )
     return worker, stats_db, scheduler_db
 
@@ -200,3 +201,22 @@ def test_two_empty_team_rows_are_not_mistaken_for_usable_statistics(tmp_path):
     result = worker.run_once()
     assert result.status == "no_statistics"
     assert worker.state.events(123)[-1]["event_type"] == "no_statistics"
+
+
+def test_worker_is_disabled_by_default_and_makes_no_provider_request(tmp_path):
+    clock = Clock()
+    client = FakeClient(statistics_response())
+    match_db = tmp_path / "matches.sqlite"
+    seed_completed_match(match_db)
+    worker = StatisticsBackfillWorker(
+        match_database=match_db,
+        statistics_database=tmp_path / "statistics.sqlite",
+        scheduler_database=tmp_path / "scheduler.sqlite",
+        interval_seconds=1,
+        lease_seconds=60,
+        client_factory=lambda: client,
+        clock=clock,
+    )
+    result = worker.run_once()
+    assert result.status == "disabled_by_configuration"
+    assert client.calls == []
