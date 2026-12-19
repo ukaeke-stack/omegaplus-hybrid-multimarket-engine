@@ -182,3 +182,18 @@ def test_cursor_rejects_reinitialization_with_different_start_date(tmp_path):
             start_date="2026-12-18", end_date="2026-12-20",
             now=NOW + timedelta(seconds=1),
         )
+
+
+def test_cursor_extends_end_date_and_reopens_completed_backfill(tmp_path):
+    store, lease = setup_store(tmp_path)
+    committed = commit(store, lease)
+    assert committed["status"] == "committed"
+    assert store.cursor()["completed"] == 1
+
+    store.initialize_cursor(
+        start_date="2026-12-19", end_date="2026-12-20",
+        now=NOW + timedelta(days=1),
+    )
+    cursor = store.cursor()
+    assert cursor["end_date"] == "2026-12-20"
+    assert cursor["completed"] == 0
