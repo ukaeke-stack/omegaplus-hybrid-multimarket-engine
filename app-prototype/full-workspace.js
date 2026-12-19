@@ -44,6 +44,11 @@
   function sourceBanner() {
     return '<div class="ow-source-banner"><b>Provider connection required</b><span>Live fixtures, verified statistics, lineups, odds and production forecasts are not connected to this prototype. Missing data is shown as unavailable, not estimated.</span></div>';
   }
+  function lagosDateInputValue(date = new Date()) {
+    const parts = new Intl.DateTimeFormat("en-CA", {timeZone:"Africa/Lagos",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(date);
+    const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+    return values.year + "-" + values.month + "-" + values.day;
+  }
   function renderMatchday() {
     return hero("MATCHDAY INTELLIGENCE","Football matchday","Navigate the match calendar, monitor match status and open the full Match Centre.",action("Open fixture discovery","legacy-fixtures","primary")) +
       sourceBanner() +
@@ -191,7 +196,7 @@
     window.scrollTo({top:0,behavior:"auto"});
     if (key === "matchday") {
       const input = $("ow-date");
-      if (input && !input.value) input.value = new Date().toLocaleDateString("en-CA");
+      if (input && !input.value) input.value = lagosDateInputValue();
     }
   }
   function handleActions(event) {
@@ -230,8 +235,8 @@
       if (input) input.value = date.getFullYear()+"-"+String(date.getMonth()+1).padStart(2,"0")+"-"+String(date.getDate()).padStart(2,"0");
     }
     if (event.target.closest("[data-date-today]")) {
-      const input = $("ow-date"), date = new Date();
-      if (input) input.value = date.getFullYear()+"-"+String(date.getMonth()+1).padStart(2,"0")+"-"+String(date.getDate()).padStart(2,"0");
+      const input = $("ow-date");
+      if (input) input.value = lagosDateInputValue();
     }
     const status = event.target.closest("[data-match-status]");
     if (status) status.parentElement.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === status));
