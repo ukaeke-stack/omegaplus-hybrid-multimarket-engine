@@ -612,7 +612,7 @@ class ShadowForecastLedger:
                         raise ValueError("verified consensus fixture does not match frozen forecast")
                     if (canonical.home_goals + canonical.away_goals >= 3) != bool(row["outcome"]):
                         raise ValueError("settlement outcome does not match reconstructed consensus score")
-            except (TypeError, ValueError, KeyError, json.JSONDecodeError) as exc:
+            except (TypeError, ValueError, KeyError, AttributeError, OverflowError, json.JSONDecodeError) as exc:
                 errors.append({"match_id": key, "record": "settlement", "error": str(exc)})
         return {
             "market_id": market_id.strip(), "candidate_id": candidate_id.strip(),
