@@ -194,7 +194,7 @@ def test_migration_digest_includes_results_schema_changes(tmp_path):
         db.execute(
             "CREATE INDEX idx_test_schema_change ON match_observations(match_id)"
         )
-    with pytest.raises(ValueError, match="different source digests"):
+    with pytest.raises(ValueError, match="unsupported legacy results schema contract"):
         migrate_legacy_results(**kwargs)
 
 
