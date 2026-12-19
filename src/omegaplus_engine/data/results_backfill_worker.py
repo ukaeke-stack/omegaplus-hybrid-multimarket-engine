@@ -442,15 +442,16 @@ class ResultsBackfillWorker:
 
 
 class TransactionalResultsBackfillWorker:
-    """Results-page worker using one SQLite transaction for observations and cursor.
+    """Transactional results worker retaining provider polling safeguards.
 
-    This worker is opt-in until migration and recovery gates are approved.
-    Provider polling/backoff state remains separate; the page-store lease is
-    the fencing authority for every durable result-page commit.
+    Page observations and cursor are committed atomically in the results DB.
+    Provider rate limits, backoff, quarantine and polling leases remain in the
+    existing scheduler DB. Both leases are renewed while a provider request runs.
     """
 
     def __init__(
-        self, *, database: str | Path, start_date: str,
+        self, *, database: str | Path, scheduler_database: str | Path,
+        start_date: str, interval_seconds: int = DEFAULT_INTERVAL_SECONDS,
         timezone_name: str = DEFAULT_TIMEZONE,
         lease_seconds: int = DEFAULT_LEASE_SECONDS,
         client_factory: Callable[[], ApiFootballClient] = ApiFootballClient,
@@ -458,14 +459,29 @@ class TransactionalResultsBackfillWorker:
     ) -> None:
         _date(start_date, "start_date")
         ZoneInfo(timezone_name)
+        if isinstance(interval_seconds, bool) or not isinstance(interval_seconds, int) or interval_seconds < 1:
+            raise ValueError("interval_seconds must be a positive integer")
+        if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or lease_seconds < 30:
+            raise ValueError("lease_seconds must be at least 30")
         self.database = str(database)
+        self.scheduler_database = str(scheduler_database)
         self.start_date = start_date
         self.timezone_name = timezone_name
         self.lease_seconds = lease_seconds
+        self.interval_seconds = interval_seconds
         self.client_factory = client_factory
         self.clock = clock
-        self.interval_seconds = DEFAULT_INTERVAL_SECONDS
         self.store = ResultsPageStore(self.database, lease_seconds=lease_seconds)
+        self.polling = ProviderPollingRegistry(
+            self.scheduler_database, lease_seconds=lease_seconds
+        )
+
+    def _finish_poll(self, token: str, *, success: bool, error_code: str | None = None) -> None:
+        self.polling.finish(
+            PROVIDER_ID, lease_token=token, success=success,
+            now=_utc(self.clock()), error_code=error_code,
+            actor="transactional-results-backfill-worker",
+        )
 
     def run_once(self) -> ResultsBackfillResult:
         now = _utc(self.clock())
@@ -473,19 +489,29 @@ class TransactionalResultsBackfillWorker:
         self.store.initialize_cursor(
             start_date=self.start_date, end_date=today.isoformat(), now=now
         )
-        lease = self.store.claim_lease(now=now)
-        if lease is None:
+        self.polling.register(
+            PROVIDER_ID, self.interval_seconds,
+            authorized_providers=AUTHORIZED_PROVIDERS, now=now,
+        )
+        polling_token = self.polling.claim_due(
+            PROVIDER_ID, authorized_providers=AUTHORIZED_PROVIDERS, now=now
+        )
+        if polling_token is None:
             return ResultsBackfillResult("not_due_or_lease_held")
-        token, generation = lease
+
+        page_lease = self.store.claim_lease(now=_utc(self.clock()))
+        if page_lease is None:
+            self._finish_poll(polling_token, success=False, error_code="page_lease_held")
+            return ResultsBackfillResult("not_due_or_lease_held")
+        token, generation = page_lease
         cursor = self.store.cursor()
         if cursor["completed"]:
-            try:
-                self.store.release_lease(
-                    token=token, generation=generation, now=_utc(self.clock())
-                )
-            except RuntimeError:
-                pass
+            self.store.release_lease(
+                token=token, generation=generation, now=_utc(self.clock())
+            )
+            self._finish_poll(polling_token, success=True)
             return ResultsBackfillResult("backfill_current")
+
         requested_date = str(cursor["current_date"])
         page = int(cursor["current_page"])
         stop = threading.Event()
@@ -495,8 +521,12 @@ class TransactionalResultsBackfillWorker:
             interval = max(1.0, min(20.0, self.lease_seconds / 3))
             while not stop.wait(interval):
                 try:
+                    current = _utc(self.clock())
                     self.store.renew_lease(
-                        token=token, generation=generation, now=_utc(self.clock())
+                        token=token, generation=generation, now=current
+                    )
+                    self.polling.renew(
+                        PROVIDER_ID, lease_token=polling_token, now=current
                     )
                 except BaseException as exc:
                     failures.append(exc)
@@ -508,67 +538,123 @@ class TransactionalResultsBackfillWorker:
             daemon=True,
         )
         thread.start()
+        fetch_error: BaseException | None = None
+        response = None
         try:
-            fixtures, pages_total = self.client_factory().fetch_completed_fixtures_page(
+            response = self.client_factory().fetch_completed_fixtures_page(
                 requested_date, page=page, timezone_name=self.timezone_name
             )
-        except Exception as exc:
-            stop.set()
-            thread.join()
-            return ResultsBackfillResult(
-                "failed", requested_date, page, error_code="provider_fetch_failed"
-            )
+        except BaseException as exc:
+            fetch_error = exc
         finally:
             stop.set()
             thread.join()
+
         if failures:
+            error_code = "provider_lease_heartbeat_failed"
+            try:
+                self._finish_poll(polling_token, success=False, error_code=error_code)
+            except RuntimeError:
+                pass
             return ResultsBackfillResult(
                 "lease_lost", requested_date=requested_date, page=page,
-                error_code="page_lease_heartbeat_failed",
+                error_code=error_code,
+            )
+        if fetch_error is not None:
+            decision = classify_provider_failure(fetch_error)
+            error_code = decision.error_code
+            if isinstance(fetch_error, ApiFootballError):
+                message = str(fetch_error).casefold()
+                if "authentication/permission failed" in message:
+                    decision = type(decision)(
+                        FailureDisposition.STOP_AND_REVIEW,
+                        "api_football_auth_or_plan", False,
+                    )
+                    error_code = decision.error_code
+                elif any(term in message for term in (
+                    "malformed", "missing required fields", "inconsistent pagination",
+                    "invalid pagination", "unexpected response shape", "invalid json",
+                )):
+                    decision = type(decision)(
+                        FailureDisposition.QUARANTINE,
+                        "api_football_response_integrity", False,
+                    )
+                    error_code = decision.error_code
+            try:
+                if decision.disposition in (
+                    FailureDisposition.QUARANTINE, FailureDisposition.STOP_AND_REVIEW
+                ):
+                    self.polling.quarantine(
+                        PROVIDER_ID, lease_token=polling_token,
+                        reason_code=error_code,
+                        actor="transactional-results-backfill-worker",
+                        now=_utc(self.clock()),
+                    )
+                else:
+                    self._finish_poll(
+                        polling_token, success=False, error_code=error_code
+                    )
+            except RuntimeError:
+                pass
+            return ResultsBackfillResult(
+                "failed", requested_date, page, error_code=error_code
             )
 
         fetched_at = _utc(self.clock())
+        if not self.polling.owns_active_lease(
+            PROVIDER_ID, lease_token=polling_token, now=fetched_at
+        ):
+            return ResultsBackfillResult(
+                "lease_lost", requested_date=requested_date, page=page,
+                error_code="provider_polling_lease_lost",
+            )
+        fixtures, pages_total = response
         observations = []
         skipped = 0
-        for fixture in fixtures:
-            record = completed_fixture_to_match_record(
-                fixture, retrieved_at_utc=fetched_at
-            )
-            if record is None:
-                skipped += 1
-                continue
-            payload = _canonical_payload(record)
-            observations.append({
-                "fixture_id": payload["match_id"],
-                "kickoff_utc": payload["kickoff_utc"],
-                "competition": payload["competition"],
-                "home_team": payload["home_team"],
-                "away_team": payload["away_team"],
-                "home_goals": payload["home_goals"],
-                "away_goals": payload["away_goals"],
-                "source": payload["source"],
-                "retrieved_at_utc": payload["retrieved_at_utc"],
-            })
         try:
+            for fixture in fixtures:
+                record = completed_fixture_to_match_record(
+                    fixture, retrieved_at_utc=_utc(self.clock())
+                )
+                if record is None:
+                    skipped += 1
+                    continue
+                payload = _canonical_payload(record)
+                observations.append({
+                    "fixture_id": payload["match_id"],
+                    "kickoff_utc": payload["kickoff_utc"],
+                    "competition": payload["competition"],
+                    "home_team": payload["home_team"],
+                    "away_team": payload["away_team"],
+                    "home_goals": payload["home_goals"],
+                    "away_goals": payload["away_goals"],
+                    "source": payload["source"],
+                    "retrieved_at_utc": payload["retrieved_at_utc"],
+                })
+            current = _utc(self.clock())
             self.store.renew_lease(
-                token=token, generation=generation, now=fetched_at
+                token=token, generation=generation, now=current
             )
+            if not self.polling.owns_active_lease(
+                PROVIDER_ID, lease_token=polling_token, now=current
+            ):
+                raise RuntimeError("provider polling lease lost before page commit")
             result = self.store.commit_page(
-                requested_date=requested_date,
-                page=page,
+                requested_date=requested_date, page=page,
                 pages_total=pages_total,
                 normalized_payload={"fixtures": fixtures},
-                observations=observations,
-                token=token,
-                generation=generation,
-                now=_utc(self.clock()),
-                skipped=skipped,
+                observations=observations, token=token,
+                generation=generation, now=_utc(self.clock()), skipped=skipped,
             )
             status = str(result["status"])
             if status in {"committed", "corrected", "replayed"}:
-                # Release after the durable transaction so the next scheduled
-                # invocation can claim the next page without waiting for expiry.
-                # A release failure cannot undo the already committed page.
+                # The result transaction is authoritative. If scheduler lease
+                # acknowledgement fails, its lease expires and cursor recovery
+                # resumes from the already-advanced transactional cursor.
+                try:
+                    self._finish_poll(polling_token, success=True)
+                except RuntimeError:
+                    pass
                 try:
                     self.store.release_lease(
                         token=token, generation=generation, now=_utc(self.clock())
@@ -578,15 +664,31 @@ class TransactionalResultsBackfillWorker:
             return ResultsBackfillResult(
                 "page_imported" if status in {"committed", "corrected", "replayed"} else status,
                 requested_date, page, pages_total,
-                int(result["newly_recorded"]), int(result["replayed"]),
-                skipped,
+                int(result["newly_recorded"]), int(result["replayed"]), skipped,
             )
-        except Exception:
+        except Exception as exc:
+            decision = classify_provider_failure(exc)
+            error_code = decision.error_code
+            try:
+                if decision.disposition in (
+                    FailureDisposition.QUARANTINE, FailureDisposition.STOP_AND_REVIEW
+                ):
+                    self.polling.quarantine(
+                        PROVIDER_ID, lease_token=polling_token,
+                        reason_code=error_code,
+                        actor="transactional-results-backfill-worker",
+                        now=_utc(self.clock()),
+                    )
+                else:
+                    self._finish_poll(
+                        polling_token, success=False, error_code=error_code
+                    )
+            except RuntimeError:
+                pass
             return ResultsBackfillResult(
                 "failed", requested_date, page,
-                error_code="transactional_page_commit_failed",
+                error_code=f"transactional_page_{error_code}"[:120],
             )
-
 
 def main() -> int:
     start_date = os.getenv("OMEGAPLUS_RESULTS_BACKFILL_START_DATE", "").strip()
