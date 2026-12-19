@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from contextlib import closing
 import os
+import secrets
 from pathlib import Path
 import sqlite3
 import threading
@@ -251,6 +252,7 @@ class ResultsBackfillWorker:
         self.clock = clock
         self.heartbeat_interval_seconds = float(heartbeat_interval_seconds)
         self.enabled = enabled
+        self.worker_instance_id = secrets.token_urlsafe(18)
         self.polling = ProviderPollingRegistry(
             self.scheduler_database, lease_seconds=lease_seconds
         )
@@ -293,7 +295,7 @@ class ResultsBackfillWorker:
             raise fetch_error
         return response
 
-    def run_once(self) -> ResultsBackfillResult:
+    def _run_once_cycle(self) -> ResultsBackfillResult:
         if not self.enabled:
             return ResultsBackfillResult("disabled_by_configuration")
         now = _utc(self.clock())
@@ -450,6 +452,27 @@ class ResultsBackfillWorker:
                 match_store.close()
 
 
+    def run_once(self) -> ResultsBackfillResult:
+        if not self.enabled:
+            return ResultsBackfillResult("disabled_by_configuration")
+        cycle_token = secrets.token_urlsafe(24)
+        if not self.polling.begin_worker_cycle(
+            worker_kind="results-backfill",
+            worker_instance_id=self.worker_instance_id,
+            cycle_token=cycle_token,
+            now=_utc(self.clock()),
+        ):
+            return ResultsBackfillResult("maintenance_requested")
+        try:
+            return self._run_once_cycle()
+        finally:
+            self.polling.end_worker_cycle(
+                worker_instance_id=self.worker_instance_id,
+                cycle_token=cycle_token,
+                now=_utc(self.clock()),
+            )
+
+
 
 class TransactionalResultsBackfillWorker:
     """Transactional results worker retaining provider polling safeguards.
@@ -481,6 +504,7 @@ class TransactionalResultsBackfillWorker:
         self.interval_seconds = interval_seconds
         self.client_factory = client_factory
         self.clock = clock
+        self.worker_instance_id = secrets.token_urlsafe(18)
         self.store = ResultsPageStore(self.database, lease_seconds=lease_seconds)
         self.polling = ProviderPollingRegistry(
             self.scheduler_database, lease_seconds=lease_seconds
@@ -493,7 +517,7 @@ class TransactionalResultsBackfillWorker:
             actor="transactional-results-backfill-worker",
         )
 
-    def run_once(self) -> ResultsBackfillResult:
+    def _run_once_cycle(self) -> ResultsBackfillResult:
         now = _utc(self.clock())
         today = now.astimezone(ZoneInfo(self.timezone_name)).date()
         self.store.initialize_cursor(
@@ -698,6 +722,25 @@ class TransactionalResultsBackfillWorker:
             return ResultsBackfillResult(
                 "failed", requested_date, page,
                 error_code=f"transactional_page_{error_code}"[:120],
+            )
+
+
+    def run_once(self) -> ResultsBackfillResult:
+        cycle_token = secrets.token_urlsafe(24)
+        if not self.polling.begin_worker_cycle(
+            worker_kind="transactional-results-backfill",
+            worker_instance_id=self.worker_instance_id,
+            cycle_token=cycle_token,
+            now=_utc(self.clock()),
+        ):
+            return ResultsBackfillResult("maintenance_requested")
+        try:
+            return self._run_once_cycle()
+        finally:
+            self.polling.end_worker_cycle(
+                worker_instance_id=self.worker_instance_id,
+                cycle_token=cycle_token,
+                now=_utc(self.clock()),
             )
 
 def main() -> int:
