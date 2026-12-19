@@ -199,3 +199,18 @@ def test_loader_rejects_modified_reconciliation_reference_without_manifest_check
     path.write_text(json.dumps(payload), encoding="utf-8")
     with pytest.raises(ValueError, match="manifest checksum"):
         load_verified_snapshot(path)
+
+
+
+def test_loader_accepts_legacy_v1_snapshot_without_manifest_checksum(tmp_path):
+    import json
+
+    path = tmp_path / "snapshot.json"
+    persist_verified_snapshot(_snapshot(), path, approval_references={"licensed-source": "review-1"})
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["artifact_version"] = "omegaplus-verified-dataset-artifact-v1"
+    payload.pop("manifest_sha256")
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    loaded, approvals = load_verified_snapshot(path)
+    assert loaded.records == _snapshot().records
+    assert approvals == {"licensed-source": "review-1"}
