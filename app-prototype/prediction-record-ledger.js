@@ -52,6 +52,10 @@
    if(supersedes&&(typeof input.correction_reason!=="string"||!input.correction_reason.trim()))return {ok:false,error:{code:"correction_reason_required"}};
    if(!Number.isInteger(input.home_score)||input.home_score<0||!Number.isInteger(input.away_score)||input.away_score<0)return {ok:false,error:{code:"invalid_final_score"}};
    if(!["won","lost","void"].includes(input.outcome))return {ok:false,error:{code:"invalid_settlement_outcome"}};
+   if((original.market==="over_2_5"||original.selection.toLowerCase().includes("over 2.5"))&&input.outcome!=="void"){
+    const expected=input.home_score+input.away_score>2?"won":"lost";
+    if(input.outcome!==expected)return {ok:false,error:{code:"settlement_outcome_score_mismatch",expected}};
+   }
    if(!validateEvidence(input.evidence))return {ok:false,error:{code:"invalid_settlement_evidence"}};
    const settledAt=clock();
    if(!iso(settledAt))throw new Error("Clock must return an ISO timestamp.");
