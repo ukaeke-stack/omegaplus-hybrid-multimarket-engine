@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 import hashlib
 import json
 import math
@@ -62,7 +62,9 @@ def _canonical_value(value: object, field: str) -> object:
 def _aware_timestamp(value: object, field: str) -> str:
     if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
         raise ValueError(f"{field} must be a timezone-aware datetime")
-    return value.isoformat()
+    # The field is explicitly named kickoff_utc: normalize equivalent instants
+    # to UTC so equivalent offsets cannot produce different snapshot digests.
+    return value.astimezone(timezone.utc).isoformat()
 
 
 def _digest(payload_json: str) -> str:
