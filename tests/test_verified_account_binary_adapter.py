@@ -25,7 +25,7 @@ def _verified_fixture(ledger, issued=ISSUED):
         competition="Test League", home_team="Home", away_team="Away",
         kickoff_utc=KICKOFF.isoformat().replace("+00:00", "Z"),
         mapping_provenance="reviewed-source-map", reviewed_by="reviewer-1",
-        bound_at_utc=issued.isoformat().replace("+00:00", "Z"),
+        bound_at_utc=ISSUED.isoformat().replace("+00:00", "Z"),
     )
     ledger.record_verified_settlement(
         account_id="acct", settlement_id="settlement-1", forecast_id="forecast-1",
@@ -111,7 +111,6 @@ def test_adapter_rejects_post_kickoff_forecast_timestamp():
     ledger.close()
 
 
-
 def test_adapter_rejects_verifier_bound_to_a_different_ledger():
     ledger = AccountScopedForecastLedger()
     other_ledger = AccountScopedForecastLedger()
@@ -142,7 +141,6 @@ def test_adapter_rejects_published_payload_digest_mismatch():
             fold_assignments={"match-1": "fold-1"},
         )
     ledger.close()
-
 
 
 def test_adapter_rejects_duplicate_source_ids_in_settlement_provenance():
