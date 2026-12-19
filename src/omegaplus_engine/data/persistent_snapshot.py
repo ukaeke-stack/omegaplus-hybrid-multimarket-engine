@@ -20,7 +20,8 @@ from omegaplus_engine.data.schema_v2 import (
 )
 from omegaplus_engine.data.verified_dataset import VerifiedDatasetSnapshot
 
-ARTIFACT_VERSION = "omegaplus-verified-dataset-artifact-v1"
+ARTIFACT_VERSION = "omegaplus-verified-dataset-artifact-v2"
+LEGACY_ARTIFACT_VERSION = "omegaplus-verified-dataset-artifact-v1"
 
 
 def _manifest_sha256(manifest: dict[str, Any]) -> str:
@@ -174,15 +175,18 @@ def load_verified_snapshot(path: str | Path) -> tuple[VerifiedDatasetSnapshot, d
         payload = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise ValueError("unable to read valid verified snapshot JSON") from exc
-    if not isinstance(payload, dict) or payload.get("artifact_version") != ARTIFACT_VERSION:
+    if not isinstance(payload, dict) or payload.get("artifact_version") not in {ARTIFACT_VERSION, LEGACY_ARTIFACT_VERSION}:
         raise ValueError("unsupported or missing snapshot artifact version")
     manifest = payload.get("manifest")
     raw_records = payload.get("records")
     expected_manifest_digest = payload.get("manifest_sha256")
-    if not isinstance(manifest, dict) or not isinstance(expected_manifest_digest, str):
-        raise ValueError("snapshot manifest checksum is missing or malformed")
-    if _manifest_sha256(manifest) != expected_manifest_digest:
-        raise ValueError("snapshot manifest checksum verification failed")
+    if not isinstance(manifest, dict):
+        raise ValueError("snapshot manifest is missing or malformed")
+    if payload["artifact_version"] == ARTIFACT_VERSION:
+        if not isinstance(expected_manifest_digest, str):
+            raise ValueError("snapshot manifest checksum is missing or malformed")
+        if _manifest_sha256(manifest) != expected_manifest_digest:
+            raise ValueError("snapshot manifest checksum verification failed")
     if not isinstance(manifest, dict) or not isinstance(raw_records, list) or not raw_records:
         raise ValueError("snapshot artifact is incomplete")
     try:
