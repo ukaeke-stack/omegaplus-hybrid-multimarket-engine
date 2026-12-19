@@ -479,6 +479,12 @@ class TransactionalResultsBackfillWorker:
         token, generation = lease
         cursor = self.store.cursor()
         if cursor["completed"]:
+            try:
+                self.store.release_lease(
+                    token=token, generation=generation, now=_utc(self.clock())
+                )
+            except RuntimeError:
+                pass
             return ResultsBackfillResult("backfill_current")
         requested_date = str(cursor["current_date"])
         page = int(cursor["current_page"])
@@ -559,6 +565,16 @@ class TransactionalResultsBackfillWorker:
                 skipped=skipped,
             )
             status = str(result["status"])
+            if status in {"committed", "corrected", "replayed"}:
+                # Release after the durable transaction so the next scheduled
+                # invocation can claim the next page without waiting for expiry.
+                # A release failure cannot undo the already committed page.
+                try:
+                    self.store.release_lease(
+                        token=token, generation=generation, now=_utc(self.clock())
+                    )
+                except RuntimeError:
+                    pass
             return ResultsBackfillResult(
                 "page_imported" if status in {"committed", "corrected", "replayed"} else status,
                 requested_date, page, pages_total,
