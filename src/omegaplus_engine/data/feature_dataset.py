@@ -118,3 +118,27 @@ def build_v2_feature_dataset(
         timestamped_rows=len(timestamped),
         date_only_excluded=len(records) - len(timestamped),
     )
+
+
+def snapshot_feature_dataset(
+    dataset: FeatureDataset,
+    *,
+    dataset_id: str,
+    feature_generation_version: str,
+    source_dataset_sha256: str,
+):
+    """Create a model-input-only integrity snapshot from a built feature dataset.
+
+    The snapshot builder selects pre-match identity/features and deliberately
+    excludes target labels and final scores held on FeatureExample.
+    """
+    from omegaplus_engine.data.feature_snapshot import build_feature_value_snapshot
+
+    if not isinstance(dataset, FeatureDataset):
+        raise ValueError("dataset must be a FeatureDataset")
+    return build_feature_value_snapshot(
+        dataset.examples,
+        dataset_id=dataset_id,
+        feature_generation_version=feature_generation_version,
+        source_dataset_sha256=source_dataset_sha256,
+    )
