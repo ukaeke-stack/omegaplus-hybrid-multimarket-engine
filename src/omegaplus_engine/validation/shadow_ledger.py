@@ -118,10 +118,12 @@ class Over25ShadowLedger:
             raise ValueError("fixture_id must be non-empty")
         with self._lock:
             row = self._db.execute(
-                "SELECT forecast_json FROM shadow_forecasts WHERE fixture_id=?",
+                "SELECT forecast_id, forecast_json FROM shadow_forecasts WHERE fixture_id=?",
                 (fixture_id,),
             ).fetchone()
-        return json.loads(row["forecast_json"]) if row is not None else None
+        if row is None:
+            return None
+        return {"forecast_id": row["forecast_id"], **json.loads(row["forecast_json"])}
 
     def settle(
         self, forecast_id: str, *, settled_at_utc: datetime, over25_result: int,
