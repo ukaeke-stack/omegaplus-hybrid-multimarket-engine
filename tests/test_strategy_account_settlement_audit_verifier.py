@@ -190,3 +190,12 @@ def test_rejects_authenticated_result_for_different_fixture():
             authenticated_results={settlement_id: [bad_result, result("provider-b")]},
         )
     ledger.close()
+
+
+
+def test_rejects_normalized_score_not_bound_to_signed_payload():
+    from dataclasses import replace
+    original = result("provider-a")
+    altered_record = replace(original.match_record, home_goals=9)
+    with pytest.raises(PermissionError, match="signed provider payload"):
+        replace(original, match_record=altered_record)
