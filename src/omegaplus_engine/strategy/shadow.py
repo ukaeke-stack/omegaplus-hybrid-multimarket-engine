@@ -676,6 +676,44 @@ class ShadowForecastLedger:
             row = self._connection.execute(query, tuple(params)).fetchone()
         return int(row["settled_count"])
 
+    def list_settled_forecasts(self, market_id: str, candidate_id: str) -> list[dict]:
+        """Return paired forecast rows joined to recorded settlements.
+
+        This is a read-only evidence export. It preserves provenance and
+        fingerprints but does not authenticate the settlement source or
+        certify that a row is independently adjudicated.
+        """
+        for name, value in (("market_id", market_id), ("candidate_id", candidate_id)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be non-empty")
+        with self._lock:
+            rows = self._connection.execute(
+                """
+                SELECT f.market_id, f.candidate_id, f.match_id, f.benchmark_id,
+                       f.competition, f.home_team, f.away_team, f.kickoff_utc,
+                       f.forecast_at_utc, f.candidate_frozen_at_utc,
+                       f.research_dataset_fingerprint,
+                       f.candidate_artifact_fingerprint,
+                       f.benchmark_artifact_fingerprint,
+                       f.candidate_probability, f.benchmark_probability,
+                       f.forecast_fingerprint,
+                       s.outcome, s.source_provenance, s.settled_at_utc,
+                       s.retrieved_at_utc, s.settlement_fingerprint
+                FROM shadow_forecasts AS f
+                INNER JOIN shadow_settlements AS s
+                  ON s.market_id = f.market_id
+                 AND s.candidate_id = f.candidate_id
+                 AND s.match_id = f.match_id
+                WHERE f.market_id = ? AND f.candidate_id = ?
+                ORDER BY f.kickoff_utc, f.match_id
+                """,
+                (market_id.strip(), candidate_id.strip()),
+            ).fetchall()
+        return [
+            {**dict(row), "outcome": bool(row["outcome"])}
+            for row in rows
+        ]
+
     def list_forecasts(self, market_id: str, candidate_id: str) -> list[dict]:
         with self._lock:
             rows = self._connection.execute(
