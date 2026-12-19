@@ -384,12 +384,47 @@ def migrate_legacy_results(
                     if actual_counts != counts:
                         db.rollback()
                         raise RuntimeError("existing migration archive is incomplete or inconsistent")
+                    expected_canonical = [
+                        {key: row[key] for key in MATCH_TABLES["match_observations"]}
+                        for row in match_data["match_observations"]
+                    ]
+                    actual_canonical = [
+                        dict(row) for row in db.execute(
+                            """SELECT observation_id,match_id,kickoff_utc,competition,
+                                      home_team,away_team,home_goals,away_goals,source,
+                                      retrieved_at_utc,observation_fingerprint,inserted_at_utc
+                               FROM match_observations ORDER BY observation_id"""
+                        ).fetchall()
+                    ]
+                    if actual_canonical != expected_canonical:
+                        db.rollback()
+                        raise RuntimeError("existing canonical observations do not exactly match migration source")
                     if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                         db.rollback()
                         raise RuntimeError("existing destination SQLite integrity check failed")
                     db.commit()
                     return {"status": "already_migrated", "migration_id": migration_id,
                             "source_digest": source_digest, "row_counts": counts}
+
+                # Legacy canonical rows are copied verbatim. Do not recompute
+                # fingerprints, normalize timestamps, or alter original row IDs.
+                existing_canonical = db.execute(
+                    "SELECT COUNT(*) FROM match_observations"
+                ).fetchone()[0]
+                if existing_canonical != 0:
+                    db.rollback()
+                    raise RuntimeError(
+                        "destination canonical observations are not empty; refusing ambiguous migration"
+                    )
+                for row in match_data["match_observations"]:
+                    db.execute(
+                        """INSERT INTO match_observations
+                           (observation_id,match_id,kickoff_utc,competition,home_team,
+                            away_team,home_goals,away_goals,source,retrieved_at_utc,
+                            observation_fingerprint,inserted_at_utc)
+                           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        tuple(row[column] for column in MATCH_TABLES["match_observations"]),
+                    )
 
                 # Archive exact legacy columns and values. JSON preserves original
                 # field values without coercion; row identity is explicitly retained.
@@ -455,6 +490,20 @@ def migrate_legacy_results(
                 verified = {row["source_table"]: int(row["n"]) for row in actual}
                 if verified != counts:
                     raise RuntimeError("destination migration row-count verification failed")
+                expected_canonical = [
+                    {key: row[key] for key in MATCH_TABLES["match_observations"]}
+                    for row in match_data["match_observations"]
+                ]
+                actual_canonical = [
+                    dict(row) for row in db.execute(
+                        """SELECT observation_id,match_id,kickoff_utc,competition,
+                                  home_team,away_team,home_goals,away_goals,source,
+                                  retrieved_at_utc,observation_fingerprint,inserted_at_utc
+                           FROM match_observations ORDER BY observation_id"""
+                    ).fetchall()
+                ]
+                if actual_canonical != expected_canonical:
+                    raise RuntimeError("destination canonical observation verification failed")
                 manifest = db.execute(
                     "SELECT source_digest FROM legacy_results_migration_manifest WHERE migration_id=?",
                     (migration_id,),
