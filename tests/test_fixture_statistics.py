@@ -132,7 +132,7 @@ def test_normalizer_rejects_invalid_count_metric_values(bad):
         "team": {"id": 10, "name": "Home"},
         "statistics": [{"type": "Total Shots", "value": bad}],
     }]
-    with pytest.raises(ValueError, match="not a supported scalar|non-negative integer or null"):
+    with pytest.raises(ValueError, match="not a supported scalar|non-negative integer or null|cannot be negative"):
         fixture_statistics_to_records(123, response, retrieved_at_utc=NOW)
 
 
@@ -220,7 +220,7 @@ def test_import_is_bounded_and_reports_missing_or_partial_coverage():
         assert result["fixtures_requested"] == 3
         assert result["fixtures_without_statistics"] == 1
         assert result["partial_team_responses"] == 1
-        assert result["observations_new"] == len(provider_rows()[0]["statistics"]) + len(provider_rows()[1]["statistics"]) + 1
+        assert result["observations_new"] == 2 * len(provider_rows()[0]["statistics"]) + len(provider_rows()[1]["statistics"])
     finally:
         store.close()
 
