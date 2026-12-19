@@ -51,8 +51,12 @@ class ResultSourceTrustPolicy:
             raise ValueError("minimum_independent_sources must be an integer of at least 2")
         if self.minimum_independent_sources > len(sources):
             raise ValueError("minimum_independent_sources exceeds the trusted source count")
-        if not isinstance(self.policy_version, str) or not self.policy_version.strip():
-            raise ValueError("policy_version must be non-empty")
+        if (
+            not isinstance(self.policy_version, str)
+            or not self.policy_version.strip()
+            or self.policy_version != self.policy_version.strip()
+        ):
+            raise ValueError("policy_version must be non-empty and trimmed")
         object.__setattr__(self, "trusted_source_ids", sources)
 
 
