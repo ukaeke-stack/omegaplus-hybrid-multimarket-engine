@@ -6,7 +6,9 @@ and per-fixture team statistics through explicit endpoint methods.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 import time
@@ -29,6 +31,22 @@ class ApiFootballError(RuntimeError):
     def __init__(self, message: str, *, status_code: int | None = None) -> None:
         super().__init__(message)
         self.status_code = status_code
+
+
+@dataclass(frozen=True, slots=True)
+class ApiFootballResponseEvidence:
+    """Immutable record of the exact HTTP response bytes observed by this client.
+
+    The digest identifies captured bytes; it does not authenticate the provider
+    or establish that the response is factually correct.
+    """
+
+    request_url: str
+    status_code: int
+    retrieved_at_utc: datetime
+    raw_body: bytes
+    sha256: str
+    response_headers: tuple[tuple[str, str], ...]
 
 
 class ApiFootballClient:
@@ -62,7 +80,7 @@ class ApiFootballClient:
         """Return the latest allowlisted provider quota headers, if supplied."""
         return dict(self._last_quota)
 
-    def _get_json(self, path: str, params: dict[str, str | int]) -> dict:
+    def _get_json_with_evidence(self, path: str, params: dict[str, str | int]) -> tuple[dict, ApiFootballResponseEvidence]:
         url = f"{self._base_url}/{path.lstrip('/')}?{urlencode(params)}"
         request = Request(
             url,
@@ -92,7 +110,13 @@ class ApiFootballClient:
                             if headers.get(name) is not None
                         }
                 if status == 204:
-                    return {"errors": [], "response": [], "paging": {"current": 1, "total": 1}}
+                    payload = {"errors": [], "response": [], "paging": {"current": 1, "total": 1}}
+                    evidence = ApiFootballResponseEvidence(
+                        request_url=url, status_code=status, retrieved_at_utc=datetime.now(timezone.utc),
+                        raw_body=bytes(raw), sha256=hashlib.sha256(raw).hexdigest(),
+                        response_headers=tuple(sorted(self._allowlisted_response_headers(headers).items())),
+                    )
+                    return payload, evidence
                 if status != 200:
                     raise ApiFootballError(f"API-Football returned HTTP {status}.")
                 try:
@@ -107,7 +131,12 @@ class ApiFootballClient:
                     raise ApiFootballError("API-Football rejected the request; check key, plan and parameters.")
                 if not isinstance(payload.get("response"), list):
                     raise ApiFootballError("API-Football response is missing its result list.")
-                return payload
+                evidence = ApiFootballResponseEvidence(
+                    request_url=url, status_code=status, retrieved_at_utc=datetime.now(timezone.utc),
+                    raw_body=bytes(raw), sha256=hashlib.sha256(raw).hexdigest(),
+                    response_headers=tuple(sorted(self._allowlisted_response_headers(headers).items())),
+                )
+                return payload, evidence
             except HTTPError as exc:
                 code = exc.code
                 if code in (401, 403):
@@ -139,10 +168,25 @@ class ApiFootballClient:
                 raise ApiFootballError("Could not reach API-Football after retrying.") from None
         raise ApiFootballError("API-Football request exhausted its retry budget.")
 
-    def fetch_completed_fixtures_page(
+    @staticmethod
+    def _allowlisted_response_headers(headers) -> dict[str, str]:
+        allowed = (
+            "x-ratelimit-requests-limit", "x-ratelimit-requests-remaining",
+            "x-ratelimit-limit", "x-ratelimit-remaining", "content-type", "date",
+        )
+        if headers is None:
+            return {}
+        return {name: str(headers.get(name)) for name in allowed if headers.get(name) is not None}
+
+    def _get_json(self, path: str, params: dict[str, str | int]) -> dict:
+        """Backward-compatible JSON-only response method."""
+        payload, _ = self._get_json_with_evidence(path, params)
+        return payload
+
+    def fetch_completed_fixtures_page_with_evidence(
         self, date: str, *, page: int = 1, timezone_name: str = "Africa/Lagos"
-    ) -> tuple[list[dict], int]:
-        """Fetch exactly one validated results page for durable backfill cursors."""
+    ) -> tuple[list[dict], int, ApiFootballResponseEvidence]:
+        """Fetch one validated results page and retain immutable response evidence."""
         try:
             parsed_date = datetime.strptime(date, "%Y-%m-%d").date()
         except (TypeError, ValueError) as exc:
@@ -154,7 +198,7 @@ class ApiFootballClient:
         if not isinstance(timezone_name, str) or not timezone_name.strip():
             raise ValueError("timezone_name must be a non-empty IANA timezone name")
 
-        payload = self._get_json(
+        payload, response_evidence = self._get_json_with_evidence(
             "fixtures", {"date": date, "timezone": timezone_name, "page": page}
         )
         fixtures = payload["response"]
@@ -175,6 +219,15 @@ class ApiFootballClient:
             or total_pages < page
         ):
             raise ApiFootballError("API-Football returned inconsistent pagination metadata.")
+        return fixtures, total_pages, response_evidence
+
+    def fetch_completed_fixtures_page(
+        self, date: str, *, page: int = 1, timezone_name: str = "Africa/Lagos"
+    ) -> tuple[list[dict], int]:
+        """Backward-compatible page API; callers needing provenance use the evidence variant."""
+        fixtures, total_pages, _ = self.fetch_completed_fixtures_page_with_evidence(
+            date, page=page, timezone_name=timezone_name
+        )
         return fixtures, total_pages
 
     def fetch_completed_fixtures(
