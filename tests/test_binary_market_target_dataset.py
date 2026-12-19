@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -35,10 +35,20 @@ def record(match_id, home, away, *, precision="timestamp", kickoff=BASE,
     )
 
 
+def build(records, markets):
+    return build_binary_market_target_dataset(
+        records,
+        market_ids=markets,
+        independently_settled_match_ids=[
+            item.match_id for item in records if item.date_precision == "timestamp"
+        ],
+    )
+
+
 def test_builds_market_isolated_rows_and_preserves_provenance():
-    dataset = build_binary_market_target_dataset(
+    dataset = build(
         [record("m1", 2, 1), record("m2", 0, 0)],
-        market_ids=["over_2_5", "both_teams_to_score"],
+        ["over_2_5", "both_teams_to_score"],
     )
     assert dataset.input_match_count == 2
     assert dataset.timestamped_match_count == 2
@@ -53,31 +63,51 @@ def test_builds_market_isolated_rows_and_preserves_provenance():
 
 
 def test_excludes_date_only_rows_from_chronological_dataset():
-    dataset = build_binary_market_target_dataset(
+    dataset = build(
         [record("m1", 2, 1), record("m2", 0, 0, precision="date")],
-        market_ids=["over_2_5"],
+        ["over_2_5"],
     )
     assert dataset.timestamped_match_count == 1
     assert dataset.date_only_excluded_count == 1
     assert [row.match_id for row in dataset.rows] == ["m1"]
 
 
+def test_rejects_timestamped_result_without_independent_settlement_evidence():
+    with pytest.raises(ValueError, match="lacks independent settlement evidence"):
+        build_binary_market_target_dataset(
+            [record("m1", 2, 1)],
+            market_ids=["over_2_5"],
+            independently_settled_match_ids=[],
+        )
+
+
+def test_rejects_unknown_or_duplicate_settlement_evidence():
+    with pytest.raises(ValueError, match="unknown match IDs"):
+        build_binary_market_target_dataset(
+            [record("m1", 2, 1)],
+            market_ids=["over_2_5"],
+            independently_settled_match_ids=["not-in-dataset"],
+        )
+    with pytest.raises(ValueError, match="must be unique"):
+        build_binary_market_target_dataset(
+            [record("m1", 2, 1)],
+            market_ids=["over_2_5"],
+            independently_settled_match_ids=["m1", "m1"],
+        )
+
+
 def test_rejects_result_retrieved_before_kickoff():
     with pytest.raises(ValueError, match="retrieved before kickoff"):
-        build_binary_market_target_dataset(
+        build(
             [record("m1", 2, 1, retrieved=BASE - timedelta(minutes=1))],
-            market_ids=["over_2_5"],
+            ["over_2_5"],
         )
 
 
 def test_rejects_unsupported_market_and_invalid_market_list():
     with pytest.raises(ValueError, match="requires event data"):
-        build_binary_market_target_dataset(
-            [record("m1", 2, 1)], market_ids=["total_corners_9_5"]
-        )
+        build([record("m1", 2, 1)], ["total_corners_9_5"])
     with pytest.raises(ValueError, match="unique"):
-        build_binary_market_target_dataset(
-            [record("m1", 2, 1)], market_ids=["over_2_5", "over_2_5"]
-        )
+        build([record("m1", 2, 1)], ["over_2_5", "over_2_5"])
     with pytest.raises(ValueError, match="non-empty"):
-        build_binary_market_target_dataset([record("m1", 2, 1)], market_ids=[""])
+        build([record("m1", 2, 1)], [""])
