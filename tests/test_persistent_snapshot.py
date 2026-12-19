@@ -174,3 +174,28 @@ def test_loader_rejects_reordered_records_even_when_digest_is_order_independent(
     path.write_text(json.dumps(payload), encoding="utf-8")
     with pytest.raises(ValueError, match="canonical kickoff order"):
         load_verified_snapshot(path)
+
+
+
+def test_loader_rejects_modified_approval_reference_without_manifest_checksum_update(tmp_path):
+    import json
+
+    path = tmp_path / "snapshot.json"
+    persist_verified_snapshot(_snapshot(), path, approval_references={"licensed-source": "review-1"})
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["manifest"]["source_approval_references"]["licensed-source"] = "different-review"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="manifest checksum"):
+        load_verified_snapshot(path)
+
+
+def test_loader_rejects_modified_reconciliation_reference_without_manifest_checksum_update(tmp_path):
+    import json
+
+    path = tmp_path / "snapshot.json"
+    persist_verified_snapshot(_snapshot(), path, approval_references={"licensed-source": "review-1"})
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["manifest"]["reconciliation_reference_source"] = "untrusted-source"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="manifest checksum"):
+        load_verified_snapshot(path)
