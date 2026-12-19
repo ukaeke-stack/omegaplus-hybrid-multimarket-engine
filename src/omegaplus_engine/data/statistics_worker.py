@@ -25,6 +25,10 @@ from omegaplus_engine.data.fixture_statistics import (
 )
 from omegaplus_engine.data.fixture_statistics_cli import _completed_fixture_ids
 from omegaplus_engine.data.match_store import CanonicalMatchStore
+from omegaplus_engine.data.results_maintenance_lock import (
+    results_maintenance_lock,
+    shared_worker_operation,
+)
 from omegaplus_engine.markets.polling import ProviderPollingRegistry
 from omegaplus_engine.markets.provider_sources import (
     FailureDisposition,
@@ -250,10 +254,13 @@ class StatisticsBackfillWorker:
             raise ValueError("enabled must be a boolean")
         self.heartbeat_interval_seconds = heartbeat_interval_seconds
         self.enabled = enabled
-        self.polling = ProviderPollingRegistry(
-            self.scheduler_database, lease_seconds=lease_seconds
-        )
-        self.state = StatisticsBackfillState(self.scheduler_database)
+        # Constructor-time schema initialization writes scheduler state too; it
+        # must not race an exclusive results migration or activation.
+        with results_maintenance_lock(self.scheduler_database, exclusive=False):
+            self.polling = ProviderPollingRegistry(
+                self.scheduler_database, lease_seconds=lease_seconds
+            )
+            self.state = StatisticsBackfillState(self.scheduler_database)
 
     def _heartbeat_fetch(self, client: ApiFootballClient, fixture_id: int, token: str):
         stop = threading.Event()
@@ -289,6 +296,7 @@ class StatisticsBackfillWorker:
             raise fetch_error
         return response
 
+    @shared_worker_operation
     def run_once(self) -> StatisticsWorkerResult:
         if not self.enabled:
             return StatisticsWorkerResult("disabled_by_configuration")
