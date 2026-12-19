@@ -364,7 +364,7 @@ class ResultsPageStore:
                     canonical = _canonical_payload(record)
                     canonical_fingerprint = _canonical_fingerprint(canonical)
                     db.execute(
-                        """INSERT INTO match_observations
+                        """INSERT OR IGNORE INTO match_observations
                            (match_id,kickoff_utc,competition,home_team,away_team,
                             home_goals,away_goals,source,retrieved_at_utc,
                             observation_fingerprint)
