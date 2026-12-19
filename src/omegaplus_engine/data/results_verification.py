@@ -30,7 +30,7 @@ class ResultSourceTrustPolicy:
     policy_version: str = "result-source-trust-v1"
 
     def __post_init__(self) -> None:
-        if isinstance(self.trusted_source_ids, (str, bytes)):
+        if isinstance(self.trusted_source_ids, (str, bytes, bytearray)):
             raise ValueError("trusted_source_ids must be a collection, not a scalar string")
         try:
             raw_sources = tuple(self.trusted_source_ids)
