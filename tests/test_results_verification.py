@@ -169,3 +169,32 @@ def test_reconcile_rejects_invalid_records_container():
         reconcile_result_sources("not records", policy())
     with pytest.raises(ValueError, match="iterable of MatchRecord"):
         reconcile_result_sources(None, policy())
+
+
+
+def test_shadow_settlement_rejects_malformed_consensus_provenance_metadata():
+    from dataclasses import replace
+
+    candidate = StrategyCandidate(
+        market_id="over_2_5",
+        strategy_family="poisson_decay",
+        parameters={"half_life_days": 90},
+        code_version="git:verified-consensus-validation",
+        hypothesis="Validate consensus provenance metadata.",
+    )
+    ledger = ShadowForecastLedger()
+    valid = reconcile_result_sources(
+        [result("provider-a"), result("provider-b")], policy()
+    )
+    malformed = [
+        replace(valid, consensus_fingerprint="sha256:" + "G" * 64),
+        replace(valid, source_ids=("provider-b", "provider-a")),
+        replace(valid, source_ids=("provider-a", " provider-b")),
+        replace(valid, policy_version=" result-source-trust-v1 "),
+    ]
+    for consensus in malformed:
+        with pytest.raises(ValueError, match="provenance metadata is invalid"):
+            ledger.settle_from_verified_consensus(
+                "over_2_5", candidate.candidate_id, consensus
+            )
+    ledger.close()
