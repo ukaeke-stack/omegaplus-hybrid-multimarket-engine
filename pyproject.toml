@@ -21,6 +21,7 @@ omegaplus-api-football-fixtures = "omegaplus_engine.data.api_football_fixtures_c
 omegaplus-api-football-import = "omegaplus_engine.data.api_football_cli:main"
 omegaplus-api-football-statistics = "omegaplus_engine.data.fixture_statistics_cli:main"
 omegaplus-statistics-worker = "omegaplus_engine.data.statistics_worker:main"
+omegaplus-results-backfill-worker = "omegaplus_engine.data.results_backfill_worker:main"
 omegaplus-serve = "omegaplus_engine.serve:main"
 
 [tool.setuptools.packages.find]
