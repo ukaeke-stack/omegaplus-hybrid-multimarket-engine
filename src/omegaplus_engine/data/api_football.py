@@ -24,7 +24,11 @@ COMPLETED_STATUSES = frozenset({"FT", "AET", "PEN"})
 
 
 class ApiFootballError(RuntimeError):
-    """Safe-to-display provider integration error."""
+    """Safe-to-display provider integration error with optional HTTP status."""
+
+    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class ApiFootballClient:
@@ -108,7 +112,8 @@ class ApiFootballClient:
                 code = exc.code
                 if code in (401, 403):
                     raise ApiFootballError(
-                        f"API-Football authentication/permission failed (HTTP {code}); verify the key and subscription."
+                        f"API-Football authentication/permission failed (HTTP {code}); verify the key and subscription.",
+                        status_code=code,
                     ) from None
                 if code == 429 and attempt < self._max_retries:
                     retry_after = exc.headers.get("Retry-After") if exc.headers else None
@@ -121,7 +126,10 @@ class ApiFootballClient:
                 if 500 <= code <= 599 and attempt < self._max_retries:
                     self._sleep(min(2 ** attempt, 8))
                     continue
-                raise ApiFootballError(f"API-Football request failed with HTTP {code}.") from None
+                raise ApiFootballError(
+                    f"API-Football request failed with HTTP {code}.",
+                    status_code=code,
+                ) from None
             except (URLError, OSError):
                 # urlopen may raise socket.timeout, ConnectionResetError, or other
                 # OSError subclasses directly rather than wrapping them in URLError.
