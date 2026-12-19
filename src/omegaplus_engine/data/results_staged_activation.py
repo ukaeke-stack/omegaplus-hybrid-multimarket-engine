@@ -16,6 +16,10 @@ import tempfile
 from typing import Any
 
 from omegaplus_engine.data.results_migration import migrate_legacy_results
+from omegaplus_engine.data.results_maintenance_lock import (
+    exclusive_stage_operation,
+    exclusive_journal_operation,
+)
 
 
 def _fsync_directory(path: Path) -> None:
@@ -81,6 +85,7 @@ def _seal_database(path: Path) -> None:
         os.fsync(stream.fileno())
 
 
+@exclusive_stage_operation
 def stage_legacy_results_migration(
     *,
     match_database: str | Path,
@@ -110,6 +115,7 @@ def stage_legacy_results_migration(
     manifest = {
         "version": 1,
         "migration_id": migration_id,
+        "scheduler_database": str(Path(scheduler_database).resolve()),
         "active_database": str(active),
         "staged_database": str(stage),
         "backup_database": str(active.with_name(f"{active.name}.{migration_id}.rollback")),
@@ -121,6 +127,7 @@ def stage_legacy_results_migration(
     return {**manifest, "migration": result, "journal": str(journal)}
 
 
+@exclusive_journal_operation
 def activate_staged_results_migration(
     *,
     journal_path: str | Path,
@@ -165,6 +172,7 @@ def activate_staged_results_migration(
     return payload
 
 
+@exclusive_journal_operation
 def rollback_staged_results_activation(
     *,
     journal_path: str | Path,
