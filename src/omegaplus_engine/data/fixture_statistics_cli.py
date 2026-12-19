@@ -45,8 +45,17 @@ def _completed_fixture_ids(
         if row.get("source") != "api-football":
             continue
         previous = latest_by_match.get(match_id)
-        if previous is None or str(row.get("retrieved_at_utc", "")) > str(previous.get("retrieved_at_utc", "")):
+        retrieved = str(row.get("retrieved_at_utc", ""))
+        if previous is None or retrieved > str(previous.get("retrieved_at_utc", "")):
             latest_by_match[match_id] = row
+        elif retrieved == str(previous.get("retrieved_at_utc", "")):
+            previous_fingerprint = previous.get("observation_fingerprint")
+            current_fingerprint = row.get("observation_fingerprint")
+            if previous_fingerprint != current_fingerprint:
+                raise ValueError(
+                    f"completed result {match_id} has conflicting observations "
+                    "with the same retrieval timestamp"
+                )
 
     candidates: list[tuple[datetime, int]] = []
     invalid_ids = 0
