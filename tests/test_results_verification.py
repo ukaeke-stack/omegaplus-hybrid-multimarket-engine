@@ -1,10 +1,12 @@
 from datetime import datetime, timedelta, timezone
+import json
 
 import pytest
 
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.data.results_verification import (
     ResultSourceTrustPolicy,
+    VerifiedResultConsensus,
     reconcile_result_sources,
 )
 from omegaplus_engine.strategy.contracts import StrategyCandidate
@@ -155,6 +157,46 @@ def test_shadow_settlement_accepts_reconciled_consensus_and_preserves_provenance
     assert "provider-a" in settlement_row["source_provenance"]
     assert "provider-b" in settlement_row["source_provenance"]
     assert "evidence_records" in settlement_row["source_provenance"]
+
+    # Reconstruct the consensus from persisted provenance for a later audit.
+    stored = settlement_row["source_provenance"]
+    prefix = "verified-consensus:"
+    assert stored.startswith(prefix)
+    snapshot = json.loads(stored[len(prefix):])
+    evidence_records = tuple(
+        MatchRecord(
+            match_id=item["match_id"],
+            kickoff_utc=datetime.fromisoformat(item["kickoff_utc"]),
+            competition=item["competition"],
+            home_team=item["home_team"],
+            away_team=item["away_team"],
+            home_goals=item["home_goals"],
+            away_goals=item["away_goals"],
+            source=item["source_id"],
+            retrieved_at_utc=datetime.fromisoformat(item["retrieved_at_utc"]),
+        )
+        for item in snapshot["evidence_records"]
+    )
+    first = evidence_records[0]
+    canonical = MatchRecord(
+        match_id=first.match_id,
+        kickoff_utc=first.kickoff_utc,
+        competition=first.competition,
+        home_team=first.home_team,
+        away_team=first.away_team,
+        home_goals=first.home_goals,
+        away_goals=first.away_goals,
+        source=f"consensus:{snapshot['consensus_fingerprint']}",
+        retrieved_at_utc=max(item.retrieved_at_utc for item in evidence_records),
+    )
+    restored = VerifiedResultConsensus(
+        match_record=canonical,
+        source_ids=tuple(snapshot["source_ids"]),
+        consensus_fingerprint=snapshot["consensus_fingerprint"],
+        policy_version=snapshot["policy_version"],
+        evidence_records=evidence_records,
+    )
+    assert restored.consensus_fingerprint == consensus.consensus_fingerprint
     ledger.close()
 
 
