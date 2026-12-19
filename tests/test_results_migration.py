@@ -121,8 +121,19 @@ def test_migration_rejects_changed_source_under_same_migration_id(tmp_path):
         now=NOW,
     )
     migrate_legacy_results(**kwargs)
-    with sqlite3.connect(match_path) as db:
-        db.execute("UPDATE match_observations SET home_goals=3")
+    match = CanonicalMatchStore(match_path)
+    match.record_observation(MatchRecord(
+        match_id="fixture-78",
+        kickoff_utc=datetime(2026, 12, 18, 16, tzinfo=timezone.utc),
+        competition="Test League",
+        home_team="Home 2",
+        away_team="Away 2",
+        home_goals=1,
+        away_goals=1,
+        source="api-football",
+        retrieved_at_utc=datetime(2026, 12, 18, 18, tzinfo=timezone.utc),
+    ))
+    match.close()
     with pytest.raises(ValueError, match="different source digests"):
         migrate_legacy_results(**kwargs)
 
