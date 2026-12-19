@@ -222,7 +222,20 @@ function persistBuilderState(){
  try{sessionStorage.setItem("omegaplus.market-assignments.v1",JSON.stringify(marketAssignments));sessionStorage.setItem("omegaplus.fixture-order.v1",JSON.stringify(manualOrder));}catch(_){}
 }
 function restoreBuilderState(){
- try{const savedMarkets=JSON.parse(sessionStorage.getItem("omegaplus.market-assignments.v1")||"{}"),savedOrder=JSON.parse(sessionStorage.getItem("omegaplus.fixture-order.v1")||"[]");if(!savedMarkets||typeof savedMarkets!=="object"||Array.isArray(savedMarkets)||!Array.isArray(savedOrder))throw new Error("invalid_builder_state");marketAssignments=Object.fromEntries(Object.entries(savedMarkets).filter(([id,market])=>selected.has(id)&&allowedMarkets.has(market)));manualOrder=savedOrder.filter(id=>typeof id==="string"&&selected.has(id)&&fixtures.some(f=>f.id===id));}catch(_){marketAssignments={};manualOrder=[];}
+ try{
+  const savedMarkets=JSON.parse(sessionStorage.getItem("omegaplus.market-assignments.v1")||"{}");
+  const savedOrder=JSON.parse(sessionStorage.getItem("omegaplus.fixture-order.v1")||"[]");
+  if(!savedMarkets||typeof savedMarkets!=="object"||Array.isArray(savedMarkets)||!Array.isArray(savedOrder))throw new Error("invalid_builder_state");
+  if(Object.entries(savedMarkets).some(([id,market])=>typeof id!=="string"||!fixtures.some(f=>f.id===id)||!allowedMarkets.has(market)))throw new Error("invalid_market_assignment");
+  if(savedOrder.some(id=>typeof id!=="string"||!fixtures.some(f=>f.id===id)))throw new Error("invalid_fixture_order");
+  marketAssignments=Object.fromEntries(Object.entries(savedMarkets).filter(([id])=>selected.has(id)));
+  manualOrder=savedOrder.filter(id=>selected.has(id));
+ }catch(_){
+  // Treat persisted builder state as one atomic record. Corruption must not
+  // leave a partial or stale selection visible in the builder.
+  selected.clear();marketAssignments={};manualOrder=[];
+  try{sessionStorage.removeItem(storeKey);sessionStorage.removeItem("omegaplus.market-assignments.v1");sessionStorage.removeItem("omegaplus.fixture-order.v1");}catch(__){}
+ }
  manualOrder=manualOrder.filter(id=>selected.has(id));
  [...selected].forEach(id=>{if(!manualOrder.includes(id))manualOrder.push(id);});
 }
