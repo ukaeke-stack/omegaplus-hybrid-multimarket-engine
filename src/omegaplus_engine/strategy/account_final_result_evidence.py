@@ -76,7 +76,8 @@ class AccountAuthenticatedFinalResult:
                 payload = json.loads(response_body)
                 if not isinstance(payload, dict):
                     raise TypeError("attested provider response must be an object")
-            if "response" in payload:                if self.provider_payload.source_id != "api-football":
+            if "response" in payload:
+                if self.provider_payload.source_id != "api-football":
                     raise TypeError("API-Football payload must use the configured api-football source identity")
                 response = payload["response"]
                 errors = payload.get("errors", [])
