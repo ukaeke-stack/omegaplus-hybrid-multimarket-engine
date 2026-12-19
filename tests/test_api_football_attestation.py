@@ -1,0 +1,67 @@
+from datetime import datetime, timezone
+import base64
+import hashlib
+import json
+
+import pytest
+
+from omegaplus_engine.data.api_football import ApiFootballResponseEvidence
+from omegaplus_engine.data.api_football_attestation import sign_api_football_capture
+from omegaplus_engine.data.result_evidence import HMACResultEvidenceVerifier
+
+
+UTC = timezone.utc
+SECRET = b"omegaplus-internal-attestation-test-key-32-bytes"
+
+
+def _evidence(status=200):
+    raw = json.dumps({"errors": [], "response": [{"fixture": {"id": 123}}]}).encode()
+    return ApiFootballResponseEvidence(
+        request_url="https://v3.football.api-sports.io/fixtures?date=2026-12-19",
+        request_correlation_id="correlation-123", status_code=status,
+        retrieved_at_utc=datetime(2026, 12, 19, 10, 0, tzinfo=UTC),
+        raw_body=raw, sha256=hashlib.sha256(raw).hexdigest(),
+        response_headers=(("content-type", "application/json"),),
+    )
+
+
+def test_attestation_binds_exact_capture_metadata_and_raw_bytes():
+    evidence = _evidence()
+    signed = sign_api_football_capture(
+        evidence, key_id="internal-key-1", secret=SECRET,
+        issued_at_utc=datetime(2026, 12, 19, 10, 1, tzinfo=UTC),
+    )
+    verified = HMACResultEvidenceVerifier({("api-football", "internal-key-1"): SECRET}).verify(
+        source_id=signed.source_id, key_id=signed.key_id, timestamp=signed.timestamp,
+        signature_hex=signed.signature_hex, raw_body=signed.raw_body,
+        now=datetime(2026, 12, 19, 10, 1, tzinfo=UTC),
+    )
+    envelope = json.loads(verified.raw_body)
+    assert envelope["attestation_schema"] == "omegaplus.api-football.capture.v1"
+    assert envelope["source_id"] == "api-football"
+    assert envelope["request_correlation_id"] == "correlation-123"
+    assert envelope["http_status"] == 200
+    assert envelope["response_sha256"] == evidence.sha256
+    assert base64.b64decode(envelope["response_body_base64"]) == evidence.raw_body
+
+
+def test_attestation_rejects_non_success_http_status():
+    with pytest.raises(ValueError, match="HTTP 200"):
+        sign_api_football_capture(_evidence(204), key_id="key", secret=SECRET)
+
+
+def test_attestation_rejects_capture_digest_mismatch():
+    evidence = _evidence()
+    tampered = ApiFootballResponseEvidence(
+        request_url=evidence.request_url, request_correlation_id=evidence.request_correlation_id,
+        status_code=evidence.status_code, retrieved_at_utc=evidence.retrieved_at_utc,
+        raw_body=evidence.raw_body + b"tampered", sha256=evidence.sha256,
+        response_headers=evidence.response_headers,
+    )
+    with pytest.raises(ValueError, match="digest mismatch"):
+        sign_api_football_capture(tampered, key_id="key", secret=SECRET)
+
+
+def test_attestation_rejects_short_internal_secret():
+    with pytest.raises(ValueError, match="32 bytes"):
+        sign_api_football_capture(_evidence(), key_id="key", secret=b"short")
