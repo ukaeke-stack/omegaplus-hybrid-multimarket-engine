@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import json
+import re
 from typing import Iterable
 
 from omegaplus_engine.data.ingest import MatchRecord
@@ -57,12 +58,45 @@ class ResultSourceTrustPolicy:
 
 @dataclass(frozen=True, slots=True)
 class VerifiedResultConsensus:
-    """Canonical score record plus auditable source agreement metadata."""
+    """Canonical score record plus auditable source agreement metadata.
+
+    Construction validates internal consistency, not source authenticity.
+    Only the reconciliation layer can establish agreement from configured
+    records; adapters remain responsible for authenticating provider responses.
+    """
 
     match_record: MatchRecord
     source_ids: tuple[str, ...]
     consensus_fingerprint: str
     policy_version: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.match_record, MatchRecord):
+            raise ValueError("match_record must be a MatchRecord")
+        if (
+            not isinstance(self.consensus_fingerprint, str)
+            or re.fullmatch(r"sha256:[0-9a-f]{64}", self.consensus_fingerprint) is None
+        ):
+            raise ValueError("consensus_fingerprint must be a SHA-256 fingerprint")
+        if not isinstance(self.policy_version, str) or not self.policy_version.strip() or self.policy_version != self.policy_version.strip():
+            raise ValueError("policy_version must be non-empty and trimmed")
+        if (
+            not isinstance(self.source_ids, tuple)
+            or len(self.source_ids) < 2
+            or any(not isinstance(source, str) or not source.strip() or source != source.strip()
+                   for source in self.source_ids)
+            or len(set(self.source_ids)) != len(self.source_ids)
+            or tuple(sorted(self.source_ids)) != self.source_ids
+        ):
+            raise ValueError("source_ids must be a sorted tuple of unique, trimmed source identifiers")
+        if self.match_record.source != f"consensus:{self.consensus_fingerprint}":
+            raise ValueError("match_record source must match the consensus fingerprint")
+        if not isinstance(self.match_record.retrieved_at_utc, datetime) or not isinstance(self.match_record.kickoff_utc, datetime):
+            raise ValueError("match_record timestamps must be datetimes")
+        if _utc(self.match_record.retrieved_at_utc, "match_record.retrieved_at_utc") < _utc(
+            self.match_record.kickoff_utc, "match_record.kickoff_utc"
+        ):
+            raise ValueError("match_record retrieval must not precede kickoff")
 
 
 def reconcile_result_sources(
