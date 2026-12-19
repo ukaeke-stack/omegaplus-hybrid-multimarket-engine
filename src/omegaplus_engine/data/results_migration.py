@@ -1,0 +1,230 @@
+"""Explicit, lossless migration of legacy results evidence into ResultsPageStore.
+
+The source databases are snapshotted through SQLite's backup API. Only the
+results-owned tables are copied; provider polling/statistics tables are never
+modified or imported. Legacy rows are retained verbatim in dedicated archive
+tables rather than being re-fingerprinted or collapsed into the new model.
+"""
+from __future__ import annotations
+
+from contextlib import closing
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+import tempfile
+from typing import Any
+
+from omegaplus_engine.data.results_page_store import ResultsPageStore
+
+
+MATCH_TABLES = {
+    "match_observations": (
+        "observation_id", "match_id", "kickoff_utc", "competition", "home_team",
+        "away_team", "home_goals", "away_goals", "source", "retrieved_at_utc",
+        "observation_fingerprint", "inserted_at_utc",
+    ),
+}
+SCHEDULER_TABLES = {
+    "results_backfill_cursor": (
+        "singleton", "start_date", "end_date", "current_date", "current_page",
+        "completed", "updated_at",
+    ),
+    "results_backfill_events": (
+        "event_id", "requested_date", "page", "event_type",
+        "completed_results_new", "completed_results_reused",
+        "non_final_or_unsettled_skipped", "occurred_at",
+    ),
+}
+
+
+def _stamp(value: datetime) -> str:
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("migration timestamp must be timezone-aware")
+    return value.astimezone(timezone.utc).isoformat()
+
+
+def _connect_readonly(path: Path) -> sqlite3.Connection:
+    # URI read-only prevents accidental source writes during inspection.
+    db = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=15)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+def _snapshot(source: Path, target: Path) -> None:
+    if not source.is_file() or source.is_symlink():
+        raise ValueError(f"source database is missing or is a symlink: {source}")
+    src = sqlite3.connect(f"file:{source.resolve().as_posix()}?mode=ro", uri=True, timeout=15)
+    dst = sqlite3.connect(str(target), timeout=15)
+    try:
+        src.backup(dst)
+        result = dst.execute("PRAGMA integrity_check").fetchone()[0]
+        if result != "ok":
+            raise ValueError(f"SQLite snapshot integrity check failed: {result}")
+    finally:
+        dst.close()
+        src.close()
+
+
+def _schema_and_rows(db: sqlite3.Connection, expected: dict[str, tuple[str, ...]]) -> dict[str, list[dict[str, Any]]]:
+    actual_tables = {row["name"] for row in db.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+    )}
+    missing = set(expected) - actual_tables
+    if missing:
+        raise ValueError(f"legacy database is missing required tables: {sorted(missing)}")
+    result: dict[str, list[dict[str, Any]]] = {}
+    for table, columns in expected.items():
+        actual_columns = tuple(row["name"] for row in db.execute(f'PRAGMA table_info("{table}")'))
+        if actual_columns != columns:
+            raise ValueError(f"unsupported schema for {table}: {actual_columns!r}")
+        rows = db.execute(f'SELECT * FROM "{table}" ORDER BY 1').fetchall()
+        result[table] = [dict(row) for row in rows]
+    return result
+
+
+def _digest(value: object) -> str:
+    encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                         allow_nan=False)
+    return "sha256:" + hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def migrate_legacy_results(
+    *,
+    match_database: str | Path,
+    scheduler_database: str | Path,
+    destination_database: str | Path,
+    migration_id: str,
+    now: datetime,
+) -> dict[str, object]:
+    """Snapshot, validate, and losslessly archive the legacy results tables.
+
+    This operation does not activate or switch a worker. Run only while the
+    legacy results worker is stopped and after taking operator-controlled backups.
+    """
+    for name, value in (("match_database", match_database),
+                        ("scheduler_database", scheduler_database),
+                        ("destination_database", destination_database)):
+        if not isinstance(value, (str, Path)) or not str(value).strip() or str(value) == ":memory:":
+            raise ValueError(f"{name} must be an explicit file path")
+    if not isinstance(migration_id, str) or not migration_id.strip():
+        raise ValueError("migration_id must be non-empty")
+    stamp = _stamp(now)
+    match_path = Path(match_database).resolve()
+    scheduler_path = Path(scheduler_database).resolve()
+    destination_path = Path(destination_database).resolve()
+    if len({match_path, scheduler_path, destination_path}) != 3:
+        raise ValueError("source and destination database paths must be distinct")
+    if not match_path.is_file() or not scheduler_path.is_file():
+        raise ValueError("both legacy source databases must already exist")
+    if destination_path.exists():
+        # Destination may be an initialized ResultsPageStore, but never a source.
+        pass
+    destination_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with tempfile.TemporaryDirectory(prefix="omegaplus-results-migration-") as tmp:
+        match_snapshot = Path(tmp) / "matches.snapshot.sqlite"
+        scheduler_snapshot = Path(tmp) / "scheduler.snapshot.sqlite"
+        _snapshot(match_path, match_snapshot)
+        _snapshot(scheduler_path, scheduler_snapshot)
+        with closing(_connect_readonly(match_snapshot)) as db:
+            match_data = _schema_and_rows(db, MATCH_TABLES)
+        with closing(_connect_readonly(scheduler_snapshot)) as db:
+            scheduler_data = _schema_and_rows(db, SCHEDULER_TABLES)
+
+        # Validate legacy cursor cardinality and core values before writing.
+        cursor_rows = scheduler_data["results_backfill_cursor"]
+        if len(cursor_rows) > 1:
+            raise ValueError("legacy results cursor has more than one singleton row")
+        if cursor_rows:
+            cursor = cursor_rows[0]
+            if cursor["singleton"] != 1 or cursor["current_page"] < 1 or cursor["completed"] not in (0, 1):
+                raise ValueError("legacy results cursor values are inconsistent")
+        for row in match_data["match_observations"]:
+            if not row["observation_fingerprint"] or not row["match_id"]:
+                raise ValueError("legacy match observation has missing identity/provenance")
+
+        source_manifest = {
+            "match": {"path": str(match_path), "rows": match_data},
+            "scheduler": {"path": str(scheduler_path), "rows": scheduler_data},
+        }
+        source_digest = _digest(source_manifest)
+        counts = {table: len(rows) for table, rows in
+                  {**match_data, **scheduler_data}.items()}
+
+        store = ResultsPageStore(destination_path)
+        try:
+            with closing(store._connect()) as db:
+                db.execute("BEGIN IMMEDIATE")
+                prior = db.execute(
+                    "SELECT source_digest, completed_at FROM results_page_migrations WHERE migration_id=?",
+                    (migration_id,),
+                ).fetchone()
+                if prior is not None:
+                    if prior["source_digest"] != source_digest:
+                        db.rollback()
+                        raise ValueError("migration ID already exists with different source digests")
+                    db.commit()
+                    return {"status": "already_migrated", "migration_id": migration_id,
+                            "source_digest": source_digest, "row_counts": counts}
+
+                # Archive exact legacy columns and values. JSON preserves original
+                # field values without coercion; row identity is explicitly retained.
+                db.execute("""CREATE TABLE IF NOT EXISTS legacy_results_migration_rows (
+                    migration_id TEXT NOT NULL, source_table TEXT NOT NULL,
+                    source_row_id TEXT NOT NULL, row_json TEXT NOT NULL,
+                    PRIMARY KEY(migration_id, source_table, source_row_id))""")
+                db.execute("""CREATE TABLE IF NOT EXISTS legacy_results_migration_manifest (
+                    migration_id TEXT PRIMARY KEY, source_digest TEXT NOT NULL,
+                    match_source_path TEXT NOT NULL, scheduler_source_path TEXT NOT NULL,
+                    row_counts_json TEXT NOT NULL, schema_version INTEGER NOT NULL,
+                    imported_at TEXT NOT NULL)""")
+                for table, rows in {**match_data, **scheduler_data}.items():
+                    id_column = "observation_id" if table == "match_observations" else (
+                        "singleton" if table == "results_backfill_cursor" else "event_id"
+                    )
+                    for row in rows:
+                        db.execute(
+                            """INSERT INTO legacy_results_migration_rows
+                               (migration_id,source_table,source_row_id,row_json)
+                               VALUES (?,?,?,?)""",
+                            (migration_id, table, str(row[id_column]),
+                             json.dumps(row, sort_keys=True, separators=(",", ":"),
+                                        ensure_ascii=False, allow_nan=False)),
+                        )
+                db.execute(
+                    """INSERT INTO legacy_results_migration_manifest
+                       (migration_id,source_digest,match_source_path,scheduler_source_path,
+                        row_counts_json,schema_version,imported_at)
+                       VALUES (?,?,?,?,?,1,?)""",
+                    (migration_id, source_digest, str(match_path), str(scheduler_path),
+                     json.dumps(counts, sort_keys=True), stamp),
+                )
+                db.execute(
+                    "INSERT INTO results_page_migrations (migration_id,source_digest,completed_at) VALUES (?,?,?)",
+                    (migration_id, source_digest, stamp),
+                )
+                db.commit()
+
+            # Independent destination verification before reporting completion.
+            with closing(store._connect()) as db:
+                actual = db.execute(
+                    "SELECT source_table, COUNT(*) AS n FROM legacy_results_migration_rows "
+                    "WHERE migration_id=? GROUP BY source_table", (migration_id,)
+                ).fetchall()
+                verified = {row["source_table"]: int(row["n"]) for row in actual}
+                if verified != counts:
+                    raise RuntimeError("destination migration row-count verification failed")
+                manifest = db.execute(
+                    "SELECT source_digest FROM legacy_results_migration_manifest WHERE migration_id=?",
+                    (migration_id,),
+                ).fetchone()
+                if manifest is None or manifest["source_digest"] != source_digest:
+                    raise RuntimeError("destination migration digest verification failed")
+                if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                    raise RuntimeError("destination SQLite integrity check failed")
+            return {"status": "migrated", "migration_id": migration_id,
+                    "source_digest": source_digest, "row_counts": counts}
+        finally:
+            store.close()
