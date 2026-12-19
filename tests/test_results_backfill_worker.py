@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 import time
+import threading
 
 import pytest
 
@@ -331,4 +332,48 @@ def test_transactional_worker_recovers_after_commit_before_acknowledgement(tmp_p
     assert second.page == 2
     canonical = CanonicalMatchStore(database)
     assert canonical.observation_count() == 2
+    canonical.close()
+
+
+def test_transactional_workers_cannot_process_same_provider_page_concurrently(tmp_path):
+    started = threading.Event()
+    proceed = threading.Event()
+
+    class BlockingClient(FakeClient):
+        def fetch_completed_fixtures_page(self, requested_date, *, page, timezone_name):
+            started.set()
+            assert proceed.wait(timeout=5)
+            return super().fetch_completed_fixtures_page(
+                requested_date, page=page, timezone_name=timezone_name
+            )
+
+    clock = Clock()
+    client = BlockingClient({("2026-12-19", 1): ([fixture(401)], 1)})
+    database = tmp_path / "shared-results.sqlite"
+    scheduler = tmp_path / "shared-scheduler.sqlite"
+    kwargs = dict(
+        database=database,
+        scheduler_database=scheduler,
+        start_date="2026-12-19",
+        interval_seconds=1,
+        lease_seconds=60,
+        client_factory=lambda: client,
+        clock=clock,
+    )
+    first_worker = TransactionalResultsBackfillWorker(**kwargs)
+    second_worker = TransactionalResultsBackfillWorker(**kwargs)
+    outcomes = []
+
+    thread = threading.Thread(target=lambda: outcomes.append(first_worker.run_once()))
+    thread.start()
+    assert started.wait(timeout=5)
+    second = second_worker.run_once()
+    assert second.status == "not_due_or_lease_held"
+    proceed.set()
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert outcomes[0].status == "page_imported"
+
+    canonical = CanonicalMatchStore(database)
+    assert canonical.observation_count() == 1
     canonical.close()
