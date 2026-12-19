@@ -27,7 +27,7 @@ def policy():
 
 def result(source):
     secret = (source + "-secret-material-32-bytes-minimum").encode()
-    raw = json.dumps({"fixture": "fixture-1", "status": "FT", "score": (2, 1)}).encode()
+    raw = json.dumps({"fixture": "fixture-1", "status": "FT", "score": [2, 1], "competition": "League One", "home_team": "Alpha", "away_team": "Beta", "kickoff_utc": KICKOFF.isoformat()}).encode()
     timestamp = str(int(NOW.timestamp()))
     signature = hmac.new(secret, timestamp.encode() + b"." + raw, hashlib.sha256).hexdigest()
     verified = HMACResultEvidenceVerifier({(source, "key-1"): secret}).verify(
