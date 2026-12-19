@@ -20,8 +20,27 @@ test("application browser workflow: navigation, selection, export, history, reco
   const context=await browser.newContext({acceptDownloads:true,viewport:{width:1280,height:900}});
   const page=await context.newPage(),pageErrors=[];
   page.on("pageerror",error=>pageErrors.push(error.stack || error.message));
+  await page.addInitScript(()=>{
+   const evidence=[{source:"official match centre",reference:"https://example.test/match/1",captured_at:"2026-12-19T09:00:00.000Z"}];
+   const events=[
+    {event_id:"pub-1",event_type:"selection_published",record_id:"record-1",fixture_id:"fixture-1",competition:"Premier Division",home_team:"Alpha FC",away_team:"Beta FC",kickoff_at:"2026-12-19T18:00:00.000Z",market:"over_2_5",selection:"Over 2.5 goals",confidence:78,published_at:"2026-12-19T09:05:00.000Z",evidence},
+    {event_id:"settle-1",event_type:"selection_settled",record_id:"record-1",fixture_id:"fixture-1",home_score:2,away_score:1,outcome:"won",settled_at:"2026-12-19T20:00:00.000Z",evidence},
+    {event_id:"pub-2",event_type:"selection_published",record_id:"record-2",fixture_id:"fixture-2",competition:"National League",home_team:"Gamma FC",away_team:"Delta FC",kickoff_at:"2026-12-19T19:00:00.000Z",market:"over_2_5",selection:"Over 2.5 goals",confidence:71,published_at:"2026-12-19T09:10:00.000Z",evidence},
+    {event_id:"settle-2",event_type:"selection_settled",record_id:"record-2",fixture_id:"fixture-2",home_score:1,away_score:0,outcome:"lost",settled_at:"2026-12-19T21:00:00.000Z",evidence}
+   ];
+   localStorage.setItem("omegaplus.prediction-ledger.v1",JSON.stringify({schema_version:1,events}));
+  });
   await page.goto("http://127.0.0.1:"+server.address().port+"/index.html");
   await page.getByRole("heading",{name:"Football matchday"}).waitFor();
+  await page.locator('[data-workspace-view="tips"]').click();
+  await page.getByText("Alpha FC vs Beta FC").waitFor();
+  await page.getByText("LOCAL BROWSER RECORDS ONLY").waitFor();
+  await page.getByRole("tab",{name:"Settled Record"}).click();
+  await page.getByText("Settlement: won").waitFor();
+  await page.getByRole("tab",{name:"Performance"}).click();
+  await page.getByText("50.0%").waitFor();
+  await page.getByText("ROI is unavailable").waitFor();
+  await page.locator('[data-workspace-view="matchday"]').click();
   const liveStatus=page.locator("#workspace-screen [data-match-status=\"live\"]");
   await liveStatus.click();
   assert.equal(await liveStatus.getAttribute("aria-pressed"),"true");
