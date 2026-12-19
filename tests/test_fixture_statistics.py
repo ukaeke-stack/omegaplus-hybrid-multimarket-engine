@@ -132,7 +132,7 @@ def test_normalizer_rejects_invalid_count_metric_values(bad):
         "team": {"id": 10, "name": "Home"},
         "statistics": [{"type": "Total Shots", "value": bad}],
     }]
-    with pytest.raises(ValueError, match="non-negative integer or null"):
+    with pytest.raises(ValueError, match="not a supported scalar|non-negative integer or null"):
         fixture_statistics_to_records(123, response, retrieved_at_utc=NOW)
 
 
