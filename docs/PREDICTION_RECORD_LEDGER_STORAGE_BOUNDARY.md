@@ -6,6 +6,8 @@
 - Settlement requires an existing publication, a non-negative final score, a supported outcome and timestamped evidence.
 - Over 2.5 selections are settled against the recorded full-time score: three or more total goals is a win; fewer than three is a loss. A contradictory outcome is rejected (void remains a separately evidenced exception).
 - Tips & Results reads the local ledger and displays publication/settlement evidence, model version and correction linkage while explicitly labelling the data as browser-local and non-authoritative.
+- The Performance tab calculates local accuracy from unique settled selections (wins divided by wins plus losses); void outcomes are excluded. It labels this metric as local-only and does not calculate ROI without odds and stake records.
+- Corrupt or unsupported local ledger data is shown as unavailable; the interface does not silently present it as an empty ledger.
 - Corrections must identify the latest settlement and provide a correction reason; earlier events remain in the event history.
 - Stored event streams are validated in order: each settlement must follow its publication, match its fixture ID, and either be the first settlement or supersede the immediately preceding settlement with a non-empty correction reason. Invalid or tampered chains fail closed.
 - The repository supports an in-memory adapter and an injected versioned storage adapter. The storage adapter validates its envelope, rejects duplicate event IDs and fails closed on malformed or unsupported stored data.
