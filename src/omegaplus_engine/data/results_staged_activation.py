@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -63,7 +64,6 @@ def _require_no_sidecars(path: Path) -> None:
 
 def _seal_database(path: Path) -> None:
     """Checkpoint and switch a closed-to-other-processes DB to rollback journal mode."""
-    _require_no_sidecars(path)
     db = sqlite3.connect(str(path), timeout=5)
     try:
         result = db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
@@ -90,6 +90,8 @@ def stage_legacy_results_migration(
     now: Any,
 ) -> dict[str, Any]:
     """Create and verify a separate staged DB; never changes the active DB."""
+    if not isinstance(migration_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", migration_id):
+        raise ValueError("migration_id must be a safe filename token (1-80 characters)")
     active = Path(active_database).resolve()
     active.parent.mkdir(parents=True, exist_ok=True)
     stage = active.with_name(f".{active.name}.{migration_id}.staged")
