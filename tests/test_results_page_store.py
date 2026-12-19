@@ -197,3 +197,37 @@ def test_cursor_extends_end_date_and_reopens_completed_backfill(tmp_path):
     cursor = store.cursor()
     assert cursor["end_date"] == "2026-12-20"
     assert cursor["completed"] == 0
+
+
+@pytest.mark.parametrize("field,value", [
+    ("home_goals", True),
+    ("away_goals", "3"),
+    ("home_goals", -1),
+    ("fixture_id", "  "),
+    ("kickoff_utc", "2026-12-19T10:00:00"),
+    ("retrieved_at_utc", "not-a-timestamp"),
+    ("retrieved_at_utc", "2026-12-19T09:59:59+00:00"),
+])
+def test_invalid_observation_values_are_rejected_without_partial_commit(tmp_path, field, value):
+    store, lease = setup_store(tmp_path)
+    item = observation()
+    item[field] = value
+    token, generation = lease
+
+    with pytest.raises(ValueError):
+        store.commit_page(
+            requested_date="2026-12-19",
+            page=1,
+            pages_total=1,
+            normalized_payload={"fixtures": [item]},
+            observations=[item],
+            token=token,
+            generation=generation,
+            now=NOW,
+        )
+
+    assert store.cursor()["current_page"] == 1
+    import sqlite3
+    with sqlite3.connect(store.path) as db:
+        assert db.execute("SELECT COUNT(*) FROM results_page_receipts").fetchone()[0] == 0
+        assert db.execute("SELECT COUNT(*) FROM results_page_observations").fetchone()[0] == 0
