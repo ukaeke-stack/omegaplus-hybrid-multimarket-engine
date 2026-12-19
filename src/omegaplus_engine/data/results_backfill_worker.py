@@ -264,6 +264,7 @@ class ResultsBackfillWorker:
             return ResultsBackfillResult("not_due_or_lease_held")
 
         match_store = None
+        stage = "cursor_read"
         try:
             cursor = self.cursor.current()
             if cursor["completed"]:
@@ -275,6 +276,7 @@ class ResultsBackfillWorker:
 
             requested_date = str(cursor["current_date"])
             page = int(cursor["current_page"])
+            stage = "provider_fetch"
             client = self.client_factory()
             fixtures, pages_total = client.fetch_completed_fixtures_page(
                 requested_date, page=page, timezone_name=self.timezone_name
@@ -287,6 +289,7 @@ class ResultsBackfillWorker:
                     "lease_lost", requested_date=requested_date, page=page
                 )
 
+            stage = "result_persistence"
             match_store = CanonicalMatchStore(self.match_database)
             new_count = reused_count = skipped_count = 0
             for fixture in fixtures:
@@ -310,6 +313,7 @@ class ResultsBackfillWorker:
                 return ResultsBackfillResult(
                     "lease_lost", requested_date=requested_date, page=page
                 )
+            stage = "cursor_advance"
             self.cursor.advance(
                 requested_date=requested_date,
                 page=page,
@@ -319,6 +323,7 @@ class ResultsBackfillWorker:
                 skipped_count=skipped_count,
                 now=_utc(self.clock()),
             )
+            stage = "lease_finish"
             self.polling.finish(
                 PROVIDER_ID, lease_token=token, success=True, now=_utc(self.clock()),
                 actor="results-backfill-worker",
@@ -329,7 +334,7 @@ class ResultsBackfillWorker:
             )
         except Exception as exc:
             decision = classify_provider_failure(exc)
-            error_code = decision.error_code
+            error_code = f"{stage}_{decision.error_code}"[:120]
             if isinstance(exc, ApiFootballError):
                 message = str(exc).casefold()
                 if "authentication/permission failed" in message:
@@ -338,7 +343,7 @@ class ResultsBackfillWorker:
                         "api_football_auth_or_plan",
                         False,
                     )
-                    error_code = decision.error_code
+                    error_code = f"{stage}_{decision.error_code}"[:120]
                 elif any(term in message for term in (
                     "malformed", "missing required fields", "inconsistent pagination",
                     "invalid pagination", "unexpected response shape", "invalid json",
@@ -348,7 +353,7 @@ class ResultsBackfillWorker:
                         "api_football_response_integrity",
                         False,
                     )
-                    error_code = decision.error_code
+                    error_code = f"{stage}_{decision.error_code}"[:120]
             current = _utc(self.clock())
             if self.polling.owns_active_lease(
                 PROVIDER_ID, lease_token=token, now=current
