@@ -221,7 +221,8 @@
       panel("Required platform foundations","These dependencies must be implemented before this console can control live services.",'<ul class="ow-admin-dependencies"><li>Authenticated administrator identity and MFA</li><li>Server-enforced roles and granular permissions</li><li>Central configuration service with secret references</li><li>Append-only audit events for every privileged action</li><li>Provider health, model registry and deployment APIs</li><li>Backup, restore verification and emergency rollback</li></ul>') +
       '</div>';
   }
-\n  function renderHistory() {
+
+  function renderHistory() {
     return hero("RESEARCH AUDIT","Request History","Inspect prepared research requests, lifecycle events and saved forecast results from this browser session.") +
       panel("Local request records","History remains local to this browser session; no server-side account history is connected.",emptyState("Open local request history","Prepared request records and their lifecycle timeline are available in the existing request-history screen. No request is submitted from that screen."),action("Open request history","legacy-history","primary"));
   }
