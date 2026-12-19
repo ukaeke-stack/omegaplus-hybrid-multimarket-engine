@@ -220,6 +220,24 @@ class ResultsPageStore:
                 raise RuntimeError("results page lease is stale or expired")
             db.commit()
 
+
+    def release_lease(self, *, token: str, generation: int, now: datetime) -> None:
+        """Release a completed page worker lease without weakening fencing."""
+        stamp = _stamp(now)
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            cur = db.execute(
+                """UPDATE results_page_lease SET lease_until=?,updated_at=?
+                   WHERE provider_id=? AND lease_token=? AND lease_generation=?
+                     AND lease_until>?""",
+                (stamp, stamp, PROVIDER_ID, token, generation, stamp),
+            )
+            if cur.rowcount != 1:
+                db.rollback()
+                raise RuntimeError("results page lease is stale or expired")
+            db.commit()
+
+
     def commit_page(
         self, *, requested_date: str, page: int, pages_total: int,
         normalized_payload: object, observations: Iterable[Mapping[str, object]],
