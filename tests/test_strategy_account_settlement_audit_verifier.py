@@ -160,3 +160,33 @@ def test_rejects_wrong_market_and_candidate_scope():
         settlement_evidence=[],
     )["verified_settlements"] == []
     ledger.close()
+
+
+
+def test_rejects_provenance_only_without_authenticated_result_records():
+    ledger = settled_ledger()
+    verifier = AccountSettlementAuditVerifier(ledger=ledger, policy=policy())
+    with pytest.raises(PermissionError, match="authenticated independent"):
+        verifier.verify_account_settlements(
+            account_id="acct-a", market_id="over_2_5", candidate_id="champion",
+            settlement_evidence=report_evidence(ledger), authenticated_results={},
+        )
+    ledger.close()
+
+
+def test_rejects_authenticated_result_for_different_fixture():
+    from dataclasses import replace
+    ledger = settled_ledger()
+    verifier = AccountSettlementAuditVerifier(ledger=ledger, policy=policy())
+    evidence = report_evidence(ledger)
+    settlement_id = evidence[0]["settlement_id"]
+    original = result("provider-a")
+    bad_record = replace(original.match_record, match_id="different-fixture")
+    bad_result = replace(original, canonical_match_id="different-fixture", match_record=bad_record)
+    with pytest.raises(PermissionError, match="reconciliation failed|reviewed fixture binding"):
+        verifier.verify_account_settlements(
+            account_id="acct-a", market_id="over_2_5", candidate_id="champion",
+            settlement_evidence=evidence,
+            authenticated_results={settlement_id: [bad_result, result("provider-b")]},
+        )
+    ledger.close()
