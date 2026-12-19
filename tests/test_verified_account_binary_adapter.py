@@ -1,17 +1,51 @@
 from datetime import datetime, timedelta, timezone
+import hashlib
+import hmac
+import json
 
 import pytest
 
+from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.result_evidence import HMACResultEvidenceVerifier
 from omegaplus_engine.data.results_verification import ResultSourceTrustPolicy
+from omegaplus_engine.strategy.account_final_result_evidence import AccountAuthenticatedFinalResult
 from omegaplus_engine.strategy.account_forecast_ledger import AccountScopedForecastLedger
 from omegaplus_engine.strategy.account_settlement_audit_verifier import AccountSettlementAuditVerifier
-from omegaplus_engine.strategy.verified_account_binary_adapter import (
-    build_verified_account_binary_forecasts,
-)
+from omegaplus_engine.strategy.verified_account_binary_adapter import build_verified_account_binary_forecasts
 
 UTC = timezone.utc
 ISSUED = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
 KICKOFF = ISSUED + timedelta(days=1)
+SETTLED = KICKOFF + timedelta(hours=4)
+
+
+def _policy():
+    return ResultSourceTrustPolicy(
+        trusted_source_ids=frozenset({"official-a", "independent-b"}),
+        minimum_independent_sources=2,
+        source_independence_groups={"official-a": "group-a", "independent-b": "group-b"},
+    )
+
+
+def _authenticated_result(source):
+    secret = (source + "-test-secret-material-32-bytes").encode()
+    raw = json.dumps({"fixture": "match-1", "status": "FT", "score": [2, 1]}).encode()
+    timestamp = str(int(SETTLED.timestamp()))
+    signature = hmac.new(secret, timestamp.encode() + b"." + raw, hashlib.sha256).hexdigest()
+    verified = HMACResultEvidenceVerifier({(source, "key-1"): secret}).verify(
+        source_id=source, key_id="key-1", timestamp=timestamp,
+        signature_hex=signature, raw_body=raw, now=SETTLED,
+    )
+    record = MatchRecord(
+        match_id="match-1", kickoff_utc=KICKOFF, competition="Test League",
+        home_team="Home", away_team="Away", home_goals=2, away_goals=1,
+        source=source, retrieved_at_utc=SETTLED,
+    )
+    return AccountAuthenticatedFinalResult(
+        canonical_match_id="match-1", competition="Test League",
+        home_team="Home", away_team="Away", kickoff_utc=KICKOFF,
+        final_status="FT", match_record=record, provider_payload=verified,
+    )
 
 
 def _verified_fixture(ledger, issued=ISSUED):
@@ -31,36 +65,31 @@ def _verified_fixture(ledger, issued=ISSUED):
         account_id="acct", settlement_id="settlement-1", forecast_id="forecast-1",
         market_id="over_2_5", candidate_id="candidate", canonical_match_id="match-1",
         home_goals=2, away_goals=1, outcome=1,
-        settled_at_utc=(KICKOFF + timedelta(hours=3)).isoformat().replace("+00:00", "Z"),
+        settled_at_utc=SETTLED.isoformat().replace("+00:00", "Z"),
         source_provenance={
             "verified_source_ids": ["official-a", "independent-b"],
             "independence_group_ids": ["group-a", "group-b"],
         },
     )
-    return [{
+    evidence = [{
         "settlement_id": "settlement-1", "forecast_id": "forecast-1",
         "home_goals": 2, "away_goals": 1, "outcome": 1,
     }]
+    results = {"settlement-1": [_authenticated_result("official-a"), _authenticated_result("independent-b")]}
+    return evidence, results
 
 
 def _verifier(ledger):
-    policy = ResultSourceTrustPolicy(
-        trusted_source_ids=frozenset({"official-a", "independent-b"}),
-        minimum_independent_sources=2,
-        source_independence_groups={
-            "official-a": "group-a", "independent-b": "group-b",
-        },
-    )
-    return AccountSettlementAuditVerifier(ledger=ledger, policy=policy)
+    return AccountSettlementAuditVerifier(ledger=ledger, policy=_policy())
 
 
 def test_adapter_requires_verified_audit_and_predeclared_fold():
     ledger = AccountScopedForecastLedger()
-    evidence = _verified_fixture(ledger)
+    evidence, results = _verified_fixture(ledger)
     rows = build_verified_account_binary_forecasts(
         ledger, _verifier(ledger), account_id="acct", market_id="over_2_5",
         candidate_id="candidate", settlement_evidence=evidence,
-        fold_assignments={"match-1": "fold-1"},
+        authenticated_results=results, fold_assignments={"match-1": "fold-1"},
     )
     assert len(rows) == 1
     row = rows[0]
@@ -76,36 +105,72 @@ def test_adapter_requires_verified_audit_and_predeclared_fold():
 
 def test_adapter_rejects_missing_fold_assignment():
     ledger = AccountScopedForecastLedger()
-    evidence = _verified_fixture(ledger)
+    evidence, results = _verified_fixture(ledger)
     with pytest.raises(ValueError, match="predeclared chronological fold"):
         build_verified_account_binary_forecasts(
             ledger, _verifier(ledger), account_id="acct", market_id="over_2_5",
             candidate_id="candidate", settlement_evidence=evidence,
-            fold_assignments={},
+            authenticated_results=results, fold_assignments={},
         )
     ledger.close()
 
 
 def test_adapter_rejects_unverified_or_mismatched_report_evidence():
     ledger = AccountScopedForecastLedger()
-    evidence = _verified_fixture(ledger)
+    evidence, results = _verified_fixture(ledger)
     evidence[0]["outcome"] = 0
     with pytest.raises(PermissionError, match="report evidence"):
         build_verified_account_binary_forecasts(
             ledger, _verifier(ledger), account_id="acct", market_id="over_2_5",
             candidate_id="candidate", settlement_evidence=evidence,
-            fold_assignments={"match-1": "fold-1"},
+            authenticated_results=results, fold_assignments={"match-1": "fold-1"},
         )
     ledger.close()
 
 
 def test_adapter_rejects_post_kickoff_forecast_timestamp():
     ledger = AccountScopedForecastLedger()
-    evidence = _verified_fixture(ledger, issued=KICKOFF + timedelta(minutes=1))
+    evidence, results = _verified_fixture(ledger, issued=KICKOFF + timedelta(minutes=1))
     with pytest.raises(ValueError, match="strictly before kickoff"):
         build_verified_account_binary_forecasts(
             ledger, _verifier(ledger), account_id="acct", market_id="over_2_5",
             candidate_id="candidate", settlement_evidence=evidence,
-            fold_assignments={"match-1": "fold-1"},
+            authenticated_results=results, fold_assignments={"match-1": "fold-1"},
+        )
+    ledger.close()
+
+
+def test_adapter_rejects_provenance_without_authenticated_source_records():
+    ledger = AccountScopedForecastLedger()
+    evidence, _ = _verified_fixture(ledger)
+    with pytest.raises(PermissionError, match="authenticated independent"):
+        build_verified_account_binary_forecasts(
+            ledger, _verifier(ledger), account_id="acct", market_id="over_2_5",
+            candidate_id="candidate", settlement_evidence=evidence,
+            authenticated_results={}, fold_assignments={"match-1": "fold-1"},
+        )
+    ledger.close()
+
+
+def test_adapter_rejects_conflicting_authenticated_source_scores():
+    ledger = AccountScopedForecastLedger()
+    evidence, results = _verified_fixture(ledger)
+    results["settlement-1"][1] = _authenticated_result("independent-b")
+    original = results["settlement-1"][1]
+    bad_record = MatchRecord(
+        match_id="match-1", kickoff_utc=KICKOFF, competition="Test League",
+        home_team="Home", away_team="Away", home_goals=3, away_goals=1,
+        source="independent-b", retrieved_at_utc=SETTLED,
+    )
+    results["settlement-1"][1] = AccountAuthenticatedFinalResult(
+        canonical_match_id="match-1", competition="Test League",
+        home_team="Home", away_team="Away", kickoff_utc=KICKOFF,
+        final_status="FT", match_record=bad_record, provider_payload=original.provider_payload,
+    )
+    with pytest.raises(PermissionError, match="reconciliation failed"):
+        build_verified_account_binary_forecasts(
+            ledger, _verifier(ledger), account_id="acct", market_id="over_2_5",
+            candidate_id="candidate", settlement_evidence=evidence,
+            authenticated_results=results, fold_assignments={"match-1": "fold-1"},
         )
     ledger.close()
