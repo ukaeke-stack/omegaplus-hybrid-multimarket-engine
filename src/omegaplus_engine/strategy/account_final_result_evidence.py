@@ -85,12 +85,11 @@ class AccountAuthenticatedFinalResult:
                     home_score, away_score = score
                 else:
                     raise TypeError("score must contain exactly two goals")
-                competition = payload.get("competition", self.competition)
-                home_team = payload.get("home_team", self.home_team)
-                away_team = payload.get("away_team", self.away_team)
-                kickoff = (
-                    datetime.fromisoformat(str(payload["kickoff_utc"]).replace("Z", "+00:00"))
-                    if "kickoff_utc" in payload else self.kickoff_utc
+                competition = payload["competition"]
+                home_team = payload["home_team"]
+                away_team = payload["away_team"]
+                kickoff = datetime.fromisoformat(
+                    str(payload["kickoff_utc"]).replace("Z", "+00:00")
                 )
         except (TypeError, ValueError, KeyError, IndexError, AttributeError) as exc:
             raise PermissionError("signed provider payload does not match a supported final-result schema") from exc
