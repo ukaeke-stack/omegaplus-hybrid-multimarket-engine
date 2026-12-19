@@ -83,3 +83,10 @@ def test_trust_policy_normalizes_source_identifiers_and_rejects_normalized_dupli
     assert configured.trusted_source_ids == frozenset({"provider-a", "provider-b"})
     with pytest.raises(ValueError, match="unique after whitespace normalization"):
         ResultSourceTrustPolicy(frozenset({"provider-a", " provider-a "}))
+
+
+def test_trust_policy_rejects_scalar_string_instead_of_splitting_into_characters():
+    with pytest.raises(ValueError, match="collection, not a scalar string"):
+        ResultSourceTrustPolicy("provider-a")
+    with pytest.raises(ValueError, match="iterable of source identifiers"):
+        ResultSourceTrustPolicy(None)
