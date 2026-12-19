@@ -61,7 +61,9 @@ class AccountSettlementAuditVerifier:
                 raise PermissionError("all source records must carry authenticated final-result envelopes")
             try:
                 consensus = reconcile_result_sources([x.match_record for x in supplied], self.policy)
-            except (TypeError, ValueError) as exc:
+            except ValueError as exc:
+                # Invalid evidence is an expected trust-boundary rejection.
+                # Let unexpected TypeError/programming defects surface visibly.
                 raise PermissionError(f"independent result reconciliation failed: {exc}") from exc
             record = consensus.match_record
             expected_kickoff = datetime.fromisoformat(binding["kickoff_utc"].replace("Z", "+00:00")).astimezone(timezone.utc)
