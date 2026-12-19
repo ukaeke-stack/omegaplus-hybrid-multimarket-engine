@@ -377,3 +377,34 @@ def test_transactional_workers_cannot_process_same_provider_page_concurrently(tm
     canonical = CanonicalMatchStore(database)
     assert canonical.observation_count() == 1
     canonical.close()
+
+
+def test_results_worker_closes_canonical_store_before_releasing_provider_lease(
+    tmp_path, monkeypatch
+):
+    from omegaplus_engine.data import results_backfill_worker as worker_module
+
+    clock = Clock()
+    client = FakeClient({("2026-12-19", 1): ([fixture(501)], 1)})
+    worker, _, _ = make_worker(tmp_path, client, clock)
+    original_close = CanonicalMatchStore.close
+    state = {"closed": False}
+    finish_observations = []
+
+    def tracked_close(store):
+        original_close(store)
+        state["closed"] = True
+
+    original_finish = worker.polling.finish
+
+    def tracked_finish(*args, **kwargs):
+        finish_observations.append(state["closed"])
+        return original_finish(*args, **kwargs)
+
+    monkeypatch.setattr(CanonicalMatchStore, "close", tracked_close)
+    worker.polling.finish = tracked_finish
+
+    result = worker.run_once()
+
+    assert result.status == "page_imported"
+    assert finish_observations == [True]
