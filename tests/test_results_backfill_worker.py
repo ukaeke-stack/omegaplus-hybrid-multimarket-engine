@@ -1,10 +1,14 @@
 from datetime import datetime, timedelta, timezone
 import time
+import threading
 
 import pytest
 
 from omegaplus_engine.data.match_store import CanonicalMatchStore
-from omegaplus_engine.data.results_backfill_worker import ResultsBackfillWorker
+from omegaplus_engine.data.results_backfill_worker import (
+    ResultsBackfillWorker,
+    TransactionalResultsBackfillWorker,
+)
 
 
 START = datetime(2026, 12, 19, 12, tzinfo=timezone.utc)
@@ -217,3 +221,159 @@ def test_results_worker_renews_lease_before_each_persisted_fixture(tmp_path):
     assert result.status == "page_imported"
     # One renewal per fixture, in addition to any lease maintenance elsewhere.
     assert len(renewals) >= 3
+
+
+
+def test_transactional_results_worker_commits_page_and_cursor_atomically(tmp_path):
+    clock = Clock()
+    client = FakeClient({
+        ("2026-12-19", 1): ([fixture(201), fixture(202, status="NS")], 2),
+        ("2026-12-19", 2): ([fixture(203)], 2),
+    })
+    database = tmp_path / "transactional.sqlite"
+    worker = TransactionalResultsBackfillWorker(
+        database=database,
+        scheduler_database=tmp_path / "scheduler.sqlite",
+        start_date="2026-12-19",
+        interval_seconds=1,
+        timezone_name="Africa/Lagos",
+        lease_seconds=60,
+        client_factory=lambda: client,
+        clock=clock,
+    )
+
+    first = worker.run_once()
+    assert first.status == "page_imported"
+    assert first.completed_results_new == 1
+    assert first.non_final_or_unsettled_skipped == 1
+    cursor = worker.store.cursor()
+    assert cursor["current_date"] == "2026-12-19"
+    assert cursor["current_page"] == 2
+
+    clock.advance(1)
+    second = worker.run_once()
+    assert second.status == "page_imported"
+    assert second.completed_results_new == 1
+    assert worker.store.cursor()["completed"] == 1
+
+    canonical = CanonicalMatchStore(database)
+    assert canonical.observation_count() == 2
+    canonical.close()
+    assert client.calls == [
+        ("2026-12-19", 1, "Africa/Lagos"),
+        ("2026-12-19", 2, "Africa/Lagos"),
+    ]
+
+
+def test_transactional_results_worker_leaves_cursor_unchanged_on_fetch_failure(tmp_path):
+    class BrokenClient:
+        def fetch_completed_fixtures_page(self, requested_date, *, page, timezone_name):
+            raise RuntimeError("simulated provider failure")
+
+    worker = TransactionalResultsBackfillWorker(
+        database=tmp_path / "transactional-failure.sqlite",
+        scheduler_database=tmp_path / "scheduler-failure.sqlite",
+        start_date="2026-12-19",
+        interval_seconds=1,
+        lease_seconds=60,
+        client_factory=BrokenClient,
+        clock=Clock(),
+    )
+    result = worker.run_once()
+    assert result.status == "failed"
+    cursor = worker.store.cursor()
+    assert cursor["current_page"] == 1
+    canonical = CanonicalMatchStore(worker.database)
+    assert canonical.observation_count() == 0
+    canonical.close()
+
+
+
+def test_transactional_worker_recovers_after_commit_before_acknowledgement(tmp_path):
+    clock = Clock()
+    client = FakeClient({
+        ("2026-12-19", 1): ([fixture(301)], 2),
+        ("2026-12-19", 2): ([fixture(302)], 2),
+    })
+    database = tmp_path / "transactional-ack-loss.sqlite"
+    worker = TransactionalResultsBackfillWorker(
+        database=database,
+        scheduler_database=tmp_path / "scheduler-ack-loss.sqlite",
+        start_date="2026-12-19",
+        interval_seconds=1,
+        lease_seconds=60,
+        client_factory=lambda: client,
+        clock=clock,
+    )
+    original_commit = worker.store.commit_page
+    injected = {"done": False}
+
+    def commit_then_lose_acknowledgement(**kwargs):
+        result = original_commit(**kwargs)
+        if not injected["done"]:
+            injected["done"] = True
+            raise RuntimeError("simulated process loss after durable commit")
+        return result
+
+    worker.store.commit_page = commit_then_lose_acknowledgement
+    first = worker.run_once()
+    assert first.status == "failed"
+    assert worker.store.cursor()["current_page"] == 2
+    canonical = CanonicalMatchStore(database)
+    assert canonical.observation_count() == 1
+    canonical.close()
+
+    # The first transaction is durable; a restarted worker resumes at page two.
+    clock.advance(61)
+    worker.store.commit_page = original_commit
+    second = worker.run_once()
+    assert second.status == "page_imported"
+    assert second.requested_date == "2026-12-19"
+    assert second.page == 2
+    canonical = CanonicalMatchStore(database)
+    assert canonical.observation_count() == 2
+    canonical.close()
+
+
+def test_transactional_workers_cannot_process_same_provider_page_concurrently(tmp_path):
+    started = threading.Event()
+    proceed = threading.Event()
+
+    class BlockingClient(FakeClient):
+        def fetch_completed_fixtures_page(self, requested_date, *, page, timezone_name):
+            started.set()
+            assert proceed.wait(timeout=5)
+            return super().fetch_completed_fixtures_page(
+                requested_date, page=page, timezone_name=timezone_name
+            )
+
+    clock = Clock()
+    client = BlockingClient({("2026-12-19", 1): ([fixture(401)], 1)})
+    database = tmp_path / "shared-results.sqlite"
+    scheduler = tmp_path / "shared-scheduler.sqlite"
+    kwargs = dict(
+        database=database,
+        scheduler_database=scheduler,
+        start_date="2026-12-19",
+        interval_seconds=1,
+        lease_seconds=60,
+        client_factory=lambda: client,
+        clock=clock,
+    )
+    first_worker = TransactionalResultsBackfillWorker(**kwargs)
+    second_worker = TransactionalResultsBackfillWorker(**kwargs)
+    outcomes = []
+
+    thread = threading.Thread(target=lambda: outcomes.append(first_worker.run_once()))
+    thread.start()
+    assert started.wait(timeout=5)
+    second = second_worker.run_once()
+    assert second.status == "not_due_or_lease_held"
+    proceed.set()
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert outcomes[0].status == "page_imported"
+
+    canonical = CanonicalMatchStore(database)
+    assert canonical.observation_count() == 1
+    canonical.close()
