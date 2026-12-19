@@ -173,8 +173,11 @@ class FixtureStatisticsStore:
         if not isinstance(record, TeamFixtureStatistics):
             raise ValueError("record must be TeamFixtureStatistics")
         retrieved = _aware_utc(record.retrieved_at_utc, "retrieved_at_utc")
-        if not record.fixture_id.strip() or not record.team_name.strip() or not record.source.strip():
-            raise ValueError("fixture_id, team_name and source must be non-empty")
+        if not all(
+            isinstance(value, str) and value.strip()
+            for value in (record.fixture_id, record.team_name, record.source)
+        ):
+            raise ValueError("fixture_id, team_name and source must be non-empty strings")
         if isinstance(record.team_id, bool) or not isinstance(record.team_id, int) or record.team_id <= 0:
             raise ValueError("team_id must be a positive integer")
         if not isinstance(record.statistics, tuple):
@@ -198,6 +201,10 @@ class FixtureStatisticsStore:
                 if item.metric_code in _COUNT_METRICS and isinstance(item.raw_value, int)
                 else None
             )
+            if isinstance(item.numeric_value, bool) or (
+                item.numeric_value is not None and not isinstance(item.numeric_value, int)
+            ):
+                raise ValueError("numeric_value must be an integer or null")
             if item.numeric_value != expected_numeric:
                 raise ValueError("numeric_value is inconsistent with the raw provider value")
             if expected_numeric is not None and expected_numeric < 0:
