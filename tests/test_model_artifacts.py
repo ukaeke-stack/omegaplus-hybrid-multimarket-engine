@@ -236,3 +236,54 @@ def test_verifier_rejects_naive_dataset_creation_timestamp_even_with_recomputed_
     path.write_bytes(_canonical_bytes(envelope))
     with pytest.raises(ValueError, match="must include a timezone"):
         verify_research_model_artifact(path)
+
+
+def test_artifact_creation_rejects_boolean_dataset_record_count(tmp_path):
+    from dataclasses import replace
+
+    data = tmp_path / "data.json"
+    make_data(data)
+    run = train_expected_goals_from_verified_artifact(
+        data, fit_cutoff_utc=datetime(2025, 3, 1, tzinfo=timezone.utc),
+        code_version="git:abc123",
+    )
+    invalid = replace(run, provenance=replace(run.provenance, dataset_record_count=True))
+    with pytest.raises(ValueError, match="dataset record count"):
+        create_research_model_artifact(invalid, tmp_path / "model.json")
+
+
+def test_artifact_creation_rejects_mismatched_source_approvals(tmp_path):
+    from dataclasses import replace
+
+    data = tmp_path / "data.json"
+    make_data(data)
+    run = train_expected_goals_from_verified_artifact(
+        data, fit_cutoff_utc=datetime(2025, 3, 1, tzinfo=timezone.utc),
+        code_version="git:abc123",
+    )
+    invalid = replace(
+        run,
+        provenance=replace(
+            run.provenance,
+            source_approval_references=(("different-source", "approval-v1"),),
+        ),
+    )
+    with pytest.raises(ValueError, match="source approvals"):
+        create_research_model_artifact(invalid, tmp_path / "model.json")
+
+
+def test_artifact_creation_rejects_invalid_dataset_digest(tmp_path):
+    from dataclasses import replace
+
+    data = tmp_path / "data.json"
+    make_data(data)
+    run = train_expected_goals_from_verified_artifact(
+        data, fit_cutoff_utc=datetime(2025, 3, 1, tzinfo=timezone.utc),
+        code_version="git:abc123",
+    )
+    invalid = replace(
+        run,
+        provenance=replace(run.provenance, dataset_sha256="not-a-digest"),
+    )
+    with pytest.raises(ValueError, match="lowercase SHA-256"):
+        create_research_model_artifact(invalid, tmp_path / "model.json")
