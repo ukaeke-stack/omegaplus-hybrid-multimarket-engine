@@ -61,7 +61,10 @@ def build_verified_account_binary_forecasts(
             raise ValueError("fold assignment match IDs must be non-empty")
         if not isinstance(fold_id, str) or not fold_id.strip():
             raise ValueError("fold assignment fold IDs must be non-empty")
-        assignments[match_id.strip()] = fold_id.strip()
+        normalized_match_id = match_id.strip()
+        if normalized_match_id in assignments:
+            raise ValueError("fold assignment match IDs collide after whitespace normalization")
+        assignments[normalized_match_id] = fold_id.strip()
 
     audit = verifier.verify_account_settlements(
         account_id=account_id,
@@ -82,8 +85,8 @@ def build_verified_account_binary_forecasts(
     for proof in proofs:
         if proof.get("verification") != "verified" or proof.get("account_id") != account_id:
             raise PermissionError("settlement proof is not verified for the requested account")
-        if proof.get("outcome") not in (0, 1):
-            raise ValueError("verified settlement outcome must be binary")
+        if type(proof.get("outcome")) is not int or proof["outcome"] not in (0, 1):
+            raise ValueError("verified settlement outcome must be an integer binary value")
         canonical_match_id = proof.get("canonical_match_id")
         if not isinstance(canonical_match_id, str) or canonical_match_id not in assignments:
             raise ValueError("settled fixture has no predeclared chronological fold assignment")
