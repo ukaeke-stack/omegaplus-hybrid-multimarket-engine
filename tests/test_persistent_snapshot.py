@@ -66,3 +66,63 @@ def test_incomplete_artifact_is_rejected(tmp_path):
     path.write_text('{"artifact_version":"omegaplus-verified-dataset-artifact-v1","records":[]}', encoding="utf-8")
     with pytest.raises(ValueError, match="incomplete"):
         load_verified_snapshot(path)
+
+
+def test_loader_rejects_naive_manifest_creation_timestamp(tmp_path):
+    import json
+
+    path = tmp_path / "snapshot.json"
+    persist_verified_snapshot(_snapshot(), path, approval_references={"licensed-source": "review-1"})
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["manifest"]["created_at_utc"] = "2026-01-03T00:00:00"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="must include a timezone"):
+        load_verified_snapshot(path)
+
+
+def test_loader_rejects_reconciliation_manifest_missing_training_source(tmp_path):
+    import json
+
+    path = tmp_path / "snapshot.json"
+    persist_verified_snapshot(_snapshot(), path, approval_references={"licensed-source": "review-1"})
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["manifest"]["reconciliation_sources"] = ["official", "other-source"]
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="reconciliation provenance"):
+        load_verified_snapshot(path)
+
+
+def test_loader_rejects_boolean_score_even_if_record_digest_is_recomputed(tmp_path):
+    import hashlib
+    import json
+
+    path = tmp_path / "snapshot.json"
+    persist_verified_snapshot(_snapshot(), path, approval_references={"licensed-source": "review-1"})
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["records"][0]["home_goals"] = True
+    canonical_row = dict(payload["records"][0])
+    canonical_row["home_goals"] = 1
+    canonical_row["kickoff_utc"] = canonical_row["kickoff_utc"].replace("+00:00", "Z")
+    canonical_row["retrieved_at_utc"] = canonical_row["retrieved_at_utc"].replace("+00:00", "Z")
+    # The loader must reject the JSON type before accepting normalized values.
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="home_goals"):
+        load_verified_snapshot(path)
+
+
+def test_persist_rejects_snapshot_source_ids_not_matching_records(tmp_path):
+    from dataclasses import replace
+
+    snapshot = replace(_snapshot(), source_ids=("different-source",))
+    with pytest.raises(ValueError, match="source identifiers"):
+        persist_verified_snapshot(
+            snapshot, tmp_path / "snapshot.json",
+            approval_references={"different-source": "review-1"},
+        )
+
+
+def test_loader_rejects_non_object_json_root(tmp_path):
+    path = tmp_path / "snapshot.json"
+    path.write_text("[]", encoding="utf-8")
+    with pytest.raises(ValueError, match="artifact version"):
+        load_verified_snapshot(path)
