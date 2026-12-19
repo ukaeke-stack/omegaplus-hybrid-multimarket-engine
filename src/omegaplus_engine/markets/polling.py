@@ -64,6 +64,23 @@ class ProviderPollingRegistry:
                 )
             """)
             db.execute("""
+                CREATE TABLE IF NOT EXISTS provider_poll_worker_cycles (
+                    worker_instance_id TEXT PRIMARY KEY,
+                    worker_kind TEXT NOT NULL,
+                    cycle_token TEXT NOT NULL,
+                    started_at TEXT NOT NULL
+                )
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS provider_poll_maintenance_ack (
+                    maintenance_token TEXT NOT NULL,
+                    worker_instance_id TEXT NOT NULL,
+                    worker_kind TEXT NOT NULL,
+                    acknowledged_at TEXT NOT NULL,
+                    PRIMARY KEY (maintenance_token, worker_instance_id, worker_kind)
+                )
+            """)
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS provider_poll_events (
                     event_id INTEGER PRIMARY KEY AUTOINCREMENT,
                     provider_id TEXT NOT NULL,
@@ -205,6 +222,126 @@ class ProviderPollingRegistry:
                 "SELECT owner,requested_at FROM provider_poll_maintenance WHERE singleton=1"
             ).fetchone()
         return dict(row) if row else None
+
+    def request_maintenance(self, *, owner: str, now: datetime) -> str:
+        """Block new provider claims immediately, even while existing workers drain."""
+        if not isinstance(owner, str) or not owner.strip():
+            raise ValueError("maintenance owner must be non-empty")
+        stamp = _utc(now).isoformat()
+        token = secrets.token_urlsafe(32)
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = db.execute(
+                "SELECT maintenance_token FROM provider_poll_maintenance WHERE singleton=1"
+            ).fetchone()
+            if current is not None:
+                db.rollback()
+                raise RuntimeError("maintenance is already held")
+            db.execute(
+                "INSERT INTO provider_poll_maintenance "
+                "(singleton,maintenance_token,owner,requested_at) VALUES (1,?,?,?)",
+                (token, owner.strip()[:160], stamp),
+            )
+            db.commit()
+        return token
+
+    def begin_worker_cycle(
+        self, *, worker_kind: str, worker_instance_id: str,
+        cycle_token: str, now: datetime,
+    ) -> bool:
+        """Atomically refuse new work after maintenance is requested."""
+        for value, field in (
+            (worker_kind, "worker_kind"),
+            (worker_instance_id, "worker_instance_id"),
+            (cycle_token, "cycle_token"),
+        ):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{field} must be non-empty")
+        stamp = _utc(now).isoformat()
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            maintenance = db.execute(
+                "SELECT 1 FROM provider_poll_maintenance WHERE singleton=1"
+            ).fetchone()
+            if maintenance is not None:
+                db.rollback()
+                return False
+            db.execute(
+                """INSERT INTO provider_poll_worker_cycles
+                   (worker_instance_id,worker_kind,cycle_token,started_at)
+                   VALUES (?,?,?,?)""",
+                (worker_instance_id, worker_kind[:100], cycle_token, stamp),
+            )
+            db.commit()
+        return True
+
+    def end_worker_cycle(
+        self, *, worker_instance_id: str, cycle_token: str, now: datetime,
+    ) -> None:
+        """Close a cycle and acknowledge the currently held maintenance token."""
+        stamp = _utc(now).isoformat()
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                """SELECT worker_kind,cycle_token FROM provider_poll_worker_cycles
+                   WHERE worker_instance_id=?""",
+                (worker_instance_id,),
+            ).fetchone()
+            if row is None or not secrets.compare_digest(row["cycle_token"], cycle_token):
+                db.rollback()
+                raise RuntimeError("worker cycle ownership is stale")
+            maintenance = db.execute(
+                "SELECT maintenance_token FROM provider_poll_maintenance WHERE singleton=1"
+            ).fetchone()
+            db.execute(
+                "DELETE FROM provider_poll_worker_cycles WHERE worker_instance_id=?",
+                (worker_instance_id,),
+            )
+            if maintenance is not None:
+                db.execute(
+                    """INSERT OR IGNORE INTO provider_poll_maintenance_ack
+                       (maintenance_token,worker_instance_id,worker_kind,acknowledged_at)
+                       VALUES (?,?,?,?)""",
+                    (maintenance["maintenance_token"], worker_instance_id,
+                     row["worker_kind"], stamp),
+                )
+            db.commit()
+
+    def maintenance_readiness(self, *, maintenance_token: str, now: datetime) -> dict:
+        """Report whether cooperating workers and provider leases have fully drained."""
+        stamp = _utc(now).isoformat()
+        with closing(self._connect()) as db:
+            db.execute("BEGIN")
+            row = db.execute(
+                "SELECT maintenance_token FROM provider_poll_maintenance WHERE singleton=1"
+            ).fetchone()
+            if row is None or not secrets.compare_digest(
+                row["maintenance_token"], maintenance_token
+            ):
+                db.rollback()
+                raise RuntimeError("maintenance ownership token is stale")
+            cycles = db.execute(
+                """SELECT worker_instance_id,worker_kind,started_at
+                   FROM provider_poll_worker_cycles ORDER BY worker_kind,worker_instance_id"""
+            ).fetchall()
+            leases = db.execute(
+                """SELECT provider_id,lease_until FROM provider_poll_state
+                   WHERE lease_until IS NOT NULL AND lease_until > ? ORDER BY provider_id""",
+                (stamp,),
+            ).fetchall()
+            acknowledgements = db.execute(
+                """SELECT worker_instance_id,worker_kind,acknowledged_at
+                   FROM provider_poll_maintenance_ack WHERE maintenance_token=?
+                   ORDER BY worker_kind,worker_instance_id""",
+                (maintenance_token,),
+            ).fetchall()
+            db.commit()
+        return {
+            "ready": not cycles and not leases,
+            "active_worker_cycles": [dict(item) for item in cycles],
+            "active_provider_leases": [dict(item) for item in leases],
+            "acknowledgements": [dict(item) for item in acknowledgements],
+        }
 
     def renew(self, provider_id: str, *, lease_token: str, now: datetime) -> datetime:
         """Extend only the caller's still-live lease; stale workers cannot revive it."""
