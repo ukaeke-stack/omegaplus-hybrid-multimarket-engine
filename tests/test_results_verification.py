@@ -157,6 +157,9 @@ def test_shadow_settlement_accepts_reconciled_consensus_and_preserves_provenance
     assert "provider-a" in settlement_row["source_provenance"]
     assert "provider-b" in settlement_row["source_provenance"]
     assert "evidence_records" in settlement_row["source_provenance"]
+    audit = ledger.audit_settlement_integrity("over_2_5", candidate.candidate_id)
+    assert audit["valid"] is True
+    assert audit["settlement_count"] == 1
 
     # Reconstruct the consensus from persisted provenance for a later audit.
     stored = settlement_row["source_provenance"]
