@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 
 import pytest
@@ -200,6 +201,42 @@ def test_shadow_settlement_accepts_reconciled_consensus_and_preserves_provenance
         evidence_records=evidence_records,
     )
     assert restored.consensus_fingerprint == consensus.consensus_fingerprint
+
+    # Tamper with the persisted evidence, then recompute the outer settlement
+    # fingerprint. The audit must still detect the invalid inner consensus.
+    tampered = json.loads(stored[len(prefix):])
+    tampered["evidence_records"][0]["home_goals"] += 1
+    tampered_provenance = prefix + json.dumps(
+        tampered, sort_keys=True, separators=(",", ":")
+    )
+    persisted = ledger._connection.execute(
+        "SELECT * FROM shadow_settlements"
+    ).fetchone()
+    payload = {
+        "market_id": persisted["market_id"],
+        "candidate_id": persisted["candidate_id"],
+        "match_id": persisted["match_id"],
+        "outcome": persisted["outcome"],
+        "source_provenance": tampered_provenance,
+        "settled_at_utc": persisted["settled_at_utc"],
+        "retrieved_at_utc": persisted["retrieved_at_utc"],
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    fingerprint = "sha256:" + hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    ledger._connection.execute(
+        "UPDATE shadow_settlements SET source_provenance=?, payload_json=?, "
+        "settlement_fingerprint=?",
+        (tampered_provenance, encoded, fingerprint),
+    )
+    ledger._connection.commit()
+    tampered_audit = ledger.audit_settlement_integrity(
+        "over_2_5", candidate.candidate_id
+    )
+    assert tampered_audit["valid"] is False
+    assert any(
+        "disagree on full-time score" in item["error"]
+        for item in tampered_audit["errors"]
+    )
     ledger.close()
 
 
