@@ -6,7 +6,7 @@
  "use strict";
  const isObject=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
  const clone=v=>JSON.parse(JSON.stringify(v));
- const iso=v=>typeof v==="string"&&Number.isFinite(Date.parse(v))&&/^\\d{4}-\\d{2}-\\d{2}T/.test(v);
+ const iso=v=>typeof v==="string"&&Number.isFinite(Date.parse(v))&&/^\d{4}-\d{2}-\d{2}T/.test(v);
  function validateEvidence(items){
   return Array.isArray(items)&&items.length>0&&items.every(item=>isObject(item)&&typeof item.source==="string"&&item.source.trim()&&typeof item.reference==="string"&&item.reference.trim()&&iso(item.captured_at));
  }
@@ -46,8 +46,9 @@
    if(!original)return {ok:false,error:{code:"published_selection_not_found"}};
    const previous=repository.list().filter(e=>e.event_type==="selection_settled"&&e.record_id===input.record_id);
    const supersedes=input.supersedes_event_id;
-   if(previous.length&&!previous.some(e=>e.event_id===supersedes))return {ok:false,error:{code:"settlement_already_exists"}};
-   if(supersedes&&!previous.some(e=>e.event_id===supersedes))return {ok:false,error:{code:"superseded_settlement_not_found"}};
+   const latestPrevious=previous.length?previous[previous.length-1]:null;
+   if(latestPrevious&&latestPrevious.event_id!==supersedes)return {ok:false,error:{code:"settlement_already_exists"}};
+   if(supersedes&&(!latestPrevious||latestPrevious.event_id!==supersedes))return {ok:false,error:{code:"superseded_settlement_not_latest"}};
    if(supersedes&&(typeof input.correction_reason!=="string"||!input.correction_reason.trim()))return {ok:false,error:{code:"correction_reason_required"}};
    if(!Number.isInteger(input.home_score)||input.home_score<0||!Number.isInteger(input.away_score)||input.away_score<0)return {ok:false,error:{code:"invalid_final_score"}};
    if(!["won","lost","void"].includes(input.outcome))return {ok:false,error:{code:"invalid_settlement_outcome"}};
