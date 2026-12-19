@@ -33,11 +33,15 @@ def setup_store(tmp_path):
 def commit(store, lease, *, payload=None, score=(2, 1), now=NOW, before_cursor_update=None):
     token, generation = lease
     item = observation(*score, retrieved=now.isoformat())
+    stable_payload = payload if payload is not None else {
+        "fixtures": [{key: value for key, value in item.items()
+                      if key != "retrieved_at_utc"}]
+    }
     return store.commit_page(
         requested_date="2026-12-19",
         page=1,
         pages_total=1,
-        normalized_payload=payload if payload is not None else {"fixtures": [item]},
+        normalized_payload=stable_payload,
         observations=[item],
         token=token,
         generation=generation,
