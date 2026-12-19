@@ -29,8 +29,12 @@
    if(errors.length)return {ok:false,error:{code:"invalid_publication",details:errors}};
    const publishedAt=clock();
    if(!iso(publishedAt))throw new Error("Clock must return an ISO timestamp.");
+   const eventId=idFactory(),recordId=idFactory();
+   if(typeof eventId!=="string"||!eventId.trim()||typeof recordId!=="string"||!recordId.trim()||eventId===recordId) return {ok:false,error:{code:"invalid_generated_identity"}};
+   const existing=repository.list();
+   if(existing.some(event=>event.event_id===eventId)||existing.some(event=>event.record_id===recordId))return {ok:false,error:{code:"duplicate_generated_identity"}};
    const record={
-    event_id:idFactory(),event_type:"selection_published",record_id:idFactory(),
+    event_id:eventId,event_type:"selection_published",record_id:recordId,
     fixture_id:input.fixture_id.trim(),competition:input.competition.trim(),
     home_team:input.home_team.trim(),away_team:input.away_team.trim(),
     kickoff_at:input.kickoff_at,market:input.market.trim(),selection:input.selection.trim(),
@@ -59,8 +63,10 @@
    if(!validateEvidence(input.evidence))return {ok:false,error:{code:"invalid_settlement_evidence"}};
    const settledAt=clock();
    if(!iso(settledAt))throw new Error("Clock must return an ISO timestamp.");
+   const eventId=idFactory();
+   if(typeof eventId!=="string"||!eventId.trim()||repository.list().some(event=>event.event_id===eventId))return {ok:false,error:{code:"duplicate_generated_identity"}};
    return append({
-    event_id:idFactory(),event_type:"selection_settled",record_id:original.record_id,
+    event_id:eventId,event_type:"selection_settled",record_id:original.record_id,
     fixture_id:original.fixture_id,home_score:input.home_score,away_score:input.away_score,
     outcome:input.outcome,settled_at:settledAt,evidence:clone(input.evidence),
     supersedes_event_id:supersedes||null,correction_reason:supersedes?input.correction_reason.trim():null
@@ -116,9 +122,13 @@
   return Object.freeze({
    append(event){
     const events=read();
+    if(!isObject(event)||typeof event.event_id!=="string"||!event.event_id.trim())throw new Error("A valid ledger event identity is required.");
     if(events.some(item=>item.event_id===event.event_id))throw new Error("Duplicate ledger event ID.");
-    const saved=clone(event);events.push(saved);
-    storage.setItem(key,JSON.stringify({schema_version:version,events}));
+    const saved=clone(event),candidate=events.concat([saved]);
+    const serialized=JSON.stringify({schema_version:version,events:candidate});
+    const validationStorage={getItem:()=>serialized,setItem(){}};
+    createStorageRepository(validationStorage,"validation").list();
+    storage.setItem(key,serialized);
     return clone(saved);
    },
    get(id){const event=read().find(item=>item.event_id===id);return event?clone(event):null;},
