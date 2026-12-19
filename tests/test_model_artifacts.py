@@ -1,0 +1,51 @@
+from datetime import datetime, timezone
+import pytest
+from omegaplus_engine.data.schema_v2 import CanonicalMatchV2, canonical_v2_sha256
+from omegaplus_engine.data.verified_dataset import VerifiedDatasetSnapshot
+from omegaplus_engine.data.persistent_snapshot import persist_verified_snapshot
+from omegaplus_engine.models.artifacts import create_research_model_artifact, verify_research_model_artifact
+from omegaplus_engine.models.verified_training import train_expected_goals_from_verified_artifact, train_decayed_poisson_or_dixon_coles_from_verified_artifact
+
+def make_data(path):
+    scores=((2,1),(1,0),(0,2),(3,1),(1,2),(2,2),(2,0),(0,1))
+    rows=[]
+    for i,(hg,ag) in enumerate(scores,1):
+        k=datetime(2025,1,i,15,tzinfo=timezone.utc)
+        rows.append(CanonicalMatchV2(match_id=f"m{i}",competition_id="l",competition_name="League",country="Test",season="2025",round=None,match_date=k.date(),kickoff_utc=k,date_precision="timestamp",home_team=f"H{i%3}",away_team=f"A{i%3}",home_goals=hg,away_goals=ag,source="licensed",retrieved_at_utc=datetime(2025,2,1,tzinfo=timezone.utc),upstream_source="Provider",upstream_source_url=f"https://example.test/{i}",upstream_licence="contract-v1"))
+    s=VerifiedDatasetSnapshot(schema_version="verified-training-snapshot-v1",created_at_utc="2025-02-01T00:00:00Z",records=tuple(rows),record_count=len(rows),source_ids=("licensed",),content_sha256=canonical_v2_sha256(rows),reconciliation_reference_source="official",reconciliation_sources=("official","licensed"))
+    persist_verified_snapshot(s,path,approval_references={"licensed":"approval-v1"})
+
+def test_expected_goals_artifact_has_dataset_and_code_provenance(tmp_path):
+    data=tmp_path/"data.json"; make_data(data)
+    run=train_expected_goals_from_verified_artifact(data,fit_cutoff_utc=datetime(2025,3,1,tzinfo=timezone.utc),code_version="git:abc123")
+    path=tmp_path/"model.json"; create_research_model_artifact(run,path)
+    p=verify_research_model_artifact(path)
+    assert p["training_provenance"]["code_version"]=="git:abc123"
+    assert p["training_provenance"]["dataset_sha256"]==run.provenance.dataset_sha256
+    assert p["deployment_authorized"] is False
+
+def test_dixon_coles_parameters_are_preserved(tmp_path):
+    data=tmp_path/"data.json"; make_data(data)
+    run=train_decayed_poisson_or_dixon_coles_from_verified_artifact(data,fit_cutoff_utc=datetime(2025,3,1,tzinfo=timezone.utc),half_life_days=60,rho=-0.05,code_version="git:def456")
+    path=tmp_path/"model.json"; create_research_model_artifact(run,path)
+    p=verify_research_model_artifact(path)
+    assert p["model"]["family"]=="dixon_coles_decay"
+    assert p["model"]["parameters"]["rho"]==-0.05
+
+def test_artifact_is_create_only(tmp_path):
+    data=tmp_path/"data.json"; make_data(data)
+    run=train_expected_goals_from_verified_artifact(data,fit_cutoff_utc=datetime(2025,3,1,tzinfo=timezone.utc),code_version="git:abc123")
+    path=tmp_path/"model.json"; create_research_model_artifact(run,path)
+    with pytest.raises(FileExistsError): create_research_model_artifact(run,path)
+
+def test_tampering_is_detected(tmp_path):
+    data=tmp_path/"data.json"; make_data(data)
+    run=train_expected_goals_from_verified_artifact(data,fit_cutoff_utc=datetime(2025,3,1,tzinfo=timezone.utc),code_version="git:abc123")
+    path=tmp_path/"model.json"; create_research_model_artifact(run,path)
+    path.write_text(path.read_text().replace('"research_only"','"production"'),encoding="utf-8")
+    with pytest.raises(ValueError,match="integrity"): verify_research_model_artifact(path)
+
+def test_unversioned_code_cannot_be_persisted(tmp_path):
+    data=tmp_path/"data.json"; make_data(data)
+    run=train_expected_goals_from_verified_artifact(data,fit_cutoff_utc=datetime(2025,3,1,tzinfo=timezone.utc))
+    with pytest.raises(ValueError,match="code_version"): create_research_model_artifact(run,tmp_path/"model.json")

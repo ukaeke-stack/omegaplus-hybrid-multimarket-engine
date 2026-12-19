@@ -190,12 +190,13 @@ class EvidenceLedger:
             if not any(item.authority_class == "primary_official" for item in selected):
                 raise ValueError("confirmed score requires primary official evidence")
             score = (decision.confirmed_home_goals, decision.confirmed_away_goals)
-            if not any(
-                item.home_goals is not None
-                and (item.home_goals, item.away_goals) == score
+            if any(
+                item.home_goals is None
+                or item.away_goals is None
+                or (item.home_goals, item.away_goals) != score
                 for item in selected
             ):
-                raise ValueError("confirmed score is not supported by cited evidence")
+                raise ValueError("confirmed score is not supported by all cited evidence")
         return self._append("decision_recorded", asdict(decision))
 
     def decisions_for(self, discrepancy_id: str) -> tuple[dict[str, Any], ...]:
