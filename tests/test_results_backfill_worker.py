@@ -120,7 +120,7 @@ def test_results_worker_extends_completed_cursor_when_new_local_day_arrives(tmp_
 
     clock.advance(24 * 60 * 60)
     second = worker.run_once()
-    assert second.status == "page_imported"
+    assert second.status == "page_imported", second.error_code
     assert second.requested_date == "2026-12-20"
     assert client.calls[-1] == ("2026-12-20", 1, "Africa/Lagos")
 
