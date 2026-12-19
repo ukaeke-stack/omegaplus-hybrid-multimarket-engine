@@ -297,7 +297,9 @@ def test_transactional_worker_recovers_after_commit_before_acknowledgement(tmp_p
     database = tmp_path / "transactional-ack-loss.sqlite"
     worker = TransactionalResultsBackfillWorker(
         database=database,
+        scheduler_database=tmp_path / "scheduler-ack-loss.sqlite",
         start_date="2026-12-19",
+        interval_seconds=1,
         lease_seconds=60,
         client_factory=lambda: client,
         clock=clock,
