@@ -157,6 +157,7 @@ def activate_staged_results_migration(
         raise RuntimeError("staged database changed while being sealed")
     if backup.exists():
         raise FileExistsError(f"rollback destination already exists: {backup}")
+    payload["original_active_digest"] = _digest_file(active) if active.is_file() else None
     payload["status"] = "activating"
     _atomic_json(journal, payload)
     if active.exists():
@@ -196,14 +197,17 @@ def rollback_staged_results_activation(
             os.replace(active, failed)
         os.replace(backup, active)
         _fsync_directory(active.parent)
-    elif not active.exists():
-        raise RuntimeError("neither active nor rollback database exists; manual recovery required")
+    else:
+        original_digest = payload.get("original_active_digest")
+        if not active.is_file() or not original_digest or _digest_file(active) != original_digest:
+            raise RuntimeError("verified prior database is unavailable; manual recovery required")
     payload["status"] = "rolled_back"
     payload["failed_database"] = str(failed) if failed.exists() else None
     _atomic_json(journal, payload)
     return payload
 
 
+@exclusive_journal_operation
 def recover_staged_results_activation(*, journal_path: str | Path) -> dict[str, Any]:
     """Classify an interrupted cutover without guessing or deleting any database."""
     journal = Path(journal_path).resolve()
@@ -212,13 +216,23 @@ def recover_staged_results_activation(*, journal_path: str | Path) -> dict[str, 
     stage = Path(payload["staged_database"])
     backup = Path(payload["backup_database"])
     state = payload.get("status")
+    original_digest = payload.get("original_active_digest")
+    failed = active.with_name(f"{active.name}.{payload.get('migration_id')}.failed")
+    # Rollback may have interrupted the two-rename sequence while the journal
+    # still says "activated"; inspect the file layout before validating that state.
+    if backup.exists() and not active.exists() and failed.exists():
+        return {"status": "rollback_restore_backup_required", "backup_database": str(backup)}
+    if (active.is_file() and failed.is_file() and not backup.exists()
+            and original_digest and _digest_file(active) == original_digest):
+        return {"status": "rollback_completed_journal_pending",
+                "active_database": str(active), "failed_database": str(failed)}
     if state == "activated":
         if not active.is_file() or _digest_file(active) != payload.get("active_digest"):
             raise RuntimeError("activated database does not match journal; manual recovery required")
         return {"status": "activated", "active_database": str(active)}
     if state == "rolled_back":
-        if not active.is_file():
-            raise RuntimeError("rollback journal says complete but active database is missing")
+        if not active.is_file() or (original_digest and _digest_file(active) != original_digest):
+            raise RuntimeError("rollback journal does not match the restored database")
         return {"status": "rolled_back", "active_database": str(active)}
     if backup.exists() and not active.exists():
         # Crash after moving the old DB but before promoting the staged DB.
