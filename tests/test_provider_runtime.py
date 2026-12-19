@@ -114,7 +114,7 @@ def test_wrong_source_and_duplicate_rows_are_rejected(tmp_path):
         instance(instance.source)
 
     transport2 = FakeTransport(HttpResult(200, b"payload", {}))
-    instance2 = adapter(tmp_path, transport2, lambda *_: [record(), record()])
+    instance2 = adapter(tmp_path / "duplicate-capture", transport2, lambda *_: [record(), record()])
     with pytest.raises(ValueError, match="duplicate match_id"):
         instance2(instance2.source)
 
