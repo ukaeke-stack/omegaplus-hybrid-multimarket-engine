@@ -102,7 +102,15 @@ def test_adapter_rejects_unverified_or_mismatched_report_evidence():
 def test_adapter_rejects_post_kickoff_forecast_timestamp():
     ledger = AccountScopedForecastLedger()
     evidence = _verified_fixture(ledger)
-    # The BinaryForecast contract independently rejects forecasts issued after kickoff.
-    published = ledger.get_published_forecast_for_account("acct", "forecast-1")
-    assert published["published_at_utc"] < KICKOFF.isoformat().replace("+00:00", "Z")
+    ledger._db.execute(
+        "UPDATE published_forecasts SET published_at_utc=? WHERE account_id=? AND forecast_id=?",
+        ((KICKOFF + timedelta(minutes=1)).isoformat().replace("+00:00", "Z"), "acct", "forecast-1"),
+    )
+    ledger._db.commit()
+    with pytest.raises(ValueError, match="strictly before kickoff"):
+        build_verified_account_binary_forecasts(
+            ledger, _verifier(ledger), account_id="acct", market_id="over_2_5",
+            candidate_id="candidate", settlement_evidence=evidence,
+            fold_assignments={"match-1": "fold-1"},
+        )
     ledger.close()
