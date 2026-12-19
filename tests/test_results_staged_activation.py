@@ -5,6 +5,8 @@ import sqlite3
 
 import pytest
 
+import omegaplus_engine.data.results_staged_activation as activation
+
 from omegaplus_engine.data.results_staged_activation import (
     _atomic_json,
     _digest_file,
@@ -108,3 +110,161 @@ def test_activation_refuses_wal_sidecars_on_active_database(tmp_path):
             journal_path=journal, maintenance_confirmed=True
         )
     assert read_marker(active) == "old"
+
+
+
+def test_recovery_classifies_crash_after_activating_journal_write(tmp_path, monkeypatch):
+    active, stage, backup, journal = make_journal(tmp_path)
+    original = activation._atomic_json
+
+    def crash_after_activating(path, payload):
+        original(path, payload)
+        if payload.get("status") == "activating":
+            raise RuntimeError("simulated crash after activating journal")
+
+    monkeypatch.setattr(activation, "_atomic_json", crash_after_activating)
+    with pytest.raises(RuntimeError, match="simulated crash"):
+        activate_staged_results_migration(
+            journal_path=journal, maintenance_confirmed=True
+        )
+
+    result = recover_staged_results_activation(journal_path=journal)
+    assert result["status"] == "staged_not_activated"
+    assert read_marker(active) == "old"
+    assert stage.exists()
+    assert not backup.exists()
+
+
+def test_recovery_classifies_crash_after_backup_moved_journal_write(tmp_path, monkeypatch):
+    active, stage, backup, journal = make_journal(tmp_path)
+    original = activation._atomic_json
+
+    def crash_after_backup_moved(path, payload):
+        original(path, payload)
+        if payload.get("status") == "backup_moved":
+            raise RuntimeError("simulated crash after backup journal")
+
+    monkeypatch.setattr(activation, "_atomic_json", crash_after_backup_moved)
+    with pytest.raises(RuntimeError, match="simulated crash"):
+        activate_staged_results_migration(
+            journal_path=journal, maintenance_confirmed=True
+        )
+
+    result = recover_staged_results_activation(journal_path=journal)
+    assert result["status"] == "restore_backup_required"
+    assert not active.exists()
+    assert stage.exists()
+    assert read_marker(backup) == "old"
+
+
+def test_recovery_classifies_crash_after_staged_database_promotion(tmp_path, monkeypatch):
+    active, stage, backup, journal = make_journal(tmp_path)
+    original = activation.os.replace
+
+    def crash_after_promotion(source, destination):
+        original(source, destination)
+        if str(source) == str(stage) and str(destination) == str(active):
+            raise RuntimeError("simulated crash after stage promotion")
+
+    monkeypatch.setattr(activation.os, "replace", crash_after_promotion)
+    with pytest.raises(RuntimeError, match="simulated crash"):
+        activate_staged_results_migration(
+            journal_path=journal, maintenance_confirmed=True
+        )
+
+    result = recover_staged_results_activation(journal_path=journal)
+    assert result["status"] == "activation_completed_journal_pending"
+    assert read_marker(active) == "new"
+    assert read_marker(backup) == "old"
+    assert not stage.exists()
+
+
+def test_recovery_classifies_crash_after_active_database_moves_to_backup(tmp_path, monkeypatch):
+    active, stage, backup, journal = make_journal(tmp_path)
+    original = activation.os.replace
+
+    def crash_after_backup(source, destination):
+        original(source, destination)
+        if str(source) == str(active) and str(destination) == str(backup):
+            raise RuntimeError("simulated crash after backup rename")
+
+    monkeypatch.setattr(activation.os, "replace", crash_after_backup)
+    with pytest.raises(RuntimeError, match="simulated crash"):
+        activate_staged_results_migration(
+            journal_path=journal, maintenance_confirmed=True
+        )
+
+    result = recover_staged_results_activation(journal_path=journal)
+    assert result["status"] == "restore_backup_required"
+    assert not active.exists()
+    assert stage.exists()
+    assert read_marker(backup) == "old"
+
+
+def test_recovery_classifies_crash_after_failed_database_rename_during_rollback(tmp_path, monkeypatch):
+    active, _, backup, journal = make_journal(tmp_path)
+    activate_staged_results_migration(
+        journal_path=journal, maintenance_confirmed=True
+    )
+    failed = active.with_name("active.sqlite.m1.failed")
+    original = activation.os.replace
+
+    def crash_after_failed_archive(source, destination):
+        original(source, destination)
+        if str(source) == str(active) and str(destination) == str(failed):
+            raise RuntimeError("simulated crash after failed archive")
+
+    monkeypatch.setattr(activation.os, "replace", crash_after_failed_archive)
+    with pytest.raises(RuntimeError, match="simulated crash"):
+        rollback_staged_results_activation(
+            journal_path=journal, maintenance_confirmed=True
+        )
+
+    result = recover_staged_results_activation(journal_path=journal)
+    assert result["status"] == "rollback_restore_backup_required"
+    assert not active.exists()
+    assert read_marker(backup) == "old"
+    assert read_marker(failed) == "new"
+
+
+def test_recovery_classifies_crash_after_backup_restored_during_rollback(tmp_path, monkeypatch):
+    active, _, backup, journal = make_journal(tmp_path)
+    activate_staged_results_migration(
+        journal_path=journal, maintenance_confirmed=True
+    )
+    failed = active.with_name("active.sqlite.m1.failed")
+    original = activation.os.replace
+
+    def crash_after_restore(source, destination):
+        original(source, destination)
+        if str(source) == str(backup) and str(destination) == str(active):
+            raise RuntimeError("simulated crash after backup restore")
+
+    monkeypatch.setattr(activation.os, "replace", crash_after_restore)
+    with pytest.raises(RuntimeError, match="simulated crash"):
+        rollback_staged_results_activation(
+            journal_path=journal, maintenance_confirmed=True
+        )
+
+    result = recover_staged_results_activation(journal_path=journal)
+    assert result["status"] == "rollback_completed_journal_pending"
+    assert read_marker(active) == "old"
+    assert read_marker(failed) == "new"
+    assert not backup.exists()
+
+
+def test_rollback_refuses_to_claim_success_without_a_prior_database(tmp_path):
+    active, stage, backup, journal = make_journal(tmp_path)
+    active.unlink()
+    result = activate_staged_results_migration(
+        journal_path=journal, maintenance_confirmed=True
+    )
+    assert result["status"] == "activated"
+    assert not backup.exists()
+
+    with pytest.raises(RuntimeError, match="verified prior database is unavailable"):
+        rollback_staged_results_activation(
+            journal_path=journal, maintenance_confirmed=True
+        )
+    assert read_marker(active) == "new"
+    assert not backup.exists()
