@@ -12,7 +12,7 @@ from typing import Any, Iterable
 
 
 FEATURE_PATHS = {
-    "fixtures": ("fixtures",),
+    "fixtures": ("fixtures", "fixture_coverage"),
     "events": ("fixtures", "events"),
     "lineups": ("fixtures", "lineups"),
     "fixture_statistics": ("fixtures", "statistics_fixtures"),
