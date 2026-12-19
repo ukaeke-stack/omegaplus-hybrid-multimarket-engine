@@ -7,6 +7,8 @@ from omegaplus_engine.data.results_verification import (
     ResultSourceTrustPolicy,
     reconcile_result_sources,
 )
+from omegaplus_engine.strategy.contracts import StrategyCandidate
+from omegaplus_engine.strategy.shadow import ShadowForecastLedger
 
 UTC = timezone.utc
 KICKOFF = datetime(2026, 12, 1, 15, 0, tzinfo=UTC)
@@ -92,3 +94,71 @@ def test_trust_policy_rejects_scalar_string_instead_of_splitting_into_characters
         ResultSourceTrustPolicy(bytearray(b"provider-a"))
     with pytest.raises(ValueError, match="iterable of source identifiers"):
         ResultSourceTrustPolicy(None)
+
+
+
+def test_shadow_settlement_accepts_reconciled_consensus_and_preserves_provenance():
+    candidate = StrategyCandidate(
+        market_id="over_2_5",
+        strategy_family="poisson_decay",
+        parameters={"half_life_days": 90},
+        code_version="git:verified-consensus-test",
+        hypothesis="Test verified result settlement boundary.",
+    )
+    benchmark = StrategyCandidate(
+        market_id="over_2_5",
+        strategy_family="poisson_decay",
+        parameters={"half_life_days": 180},
+        code_version="git:verified-consensus-test",
+        hypothesis="Test benchmark strategy.",
+    )
+    ledger = ShadowForecastLedger()
+    ledger.record_paired_forecast(
+        candidate,
+        benchmark,
+        match_id="fixture-1",
+        competition="Premier Division",
+        home_team="Home FC",
+        away_team="Away FC",
+        kickoff_utc=KICKOFF,
+        forecast_at_utc=KICKOFF - timedelta(hours=2),
+        candidate_frozen_at_utc=KICKOFF - timedelta(days=1),
+        research_dataset_fingerprint="sha256:" + "a" * 64,
+        candidate_probability=0.7,
+        benchmark_probability=0.6,
+    )
+    consensus = reconcile_result_sources(
+        [result("provider-a"), result("provider-b")],
+        policy(),
+    )
+
+    settled = ledger.settle_from_verified_consensus(
+        "over_2_5", candidate.candidate_id, consensus
+    )
+    assert settled["status"] == "settlement_recorded"
+    evidence = ledger.build_evidence(
+        "over_2_5", candidate.candidate_id, benchmark_id=benchmark.candidate_id
+    )
+    assert evidence["evidence"].settled_count == 1
+    settlement_row = ledger._connection.execute(
+        "SELECT source_provenance FROM shadow_settlements"
+    ).fetchone()
+    assert consensus.consensus_fingerprint in settlement_row["source_provenance"]
+    assert "provider-a" in settlement_row["source_provenance"]
+    ledger.close()
+
+
+def test_shadow_settlement_rejects_unverified_match_record_at_consensus_boundary():
+    candidate = StrategyCandidate(
+        market_id="over_2_5",
+        strategy_family="poisson_decay",
+        parameters={"half_life_days": 90},
+        code_version="git:verified-consensus-test",
+        hypothesis="Test verified result settlement boundary.",
+    )
+    ledger = ShadowForecastLedger()
+    with pytest.raises(ValueError, match="VerifiedResultConsensus"):
+        ledger.settle_from_verified_consensus(
+            "over_2_5", candidate.candidate_id, result("provider-a")
+        )
+    ledger.close()
