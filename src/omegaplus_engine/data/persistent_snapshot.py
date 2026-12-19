@@ -31,6 +31,23 @@ def _record_to_json(record: CanonicalMatchV2) -> dict[str, Any]:
 
 
 def _record_from_json(value: dict[str, Any]) -> CanonicalMatchV2:
+    if not isinstance(value, dict):
+        raise ValueError("snapshot record must be an object")
+    for field in ("home_goals", "away_goals"):
+        score = value.get(field)
+        if isinstance(score, bool) or not isinstance(score, int) or score < 0:
+            raise ValueError(f"snapshot {field} must be a non-negative integer")
+    required_text = (
+        "match_id", "competition_id", "competition_name", "country", "season",
+        "date_precision", "home_team", "away_team", "source", "upstream_source",
+        "upstream_source_url", "upstream_licence", "match_date", "retrieved_at_utc",
+    )
+    if any(not isinstance(value.get(field), str) for field in required_text):
+        raise ValueError("snapshot record has missing or invalid field types")
+    if value.get("round") is not None and not isinstance(value["round"], str):
+        raise ValueError("snapshot round must be a string or null")
+    if value.get("kickoff_utc") is not None and not isinstance(value["kickoff_utc"], str):
+        raise ValueError("snapshot kickoff timestamp must be a string or null")
     return CanonicalMatchV2(
         match_id=value["match_id"],
         competition_id=value["competition_id"],
@@ -64,11 +81,31 @@ def persist_verified_snapshot(
     Approval references are caller-supplied document/version identifiers; this
     function does not infer or certify legal permission.
     """
-    if not snapshot.records or snapshot.record_count != len(snapshot.records):
+    if not snapshot.records or isinstance(snapshot.record_count, bool) or snapshot.record_count != len(snapshot.records):
         raise ValueError("snapshot record count is inconsistent")
+    actual_sources = tuple(sorted({row.source for row in snapshot.records}))
+    if snapshot.source_ids != actual_sources:
+        raise ValueError("snapshot source identifiers do not match records")
+    if not isinstance(snapshot.schema_version, str) or snapshot.schema_version != "verified-training-snapshot-v1":
+        raise ValueError("unsupported verified snapshot schema version")
+    try:
+        created = datetime.fromisoformat(snapshot.created_at_utc.replace("Z", "+00:00"))
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise ValueError("snapshot creation timestamp is invalid") from exc
+    if created.tzinfo is None or created.utcoffset() is None:
+        raise ValueError("snapshot creation timestamp must include a timezone")
+    if (
+        not isinstance(snapshot.reconciliation_reference_source, str)
+        or not snapshot.reconciliation_reference_source.strip()
+        or not snapshot.reconciliation_sources
+        or len(snapshot.reconciliation_sources) != len(set(snapshot.reconciliation_sources))
+        or snapshot.reconciliation_reference_source not in snapshot.reconciliation_sources
+        or not set(snapshot.source_ids).issubset(snapshot.reconciliation_sources)
+    ):
+        raise ValueError("snapshot reconciliation provenance is inconsistent")
     if canonical_v2_sha256(snapshot.records) != snapshot.content_sha256:
         raise ValueError("snapshot content digest does not match records")
-    if set(approval_references) != set(snapshot.source_ids):
+    if not isinstance(approval_references, dict) or set(approval_references) != set(snapshot.source_ids):
         raise ValueError("each source requires an explicit approval reference")
     if any(not isinstance(v, str) or not v.strip() for v in approval_references.values()):
         raise ValueError("approval references must be non-empty strings")
@@ -116,22 +153,52 @@ def persist_verified_snapshot(
 
 def load_verified_snapshot(path: str | Path) -> tuple[VerifiedDatasetSnapshot, dict[str, str]]:
     """Load and fully verify a persisted snapshot; reject altered/incomplete data."""
-    payload = json.loads(Path(path).read_text(encoding="utf-8"))
-    if payload.get("artifact_version") != ARTIFACT_VERSION:
+    try:
+        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError("unable to read valid verified snapshot JSON") from exc
+    if not isinstance(payload, dict) or payload.get("artifact_version") != ARTIFACT_VERSION:
         raise ValueError("unsupported or missing snapshot artifact version")
     manifest = payload.get("manifest")
     raw_records = payload.get("records")
     if not isinstance(manifest, dict) or not isinstance(raw_records, list) or not raw_records:
         raise ValueError("snapshot artifact is incomplete")
-    records = tuple(_record_from_json(row) for row in raw_records)
+    try:
+        records = tuple(_record_from_json(row) for row in raw_records)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError(f"snapshot contains an invalid record: {exc}") from exc
     source_ids = tuple(sorted({row.source for row in records}))
-    if manifest.get("record_count") != len(records):
+    if isinstance(manifest.get("record_count"), bool) or manifest.get("record_count") != len(records):
         raise ValueError("snapshot record count verification failed")
     if tuple(manifest.get("source_ids", ())) != source_ids:
         raise ValueError("snapshot source provenance verification failed")
     approvals = manifest.get("source_approval_references")
-    if not isinstance(approvals, dict) or set(approvals) != set(source_ids):
+    if (
+        not isinstance(approvals, dict) or set(approvals) != set(source_ids)
+        or any(not isinstance(key, str) or not key.strip() for key in approvals)
+        or any(not isinstance(value, str) or not value.strip() for value in approvals.values())
+    ):
         raise ValueError("snapshot approval provenance is incomplete")
+    if manifest.get("schema_version") != "verified-training-snapshot-v1":
+        raise ValueError("unsupported verified snapshot schema version")
+    created_at = manifest.get("created_at_utc")
+    try:
+        created = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise ValueError("snapshot creation timestamp is invalid") from exc
+    if created.tzinfo is None or created.utcoffset() is None:
+        raise ValueError("snapshot creation timestamp must include a timezone")
+    reconciliation_source = manifest.get("reconciliation_reference_source")
+    reconciliation_sources = manifest.get("reconciliation_sources")
+    if (
+        not isinstance(reconciliation_source, str) or not reconciliation_source.strip()
+        or not isinstance(reconciliation_sources, list) or not reconciliation_sources
+        or any(not isinstance(source, str) or not source.strip() for source in reconciliation_sources)
+        or len(reconciliation_sources) != len(set(reconciliation_sources))
+        or reconciliation_source not in reconciliation_sources
+        or not set(source_ids).issubset(reconciliation_sources)
+    ):
+        raise ValueError("snapshot reconciliation provenance is inconsistent")
     digest = canonical_v2_sha256(records)
     if digest != manifest.get("content_sha256"):
         raise ValueError("snapshot content digest verification failed")
