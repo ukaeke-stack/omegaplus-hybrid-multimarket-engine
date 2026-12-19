@@ -242,7 +242,7 @@
     }
     const dateShift = event.target.closest("[data-date-shift]");
     if (dateShift) {
-      const input = $("ow-date"), date = input && input.value ? new Date(input.value + "T12:00:00") : new Date();
+      const input = $("ow-date"), date = input && input.value ? new Date(input.value + "T12:00:00") : new Date(lagosDateInputValue() + "T12:00:00");
       date.setDate(date.getDate() + Number(dateShift.dataset.dateShift));
       if (input) input.value = date.getFullYear()+"-"+String(date.getMonth()+1).padStart(2,"0")+"-"+String(date.getDate()).padStart(2,"0");
     }
