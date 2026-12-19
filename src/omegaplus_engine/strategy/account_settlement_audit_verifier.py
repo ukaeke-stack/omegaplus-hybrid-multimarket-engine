@@ -45,6 +45,7 @@ class AccountSettlementAuditVerifier:
                 raise PermissionError("settlement fixture binding is missing or inconsistent")
             proofs.append({
                 "settlement_id":row["settlement_id"], "forecast_id":row["forecast_id"],
+                "canonical_match_id":row["canonical_match_id"],
                 "account_id":account_id, "verification":"verified",
                 "verified_source_ids":sorted(sources), "independence_group_ids":sorted(groups),
                 "home_goals":row["home_goals"], "away_goals":row["away_goals"],
