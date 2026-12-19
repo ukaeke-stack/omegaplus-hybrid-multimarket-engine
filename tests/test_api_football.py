@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import hashlib
 import json
 from urllib.error import HTTPError
 from io import BytesIO
@@ -528,3 +529,77 @@ def test_http_provider_errors_retain_status_code_for_retry_policy(status_code):
     assert error.value.status_code == status_code
     assert "private body" not in str(error.value)
     assert "private-key" not in str(error.value)
+
+
+def test_page_evidence_preserves_exact_response_bytes_without_credentials():
+    raw = json.dumps({
+        "errors": [], "paging": {"current": 1, "total": 1},
+        "response": [fixture(fixture_id=4321)],
+    }, separators=(",", ":")).encode("utf-8")
+
+    class EvidenceResponse(FakeResponse):
+        status = 200
+        headers = {
+            "content-type": "application/json",
+            "date": "Sat, 19 Dec 2026 10:00:00 GMT",
+            "x-ratelimit-requests-remaining": "99",
+            "set-cookie": "must-not-be-retained",
+            "authorization": "must-not-be-retained",
+        }
+
+        def __init__(self):
+            self.payload = raw
+
+    requests = []
+    client = ApiFootballClient(
+        "sensitive-test-key", opener=lambda request, timeout: (requests.append(request) or EvidenceResponse()),
+        sleep=lambda _: None,
+    )
+    rows, total_pages, evidence = client.fetch_completed_fixtures_page_with_evidence("2026-12-19")
+
+    assert len(rows) == 1
+    assert total_pages == 1
+    assert evidence.raw_body == raw
+    assert evidence.sha256 == hashlib.sha256(raw).hexdigest()
+    assert evidence.status_code == 200
+    assert evidence.retrieved_at_utc.tzinfo is not None
+    assert "sensitive-test-key" not in evidence.request_url
+    assert "sensitive-test-key" not in requests[0].full_url
+    assert dict(evidence.response_headers) == {
+        "content-type": "application/json",
+        "date": "Sat, 19 Dec 2026 10:00:00 GMT",
+        "x-ratelimit-requests-remaining": "99",
+    }
+    with pytest.raises((AttributeError, TypeError)):
+        evidence.status_code = 500
+
+
+def test_page_evidence_tracks_successful_response_after_retry():
+    raw = json.dumps({
+        "errors": [], "paging": {"current": 1, "total": 1}, "response": [],
+    }).encode("utf-8")
+    attempts = []
+
+    def opener(request, timeout):
+        attempts.append(request)
+        if len(attempts) == 1:
+            raise HTTPError(request.full_url, 503, "temporary", None, None)
+        return FakeResponse(json.loads(raw.decode("utf-8")))
+
+    client = ApiFootballClient("test-key", opener=opener, sleep=lambda _: None)
+    _, _, evidence = client.fetch_completed_fixtures_page_with_evidence("2026-12-19")
+    assert len(attempts) == 2
+    assert evidence.raw_body == raw
+    assert evidence.sha256 == hashlib.sha256(raw).hexdigest()
+    assert evidence.status_code == 200
+
+
+def test_existing_page_api_remains_backward_compatible():
+    client = ApiFootballClient(
+        "test-key",
+        opener=lambda request, timeout: FakeResponse({
+            "errors": [], "paging": {"current": 1, "total": 1}, "response": [],
+        }),
+        sleep=lambda _: None,
+    )
+    assert client.fetch_completed_fixtures_page("2026-12-19") == ([], 1)
