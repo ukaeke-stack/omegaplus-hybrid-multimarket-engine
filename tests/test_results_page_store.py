@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from omegaplus_engine.data.results_page_store import ResultsPageStore
+from omegaplus_engine.data.match_store import CanonicalMatchStore
 
 
 NOW = datetime(2026, 12, 19, 12, tzinfo=timezone.utc)
@@ -57,6 +58,10 @@ def test_identical_page_replay_is_idempotent(tmp_path):
 
     assert first["status"] == "committed"
     assert first["newly_recorded"] == 1
+    canonical = CanonicalMatchStore(store.path)
+    assert canonical.observation_count() == 1
+    assert canonical.all_observations()[0]["match_id"] == "fixture-1"
+    canonical.close()
     assert replay["status"] == "replayed"
     assert replay["replayed"] == 1
     assert store.cursor()["completed"] == 1
@@ -76,6 +81,7 @@ def test_crash_before_cursor_update_rolls_back_receipt_and_observations(tmp_path
     with sqlite3.connect(store.path) as db:
         assert db.execute("SELECT COUNT(*) FROM results_page_receipts").fetchone()[0] == 0
         assert db.execute("SELECT COUNT(*) FROM results_page_observations").fetchone()[0] == 0
+        assert db.execute("SELECT COUNT(*) FROM match_observations").fetchone()[0] == 0
 
     result = commit(store, lease)
     assert result["status"] == "committed"
@@ -96,6 +102,10 @@ def test_changed_later_page_payload_is_retained_as_correction(tmp_path):
     with sqlite3.connect(store.path) as db:
         assert db.execute("SELECT COUNT(*) FROM results_page_receipts").fetchone()[0] == 2
         assert db.execute("SELECT COUNT(*) FROM results_page_observations").fetchone()[0] == 2
+        assert db.execute("SELECT COUNT(*) FROM match_observations").fetchone()[0] == 2
+    canonical = CanonicalMatchStore(store.path)
+    assert [row["home_goals"] for row in canonical.all_observations()] == [2, 3]
+    canonical.close()
 
 
 def test_stale_lease_generation_cannot_commit(tmp_path):
@@ -139,6 +149,7 @@ def test_same_result_under_new_page_receipt_is_not_duplicated(tmp_path):
     with sqlite3.connect(store.path) as db:
         assert db.execute("SELECT COUNT(*) FROM results_page_receipts").fetchone()[0] == 2
         assert db.execute("SELECT COUNT(*) FROM results_page_observations").fetchone()[0] == 1
+        assert db.execute("SELECT COUNT(*) FROM match_observations").fetchone()[0] == 1
 
 
 def test_invalid_later_observation_rolls_back_earlier_fixture_insert(tmp_path):
