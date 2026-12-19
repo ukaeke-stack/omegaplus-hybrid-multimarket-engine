@@ -216,14 +216,59 @@ def execute_claimed_shadow_run(
     if isinstance(probability, bool) or not isinstance(probability, (int, float)) or not math.isfinite(float(probability)) or not 0 <= float(probability) <= 1:
         raise ValueError("model did not produce a valid Over 2.5 probability")
 
-    forecast_id = issue_shadow_forecast(
-        shadow_ledger, operations_journal, run_id=run_id, source=source,
-        fixture_id=fixture.match_id, competition_id=fixture.competition_id,
-        kickoff_utc=kickoff, issued_at_utc=now, data_observed_at_utc=observed,
-        maximum_data_age=maximum_feed_age, over25_probability=float(probability),
-        model_sha256=model_sha, dataset_sha256=snapshot.content_sha256,
-        model_lifecycle="research_only", model_artifact_verified=True,
-        dataset_snapshot_verified=True, attempt=attempt,
+    # The intent lives beside the durable claim. It makes retries deterministic
+    # even though the forecast ledger and operations journal are separate stores.
+    intent_payload = {
+        "claim_id": claim_id, "run_id": run_id, "fixture_id": fixture.match_id,
+        "competition_id": fixture.competition_id, "kickoff_utc": kickoff.isoformat(),
+        "market": "over_2_5_goals", "probability": float(probability),
+        "model_sha256": model_sha, "dataset_sha256": snapshot.content_sha256,
+    }
+    intent_encoded = json.dumps(intent_payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    intent_sha = hashlib.sha256(intent_encoded.encode("utf-8")).hexdigest()
+    fixture_run_ledger.record_execution_intent(claim_id, intent_sha, now)
+
+    receipt = fixture_run_ledger.get_execution_receipt(claim_id)
+    if receipt is not None:
+        for key, expected in (
+            ("model_sha256", model_sha), ("dataset_sha256", snapshot.content_sha256),
+            ("over25_probability", float(probability)),
+        ):
+            if receipt.get(key) != expected:
+                raise ValueError("stored execution receipt does not match verified inputs")
+        return {
+            "forecast_id": receipt["forecast_id"], "claim_id": claim_id,
+            "fixture_id": fixture.match_id, "market": "over_2_5_goals",
+            "probability": float(probability), "model_sha256": model_sha,
+            "dataset_sha256": snapshot.content_sha256,
+            "lifecycle_status": "research_only", "status": "shadow_forecast_recovered",
+        }
+
+    existing = shadow_ledger.get_forecast_for_fixture(fixture.match_id)
+    if existing is not None:
+        expected = {
+            "competition_id": fixture.competition_id, "kickoff_utc": kickoff.isoformat().replace("+00:00", "Z"),
+            "over25_probability": float(probability), "model_sha256": model_sha,
+            "dataset_sha256": snapshot.content_sha256, "market": "over_2_5_goals",
+        }
+        if any(existing.get(key) != value for key, value in expected.items()):
+            raise ValueError("existing forecast conflicts with the verified execution intent")
+        forecast_id = existing["forecast_id"]
+    else:
+        forecast_id = issue_shadow_forecast(
+            shadow_ledger, operations_journal, run_id=run_id, source=source,
+            fixture_id=fixture.match_id, competition_id=fixture.competition_id,
+            kickoff_utc=kickoff, issued_at_utc=now, data_observed_at_utc=observed,
+            maximum_data_age=maximum_feed_age, over25_probability=float(probability),
+            model_sha256=model_sha, dataset_sha256=snapshot.content_sha256,
+            model_lifecycle="research_only", model_artifact_verified=True,
+            dataset_snapshot_verified=True, attempt=attempt,
+        )
+
+    fixture_run_ledger.record_execution_receipt(
+        claim_id=claim_id, forecast_id=forecast_id, model_sha256=model_sha,
+        dataset_sha256=snapshot.content_sha256, over25_probability=float(probability),
+        recorded_at_utc=now,
     )
     return {
         "forecast_id": forecast_id, "claim_id": claim_id, "fixture_id": fixture.match_id,
