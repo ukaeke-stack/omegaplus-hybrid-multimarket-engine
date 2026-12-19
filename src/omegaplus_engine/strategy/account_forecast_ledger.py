@@ -5,6 +5,7 @@ import base64
 import hashlib
 import json
 import sqlite3
+from datetime import datetime, timezone
 from typing import Any
 
 
@@ -91,6 +92,16 @@ class AccountScopedForecastLedger:
             raise ValueError(f"{field} must be non-empty")
         return value.strip()
 
+    @staticmethod
+    def _utc_timestamp(value: str, field: str) -> datetime:
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError(f"{field} must be an ISO-8601 timestamp") from exc
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise ValueError(f"{field} must be timezone-aware")
+        return parsed.astimezone(timezone.utc)
+
     def record_published_forecast(
         self, account_id: str, market_id: str, candidate_id: str,
         forecast_id: str, published_at_utc: str, payload: dict[str, Any],
@@ -175,14 +186,10 @@ class AccountScopedForecastLedger:
             (home_team,"home_team"),(away_team,"away_team"),(kickoff_utc,"kickoff_utc"),
             (mapping_provenance,"mapping_provenance"),(reviewed_by,"reviewed_by"),
             (bound_at_utc,"bound_at_utc"))]
-        from datetime import datetime
-        for name, value in (("kickoff_utc", values[6]), ("bound_at_utc", values[9])):
-            try:
-                parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-            except ValueError as exc:
-                raise ValueError(f"{name} must be an ISO-8601 timestamp") from exc
-            if parsed.tzinfo is None or parsed.utcoffset() is None:
-                raise ValueError(f"{name} must be timezone-aware")
+        kickoff = self._utc_timestamp(values[6], "kickoff_utc")
+        bound_at = self._utc_timestamp(values[9], "bound_at_utc")
+        if bound_at > kickoff:
+            raise ValueError("reviewed fixture binding must be recorded no later than kickoff")
         forecast = self.get_published_forecast_for_account(values[0], values[1])
         if forecast is None:
             raise ValueError("fixture binding forecast does not belong to this account")
@@ -243,13 +250,10 @@ class AccountScopedForecastLedger:
         binding = self.get_fixture_binding_for_account(account_id, forecast_id)
         if not binding or binding["canonical_match_id"] != canonical_match_id:
             raise ValueError("settlement fixture does not match reviewed account binding")
-        from datetime import datetime
-        try:
-            settled_at = datetime.fromisoformat(settled_at_utc.replace("Z", "+00:00"))
-        except ValueError as exc:
-            raise ValueError("settled_at_utc must be an ISO-8601 timestamp") from exc
-        if settled_at.tzinfo is None or settled_at.utcoffset() is None:
-            raise ValueError("settled_at_utc must be timezone-aware")
+        settled_at = self._utc_timestamp(settled_at_utc, "settled_at_utc")
+        kickoff = self._utc_timestamp(binding["kickoff_utc"], "kickoff_utc")
+        if settled_at < kickoff:
+            raise ValueError("settlement timestamp cannot precede fixture kickoff")
         provenance_json = json.dumps(source_provenance, sort_keys=True, separators=(",", ":"), allow_nan=False)
         values = (
             account_id, settlement_id, forecast_id, market_id, candidate_id,
