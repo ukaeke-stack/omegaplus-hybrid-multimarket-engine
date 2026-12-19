@@ -273,3 +273,24 @@ def test_statistics_candidate_reader_sees_new_canonical_page_results(tmp_path):
     assert fixture_ids == [123456]
     assert invalid_ids == 0
     canonical.close()
+
+
+
+def test_released_page_lease_can_be_reclaimed_with_new_generation(tmp_path):
+    store, first_lease = setup_store(tmp_path)
+    token, generation = first_lease
+    store.release_lease(token=token, generation=generation, now=NOW)
+    second_lease = store.claim_lease(now=NOW + timedelta(seconds=1))
+    assert second_lease is not None
+    assert second_lease[1] > generation
+
+
+def test_stale_generation_cannot_release_newer_page_lease(tmp_path):
+    store, old_lease = setup_store(tmp_path)
+    new_lease = store.claim_lease(now=NOW + timedelta(seconds=31))
+    assert new_lease is not None
+    with pytest.raises(RuntimeError, match="stale or expired"):
+        store.release_lease(
+            token=old_lease[0], generation=old_lease[1],
+            now=NOW + timedelta(seconds=32),
+        )
