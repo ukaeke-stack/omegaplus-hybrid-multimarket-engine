@@ -12,6 +12,10 @@ import threading
 from typing import Mapping
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.results_verification import (
+    ResultSourceTrustPolicy,
+    reconcile_result_sources,
+)
 from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.promotion import ProspectiveShadowEvidence
 
@@ -538,32 +542,76 @@ class ShadowForecastLedger:
                 if retrieved < settled:
                     raise ValueError("retrieval timestamp precedes settlement timestamp")
                 if row["source_provenance"].startswith("verified-consensus:"):
-                    provenance = json.loads(row["source_provenance"][len("verified-consensus:"):])
+                    raw_provenance = row["source_provenance"][len("verified-consensus:"):]
+                    provenance = json.loads(raw_provenance)
+                    if not isinstance(provenance, dict) or _json(provenance) != raw_provenance:
+                        raise ValueError("verified consensus provenance is not canonical JSON")
                     records = provenance.get("evidence_records")
                     source_ids = provenance.get("source_ids")
+                    policy_version = provenance.get("policy_version")
                     if not isinstance(records, list) or len(records) < 2:
                         raise ValueError("verified consensus evidence snapshot is incomplete")
-                    if not isinstance(source_ids, list) or len(source_ids) < 2:
-                        raise ValueError("verified consensus source IDs are incomplete")
-                    if sorted(set(source_ids)) != source_ids or sorted(
-                        item.get("source_id") for item in records
-                        if isinstance(item, dict)
-                    ) != source_ids:
-                        raise ValueError("verified consensus source IDs do not match evidence")
-                    scores = {(item.get("home_goals"), item.get("away_goals")) for item in records}
-                    identities = {
-                        (item.get("match_id"), item.get("competition"), item.get("home_team"),
-                         item.get("away_team"), item.get("kickoff_utc")) for item in records
-                    }
-                    if len(scores) != 1 or len(identities) != 1:
-                        raise ValueError("verified consensus evidence disagrees on fixture or score")
-                    home_goals, away_goals = next(iter(scores))
-                    if (int(home_goals) + int(away_goals) >= 3) != bool(row["outcome"]):
-                        raise ValueError("settlement outcome does not match verified score evidence")
-                    if provenance.get("consensus_fingerprint") != "sha256:" + "0" * 64 and not re.fullmatch(
-                        r"sha256:[0-9a-f]{64}", str(provenance.get("consensus_fingerprint", ""))
+                    if (
+                        not isinstance(source_ids, list)
+                        or len(source_ids) < 2
+                        or any(not isinstance(source, str) or not source.strip() for source in source_ids)
+                        or source_ids != sorted(set(source_ids))
                     ):
-                        raise ValueError("verified consensus fingerprint is malformed")
+                        raise ValueError("verified consensus source IDs are invalid")
+                    if not isinstance(policy_version, str) or not policy_version.strip():
+                        raise ValueError("verified consensus policy version is missing")
+                    evidence_records = []
+                    for index, item in enumerate(records):
+                        if not isinstance(item, dict):
+                            raise ValueError(f"verified consensus evidence record {index} is invalid")
+                        source_id = item.get("source_id")
+                        if not isinstance(source_id, str) or not source_id.strip():
+                            raise ValueError(f"verified consensus evidence record {index} has no source ID")
+                        home_goals = item.get("home_goals")
+                        away_goals = item.get("away_goals")
+                        for name, value in (("home_goals", home_goals), ("away_goals", away_goals)):
+                            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                                raise ValueError(f"verified consensus evidence {name} is invalid")
+                        evidence_records.append(MatchRecord(
+                            match_id=item["match_id"],
+                            competition=item["competition"],
+                            home_team=item["home_team"],
+                            away_team=item["away_team"],
+                            kickoff_utc=datetime.fromisoformat(
+                                item["kickoff_utc"].replace("Z", "+00:00")
+                            ),
+                            home_goals=home_goals,
+                            away_goals=away_goals,
+                            source=source_id,
+                            retrieved_at_utc=datetime.fromisoformat(
+                                item["retrieved_at_utc"].replace("Z", "+00:00")
+                            ),
+                        ))
+                    if sorted(record.source for record in evidence_records) != source_ids:
+                        raise ValueError("verified consensus source IDs do not match evidence")
+                    policy = ResultSourceTrustPolicy(
+                        trusted_source_ids=frozenset(source_ids),
+                        minimum_independent_sources=2,
+                        policy_version=policy_version,
+                    )
+                    consensus = reconcile_result_sources(evidence_records, policy)
+                    if provenance.get("consensus_fingerprint") != consensus.consensus_fingerprint:
+                        raise ValueError("verified consensus fingerprint does not match reconstructed evidence")
+                    canonical = consensus.match_record
+                    forecast = next(item for item in forecasts if item["match_id"] == key)
+                    expected_kickoff = datetime.fromisoformat(
+                        forecast["kickoff_utc"].replace("Z", "+00:00")
+                    )
+                    if (
+                        canonical.match_id != key
+                        or canonical.competition != forecast["competition"]
+                        or canonical.home_team != forecast["home_team"]
+                        or canonical.away_team != forecast["away_team"]
+                        or canonical.kickoff_utc != expected_kickoff
+                    ):
+                        raise ValueError("verified consensus fixture does not match frozen forecast")
+                    if (canonical.home_goals + canonical.away_goals >= 3) != bool(row["outcome"]):
+                        raise ValueError("settlement outcome does not match reconstructed consensus score")
             except (TypeError, ValueError, KeyError, json.JSONDecodeError) as exc:
                 errors.append({"match_id": key, "record": "settlement", "error": str(exc)})
         return {
