@@ -88,3 +88,45 @@ def test_malformed_cursor_is_rejected():
         ledger.list_forecasts_page_for_account(
             "acct-a", "over_2_5", "champion", cursor="not-a-valid-cursor"
         )
+
+
+def test_fixture_binding_must_be_reviewed_no_later_than_kickoff():
+    ledger = AccountScopedForecastLedger()
+    ledger.record_published_forecast(
+        "acct-a", "over_2_5", "candidate", "forecast-1",
+        "2026-12-17T10:00:00Z", {"probability": 0.7},
+    )
+    with pytest.raises(ValueError, match="no later than kickoff"):
+        ledger.record_fixture_binding(
+            "acct-a", "forecast-1", canonical_match_id="match-1",
+            competition="League", home_team="Home", away_team="Away",
+            kickoff_utc="2026-12-17T12:00:00Z",
+            mapping_provenance="reviewed-map", reviewed_by="reviewer",
+            bound_at_utc="2026-12-17T12:01:00Z",
+        )
+    ledger.close()
+
+
+def test_verified_settlement_timestamp_cannot_precede_kickoff():
+    ledger = AccountScopedForecastLedger()
+    ledger.record_published_forecast(
+        "acct-a", "over_2_5", "candidate", "forecast-1",
+        "2026-12-17T10:00:00Z", {"probability": 0.7},
+    )
+    ledger.record_fixture_binding(
+        "acct-a", "forecast-1", canonical_match_id="match-1",
+        competition="League", home_team="Home", away_team="Away",
+        kickoff_utc="2026-12-17T12:00:00Z",
+        mapping_provenance="reviewed-map", reviewed_by="reviewer",
+        bound_at_utc="2026-12-17T10:30:00Z",
+    )
+    with pytest.raises(ValueError, match="cannot precede fixture kickoff"):
+        ledger.record_verified_settlement(
+            account_id="acct-a", settlement_id="settlement-1",
+            forecast_id="forecast-1", market_id="over_2_5",
+            candidate_id="candidate", canonical_match_id="match-1",
+            home_goals=2, away_goals=1, outcome=1,
+            settled_at_utc="2026-12-17T11:59:59Z",
+            source_provenance={"verified_source_ids": ["source-a", "source-b"]},
+        )
+    ledger.close()
