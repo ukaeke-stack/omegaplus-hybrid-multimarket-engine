@@ -67,3 +67,35 @@ def test_unknown_permission_and_empty_scope_are_denied():
 def test_unknown_role_claim_fails_closed_without_raising():
     malformed = principal(Role.AUDITOR, roles=frozenset({"unknown_admin_role"}))
     assert not allowed(malformed, Permission.AUDIT_READ, account_id="account-a")
+
+
+
+def test_malformed_principal_claims_fail_closed():
+    malformed = Principal(
+        subject_id=123,
+        roles=frozenset({Role.SUPER_ADMIN}),
+        account_scopes=frozenset({"account-a"}),
+        active=True,
+        mfa_verified=True,
+    )
+    assert not allowed(malformed, Permission.AUDIT_READ, account_id="account-a")
+
+    malformed_scope = Principal(
+        subject_id="admin-1",
+        roles=frozenset({Role.SUPER_ADMIN}),
+        account_scopes=frozenset({None}),
+        active=True,
+        mfa_verified=True,
+    )
+    assert not allowed(malformed_scope, Permission.AUDIT_READ, account_id="account-a")
+
+
+def test_non_frozenset_claim_collections_fail_closed():
+    malformed = Principal(
+        subject_id="admin-1",
+        roles={Role.SUPER_ADMIN},
+        account_scopes=frozenset({"account-a"}),
+        active=True,
+        mfa_verified=True,
+    )
+    assert not allowed(malformed, Permission.AUDIT_READ, account_id="account-a")
