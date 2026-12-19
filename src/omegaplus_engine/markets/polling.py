@@ -186,9 +186,12 @@ class ProviderPollingRegistry:
                 "WHERE lease_until IS NOT NULL AND lease_until > ? LIMIT 1",
                 (stamp,),
             ).fetchone()
-            if active is not None:
+            active_cycle = db.execute(
+                "SELECT worker_instance_id FROM provider_poll_worker_cycles LIMIT 1"
+            ).fetchone()
+            if active is not None or active_cycle is not None:
                 db.rollback()
-                raise RuntimeError("provider workers still hold active leases")
+                raise RuntimeError("provider workers still hold active leases or cycles")
             db.execute(
                 "INSERT INTO provider_poll_maintenance "
                 "(singleton,maintenance_token,owner,requested_at) VALUES (1,?,?,?)",
