@@ -174,3 +174,39 @@ def test_adapter_rejects_boolean_report_outcome_instead_of_integer():
             fold_assignments={"match-1": "fold-1"},
         )
     ledger.close()
+
+
+def test_adapter_rejects_fold_assignment_keys_that_collide_after_normalization():
+    ledger = AccountScopedForecastLedger()
+    evidence = _verified_fixture(ledger)
+    with pytest.raises(ValueError, match="collide after whitespace normalization"):
+        build_verified_account_binary_forecasts(
+            ledger, _verifier(ledger), account_id="acct", market_id="over_2_5",
+            candidate_id="candidate", settlement_evidence=evidence,
+            fold_assignments={"match-1": "fold-1", " match-1 ": "fold-2"},
+        )
+    ledger.close()
+
+
+def test_adapter_rejects_boolean_outcome_in_verifier_proof(monkeypatch):
+    ledger = AccountScopedForecastLedger()
+    _verified_fixture(ledger)
+    verifier = _verifier(ledger)
+    monkeypatch.setattr(
+        verifier,
+        "verify_account_settlements",
+        lambda **kwargs: {
+            "status": "verified_audit_backed",
+            "verified_settlements": [{
+                "forecast_id": "forecast-1", "canonical_match_id": "match-1",
+                "account_id": "acct", "verification": "verified", "outcome": True,
+            }],
+        },
+    )
+    with pytest.raises(ValueError, match="integer binary value"):
+        build_verified_account_binary_forecasts(
+            ledger, verifier, account_id="acct", market_id="over_2_5",
+            candidate_id="candidate", settlement_evidence=[],
+            fold_assignments={"match-1": "fold-1"},
+        )
+    ledger.close()
