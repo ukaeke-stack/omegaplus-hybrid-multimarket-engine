@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
 
@@ -72,7 +73,7 @@ def derive_statistic_market_target(
     """Settle one research target from a coherent API-Football statistics snapshot."""
     if not isinstance(contract, StatisticMarketContract):
         raise ValueError("contract must be a StatisticMarketContract")
-    if contract.metric_code not in SUPPORTED_STATISTIC_METRICS:
+    if not isinstance(contract.metric_code, str) or contract.metric_code not in SUPPORTED_STATISTIC_METRICS:
         raise ValueError("unsupported statistic metric code")
     if contract.selection not in {"over", "under"}:
         raise ValueError("selection must be over or under")
@@ -116,6 +117,12 @@ def derive_statistic_market_target(
             raise ValueError(f"observation {index} has an invalid team_id")
         if not isinstance(retrieved, str) or not retrieved.strip():
             raise ValueError(f"observation {index} has an invalid retrieval timestamp")
+        try:
+            parsed_retrieved = datetime.fromisoformat(retrieved.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError(f"observation {index} has an invalid retrieval timestamp") from exc
+        if parsed_retrieved.tzinfo is None or parsed_retrieved.utcoffset() is None:
+            raise ValueError(f"observation {index} retrieval timestamp must be timezone-aware")
         if metric is not None and not isinstance(metric, str):
             raise ValueError(f"observation {index} has an invalid metric_code")
         if numeric is not None and (
@@ -177,6 +184,8 @@ def derive_statistic_market_targets(
     """Derive multiple independent statistic-market labels from one snapshot."""
     if not isinstance(contracts, tuple) or not contracts:
         raise ValueError("contracts must be a non-empty tuple")
+    if any(not isinstance(item, StatisticMarketContract) for item in contracts):
+        raise ValueError("contracts entries must be StatisticMarketContract values")
     if len(set(contracts)) != len(contracts):
         raise ValueError("duplicate statistic market contracts are not allowed")
     return tuple(
