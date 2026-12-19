@@ -65,3 +65,75 @@ def test_attestation_rejects_capture_digest_mismatch():
 def test_attestation_rejects_short_internal_secret():
     with pytest.raises(ValueError, match="32 bytes"):
         sign_api_football_capture(_evidence(), key_id="key", secret=b"short")
+
+
+def test_capture_attestation_verifies_into_account_final_result():
+    from omegaplus_engine.data.ingest import MatchRecord
+    from omegaplus_engine.strategy.account_final_result_evidence import AccountAuthenticatedFinalResult
+
+    kickoff = datetime(2026, 12, 18, 18, 0, tzinfo=UTC)
+    response = {
+        "errors": [],
+        "response": [{
+            "fixture": {"id": 123, "date": kickoff.isoformat(), "status": {"short": "FT"}},
+            "league": {"name": "Test League"},
+            "teams": {"home": {"name": "Home"}, "away": {"name": "Away"}},
+            "goals": {"home": 2, "away": 1},
+        }],
+    }
+    raw = json.dumps(response, separators=(",", ":")).encode()
+    evidence = ApiFootballResponseEvidence(
+        request_url="https://v3.football.api-sports.io/fixtures?date=2026-12-19",
+        request_correlation_id="trusted-correlation", status_code=200,
+        retrieved_at_utc=datetime(2026, 12, 19, 10, 0, tzinfo=UTC),
+        raw_body=raw, sha256=hashlib.sha256(raw).hexdigest(), response_headers=(),
+    )
+    signed = sign_api_football_capture(
+        evidence, key_id="internal-key-1", secret=SECRET,
+        issued_at_utc=datetime(2026, 12, 19, 10, 1, tzinfo=UTC),
+    )
+    verified = HMACResultEvidenceVerifier({("api-football", "internal-key-1"): SECRET}).verify(
+        source_id=signed.source_id, key_id=signed.key_id, timestamp=signed.timestamp,
+        signature_hex=signed.signature_hex, raw_body=signed.raw_body,
+        now=datetime(2026, 12, 19, 10, 1, tzinfo=UTC),
+    )
+    record = MatchRecord(
+        match_id="api-football:123", kickoff_utc=kickoff, competition="Test League",
+        home_team="Home", away_team="Away", home_goals=2, away_goals=1,
+        source="api-football", retrieved_at_utc=evidence.retrieved_at_utc,
+    )
+    result = AccountAuthenticatedFinalResult(
+        canonical_match_id="api-football:123", competition="Test League",
+        home_team="Home", away_team="Away", kickoff_utc=kickoff, final_status="FT",
+        match_record=record, provider_payload=verified,
+    )
+    assert result.match_record.home_goals == 2
+    assert verified.sha256 == hashlib.sha256(signed.raw_body).hexdigest()
+
+
+def test_capture_attestation_rejects_tampered_embedded_response_even_with_recomputed_digest():
+    from dataclasses import replace
+    from omegaplus_engine.data.ingest import MatchRecord
+    from omegaplus_engine.strategy.account_final_result_evidence import AccountAuthenticatedFinalResult
+
+    signed = sign_api_football_capture(
+        _evidence(), key_id="internal-key-1", secret=SECRET,
+        issued_at_utc=datetime(2026, 12, 19, 10, 1, tzinfo=UTC),
+    )
+    verified = HMACResultEvidenceVerifier({("api-football", "internal-key-1"): SECRET}).verify(
+        source_id=signed.source_id, key_id=signed.key_id, timestamp=signed.timestamp,
+        signature_hex=signed.signature_hex, raw_body=signed.raw_body,
+        now=datetime(2026, 12, 19, 10, 1, tzinfo=UTC),
+    )
+    record = MatchRecord(
+        match_id="api-football:123", kickoff_utc=datetime(2026, 12, 18, 18, 0, tzinfo=UTC),
+        competition="Test League", home_team="Home", away_team="Away",
+        home_goals=2, away_goals=1, source="api-football",
+        retrieved_at_utc=datetime(2026, 12, 19, 10, 0, tzinfo=UTC),
+    )
+    with pytest.raises(PermissionError, match="signed provider payload"):
+        AccountAuthenticatedFinalResult(
+            canonical_match_id="api-football:123", competition="Test League",
+            home_team="Home", away_team="Away", kickoff_utc=record.kickoff_utc,
+            final_status="FT", match_record=record, provider_payload=verified,
+        )
