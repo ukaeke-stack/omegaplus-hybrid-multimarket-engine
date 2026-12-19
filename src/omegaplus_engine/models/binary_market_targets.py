@@ -39,6 +39,10 @@ def derive_binary_market_outcome(market_id: str, home_goals: int, away_goals: in
         )
     targets = derive_market_targets(home_goals, away_goals)
     value = targets[target_key]
+    if market_id == "both_teams_to_score":
+        if value not in {"yes", "no"}:
+            raise TypeError(f"configured target for {market_id} is not yes/no")
+        return value == "yes"
     if not isinstance(value, bool):
         raise TypeError(f"configured target for {market_id} is not boolean")
     return value
