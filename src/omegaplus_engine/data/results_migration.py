@@ -193,6 +193,23 @@ def migrate_legacy_results(
                              json.dumps(row, sort_keys=True, separators=(",", ":"),
                                         ensure_ascii=False, allow_nan=False)),
                         )
+                # Cursor state is operational state: resume from the same page.
+                if cursor_rows:
+                    current = db.execute(
+                        "SELECT * FROM results_page_cursor WHERE singleton=1"
+                    ).fetchone()
+                    if current is not None:
+                        db.rollback()
+                        raise ValueError("destination results cursor is already initialized")
+                    legacy = cursor_rows[0]
+                    db.execute(
+                        """INSERT INTO results_page_cursor
+                           (singleton,start_date,end_date,current_date,current_page,completed,updated_at)
+                           VALUES (?,?,?,?,?,?,?)""",
+                        (legacy["singleton"], legacy["start_date"], legacy["end_date"],
+                         legacy["current_date"], legacy["current_page"],
+                         legacy["completed"], legacy["updated_at"]),
+                    )
                 db.execute(
                     """INSERT INTO legacy_results_migration_manifest
                        (migration_id,source_digest,match_source_path,scheduler_source_path,
