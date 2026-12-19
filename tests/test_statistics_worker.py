@@ -1,10 +1,13 @@
 from datetime import datetime, timedelta, timezone
+import threading
+import time
 import json
 
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.data.match_store import CanonicalMatchStore
 from omegaplus_engine.data.statistics_worker import StatisticsBackfillWorker
 from omegaplus_engine.data.fixture_statistics import FixtureStatisticsStore
+from omegaplus_engine.data.results_maintenance_lock import results_maintenance_lock
 
 
 START = datetime(2026, 12, 19, 12, tzinfo=timezone.utc)
@@ -219,4 +222,40 @@ def test_worker_is_disabled_by_default_and_makes_no_provider_request(tmp_path):
     )
     result = worker.run_once()
     assert result.status == "disabled_by_configuration"
+    assert client.calls == []
+
+
+
+def test_statistics_worker_waits_for_exclusive_results_maintenance_lock(tmp_path):
+    clock = Clock()
+    client = FakeClient(statistics_response())
+    match_db = tmp_path / "matches.sqlite"
+    scheduler_db = tmp_path / "scheduler.sqlite"
+    seed_completed_match(match_db)
+    worker = StatisticsBackfillWorker(
+        match_database=match_db,
+        statistics_database=tmp_path / "statistics.sqlite",
+        scheduler_database=scheduler_db,
+        interval_seconds=1,
+        lease_seconds=60,
+        client_factory=lambda: client,
+        clock=clock,
+        enabled=False,
+    )
+
+    finished = threading.Event()
+    result_holder = []
+
+    with results_maintenance_lock(scheduler_db, exclusive=True):
+        thread = threading.Thread(
+            target=lambda: (result_holder.append(worker.run_once()), finished.set()),
+            daemon=True,
+        )
+        thread.start()
+        time.sleep(0.15)
+        assert not finished.is_set()
+
+    thread.join(5)
+    assert finished.is_set()
+    assert result_holder[0].status == "disabled_by_configuration"
     assert client.calls == []

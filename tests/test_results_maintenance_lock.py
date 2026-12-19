@@ -4,9 +4,12 @@ import multiprocessing
 from pathlib import Path
 import time
 
+import pytest
+
 from omegaplus_engine.data.results_maintenance_lock import (
     maintenance_lock_path,
     results_maintenance_lock,
+    shared_worker_operation,
 )
 
 
@@ -75,3 +78,35 @@ def test_new_worker_cannot_enter_during_exclusive_maintenance(tmp_path):
     assert maintenance.exitcode == 0
     assert worker.exitcode == 0
     assert worker_entered.is_set()
+
+
+def test_lock_is_released_when_protected_operation_raises(tmp_path):
+    scheduler = tmp_path / "scheduler.sqlite"
+    with pytest.raises(RuntimeError, match="simulated worker failure"):
+        with results_maintenance_lock(scheduler, exclusive=False):
+            raise RuntimeError("simulated worker failure")
+
+    with results_maintenance_lock(scheduler, exclusive=True, blocking=False):
+        pass
+
+
+def test_shared_worker_decorator_releases_lock_after_exception(tmp_path):
+    scheduler = tmp_path / "scheduler.sqlite"
+
+    class Worker:
+        scheduler_database = scheduler
+
+        @shared_worker_operation
+        def run_once(self):
+            raise RuntimeError("simulated provider or persistence failure")
+
+    with pytest.raises(RuntimeError, match="simulated provider"):
+        Worker().run_once()
+
+    with results_maintenance_lock(scheduler, exclusive=True, blocking=False):
+        pass
+
+
+def test_memory_scheduler_database_is_rejected(tmp_path):
+    with pytest.raises(ValueError, match="file-backed"):
+        maintenance_lock_path(":memory:")
