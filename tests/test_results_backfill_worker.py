@@ -124,15 +124,6 @@ def test_results_worker_extends_completed_cursor_when_new_local_day_arrives(tmp_
     assert worker.cursor.current()["completed"] == 1
 
     clock.advance(24 * 60 * 60)
-    worker.cursor.initialize(
-        start_date=worker.start_date,
-        today=clock().astimezone(__import__("zoneinfo").ZoneInfo("Africa/Lagos")).date(),
-        now=clock(),
-    )
-    refreshed_cursor = worker.cursor.current()
-    assert refreshed_cursor["current_date"] == "2026-12-20"
-    assert refreshed_cursor["end_date"] == "2026-12-20"
-    assert refreshed_cursor["completed"] == 0
     second = worker.run_once()
     assert second.status == "page_imported", second.error_code
     assert second.requested_date == "2026-12-20"
