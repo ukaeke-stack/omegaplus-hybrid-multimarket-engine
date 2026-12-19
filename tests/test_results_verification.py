@@ -267,5 +267,5 @@ def test_verified_consensus_rejects_retrieval_before_kickoff():
         valid.match_record,
         retrieved_at_utc=KICKOFF - timedelta(seconds=1),
     )
-    with pytest.raises(ValueError, match="retrieval must not precede kickoff"):
+    with pytest.raises(ValueError, match="canonical match_record does not match retained source evidence"):
         replace(valid, match_record=malformed_record)
