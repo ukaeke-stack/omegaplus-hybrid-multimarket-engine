@@ -28,9 +28,9 @@ def _policy():
     )
 
 
-def _authenticated_result(source):
+def _authenticated_result(source, score=(2, 1)):
     secret = (source + "-test-secret-material-32-bytes").encode()
-    raw = json.dumps({"fixture": "match-1", "status": "FT", "score": [2, 1]}).encode()
+    raw = json.dumps({"fixture": "match-1", "status": "FT", "score": list(score)}).encode()
     timestamp = str(int(SETTLED.timestamp()))
     signature = hmac.new(secret, timestamp.encode() + b"." + raw, hashlib.sha256).hexdigest()
     verified = HMACResultEvidenceVerifier({(source, "key-1"): secret}).verify(
@@ -153,19 +153,10 @@ def test_adapter_rejects_conflicting_authenticated_source_scores():
     ledger = AccountScopedForecastLedger()
     evidence, results = _verified_fixture(ledger)
     settlement_id = evidence[0]["settlement_id"]
-    original = results[settlement_id][1]
-    bad_record = MatchRecord(
-        match_id="match-1", kickoff_utc=KICKOFF, competition="Test League",
-        home_team="Home", away_team="Away", home_goals=3, away_goals=1,
-        source="independent-b", retrieved_at_utc=SETTLED,
-    )
-    with pytest.raises(PermissionError, match="signed provider payload"):
-        AccountAuthenticatedFinalResult(
-            canonical_match_id="match-1", competition="Test League",
-            home_team="Home", away_team="Away", kickoff_utc=KICKOFF,
-            final_status="FT", match_record=bad_record, provider_payload=original.provider_payload,
-        )
-    with pytest.raises(PermissionError, match="reconciliation failed"):
+    # Each record is independently authenticated and internally bound to its
+    # signed payload, but the providers disagree on the final score.
+    results[settlement_id][1] = _authenticated_result("independent-b", score=(3, 1))
+    with pytest.raises(PermissionError, match="independent result reconciliation failed"):
         build_verified_account_binary_forecasts(
             ledger, _verifier(ledger), account_id="acct", market_id="over_2_5",
             candidate_id="candidate", settlement_evidence=evidence,
