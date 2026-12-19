@@ -10,6 +10,16 @@ from omegaplus_engine.data.persistent_snapshot import (
 )
 
 
+def _refresh_manifest_checksum(payload):
+    import hashlib
+    import json
+
+    canonical = json.dumps(
+        payload["manifest"], sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
+    payload["manifest_sha256"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def _snapshot():
     row = CanonicalMatchV2(
         match_id="provider-1", competition_id="league-1",
@@ -75,6 +85,7 @@ def test_loader_rejects_naive_manifest_creation_timestamp(tmp_path):
     persist_verified_snapshot(_snapshot(), path, approval_references={"licensed-source": "review-1"})
     payload = json.loads(path.read_text(encoding="utf-8"))
     payload["manifest"]["created_at_utc"] = "2026-01-03T00:00:00"
+    _refresh_manifest_checksum(payload)
     path.write_text(json.dumps(payload), encoding="utf-8")
     with pytest.raises(ValueError, match="must include a timezone"):
         load_verified_snapshot(path)
@@ -87,6 +98,7 @@ def test_loader_rejects_reconciliation_manifest_missing_training_source(tmp_path
     persist_verified_snapshot(_snapshot(), path, approval_references={"licensed-source": "review-1"})
     payload = json.loads(path.read_text(encoding="utf-8"))
     payload["manifest"]["reconciliation_sources"] = ["official", "other-source"]
+    _refresh_manifest_checksum(payload)
     path.write_text(json.dumps(payload), encoding="utf-8")
     with pytest.raises(ValueError, match="reconciliation provenance"):
         load_verified_snapshot(path)
@@ -174,3 +186,43 @@ def test_loader_rejects_reordered_records_even_when_digest_is_order_independent(
     path.write_text(json.dumps(payload), encoding="utf-8")
     with pytest.raises(ValueError, match="canonical kickoff order"):
         load_verified_snapshot(path)
+
+
+
+def test_loader_rejects_modified_approval_reference_without_manifest_checksum_update(tmp_path):
+    import json
+
+    path = tmp_path / "snapshot.json"
+    persist_verified_snapshot(_snapshot(), path, approval_references={"licensed-source": "review-1"})
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["manifest"]["source_approval_references"]["licensed-source"] = "different-review"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="manifest checksum"):
+        load_verified_snapshot(path)
+
+
+def test_loader_rejects_modified_reconciliation_reference_without_manifest_checksum_update(tmp_path):
+    import json
+
+    path = tmp_path / "snapshot.json"
+    persist_verified_snapshot(_snapshot(), path, approval_references={"licensed-source": "review-1"})
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["manifest"]["reconciliation_reference_source"] = "untrusted-source"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="manifest checksum"):
+        load_verified_snapshot(path)
+
+
+
+def test_loader_accepts_legacy_v1_snapshot_without_manifest_checksum(tmp_path):
+    import json
+
+    path = tmp_path / "snapshot.json"
+    persist_verified_snapshot(_snapshot(), path, approval_references={"licensed-source": "review-1"})
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["artifact_version"] = "omegaplus-verified-dataset-artifact-v1"
+    payload.pop("manifest_sha256")
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    loaded, approvals = load_verified_snapshot(path)
+    assert loaded.records == _snapshot().records
+    assert approvals == {"licensed-source": "review-1"}
