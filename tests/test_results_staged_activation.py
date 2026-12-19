@@ -30,11 +30,13 @@ def make_journal(tmp_path):
     stage = tmp_path / ".active.m1.staged"
     backup = tmp_path / "active.sqlite.m1.rollback"
     journal = tmp_path / ".active.m1.activation.json"
+    scheduler = tmp_path / "scheduler.sqlite"
     make_db(active, "old")
     make_db(stage, "new")
     payload = {
         "version": 1,
         "migration_id": "m1",
+        "scheduler_database": str(scheduler.resolve()),
         "active_database": str(active),
         "staged_database": str(stage),
         "backup_database": str(backup),
