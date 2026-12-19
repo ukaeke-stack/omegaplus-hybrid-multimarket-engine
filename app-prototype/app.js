@@ -64,7 +64,7 @@ function renderFixtures(){
  const detail=$("fixture-detail");if(!detail.hidden&&!list.some(f=>f.id===detail.dataset.fixtureId))detail.hidden=true;
 }
 // Explicit bridge for full-workspace handoffs; refreshes the legacy fixture view after it becomes visible.
-window.OmegaLegacyFixtureView = Object.freeze({ refresh: renderFixtures, showFixtures(){go("fixtures");renderFixtures();} });
+window.OmegaLegacyFixtureView = Object.freeze({ refresh: renderFixtures, showView(view){go(view);}, showFixtures(){go("fixtures");renderFixtures();} });
 function renderSelected(){const list=fixtures.filter(f=>selected.has(f.id));$("selected-fixtures").innerHTML=list.length?list.map(row).join(""):'<div class="empty-state">No fixtures selected. Open Fixture Discovery and add fixtures to this research set.</div>';$("builder-total").textContent=list.length;$("builder-subtitle").textContent=list.length?list.length+" fixture(s) in this session.":"No fixtures selected yet.";$("slip-count").textContent=list.length;$("overview-selections").textContent=String(list.length).padStart(2,"0");}
 function renderOverview(){$("overview-fixtures").innerHTML=fixtures.slice(0,3).map(row).join("");$("fixture-count").textContent=fixtures.length;}
 function showDetail(id){
