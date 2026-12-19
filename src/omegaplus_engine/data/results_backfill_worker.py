@@ -7,6 +7,7 @@ from contextlib import closing
 import os
 from pathlib import Path
 import sqlite3
+import threading
 from typing import Callable
 from zoneinfo import ZoneInfo
 
@@ -221,6 +222,7 @@ class ResultsBackfillWorker:
         timezone_name: str = DEFAULT_TIMEZONE,
         client_factory: Callable[[], ApiFootballClient] = ApiFootballClient,
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+        heartbeat_interval_seconds: float = 20.0,
         enabled: bool = False,
     ) -> None:
         if not isinstance(enabled, bool):
@@ -239,11 +241,49 @@ class ResultsBackfillWorker:
         self.timezone_name = timezone_name
         self.client_factory = client_factory
         self.clock = clock
+        self.heartbeat_interval_seconds = float(heartbeat_interval_seconds)
         self.enabled = enabled
         self.polling = ProviderPollingRegistry(
             self.scheduler_database, lease_seconds=lease_seconds
         )
         self.cursor = ResultsBackfillCursor(self.scheduler_database)
+
+    def _heartbeat_fetch(self, client: ApiFootballClient, requested_date: str, page: int, token: str):
+        """Renew the provider lease while a potentially slow page request is in flight."""
+        stop = threading.Event()
+        failures: list[BaseException] = []
+
+        def heartbeat() -> None:
+            while not stop.wait(self.heartbeat_interval_seconds):
+                try:
+                    self.polling.renew(
+                        PROVIDER_ID, lease_token=token, now=self.clock()
+                    )
+                except BaseException as exc:
+                    failures.append(exc)
+                    stop.set()
+                    return
+
+        thread = threading.Thread(
+            target=heartbeat, name="omegaplus-results-lease-heartbeat", daemon=True
+        )
+        thread.start()
+        response = None
+        fetch_error: BaseException | None = None
+        try:
+            response = client.fetch_completed_fixtures_page(
+                requested_date, page=page, timezone_name=self.timezone_name
+            )
+        except BaseException as exc:
+            fetch_error = exc
+        finally:
+            stop.set()
+            thread.join()
+        if failures:
+            raise RuntimeError("results worker lease heartbeat failed") from failures[0]
+        if fetch_error is not None:
+            raise fetch_error
+        return response
 
     def run_once(self) -> ResultsBackfillResult:
         if not self.enabled:
@@ -278,8 +318,8 @@ class ResultsBackfillWorker:
             page = int(cursor["current_page"])
             stage = "provider_fetch"
             client = self.client_factory()
-            fixtures, pages_total = client.fetch_completed_fixtures_page(
-                requested_date, page=page, timezone_name=self.timezone_name
+            fixtures, pages_total = self._heartbeat_fetch(
+                client, requested_date, page, token
             )
             fetched_at = _utc(self.clock())
             if not self.polling.owns_active_lease(
