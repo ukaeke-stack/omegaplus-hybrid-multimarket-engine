@@ -350,5 +350,9 @@ def test_settlement_integrity_audit_detects_persisted_column_and_fingerprint_tam
     )
     tampered = ledger.audit_settlement_integrity(item.market_id, item.candidate_id)
     assert tampered["valid"] is False
-    assert any(\n        "fingerprint mismatch" in error["error"]\n        or "columns do not match payload" in error["error"]\n        for error in tampered["errors"]\n    )
+    assert any(
+        "fingerprint mismatch" in error["error"]
+        or "columns do not match payload" in error["error"]
+        for error in tampered["errors"]
+    )
     ledger.close()
