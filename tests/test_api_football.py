@@ -469,3 +469,47 @@ def test_fixture_to_record_rejects_malformed_fixture_id(bad_fixture_id):
     bad["fixture"]["id"] = bad_fixture_id
     with pytest.raises(ApiFootballError, match="provider ID"):
         fixture_to_record(bad, retrieved_at_utc=NOW)
+
+
+def test_fetch_completed_fixtures_page_returns_one_page_and_total():
+    requests = []
+
+    def opener(request, timeout):
+        requests.append(request)
+        return FakeResponse({
+            "errors": [],
+            "paging": {"current": 2, "total": 3},
+            "response": [fixture(fixture_id=222)],
+        })
+
+    client = ApiFootballClient("test-secret", opener=opener, sleep=lambda _: None)
+    rows, total = client.fetch_completed_fixtures_page(
+        "2026-12-18", page=2, timezone_name="Africa/Lagos"
+    )
+    assert len(rows) == 1
+    assert rows[0]["fixture"]["id"] == 222
+    assert total == 3
+    assert len(requests) == 1
+    assert "page=2" in requests[0].full_url
+    assert "timezone=Africa%2FLagos" in requests[0].full_url
+
+
+def test_fetch_completed_fixtures_page_rejects_inconsistent_pagination():
+    client = ApiFootballClient(
+        "test-secret",
+        opener=lambda request, timeout: FakeResponse({
+            "errors": [],
+            "paging": {"current": 1, "total": 0},
+            "response": [],
+        }),
+        sleep=lambda _: None,
+    )
+    with pytest.raises(ApiFootballError, match="inconsistent pagination"):
+        client.fetch_completed_fixtures_page("2026-12-18", page=1)
+
+
+@pytest.mark.parametrize("page", [0, -1, True, 1.5])
+def test_fetch_completed_fixtures_page_rejects_invalid_page_numbers(page):
+    client = ApiFootballClient("test-secret")
+    with pytest.raises(ValueError, match="positive integer"):
+        client.fetch_completed_fixtures_page("2026-12-18", page=page)
