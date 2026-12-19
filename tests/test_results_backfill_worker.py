@@ -194,3 +194,26 @@ def test_results_worker_renews_lease_during_slow_provider_fetch(tmp_path):
 
     assert result.status == "page_imported"
     assert renewals
+
+
+
+def test_results_worker_renews_lease_before_each_persisted_fixture(tmp_path):
+    clock = Clock()
+    client = FakeClient({
+        ("2026-12-19", 1): ([fixture(107), fixture(108), fixture(109)], 1),
+    })
+    worker, _, _ = make_worker(tmp_path, client, clock)
+    original_renew = worker.polling.renew
+    renewals = []
+
+    def tracked_renew(*args, **kwargs):
+        result = original_renew(*args, **kwargs)
+        renewals.append(True)
+        return result
+
+    worker.polling.renew = tracked_renew
+    result = worker.run_once()
+
+    assert result.status == "page_imported"
+    # One renewal per fixture, in addition to any lease maintenance elsewhere.
+    assert len(renewals) >= 3
