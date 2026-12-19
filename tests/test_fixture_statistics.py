@@ -234,6 +234,8 @@ def test_import_rejects_unbounded_duplicate_or_invalid_fixture_ids():
     try:
         with pytest.raises(ValueError, match="batch limit"):
             import_fixture_statistics(Client(), store, [1, 2], max_fixtures=1)
+        with pytest.raises(ValueError, match="between 1 and 50"):
+            import_fixture_statistics(Client(), store, [1], max_fixtures=51)
         with pytest.raises(ValueError, match="unique"):
             import_fixture_statistics(Client(), store, [1, 1])
         with pytest.raises(ValueError, match="positive integer"):
