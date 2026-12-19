@@ -56,18 +56,35 @@
       if (!check.valid) return renderError("invalid_job_response", check.errors);
     }
     if (!response || typeof response !== "object") return renderEmpty();
+    let content;
     switch (response.status) {
-      case "completed": return renderForecastResult(response.result, options && options.validateResult);
-      case "failed":
-        return '<div class="forecast-state forecast-state-error" role="status"><b>Forecast failed</b><p>No prediction is available because the forecast job failed.</p><span>Error code: ' + escapeHTML(response.error && response.error.code || "unspecified_error") + '</span><span>Retryable: ' + (response.error && response.error.retryable === true ? "Yes" : "No or not specified") + '</span></div>';
+      case "completed":
+        content = renderForecastResult(response.result, options && options.validateResult);
+        break;
+      case "failed": {
+        const retryable = response.error && response.error.retryable === true;
+        const retryMessage = retryable
+          ? "A retry may be created as a new job when a provider is configured. This failed job remains unchanged."
+          : "This failure is not eligible for retry under the response contract.";
+        const retryPolicy = retryable
+          ? '<details class="forecast-retry-policy"><summary>Retry requirements</summary><ul><li>Keep the original request ID: ' + escapeHTML(response.request_id) + '.</li><li>Create a new job ID; never reopen or mutate failed job ' + escapeHTML(response.job_id) + '.</li><li>The new job must begin in accepted state.</li><li>Its creation timestamp must not precede this failure update.</li></ul><p>Retry is not available in this prototype because no forecast provider is configured.</p></details>'
+          : "";
+        content = '<div class="forecast-state forecast-state-error" role="status" data-retryable="' + (retryable ? "true" : "false") + '"><b>Forecast failed</b><p>No prediction is available because the forecast job failed.</p><span>Error code: ' + escapeHTML(response.error && response.error.code || "unspecified_error") + '</span><span>Retry eligible: ' + (retryable ? "Yes" : "No") + '</span><p>' + retryMessage + '</p>' + retryPolicy + '</div>';
+        break;
+      }
       case "abstained":
-        return '<div class="forecast-state forecast-state-abstained" role="status"><b>Forecast abstained</b><p>No selection or probability is issued. The system did not find sufficient grounds to produce a defensible forecast.</p><span>Reason: ' + escapeHTML(title(response.abstention && response.abstention.reason_code || "unspecified")) + '</span>' + (response.abstention && response.abstention.explanation ? '<p>' + escapeHTML(response.abstention.explanation) + '</p>' : "") + '</div>';
+        content = '<div class="forecast-state forecast-state-abstained" role="status"><b>Forecast abstained</b><p>No selection or probability is issued. The system did not find sufficient grounds to produce a defensible forecast.</p><span>Reason: ' + escapeHTML(title(response.abstention && response.abstention.reason_code || "unspecified")) + '</span>' + (response.abstention && response.abstention.explanation ? '<p>' + escapeHTML(response.abstention.explanation) + '</p>' : "") + '</div>';
+        break;
       case "accepted":
       case "queued":
       case "processing":
-        return '<div class="forecast-state" role="status"><b>Forecast ' + escapeHTML(title(response.status)) + '</b><p>The job is not complete. No probability or selection is available yet.</p><span>Job ' + escapeHTML(response.job_id || "unavailable") + '</span></div>';
-      default: return renderError("unsupported_job_status");
+        content = '<div class="forecast-state" role="status"><b>Forecast ' + escapeHTML(title(response.status)) + '</b><p>The job is not complete. No probability or selection is available yet.</p></div>';
+        break;
+      default:
+        return renderError("unsupported_job_status");
     }
+    const tracking = '<section class="forecast-job-tracking" aria-label="Forecast job tracking"><div><small>Request ID</small><b>' + escapeHTML(response.request_id) + '</b></div><div><small>Job ID</small><b>' + escapeHTML(response.job_id) + '</b></div><div><small>Job status</small><b>' + escapeHTML(title(response.status)) + '</b></div><div><small>Last updated</small><b>' + escapeHTML(time(response.updated_at)) + '</b></div></section>';
+    return tracking + content;
   }
   return Object.freeze({ renderEmpty, renderForecastResult, renderJobState, escapeHTML });
 });

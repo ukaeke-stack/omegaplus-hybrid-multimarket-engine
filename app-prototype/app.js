@@ -15,9 +15,11 @@ const DATA_PROVIDER_CONFIG=Object.freeze({
 const {validateFixtureRecord,validateFixtureCatalogue,assessForecastReadiness}=window.OmegaFixtureContract;
 const {validateResearchRequest}=window.OmegaResearchRequestContract;
 const {serializeResearchRequest}=window.OmegaResearchSerializer;
-const {createResearchRequestLifecycle,createStorageRepository,createMemoryRepository}=window.OmegaResearchLifecycle;
+const {createResearchRequestLifecycle,createStorageRepository,createMemoryRepository,createAccountScopedRepository}=window.OmegaResearchLifecycle;
 const requestRepository=(()=>{const fallback=createMemoryRepository(),fallbackIds=new Set();let primary;try{primary=createStorageRepository(window.sessionStorage,"omegaplus.request-lifecycle.v1");}catch(_){return fallback;}return {save(record){try{primary.save(record);}catch(_){fallbackIds.add(record.request_id);fallback.save(record);}},get(id){if(fallbackIds.has(id))return fallback.get(id);try{return primary.get(id);}catch(_){return fallback.get(id);}},list(){let records;try{records=primary.list();}catch(_){records=[];}const byId=new Map(records.map(record=>[record.request_id,record]));fallback.list().forEach(record=>byId.set(record.request_id,record));return [...byId.values()];}};})();
-const requestLifecycle=createResearchRequestLifecycle({validator:validateResearchRequest,serializer:serializeResearchRequest,repository:requestRepository,idFactory:()=>window.crypto?.randomUUID?window.crypto.randomUUID():"req-"+Date.now()+"-"+Math.random().toString(36).slice(2),clock:()=>new Date().toISOString()});
+const requestHistoryScope=(()=>{try{const context=window.OmegaAccountContext;if(!context||typeof context.getAccountScopeId!=="function")return {kind:"session",repository:requestRepository};const id=context.getAccountScopeId();if(typeof id!=="string"||!id.trim())return {kind:"session",repository:requestRepository};return {kind:"account-scoped",repository:createAccountScopedRepository(requestRepository,id)};}catch(_){return {kind:"session",repository:requestRepository};}})();
+const requestHistoryScopeNotice=()=>{const tag=document.querySelector("#view-history .tag"),notice=document.querySelector("#view-history .notice");if(tag)tag.textContent=requestHistoryScope.kind==="account-scoped"?"ACCOUNT-SCOPED (LOCAL)":"SESSION ONLY";if(notice){const heading=notice.querySelector("b"),paragraph=notice.querySelector("p");if(heading)heading.textContent=requestHistoryScope.kind==="account-scoped"?"Account-scoped local history":"Local history only";if(paragraph)paragraph.textContent=requestHistoryScope.kind==="account-scoped"?"Records are partitioned using the account scope supplied by the host authentication context, but remain in this browser session. They are not synced to a server. The host must enforce authentication and authorization; this prototype does not establish either.":"Records use browser session storage when available. They are not synced to an account or server and may disappear when the browser session ends. No request can be submitted from this screen.";}};requestHistoryScopeNotice();
+const requestLifecycle=createResearchRequestLifecycle({validator:validateResearchRequest,serializer:serializeResearchRequest,repository:requestHistoryScope.repository,idFactory:()=>window.crypto?.randomUUID?window.crypto.randomUUID():"req-"+Date.now()+"-"+Math.random().toString(36).slice(2),clock:()=>new Date().toISOString()});
 const DataProviders=Object.freeze({
  fixture:{getStatus:()=>({...DATA_PROVIDER_CONFIG.fixture}),list:()=>fixtures.map(f=>({...f,time_zone:"Africa/Lagos",source_id:DATA_PROVIDER_CONFIG.fixture.id,source_name:DATA_PROVIDER_CONFIG.fixture.source,verified:false,live:false,as_of:null}))},
  forecast:{getStatus:()=>({...DATA_PROVIDER_CONFIG.forecast}),isAvailable:()=>false,request:async()=>({ok:false,status:"unavailable",reason:"forecast_provider_not_configured",message:"No forecast provider is configured. No request was sent."})}
@@ -47,10 +49,40 @@ function saveSelection(){try{sessionStorage.setItem(storeKey,JSON.stringify([...
 function go(view){if(!names[view])return;document.querySelectorAll(".view").forEach(x=>x.classList.toggle("active",x.id==="view-"+view));document.querySelectorAll(".nav-item").forEach(x=>x.classList.toggle("active",x.dataset.view===view));$("page-name").textContent=names[view];$("menu-toggle").setAttribute("aria-expanded","false");document.querySelector(".sidebar").classList.remove("open");if(view==="builder")renderSelected();if(view==="history"){renderRequestHistory();renderForecastResultHistory();renderForecastEvaluationDashboard();}window.scrollTo({top:0,behavior:"smooth"});}
 function row(f){const on=selected.has(f.id);return `<article class="fixture-row"><button class="fixture-open" data-detail="${escapeHTML(f.id)}" aria-label="View details for ${escapeHTML(f.home)} versus ${escapeHTML(f.away)}"><div class="fixture-main"><b>${escapeHTML(f.home)} <span style="color:#8294aa">vs</span> ${escapeHTML(f.away)}</b><small>${escapeHTML(f.competition)} · ${escapeHTML(f.country)} · ${escapeHTML(f.date)}</small></div></button><div class="fixture-meta">${escapeHTML(f.kickoff)} WAT<small>Kick-off</small></div><div class="fixture-status">${escapeHTML(f.status)}</div><button class="select-fixture ${on?"selected":""}" data-select="${escapeHTML(f.id)}">${on?"✓ Added":"+ Add to set"}</button></article>`;}
 function filteredFixtures(){const q=$("fixture-search").value.trim().toLowerCase(),comp=$("competition-filter").value,country=$("country-filter").value,status=$("status-filter").value,date=$("date-filter").value;return DataProviders.fixture.list().filter(f=>(!q||[f.home,f.away,f.competition,f.country].join(" ").toLowerCase().includes(q))&&(!comp||f.competition===comp)&&(!country||f.country===country)&&(!status||f.status===status)&&(!date||f.date===date));}
-function renderFixtures(){const list=filteredFixtures();$("all-fixtures").innerHTML=list.length?list.map(row).join(""):'<div class="empty-state">No sample fixtures match these filters.</div>';$("result-count").textContent=list.length+" sample fixtures";const detail=$("fixture-detail");if(!detail.hidden&&!list.some(f=>f.id===detail.dataset.fixtureId))detail.hidden=true;}
+function renderFixtures(){
+ const list=filteredFixtures().slice().sort((a,b)=>(a.date+" "+a.kickoff).localeCompare(b.date+" "+b.kickoff));
+ if(!list.length){$("all-fixtures").innerHTML='<div class="empty-state">No fixtures match this view. A verified fixture feed is required for real matchday data.</div>';}
+ else{
+  const groups=new Map();
+  list.forEach(f=>{const key=f.date+"|"+f.competition+"|"+f.country;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(f);});
+  $("all-fixtures").innerHTML=[...groups.entries()].map(([key,items])=>{
+   const [date,competition,country]=key.split("|");
+   return '<section class="fixture-group"><header class="fixture-group-heading"><span>'+escapeHTML(date)+'</span><b>'+escapeHTML(competition)+'</b><small>'+escapeHTML(country)+' · '+items.length+' match'+(items.length===1?'':'es')+'</small></header>'+items.map(row).join("")+'</section>';
+  }).join("");
+ }
+ $("result-count").textContent=list.length+" fixture record(s) · provider verification shown per record";
+ const detail=$("fixture-detail");if(!detail.hidden&&!list.some(f=>f.id===detail.dataset.fixtureId))detail.hidden=true;
+}
+// Explicit bridge for full-workspace handoffs; refreshes the legacy fixture view after it becomes visible.
+window.OmegaLegacyFixtureView = Object.freeze({ refresh: renderFixtures, showView(view){go(view);}, showFixtures(){go("fixtures");renderFixtures();} });
 function renderSelected(){const list=fixtures.filter(f=>selected.has(f.id));$("selected-fixtures").innerHTML=list.length?list.map(row).join(""):'<div class="empty-state">No fixtures selected. Open Fixture Discovery and add fixtures to this research set.</div>';$("builder-total").textContent=list.length;$("builder-subtitle").textContent=list.length?list.length+" fixture(s) in this session.":"No fixtures selected yet.";$("slip-count").textContent=list.length;$("overview-selections").textContent=String(list.length).padStart(2,"0");}
 function renderOverview(){$("overview-fixtures").innerHTML=fixtures.slice(0,3).map(row).join("");$("fixture-count").textContent=fixtures.length;}
-function showDetail(id){const f=fixtures.find(item=>item.id===id);if(!f)return;const panel=$("fixture-detail");panel.dataset.fixtureId=id;panel.hidden=false;panel.innerHTML=`<div class="detail-heading"><div><span class="eyebrow">FIXTURE DETAILS · SAMPLE RECORD</span><h2>${escapeHTML(f.home)} vs ${escapeHTML(f.away)}</h2><p>${escapeHTML(f.competition)} · ${escapeHTML(f.country)}</p></div><button class="text-button" data-close-detail>Close ×</button></div><div class="detail-grid"><div><small>Date</small><b>${escapeHTML(f.date)}</b></div><div><small>Kick-off</small><b>${escapeHTML(f.kickoff)} WAT</b></div><div><small>Status</small><b>${escapeHTML(f.status)}</b></div><div><small>Venue (illustrative)</small><b>${escapeHTML(f.venue)}</b></div></div><p class="detail-warning">Illustrative sample only. Team, venue, competition, date and status are not verified fixture information.</p><button class="button button-primary" data-select="${escapeHTML(f.id)}">${selected.has(f.id)?"Remove from research set":"Add to research set"}</button>`;}
+function showDetail(id){
+ const f=fixtures.find(item=>item.id===id);if(!f)return;
+ const panel=$("fixture-detail");panel.dataset.fixtureId=id;panel.hidden=false;
+ panel.innerHTML=`<div class="detail-heading"><div><span class="eyebrow">MATCH CENTRE · SAMPLE RECORD</span><h2>${escapeHTML(f.home)} vs ${escapeHTML(f.away)}</h2><p>${escapeHTML(f.competition)} · ${escapeHTML(f.country)}</p></div><button class="text-button" data-close-detail>Close ×</button></div>
+ <div class="match-centre-tabs" role="tablist" aria-label="Match analysis sections">
+  <button type="button" id="match-tab-overview" class="match-tab active" role="tab" aria-selected="true" aria-controls="match-centre-panel" tabindex="0" data-match-tab="overview">Overview</button>
+  <button type="button" id="match-tab-statistics" class="match-tab" role="tab" aria-selected="false" aria-controls="match-centre-panel" tabindex="-1" data-match-tab="statistics">Statistics</button>
+  <button type="button" id="match-tab-projections" class="match-tab" role="tab" aria-selected="false" aria-controls="match-centre-panel" tabindex="-1" data-match-tab="projections">Projections</button>
+  <button type="button" id="match-tab-lineups" class="match-tab" role="tab" aria-selected="false" aria-controls="match-centre-panel" tabindex="-1" data-match-tab="lineups">Lineups</button>
+ </div>
+ <div class="match-centre-panel" id="match-centre-panel" role="tabpanel" aria-labelledby="match-tab-overview" tabindex="0">
+  <div class="detail-grid"><div><small>Date</small><b>${escapeHTML(f.date)}</b></div><div><small>Kick-off</small><b>${escapeHTML(f.kickoff)} WAT</b></div><div><small>Status</small><b>${escapeHTML(f.status)}</b></div><div><small>Venue (illustrative)</small><b>${escapeHTML(f.venue)}</b></div></div>
+  <p class="detail-warning">Illustrative sample only. Team, venue, competition, date and status are not verified fixture information.</p>
+  <button class="button button-primary" data-select="${escapeHTML(f.id)}">${selected.has(f.id)?"Remove from research set":"Add to research set"}</button>
+ </div>`;
+}
 function toggle(id){if(!fixtures.some(f=>f.id===id))return;if(selected.has(id))selected.delete(id);else selected.add(id);saveSelection();renderFixtures();renderSelected();renderOverview();if($("fixture-detail").dataset.fixtureId===id)showDetail(id);}
 
 function commandFeedback(message,kind="info"){const el=$("command-feedback");el.textContent=message;el.dataset.kind=kind;}
@@ -139,6 +171,31 @@ function initPredictionCentre(){
 }
 initPredictionCentre();
 
+// APP-28: status tracking is intentionally unconfigured until an approved adapter is supplied.
+function renderResearchJobStatusPanel(state){
+ const target=$("research-job-status-panel");if(!target)return;
+ const labels={
+  unconfigured:["Status retrieval unavailable","No approved provider adapter is configured. No status request has been sent."],
+  idle:["Ready for provider connection","A validated request/job identity and approved provider adapter are required."],
+  loading:["Retrieving job status","Waiting for the approved provider response. No forecast is shown before completion."],
+  ready:["Job status retrieved","The response passed identity, schema and lifecycle-transition validation."],
+  blocked:["Status retrieval blocked","The request/job identity is invalid or the provider adapter is unavailable."],
+  error:["Status retrieval rejected","The provider response could not be safely accepted. No unvalidated status is displayed."],
+  cancelled:["Status retrieval cancelled","The in-flight observation was invalidated and will not update this view."]
+ };
+ const copy=labels[state.phase]||labels.error;
+ target.className="provider-status provider-offline";
+ target.innerHTML="<b>"+escapeHTML(copy[0])+"</b><span>"+escapeHTML(copy[1])+"</span>";
+ if(state.data)target.innerHTML+="<span>Request "+escapeHTML(state.data.request_id)+" · Job "+escapeHTML(state.data.job_id)+" · "+escapeHTML(state.data.status)+"</span>";
+}
+const researchJobStatusController=window.OmegaResearchJobStatusController
+ ?window.OmegaResearchJobStatusController.createResearchJobStatusController({client:null,onChange:renderResearchJobStatusPanel})
+ :null;
+if(researchJobStatusController){
+ renderResearchJobStatusPanel(researchJobStatusController.getState());
+ window.OmegaPlusResearchJobStatus=researchJobStatusController;
+}
+
 // APP-20: render only validated job/result envelopes; this bridge performs no submission or I/O.
 function renderForecastJobResponse(response){
  const target=$("forecast-result-content");
@@ -165,7 +222,20 @@ function persistBuilderState(){
  try{sessionStorage.setItem("omegaplus.market-assignments.v1",JSON.stringify(marketAssignments));sessionStorage.setItem("omegaplus.fixture-order.v1",JSON.stringify(manualOrder));}catch(_){}
 }
 function restoreBuilderState(){
- try{const savedMarkets=JSON.parse(sessionStorage.getItem("omegaplus.market-assignments.v1")||"{}"),savedOrder=JSON.parse(sessionStorage.getItem("omegaplus.fixture-order.v1")||"[]");if(!savedMarkets||typeof savedMarkets!=="object"||Array.isArray(savedMarkets)||!Array.isArray(savedOrder))throw new Error("invalid_builder_state");marketAssignments=Object.fromEntries(Object.entries(savedMarkets).filter(([id,market])=>selected.has(id)&&allowedMarkets.has(market)));manualOrder=savedOrder.filter(id=>typeof id==="string"&&selected.has(id)&&fixtures.some(f=>f.id===id));}catch(_){marketAssignments={};manualOrder=[];}
+ try{
+  const savedMarkets=JSON.parse(sessionStorage.getItem("omegaplus.market-assignments.v1")||"{}");
+  const savedOrder=JSON.parse(sessionStorage.getItem("omegaplus.fixture-order.v1")||"[]");
+  if(!savedMarkets||typeof savedMarkets!=="object"||Array.isArray(savedMarkets)||!Array.isArray(savedOrder))throw new Error("invalid_builder_state");
+  if(Object.entries(savedMarkets).some(([id,market])=>typeof id!=="string"||!fixtures.some(f=>f.id===id)||!allowedMarkets.has(market)))throw new Error("invalid_market_assignment");
+  if(savedOrder.some(id=>typeof id!=="string"||!fixtures.some(f=>f.id===id)))throw new Error("invalid_fixture_order");
+  marketAssignments=Object.fromEntries(Object.entries(savedMarkets).filter(([id])=>selected.has(id)));
+  manualOrder=savedOrder.filter(id=>selected.has(id));
+ }catch(_){
+  // Treat persisted builder state as one atomic record. Corruption must not
+  // leave a partial or stale selection visible in the builder.
+  selected.clear();marketAssignments={};manualOrder=[];
+  try{sessionStorage.removeItem(storeKey);sessionStorage.removeItem("omegaplus.market-assignments.v1");sessionStorage.removeItem("omegaplus.fixture-order.v1");}catch(__){}
+ }
  manualOrder=manualOrder.filter(id=>selected.has(id));
  [...selected].forEach(id=>{if(!manualOrder.includes(id))manualOrder.push(id);});
 }
@@ -256,15 +326,24 @@ function renderForecastEvaluationDashboard(){
  if(model)model.addEventListener("change",()=>{forecastEvaluationModel=model.value;renderForecastEvaluationDashboard();});
 }
 function renderRequestHistory(){
- const list=requestLifecycle.list().sort((a,b)=>b.created_at.localeCompare(a.created_at)),host=$("request-history-list"),count=$("request-history-count");
+ const all=requestLifecycle.list().sort((a,b)=>b.created_at.localeCompare(a.created_at)),host=$("request-history-list"),count=$("request-history-count"),countLabel=$("request-history-count-label");
  if(!host)return;
+ const query=($("request-history-search")?.value||"").trim().toLowerCase(),status=$("request-history-status")?.value||"";
+ const list=all.filter(record=>{
+  if(status&&record.status!==status)return false;
+  if(!query)return true;
+  const summary=record.request?.fixtures?.map(f=>f.home_team+" vs "+f.away_team).join(" · ")||"No fixture details";
+  const eventText=(record.events||[]).flatMap(event=>[event.type,event.at,JSON.stringify(event.details||{})]).join(" ");
+  return [record.request_id,record.correlation_id,record.status,record.created_at,record.updated_at,summary,eventText].some(value=>String(value||"").toLowerCase().includes(query));
+ });
  if(count)count.textContent=String(list.length);
+ if(countLabel)countLabel.textContent="Showing "+list.length+" of "+all.length+" request(s)";
  host.innerHTML=list.length?list.map(record=>{
   const summary=record.request?.fixtures?.map(f=>f.home_team+" vs "+f.away_team).join(" · ")||"No fixture details";
-  const actions=record.status==="prepared"?'<button class="text-button" data-request-download="'+record.request_id+'">Download again</button>':"";
-  const cancel=["draft","validated","prepared","rejected"].includes(record.status)?'<button class="text-button" data-request-cancel="'+record.request_id+'">Cancel</button>':"";
-  return '<article class="history-card"><div class="history-top"><div><b>'+escapeHistoryText(record.request_id)+'</b><small>'+escapeHistoryText(record.created_at)+' · '+escapeHistoryText(record.correlation_id)+'</small></div><span class="history-status status-'+record.status+'">'+record.status.replaceAll("_"," ")+'</span></div><p>'+escapeHistoryText(summary)+'</p><div class="history-actions"><button class="text-button" data-request-inspect="'+record.request_id+'">Inspect</button>'+actions+cancel+'</div></article>';
- }).join(""):'<div class="empty-state">No research requests have been prepared in this browser session.</div>';
+  const actions=record.status==="prepared"?'<button class="text-button" data-request-download="'+escapeHistoryText(record.request_id)+'">Download again</button>':"";
+  const cancel=["draft","validated","prepared","rejected"].includes(record.status)?'<button class="text-button" data-request-cancel="'+escapeHistoryText(record.request_id)+'">Cancel</button>':"";
+  return '<article class="history-card"><div class="history-top"><div><b>'+escapeHistoryText(record.request_id)+'</b><small>'+escapeHistoryText(record.created_at)+' · '+escapeHistoryText(record.correlation_id)+'</small></div><span class="history-status status-'+escapeHistoryText(record.status)+'">'+escapeHistoryText(record.status.replaceAll("_"," "))+'</span></div><p>'+escapeHistoryText(summary)+'</p><div class="history-actions"><button class="text-button" data-request-inspect="'+escapeHistoryText(record.request_id)+'">Inspect</button>'+actions+cancel+'</div></article>';
+ }).join(""):'<div class="empty-state">'+(all.length?"No request records match the current search and status filters.":"No research requests have been prepared in this browser session.")+'</div>';
 }
 function escapeHistoryText(value){return escapeHTML(value);}
 function inspectResearchRequest(id){
@@ -276,7 +355,7 @@ function inspectResearchRequest(id){
  '<div class="history-detail-grid"><div><small>Correlation ID</small><b>'+escapeHistoryText(record.correlation_id)+'</b></div><div><small>Created</small><b>'+escapeHistoryText(record.created_at)+'</b></div><div><small>Updated</small><b>'+escapeHistoryText(record.updated_at)+'</b></div><div><small>Submission</small><b>Disabled · not submitted</b></div></div>'+
  '<h3>Fixtures ('+fixtures.length+')</h3><ul>'+fixtures.map(f=>'<li>'+escapeHistoryText(f.home_team)+' vs '+escapeHistoryText(f.away_team)+' · '+escapeHistoryText(f.market_key)+'</li>').join("")+'</ul>'+
  (errors.length?'<h3>Validation errors</h3><ul>'+errors.map(e=>'<li>'+escapeHistoryText(e.code)+' · '+escapeHistoryText(e.path)+' · '+escapeHistoryText(e.message)+'</li>').join("")+'</ul>':'')+
- '<h3>Lifecycle events</h3><ol>'+record.events.map(e=>'<li>'+escapeHistoryText(e.type)+' · '+escapeHistoryText(e.at)+'</li>').join("")+'</ol>'+
+ '<section class="request-event-timeline" aria-label="Request lifecycle timeline"><h3>Lifecycle events ('+record.events.length+')</h3>'+(record.events.length?'<ol>'+record.events.map((e,index)=>'<li><span class="timeline-step">'+(index+1)+'</span><div><b>'+escapeHistoryText(e.type.replaceAll("_"," "))+'</b><time datetime="'+escapeHistoryText(e.at)+'">'+escapeHistoryText(e.at)+'</time>'+(e.details&&Object.keys(e.details).length?'<small>'+escapeHistoryText(JSON.stringify(e.details))+'</small>':"")+'</div></li>').join("")+'</ol>':'<p>No lifecycle events are recorded.</p>')+'</section>'+
  (record.status==="prepared"?'<button class="button button-primary" data-request-download="'+record.request_id+'">Recover prepared export</button>':'');
 }
 document.addEventListener("click",e=>{
@@ -311,3 +390,9 @@ $("export-research-set").addEventListener("click",exportResearchSet);
 $("clear-selections").addEventListener("click",()=>{selected.clear();manualOrder=[];marketAssignments={};persistBuilderState();renderSelected();renderFixtures();renderOverview();$("builder-validation").textContent="Research set cleared.";});
 restoreBuilderState();renderSelected();
 $("refresh-request-history")?.addEventListener("click",()=>{renderRequestHistory();renderForecastResultHistory();renderForecastEvaluationDashboard();});
+$("request-history-search")?.addEventListener("input",renderRequestHistory);
+$("request-history-status")?.addEventListener("change",renderRequestHistory);
+
+// Keep fixture discovery results synchronized with the visible search and filters.
+document.addEventListener("input",event=>{if(event.target.id==="fixture-search")renderFixtures();});
+document.addEventListener("change",event=>{if(["date-filter","competition-filter","country-filter","status-filter"].includes(event.target.id))renderFixtures();});

@@ -3,9 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0b1220">
+  <meta name="theme-color" content="#17154b">
   <title>OMEGAPLUS — Football Intelligence</title>
   <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./intelligence-ui.css">
+  <link rel="stylesheet" href="./full-workspace.css">
 </head>
 <body>
   <div class="app-shell">
@@ -28,7 +30,7 @@
       </header>
       <div class="content">
         <section class="view active" id="view-overview">
-          <div class="page-heading"><div><div class="eyebrow">RESEARCH WORKSPACE</div><h1>Football intelligence</h1><p>One workspace for fixtures, market research and forecast review.</p></div><button class="button button-primary" data-go="fixtures">Explore fixtures <span>→</span></button></div>
+          <div class="page-heading"><div><div class="eyebrow">RESEARCH WORKSPACE</div><h1>Matchday intelligence</h1><p>Fixtures, match analysis, model research and verified performance in one workspace.</p></div><button class="button button-primary" data-go="fixtures">Explore fixtures <span>→</span></button></div>
           <div class="notice"><span class="notice-icon">i</span><div><b>Prototype environment</b><p>All displayed fixtures are illustrative sample data. No live feeds, probabilities or predictions are connected.</p></div><span class="tag">MOCK DATA</span></div>
           <div class="stats-grid">
             <article class="stat-card"><span>Fixtures in sample</span><strong>06</strong><small>Illustrative records only</small></article>
@@ -52,12 +54,18 @@
           <div class="page-heading"><div><div class="eyebrow">DISCOVERY</div><h1>Fixtures</h1><p>Find fixtures and add them to a research set.</p></div><span class="tag">SAMPLE DATA</span></div>
           <div id="data-provider-status" class="provider-status" role="status" aria-live="polite"><b>Provider: illustrative sample catalogue</b><span>Source: local static prototype data · verification: none · live feed: unavailable</span></div>
           <div id="fixture-validation-status" class="provider-status" role="status" aria-live="polite"><b>Fixture contract validation</b><span>Checking records…</span></div>
+          <div class="matchday-toolbar" aria-label="Matchday navigation">
+            <div class="matchday-date"><button class="icon-control" type="button" data-day-shift="-1" aria-label="Previous day">‹</button><button class="button button-secondary" type="button" data-day-today>Today</button><input id="matchday-date" type="date" aria-label="Matchday date"><button class="icon-control" type="button" data-day-shift="1" aria-label="Next day">›</button></div>
+            <div class="fixture-status-tabs" role="group" aria-label="Fixture status">
+              <button type="button" class="status-tab active" data-fixture-status="">All</button><button type="button" class="status-tab" data-fixture-status="scheduled">Upcoming</button><button type="button" class="status-tab" data-fixture-status="live">Live</button><button type="button" class="status-tab" data-fixture-status="finished">Finished</button>
+            </div>
+          </div>
           <div class="filter-panel">
             <label class="search-field"><span>⌕</span><input id="fixture-search" type="search" placeholder="Search team or competition"></label>
             <input id="date-filter" type="date" aria-label="Filter fixture date">
             <select id="competition-filter" aria-label="Filter competition"><option value="">All competitions</option><option>Premier Division</option><option>Continental Cup</option><option>National League</option></select>
             <select id="country-filter" aria-label="Filter country"><option value="">All countries</option><option>Nigeria</option><option>England</option><option>Spain</option></select>
-            <select id="status-filter" aria-label="Filter status"><option value="">All statuses</option><option value="scheduled">Scheduled</option><option value="live">Live</option></select>
+            <select id="status-filter" aria-label="Filter status"><option value="">All statuses</option><option value="scheduled">Upcoming</option><option value="live">Live</option><option value="finished">Finished</option></select>
           </div>
           <div class="list-toolbar"><span id="result-count">6 sample fixtures</span><div class="bulk-actions"><button class="text-button" id="select-visible">Select visible</button><button class="text-button" id="clear-visible">Clear visible</button></div></div>
           <div class="fixture-list" id="all-fixtures"></div>
@@ -88,6 +96,10 @@
           <div class="response-panel" id="forecast-response" aria-live="polite" aria-atomic="true">
             <div id="forecast-result-content"><div class="response-empty"><span class="response-icon">⌁</span><b>No forecast response</b><p>No validated forecast is available. Live submission is disabled.</p></div></div>
           </div>
+          <section class="workflow-panel" aria-labelledby="research-job-status-heading">
+            <div class="section-heading"><div><h2 id="research-job-status-heading">4. Research-job status tracking</h2><p>Provider-neutral status retrieval boundary.</p></div><span class="tag tag-amber">NOT CONNECTED</span></div>
+            <div id="research-job-status-panel" class="provider-status provider-offline" role="status" aria-live="polite"><b>Status retrieval unavailable</b><span>No approved provider adapter is configured. No status request has been sent.</span></div>
+          </section>
         </section>
 
         <section class="view" id="view-builder">
@@ -100,7 +112,8 @@
         <section class="view" id="view-history">
           <div class="page-heading"><div><div class="eyebrow">LOCAL REQUEST RECORDS</div><h1>Request History</h1><p>Inspect, recover or cancel prepared research requests stored in this browser tab.</p></div><span class="tag">SESSION ONLY</span></div>
           <div class="notice"><span class="notice-icon">i</span><div><b>Local history only</b><p>Records use browser session storage when available. They are not synced to an account or server and may disappear when the browser session ends. No request can be submitted from this screen.</p></div></div>
-          <div class="history-toolbar"><div><b id="request-history-count">0</b><span> request record(s)</span></div><button class="text-button" id="refresh-request-history" type="button">Refresh history</button></div>
+          <div class="history-toolbar"><div><b id="request-history-count">0</b><span id="request-history-count-label"> request record(s)</span></div><button class="text-button" id="refresh-request-history" type="button">Refresh history</button></div>
+          <div class="history-filterbar"><label for="request-history-search">Search request history</label><input id="request-history-search" type="search" placeholder="Request ID, fixture or correlation ID" autocomplete="off"><label for="request-history-status">Status</label><select id="request-history-status"><option value="">All statuses</option><option value="draft">Draft</option><option value="validated">Validated</option><option value="prepared">Prepared</option><option value="rejected">Rejected</option><option value="cancelled">Cancelled</option></select></div>
           <div id="request-history-list" class="history-list" aria-live="polite"><div class="empty-state">Loading request history…</div></div>
           <div id="request-history-feedback" class="request-status" role="status" aria-live="polite">Select Inspect to review a request. Prepared exports can be downloaded again without creating duplicates.</div>
           <section id="request-history-detail" class="history-detail" hidden aria-live="polite"></section>
@@ -127,6 +140,8 @@
   <script src="./research-request-serializer.js"></script>
   <script src="./research-request-lifecycle.js"></script>
   <script src="./research-job-response.js"></script>
+  <script src="./research-job-status-client.js"></script>
+  <script src="./research-job-status-controller.js"></script>
   <script src="./forecast-result-contract.js"></script>
   <script src="./forecast-result-view.js"></script>
   <script src="./forecast-result-repository.js"></script>
@@ -134,6 +149,9 @@
   <script src="./forecast-evaluation.js"></script>
   <script src="./forecast-evaluation-repository.js"></script>
   <script src="./forecast-evaluation-view.js"></script>
+  <script src="./prediction-record-ledger.js"></script>
   <script src="./app.js"></script>
+  <script src="./intelligence-ui.js"></script>
+  <script src="./full-workspace.js"></script>
 </body>
 </html>

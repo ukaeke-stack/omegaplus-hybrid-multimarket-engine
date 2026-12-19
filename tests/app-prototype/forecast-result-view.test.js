@@ -32,7 +32,8 @@ test("rejects malformed results rather than rendering their values",()=>{
 });
 test("failed job displays failure state and stable error code, not a fake pick",()=>{
  const html=renderJobState(job("failed",{error:{code:"provider_timeout",retryable:true}}),options);
- assert.match(html,/Forecast failed/);assert.match(html,/provider_timeout/);assert.match(html,/Retryable: Yes/);assert.doesNotMatch(html,/Probability/);
+ assert.match(html,/Forecast failed/);assert.match(html,/provider_timeout/);assert.match(html,/Retry eligible: Yes/);assert.match(html,/data-retryable="true"/);assert.match(html,/new job/);assert.doesNotMatch(html,/Probability/);
+ assert.match(html,/Retry requirements/);assert.match(html,/Keep the original request ID: req-20/);assert.match(html,/new job ID/);assert.match(html,/failed job job-20/);assert.match(html,/begin in accepted state/);assert.match(html,/creation timestamp must not precede this failure update/);assert.match(html,/no forecast provider is configured/);
 });
 test("abstained job explains no selection and reason",()=>{
  const html=renderJobState(job("abstained",{abstention:{reason_code:"insufficient_data",explanation:"Recent inputs are incomplete."}}),options);
@@ -42,3 +43,27 @@ test("active job states never imply a result is ready",()=>{
  for(const status of ["accepted","queued","processing"]){const html=renderJobState(job(status),options);assert.match(html,/not complete/i);assert.doesNotMatch(html,/forecast-card/);}
 });
 test("empty state does not imply a forecast was generated",()=>assert.match(renderEmpty(),/Live submission is disabled/));
+
+test("failed job distinguishes non-retryable outcomes and escapes error text",()=>{
+ const html=renderJobState(job("failed",{error:{code:"<script>bad</script>",retryable:false}}),options);
+ assert.match(html,/Retry eligible: No/);assert.match(html,/data-retryable="false"/);
+ assert.match(html,/not eligible for retry/i);assert.match(html,/&lt;script&gt;/);
+ assert.doesNotMatch(html,/<script>/);
+});
+
+test("validated job identity, state and update time are visible for every job outcome",()=>{
+ for(const status of ["accepted","queued","processing","failed","abstained","completed"]){
+  const payload=status==="failed"?{error:{code:"timeout",retryable:true}}:status==="abstained"?{abstention:{reason_code:"insufficient_data"}}:status==="completed"?{result}: {};
+  const html=renderJobState(job(status,payload),options);
+  assert.match(html,/forecast-job-tracking/);
+  assert.match(html,/Request ID/);assert.match(html,/req-20/);
+  assert.match(html,/Job ID/);assert.match(html,/job-20/);
+  assert.match(html,/Job status/);assert.match(html,new RegExp(status.charAt(0).toUpperCase()+status.slice(1)));
+  assert.match(html,/Last updated/);assert.match(html,/14 Dec 2026/);
+ }
+});
+test("job tracking escapes untrusted identifiers",()=>{
+ const html=renderJobState(job("queued",{request_id:"<img src=x>",job_id:"<script>bad</script>"}),options);
+ assert.match(html,/&lt;img src=x&gt;/);assert.match(html,/&lt;script&gt;bad&lt;\/script&gt;/);
+ assert.doesNotMatch(html,/<img|<script>/);
+});

@@ -42,8 +42,22 @@
   function validateTransition(previous, next) {
     if (!validateResponse(previous).valid || !validateResponse(next).valid) return { valid: false, errors: ["invalid_observation"] };
     if (previous.request_id !== next.request_id || previous.job_id !== next.job_id) return { valid: false, errors: ["job_identity_changed"] };
+    if (previous.created_at !== next.created_at) return { valid: false, errors: ["job_creation_time_changed"] };
     if (!canTransition(previous.status, next.status)) return { valid: false, errors: ["invalid_status_transition"] };
     if (Date.parse(next.updated_at) < Date.parse(previous.updated_at)) return { valid: false, errors: ["updated_at_regressed"] };
+    if (TERMINAL.has(previous.status) && previous.status === next.status) {
+      const payloadKey = previous.status === "completed" ? "result" : previous.status === "failed" ? "error" : "abstention";
+      if (JSON.stringify(previous[payloadKey]) !== JSON.stringify(next[payloadKey])) return { valid: false, errors: ["terminal_payload_changed"] };
+    }
+    return { valid: true, errors: [] };
+  }
+  function validateRetry(previous, next) {
+    if (!validateResponse(previous).valid || !validateResponse(next).valid) return { valid: false, errors: ["invalid_observation"] };
+    if (previous.status !== "failed" || !previous.error || previous.error.retryable !== true) return { valid: false, errors: ["retry_not_permitted"] };
+    if (next.request_id !== previous.request_id) return { valid: false, errors: ["request_identity_changed"] };
+    if (next.job_id === previous.job_id) return { valid: false, errors: ["retry_requires_new_job_id"] };
+    if (next.status !== "accepted") return { valid: false, errors: ["retry_must_start_accepted"] };
+    if (Date.parse(next.created_at) < Date.parse(previous.updated_at)) return { valid: false, errors: ["retry_created_before_failure"] };
     return { valid: true, errors: [] };
   }
   function nextPollDelay(options) {
@@ -55,5 +69,5 @@
     const suggested = Number.isInteger(input.serverHintMs) && input.serverHintMs >= 0 ? input.serverHintMs : Math.min(maxMs, baseMs * (2 ** attempt));
     return Math.max(minMs, Math.min(maxMs, suggested));
   }
-  return Object.freeze({ STATUSES, DEFAULTS, validateResponse, canTransition, validateTransition, nextPollDelay, isTerminal: status => TERMINAL.has(status) });
+  return Object.freeze({ STATUSES, DEFAULTS, validateResponse, canTransition, validateTransition, validateRetry, nextPollDelay, isTerminal: status => TERMINAL.has(status) });
 });

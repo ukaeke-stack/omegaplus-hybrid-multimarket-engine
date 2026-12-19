@@ -5,12 +5,17 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import math
+import re
 from pathlib import Path
 import sqlite3
 import threading
 from typing import Mapping
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.results_verification import (
+    ResultSourceTrustPolicy,
+    reconcile_result_sources,
+)
 from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.promotion import ProspectiveShadowEvidence
 
@@ -333,6 +338,81 @@ class ShadowForecastLedger:
                 self._connection.execute("ROLLBACK")
                 raise
 
+    def settle_from_verified_consensus(
+        self,
+        market_id: str,
+        candidate_id: str,
+        consensus: object,
+    ) -> dict:
+        """Settle only from a result consensus produced by the reconciliation layer.
+
+        This enforces the application boundary and preserves the consensus
+        fingerprint and contributing source IDs in settlement provenance.
+        It does not replace authentication inside the provider adapters.
+        """
+        from omegaplus_engine.data.results_verification import VerifiedResultConsensus
+
+        if not isinstance(consensus, VerifiedResultConsensus):
+            raise ValueError("consensus must be a VerifiedResultConsensus")
+        if not isinstance(consensus.match_record, MatchRecord):
+            raise ValueError("consensus match_record must be a MatchRecord")
+        fingerprint = consensus.consensus_fingerprint
+        if (
+            not isinstance(fingerprint, str)
+            or re.fullmatch(r"sha256:[0-9a-f]{64}", fingerprint) is None
+            or not isinstance(consensus.policy_version, str)
+            or not consensus.policy_version.strip()
+            or consensus.policy_version != consensus.policy_version.strip()
+            or not isinstance(consensus.source_ids, tuple)
+            or len(consensus.source_ids) < 2
+            or any(not isinstance(source, str) or not source.strip()
+                   or source != source.strip() for source in consensus.source_ids)
+            or len(set(consensus.source_ids)) != len(consensus.source_ids)
+            or tuple(sorted(consensus.source_ids)) != consensus.source_ids
+        ):
+            raise ValueError("consensus provenance metadata is invalid")
+        expected_source = f"consensus:{fingerprint}"
+        if consensus.match_record.source != expected_source:
+            raise ValueError("consensus record fingerprint does not match its provenance metadata")
+        provenance = json.dumps(
+            {
+                "consensus_fingerprint": consensus.consensus_fingerprint,
+                "policy_version": consensus.policy_version,
+                "source_ids": list(consensus.source_ids),
+                "evidence_records": [
+                    {
+                        "source_id": record.source,
+                        "match_id": record.match_id,
+                        "competition": record.competition,
+                        "home_team": record.home_team,
+                        "away_team": record.away_team,
+                        "kickoff_utc": _utc(record.kickoff_utc, "evidence kickoff").isoformat(),
+                        "home_goals": record.home_goals,
+                        "away_goals": record.away_goals,
+                        "retrieved_at_utc": _utc(record.retrieved_at_utc, "evidence retrieval").isoformat(),
+                    }
+                    for record in consensus.evidence_records
+                ],
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        return self.settle_from_match_record(
+            market_id,
+            candidate_id,
+            MatchRecord(
+                match_id=consensus.match_record.match_id,
+                kickoff_utc=consensus.match_record.kickoff_utc,
+                competition=consensus.match_record.competition,
+                home_team=consensus.match_record.home_team,
+                away_team=consensus.match_record.away_team,
+                home_goals=consensus.match_record.home_goals,
+                away_goals=consensus.match_record.away_goals,
+                source=f"verified-consensus:{provenance}",
+                retrieved_at_utc=consensus.match_record.retrieved_at_utc,
+            ),
+        )
+
     def settle_from_match_record(
         self,
         market_id: str,
@@ -386,6 +466,159 @@ class ShadowForecastLedger:
             settled_at_utc=retrieved,
             retrieved_at_utc=retrieved,
         )
+
+    def audit_settlement_integrity(self, market_id: str, candidate_id: str) -> dict:
+        """Recompute persisted forecast/settlement hashes and cross-check row identity.
+
+        This detects accidental or direct-database tampering; hashes are not
+        signatures and do not authenticate the upstream result provider.
+        """
+        if not isinstance(market_id, str) or not market_id.strip():
+            raise ValueError("market_id must be non-empty")
+        if not isinstance(candidate_id, str) or not candidate_id.strip():
+            raise ValueError("candidate_id must be non-empty")
+        with self._lock:
+            forecasts = self._connection.execute(
+                "SELECT * FROM shadow_forecasts WHERE market_id=? AND candidate_id=? ORDER BY match_id",
+                (market_id.strip(), candidate_id.strip()),
+            ).fetchall()
+            settlements = self._connection.execute(
+                "SELECT * FROM shadow_settlements WHERE market_id=? AND candidate_id=? ORDER BY match_id",
+                (market_id.strip(), candidate_id.strip()),
+            ).fetchall()
+        errors: list[dict] = []
+        forecast_ids = set()
+        for row in forecasts:
+            key = row["match_id"]
+            forecast_ids.add(key)
+            try:
+                payload = json.loads(row["payload_json"])
+                if not isinstance(payload, dict) or _json(payload) != row["payload_json"]:
+                    raise ValueError("forecast payload is not canonical JSON")
+                if _sha(payload) != row["forecast_fingerprint"]:
+                    raise ValueError("forecast fingerprint mismatch")
+                expected = {
+                    "market_id": row["market_id"], "candidate_id": row["candidate_id"],
+                    "match_id": row["match_id"], "benchmark_id": row["benchmark_id"],
+                    "competition": row["competition"], "home_team": row["home_team"],
+                    "away_team": row["away_team"], "kickoff_utc": row["kickoff_utc"],
+                    "forecast_at_utc": row["forecast_at_utc"],
+                    "candidate_frozen_at_utc": row["candidate_frozen_at_utc"],
+                    "research_dataset_fingerprint": row["research_dataset_fingerprint"],
+                    "candidate_artifact_fingerprint": row["candidate_artifact_fingerprint"],
+                    "benchmark_artifact_fingerprint": row["benchmark_artifact_fingerprint"],
+                    "candidate_probability": row["candidate_probability"],
+                    "benchmark_probability": row["benchmark_probability"],
+                }
+                if payload != expected:
+                    raise ValueError("forecast columns do not match payload")
+            except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                errors.append({"match_id": key, "record": "forecast", "error": str(exc)})
+        settlement_ids = set()
+        for row in settlements:
+            key = row["match_id"]
+            settlement_ids.add(key)
+            try:
+                payload = json.loads(row["payload_json"])
+                if not isinstance(payload, dict) or _json(payload) != row["payload_json"]:
+                    raise ValueError("settlement payload is not canonical JSON")
+                if _sha(payload) != row["settlement_fingerprint"]:
+                    raise ValueError("settlement fingerprint mismatch")
+                expected = {
+                    "market_id": row["market_id"], "candidate_id": row["candidate_id"],
+                    "match_id": row["match_id"], "outcome": row["outcome"],
+                    "source_provenance": row["source_provenance"],
+                    "settled_at_utc": row["settled_at_utc"],
+                    "retrieved_at_utc": row["retrieved_at_utc"],
+                }
+                if payload != expected:
+                    raise ValueError("settlement columns do not match payload")
+                if key not in forecast_ids:
+                    raise ValueError("settlement has no matching forecast")
+                if row["outcome"] not in (0, 1):
+                    raise ValueError("settlement outcome is not binary")
+                settled = datetime.fromisoformat(row["settled_at_utc"].replace("Z", "+00:00"))
+                retrieved = datetime.fromisoformat(row["retrieved_at_utc"].replace("Z", "+00:00"))
+                if retrieved < settled:
+                    raise ValueError("retrieval timestamp precedes settlement timestamp")
+                if row["source_provenance"].startswith("verified-consensus:"):
+                    raw_provenance = row["source_provenance"][len("verified-consensus:"):]
+                    provenance = json.loads(raw_provenance)
+                    if not isinstance(provenance, dict) or _json(provenance) != raw_provenance:
+                        raise ValueError("verified consensus provenance is not canonical JSON")
+                    records = provenance.get("evidence_records")
+                    source_ids = provenance.get("source_ids")
+                    policy_version = provenance.get("policy_version")
+                    if not isinstance(records, list) or len(records) < 2:
+                        raise ValueError("verified consensus evidence snapshot is incomplete")
+                    if (
+                        not isinstance(source_ids, list)
+                        or len(source_ids) < 2
+                        or any(not isinstance(source, str) or not source.strip() for source in source_ids)
+                        or source_ids != sorted(set(source_ids))
+                    ):
+                        raise ValueError("verified consensus source IDs are invalid")
+                    if not isinstance(policy_version, str) or not policy_version.strip():
+                        raise ValueError("verified consensus policy version is missing")
+                    evidence_records = []
+                    for index, item in enumerate(records):
+                        if not isinstance(item, dict):
+                            raise ValueError(f"verified consensus evidence record {index} is invalid")
+                        source_id = item.get("source_id")
+                        if not isinstance(source_id, str) or not source_id.strip():
+                            raise ValueError(f"verified consensus evidence record {index} has no source ID")
+                        home_goals = item.get("home_goals")
+                        away_goals = item.get("away_goals")
+                        for name, value in (("home_goals", home_goals), ("away_goals", away_goals)):
+                            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                                raise ValueError(f"verified consensus evidence {name} is invalid")
+                        evidence_records.append(MatchRecord(
+                            match_id=item["match_id"],
+                            competition=item["competition"],
+                            home_team=item["home_team"],
+                            away_team=item["away_team"],
+                            kickoff_utc=datetime.fromisoformat(
+                                item["kickoff_utc"].replace("Z", "+00:00")
+                            ),
+                            home_goals=home_goals,
+                            away_goals=away_goals,
+                            source=source_id,
+                            retrieved_at_utc=datetime.fromisoformat(
+                                item["retrieved_at_utc"].replace("Z", "+00:00")
+                            ),
+                        ))
+                    if sorted(record.source for record in evidence_records) != source_ids:
+                        raise ValueError("verified consensus source IDs do not match evidence")
+                    policy = ResultSourceTrustPolicy(
+                        trusted_source_ids=frozenset(source_ids),
+                        minimum_independent_sources=2,
+                        policy_version=policy_version,
+                    )
+                    consensus = reconcile_result_sources(evidence_records, policy)
+                    if provenance.get("consensus_fingerprint") != consensus.consensus_fingerprint:
+                        raise ValueError("verified consensus fingerprint does not match reconstructed evidence")
+                    canonical = consensus.match_record
+                    forecast = next(item for item in forecasts if item["match_id"] == key)
+                    expected_kickoff = datetime.fromisoformat(
+                        forecast["kickoff_utc"].replace("Z", "+00:00")
+                    )
+                    if (
+                        canonical.match_id != key
+                        or canonical.competition != forecast["competition"]
+                        or canonical.home_team != forecast["home_team"]
+                        or canonical.away_team != forecast["away_team"]
+                        or canonical.kickoff_utc != expected_kickoff
+                    ):
+                        raise ValueError("verified consensus fixture does not match frozen forecast")
+                    if (canonical.home_goals + canonical.away_goals >= 3) != bool(row["outcome"]):
+                        raise ValueError("settlement outcome does not match reconstructed consensus score")
+            except (TypeError, ValueError, KeyError, AttributeError, OverflowError, json.JSONDecodeError) as exc:
+                errors.append({"match_id": key, "record": "settlement", "error": str(exc)})
+        return {
+            "market_id": market_id.strip(), "candidate_id": candidate_id.strip(),
+            "forecast_count": len(forecasts), "settlement_count": len(settlements),
+            "valid": not errors, "errors": errors,
+        }
 
     def build_evidence(
         self,

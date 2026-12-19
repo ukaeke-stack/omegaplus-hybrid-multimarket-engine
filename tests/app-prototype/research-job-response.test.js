@@ -48,6 +48,10 @@ test("transition validation preserves job identity and monotonic update time", (
   assert.deepEqual(api.validateTransition(at("queued"), { ...at("processing"), job_id: "job-other" }).errors, ["job_identity_changed"]);
   assert.deepEqual(api.validateTransition(at("processing"), at("queued")).errors, ["invalid_status_transition"]);
   assert.deepEqual(api.validateTransition(at("queued", {}, "2026-12-14T10:02:00Z"), at("processing")).errors, ["updated_at_regressed"]);
+  const stale = at("processing", {}, "2026-12-14T10:00:30.000Z");
+  const current = at("processing", {}, "2026-12-14T10:01:00.000Z");
+  assert.deepEqual(api.validateTransition(current, stale).errors, ["updated_at_regressed"]);
+  assert.deepEqual(api.validateTransition(at("accepted"), { ...at("queued"), created_at: "2026-12-14T10:00:01.000Z" }).errors, ["job_creation_time_changed"]);
   assert.equal(api.validateTransition(at("completed", { result: {} }), at("completed", { result: {} })).valid, true);
 });
 
@@ -64,4 +68,27 @@ test("module is a pure contract helper with no direct network or timer APIs", ()
   const fs = require("node:fs");
   const source = fs.readFileSync(require.resolve("../../app-prototype/research-job-response.js"), "utf8");
   assert.doesNotMatch(source, /\b(fetch|XMLHttpRequest|setTimeout|setInterval)\s*\(/);
+});
+
+test("terminal research outcomes are immutable after completion", () => {
+  const completed = at("completed", { result: { predictions: [{ fixture_id: "fx-1", market: "over_2_5" }] } });
+  const changed = at("completed", { result: { predictions: [{ fixture_id: "fx-1", market: "home_win" }] } });
+  assert.deepEqual(api.validateTransition(completed, changed).errors, ["terminal_payload_changed"]);
+  const failed = at("failed", { error: { code: "provider_unavailable", retryable: true } });
+  const changedFailure = at("failed", { error: { code: "provider_unavailable", retryable: false } });
+  assert.deepEqual(api.validateTransition(failed, changedFailure).errors, ["terminal_payload_changed"]);
+  const abstained = at("abstained", { abstention: { reason_code: "insufficient_evidence" } });
+  const changedAbstention = at("abstained", { abstention: { reason_code: "provider_unavailable" } });
+  assert.deepEqual(api.validateTransition(abstained, changedAbstention).errors, ["terminal_payload_changed"]);
+});
+
+test("retry is allowed only from retryable failure into a new accepted job", () => {
+  const failed = at("failed", { error: { code: "provider_timeout", retryable: true } }, "2026-12-14T10:05:00.000Z");
+  const retry = { ...base, job_id: "job-2", status: "accepted", created_at: "2026-12-14T10:05:00.000Z", updated_at: "2026-12-14T10:05:00.000Z" };
+  assert.deepEqual(api.validateRetry(failed, retry), { valid: true, errors: [] });
+  assert.deepEqual(api.validateRetry(at("failed", { error: { code: "invalid_request", retryable: false } }), retry).errors, ["retry_not_permitted"]);
+  assert.deepEqual(api.validateRetry(failed, { ...retry, job_id: failed.job_id }).errors, ["retry_requires_new_job_id"]);
+  assert.deepEqual(api.validateRetry(failed, { ...retry, request_id: "req-other" }).errors, ["request_identity_changed"]);
+  assert.deepEqual(api.validateRetry(failed, { ...retry, status: "processing" }).errors, ["retry_must_start_accepted"]);
+  assert.deepEqual(api.validateRetry(failed, { ...retry, created_at: "2026-12-14T10:04:59.000Z", updated_at: "2026-12-14T10:05:00.000Z" }).errors, ["retry_created_before_failure"]);
 });
