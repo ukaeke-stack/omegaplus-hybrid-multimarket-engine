@@ -159,11 +159,12 @@ def test_adapter_rejects_conflicting_authenticated_source_scores():
         home_team="Home", away_team="Away", home_goals=3, away_goals=1,
         source="independent-b", retrieved_at_utc=SETTLED,
     )
-    results[settlement_id][1] = AccountAuthenticatedFinalResult(
-        canonical_match_id="match-1", competition="Test League",
-        home_team="Home", away_team="Away", kickoff_utc=KICKOFF,
-        final_status="FT", match_record=bad_record, provider_payload=original.provider_payload,
-    )
+    with pytest.raises(PermissionError, match="signed provider payload"):
+        AccountAuthenticatedFinalResult(
+            canonical_match_id="match-1", competition="Test League",
+            home_team="Home", away_team="Away", kickoff_utc=KICKOFF,
+            final_status="FT", match_record=bad_record, provider_payload=original.provider_payload,
+        )
     with pytest.raises(PermissionError, match="reconciliation failed"):
         build_verified_account_binary_forecasts(
             ledger, _verifier(ledger), account_id="acct", market_id="over_2_5",
