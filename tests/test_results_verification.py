@@ -162,3 +162,10 @@ def test_shadow_settlement_rejects_unverified_match_record_at_consensus_boundary
             "over_2_5", candidate.candidate_id, result("provider-a")
         )
     ledger.close()
+
+
+def test_reconcile_rejects_invalid_records_container():
+    with pytest.raises(ValueError, match="not scalar text"):
+        reconcile_result_sources("not records", policy())
+    with pytest.raises(ValueError, match="iterable of MatchRecord"):
+        reconcile_result_sources(None, policy())
