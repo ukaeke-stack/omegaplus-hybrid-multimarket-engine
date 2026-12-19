@@ -4,7 +4,10 @@ import time
 import pytest
 
 from omegaplus_engine.data.match_store import CanonicalMatchStore
-from omegaplus_engine.data.results_backfill_worker import ResultsBackfillWorker
+from omegaplus_engine.data.results_backfill_worker import (
+    ResultsBackfillWorker,
+    TransactionalResultsBackfillWorker,
+)
 
 
 START = datetime(2026, 12, 19, 12, tzinfo=timezone.utc)
@@ -217,3 +220,64 @@ def test_results_worker_renews_lease_before_each_persisted_fixture(tmp_path):
     assert result.status == "page_imported"
     # One renewal per fixture, in addition to any lease maintenance elsewhere.
     assert len(renewals) >= 3
+
+
+
+def test_transactional_results_worker_commits_page_and_cursor_atomically(tmp_path):
+    clock = Clock()
+    client = FakeClient({
+        ("2026-12-19", 1): ([fixture(201), fixture(202, status="NS")], 2),
+        ("2026-12-19", 2): ([fixture(203)], 2),
+    })
+    database = tmp_path / "transactional.sqlite"
+    worker = TransactionalResultsBackfillWorker(
+        database=database,
+        start_date="2026-12-19",
+        timezone_name="Africa/Lagos",
+        lease_seconds=60,
+        client_factory=lambda: client,
+        clock=clock,
+    )
+
+    first = worker.run_once()
+    assert first.status == "page_imported"
+    assert first.completed_results_new == 1
+    assert first.non_final_or_unsettled_skipped == 1
+    cursor = worker.store.cursor()
+    assert cursor["current_date"] == "2026-12-19"
+    assert cursor["current_page"] == 2
+
+    clock.advance(1)
+    second = worker.run_once()
+    assert second.status == "page_imported"
+    assert second.completed_results_new == 1
+    assert worker.store.cursor()["completed"] == 1
+
+    canonical = CanonicalMatchStore(database)
+    assert canonical.observation_count() == 2
+    canonical.close()
+    assert client.calls == [
+        ("2026-12-19", 1, "Africa/Lagos"),
+        ("2026-12-19", 2, "Africa/Lagos"),
+    ]
+
+
+def test_transactional_results_worker_leaves_cursor_unchanged_on_fetch_failure(tmp_path):
+    class BrokenClient:
+        def fetch_completed_fixtures_page(self, requested_date, *, page, timezone_name):
+            raise RuntimeError("simulated provider failure")
+
+    worker = TransactionalResultsBackfillWorker(
+        database=tmp_path / "transactional-failure.sqlite",
+        start_date="2026-12-19",
+        lease_seconds=60,
+        client_factory=BrokenClient,
+        clock=Clock(),
+    )
+    result = worker.run_once()
+    assert result.status == "failed"
+    cursor = worker.store.cursor()
+    assert cursor["current_page"] == 1
+    canonical = CanonicalMatchStore(worker.database)
+    assert canonical.observation_count() == 0
+    canonical.close()
