@@ -39,6 +39,20 @@ test("application browser workflow: navigation, selection, export, history, reco
   await page.locator('[data-workspace-view="tips"]').click();
   await page.locator('[data-workspace-view="matchday"]').click();
   assert.equal(await page.locator("#ow-date").inputValue(),"2026-02-14","selected matchday date should survive workspace navigation");
+  await page.locator('[data-workspace-view="tips"]').click();
+  const tipsPanel=page.locator("#ow-tips-panel");
+  assert.equal(await tipsPanel.getAttribute("aria-labelledby"),"ow-tips-tab-daily");
+  await page.getByRole("tab",{name:"Settled Record"}).click();
+  assert.equal(await tipsPanel.getAttribute("aria-labelledby"),"ow-tips-tab-settled");
+  assert.match(await tipsPanel.textContent(),/No verified settlements available/);
+  assert.match(await tipsPanel.textContent(),/A match result alone is not treated as proof/);
+  await page.getByRole("tab",{name:"Performance"}).click();
+  assert.equal(await tipsPanel.getAttribute("aria-labelledby"),"ow-tips-tab-performance");
+  assert.match(await tipsPanel.textContent(),/Performance cannot yet be calculated/);
+  assert.match(await tipsPanel.textContent(),/No accuracy or ROI figure is estimated/);
+  await page.getByRole("tab",{name:"Daily Picks"}).click();
+  assert.equal(await tipsPanel.getAttribute("aria-labelledby"),"ow-tips-tab-daily");
+  await page.locator('[data-workspace-view="matchday"]').click();
   // Exercise the legacy shell's exported canonical navigator directly.
   // Full-workspace action wiring is covered by workspace contract tests.
   await page.waitForFunction(() => typeof window.OmegaLegacyFixtureView?.showFixtures === "function", null, {timeout:5000}).catch(() => { throw new Error("Legacy fixture bridge was not initialized. Browser errors: " + pageErrors.join(" | ")); });
