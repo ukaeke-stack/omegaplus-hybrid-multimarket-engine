@@ -378,6 +378,11 @@ class ResultsBackfillWorker:
                 skipped_count=skipped_count,
                 now=_utc(self.clock()),
             )
+            # Close the canonical DB handle before releasing the provider lease.
+            # Maintenance acquisition treats a live lease as proof of active work.
+            if match_store is not None:
+                match_store.close()
+                match_store = None
             stage = "lease_finish"
             self.polling.finish(
                 PROVIDER_ID, lease_token=token, success=True, now=_utc(self.clock()),
@@ -388,6 +393,11 @@ class ResultsBackfillWorker:
                 new_count, reused_count, skipped_count,
             )
         except Exception as exc:
+            # Never clear the provider lease while this worker still owns a
+            # writable canonical-store connection.
+            if match_store is not None:
+                match_store.close()
+                match_store = None
             decision = classify_provider_failure(exc)
             error_code = f"{stage}_{decision.error_code}"[:120]
             if isinstance(exc, RuntimeError):
