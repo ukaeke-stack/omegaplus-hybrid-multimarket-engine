@@ -64,7 +64,8 @@ test("Admin Control Centre does not expose pretend live controls or client-side 
  const start=js.indexOf("function renderAdmin()");
  const end=js.indexOf("function renderHistory()",start);
  const admin=js.slice(start,end);
- assert.doesNotMatch(admin,/<input|<select|<form/);\n assert.match(admin,/data-workspace-action="admin-api-refresh"/);
+ assert.doesNotMatch(admin,/<input|<select|<form/);
+ assert.match(admin,/data-workspace-action="admin-api-refresh"/);
  assert.match(admin,/server-side permissions/);
  assert.match(admin,/[Aa]ppend-only audit events/);
 });
