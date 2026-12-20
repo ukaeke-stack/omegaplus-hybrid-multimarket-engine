@@ -87,6 +87,12 @@ class ResultPollLedger:
         self.database = str(database)
         with self._connect() as db:
             db.executescript(_SCHEMA)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(result_poll_attempts)")}
+            if "ledger_recorded_at_utc" in columns and "ledger_append_started_at_utc" not in columns:
+                db.execute(
+                    "ALTER TABLE result_poll_attempts "
+                    "RENAME COLUMN ledger_recorded_at_utc TO ledger_append_started_at_utc"
+                )
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.database, timeout=10)
