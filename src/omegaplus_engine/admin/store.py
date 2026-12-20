@@ -174,6 +174,20 @@ class AdminAuthorizationStore:
             raise
         return event_id
 
+    def list_role_assignments(
+        self, actor: Principal | None, *, account_id: str
+    ) -> tuple[dict, ...]:
+        """Return role assignments only to an authorized account-scoped administrator."""
+        if not allowed(actor, Permission.ROLES_READ, account_id=account_id):
+            raise PermissionError("role assignment access is not authorized")
+        rows = self._db.execute(
+            """SELECT subject_id, account_id, role, assigned_by, assigned_at_utc
+               FROM admin_role_assignments WHERE account_id = ?
+               ORDER BY subject_id, role""",
+            (account_id,),
+        ).fetchall()
+        return tuple(dict(row) for row in rows)
+
     def list_audit_events(
         self, actor: Principal | None, *, account_id: str
     ) -> tuple[dict, ...]:

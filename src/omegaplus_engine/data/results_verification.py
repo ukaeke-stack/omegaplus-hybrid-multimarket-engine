@@ -77,6 +77,12 @@ class VerifiedResultConsensus:
     def __post_init__(self) -> None:
         if not isinstance(self.match_record, MatchRecord):
             raise ValueError("match_record must be a MatchRecord")
+        canonical_kickoff = _utc(self.match_record.kickoff_utc, "match_record.kickoff_utc")
+        canonical_retrieval = _utc(
+            self.match_record.retrieved_at_utc, "match_record.retrieved_at_utc"
+        )
+        if canonical_retrieval < canonical_kickoff:
+            raise ValueError("canonical match_record retrieval must not precede kickoff")
         if (
             not isinstance(self.consensus_fingerprint, str)
             or re.fullmatch(r"sha256:[0-9a-f]{64}", self.consensus_fingerprint) is None
