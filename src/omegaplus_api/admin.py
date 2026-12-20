@@ -69,12 +69,12 @@ def create_app(
         return actor
 
     @app.get("/health")
-    def health() -> dict:
+    async def health() -> dict:
         # Liveness only. It deliberately reveals no dependency or credential state.
         return {"status": "ok"}
 
     @app.get("/v1/admin/session")
-    def read_session(
+    async def read_session(
         request: Request,
         account_id: str = Header(alias="X-Account-ID", min_length=1, max_length=200),
     ) -> dict:
@@ -95,7 +95,7 @@ def create_app(
         })
 
     @app.get("/v1/admin/roles")
-    def read_roles(
+    async def read_roles(
         request: Request,
         account_id: str = Header(alias="X-Account-ID", min_length=1, max_length=200),
     ) -> dict:
@@ -103,7 +103,7 @@ def create_app(
         return _envelope({"roles": [role.value for role in Role if role is not Role.SUPER_ADMIN]})
 
     @app.get("/v1/admin/roles/assignments")
-    def read_role_assignments(
+    async def read_role_assignments(
         request: Request,
         account_id: str = Header(alias="X-Account-ID", min_length=1, max_length=200),
     ) -> dict:
@@ -112,7 +112,7 @@ def create_app(
         return _envelope({"assignments": list(assignments)})
 
     @app.post("/v1/admin/roles/assignments", status_code=201)
-    def assign_role(
+    async def assign_role(
         payload: RoleAssignmentRequest,
         request: Request,
         account_id: str = Header(alias="X-Account-ID", min_length=1, max_length=200),
@@ -138,7 +138,7 @@ def create_app(
         return _envelope({"event_id": event_id, "status": "assigned"})
 
     @app.delete("/v1/admin/roles/assignments/{subject_id}/{role}")
-    def revoke_role(
+    async def revoke_role(
         subject_id: str,
         role: str,
         request: Request,
@@ -164,7 +164,7 @@ def create_app(
         return _envelope({"event_id": event_id, "status": "revoked"})
 
     @app.get("/v1/admin/audit/events")
-    def read_audit_events(
+    async def read_audit_events(
         request: Request,
         account_id: str = Header(alias="X-Account-ID", min_length=1, max_length=200),
     ) -> dict:
