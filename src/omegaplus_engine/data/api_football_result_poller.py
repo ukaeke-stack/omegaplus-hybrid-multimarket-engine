@@ -14,7 +14,7 @@ import time
 import uuid
 from typing import Callable, Mapping
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 from .result_poll_ledger import ResultPollLedger
@@ -117,8 +117,20 @@ class ApiFootballFixtureResultPoller:
         key = api_key if api_key is not None else os.getenv("APIFOOTBALL_KEY")
         if not isinstance(key, str) or not key.strip():
             raise ValueError("API-Football key is required")
-        if not isinstance(base_url, str) or not base_url.startswith("https://"):
-            raise ValueError("base_url must use HTTPS")
+        if not isinstance(base_url, str):
+            raise ValueError("base_url must be a string")
+        parsed_base = urlsplit(base_url)
+        if (
+            parsed_base.scheme != "https"
+            or parsed_base.hostname != "v3.football.api-sports.io"
+            or parsed_base.username is not None
+            or parsed_base.password is not None
+            or parsed_base.port not in (None, 443)
+            or parsed_base.path not in ("", "/")
+            or parsed_base.query
+            or parsed_base.fragment
+        ):
+            raise ValueError("base_url must be the official API-Football HTTPS origin")
         if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)) or timeout_seconds <= 0:
             raise ValueError("timeout_seconds must be positive")
         if isinstance(max_retries, bool) or not isinstance(max_retries, int) or max_retries < 0:
@@ -198,14 +210,23 @@ class ApiFootballFixtureResultPoller:
             try:
                 with self.opener(request, timeout=self.timeout_seconds) as raw_response:
                     status = raw_response.status
-                    body = raw_response.read()
                     headers = _safe_headers(getattr(raw_response, "headers", None))
+                    try:
+                        body = raw_response.read()
+                    except Exception as exc:
+                        transport_error = f"response_body_{type(exc).__name__}"
+                        body = b""
                 response = _HttpAttempt(status, body, headers)
             except HTTPError as exc:
-                body = exc.read()
-                response = _HttpAttempt(exc.code, body, _safe_headers(exc.headers))
+                headers = _safe_headers(exc.headers)
+                try:
+                    body = exc.read()
+                except Exception as read_exc:
+                    transport_error = f"http_error_body_{type(read_exc).__name__}"
+                    body = b""
+                response = _HttpAttempt(exc.code, body, headers)
             except Exception as exc:
-                transport_error = type(exc).__name__
+                transport_error = f"transport_{type(exc).__name__}"
 
             received = self.clock()
             mono_end = self.monotonic_clock()
@@ -228,15 +249,21 @@ class ApiFootballFixtureResultPoller:
             poll_ids.append(poll_id)
 
             if transport_error is not None:
-                error = clock_error or f"transport_{transport_error}"
+                error = clock_error or transport_error
+                known_status = response.status if response is not None else None
+                known_headers = response.headers if response is not None else {}
                 self._append(
                     fixture_id=provider_fixture_id, canonical_fixture_id=canonical_fixture_id,
                     endpoint=endpoint, started=started, received=received,
-                    append_started=append_started, elapsed=elapsed, status=None,
-                    body=None, state="poll_error", error_code=error, headers={}, poll_id=poll_id,
+                    append_started=append_started, elapsed=elapsed, status=known_status,
+                    body=None, state="poll_error", error_code=error,
+                    headers=known_headers, poll_id=poll_id,
                 )
                 last_state = "poll_error"
-                if attempt_index < self.max_retries:
+                if (
+                    known_status in (429, 500, 502, 503, 504)
+                    and attempt_index < self.max_retries
+                ) or (known_status is None and attempt_index < self.max_retries):
                     self.sleep(min(2 ** attempt_index, 8))
                     continue
                 break
