@@ -121,7 +121,7 @@ def verify_supervisor_attestation(
     if not isinstance(attestation, SupervisorAttestation):
         raise ValueError("supervisor attestation is missing or has an unsupported type")
     if not isinstance(signing_key, bytes) or len(signing_key) < 32:
-        raise ValueError("supervisor signing key is unavailable or invalid")
+        raise ValueError("supervisor signing key must contain at least 32 bytes")
     if (isinstance(maximum_age_seconds, bool) or not isinstance(maximum_age_seconds, int)
             or maximum_age_seconds < 1 or isinstance(clock_skew_seconds, bool)
             or not isinstance(clock_skew_seconds, int) or clock_skew_seconds < 0):
