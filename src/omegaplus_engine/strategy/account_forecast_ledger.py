@@ -306,6 +306,33 @@ class AccountScopedForecastLedger:
             ))
             if existing_values != values:
                 raise ValueError("conflicting reuse of verified settlement identifier")
+            stored_evidence = self._db.execute(
+                """SELECT source_id,key_id,signed_timestamp,signature_hex,raw_body,
+                          raw_body_sha256,verified_at_utc
+                   FROM settlement_provider_evidence
+                   WHERE account_id=? AND settlement_id=? ORDER BY source_id""",
+                (account_id, settlement_id),
+            ).fetchall()
+            expected_evidence = sorted(
+                (
+                    envelope.source_id, envelope.key_id, envelope.timestamp,
+                    envelope.signature_hex, envelope.raw_body, envelope.sha256,
+                    envelope.verified_at_utc.astimezone(timezone.utc).isoformat(),
+                )
+                for envelope in authenticated_evidence
+            )
+            actual_evidence = [
+                (
+                    item["source_id"], item["key_id"], item["signed_timestamp"],
+                    item["signature_hex"], bytes(item["raw_body"]),
+                    item["raw_body_sha256"], item["verified_at_utc"],
+                )
+                for item in stored_evidence
+            ]
+            if actual_evidence != expected_evidence:
+                raise PermissionError(
+                    "existing settlement does not have the same complete authenticated provider evidence"
+                )
             return {"status": "existing_settlement_reused", "settlement_id": settlement_id}
         self._db.execute("BEGIN IMMEDIATE")
         try:
