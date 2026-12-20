@@ -214,3 +214,20 @@ def test_non_2xx_response_is_preserved_as_failed_attempt_not_result(tmp_path):
     assert row["raw_payload"] == b"temporarily unavailable"
     assert row["raw_payload_sha256"] is not None
     assert ledger.availability_interval("provider-a", "fixture-a").first_completed_at_utc is None
+
+
+def test_malformed_transport_return_is_recorded_as_failed_attempt(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    with pytest.raises(TypeError, match="ResultPollResponse"):
+        execute_result_poll(
+            ledger, provider_id="provider-a", provider_fixture_id="fixture-a",
+            canonical_fixture_id=None, source_endpoint=ENDPOINT,
+            transport=lambda: {"status": 200},
+            clock=clock_sequence(BASE, BASE + timedelta(seconds=2), BASE + timedelta(seconds=3)),
+            provenance=PROVENANCE,
+        )
+    row = ledger.attempts("provider-a", "fixture-a")[0]
+    assert row["result_state"] == "poll_error"
+    assert row["error_code"] == "invalid_transport_response"
+    assert row["response_received_at_utc"] is None
+    assert row["raw_payload"] is None
