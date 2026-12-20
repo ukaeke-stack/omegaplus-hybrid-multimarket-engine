@@ -47,7 +47,7 @@ def test_acquisition_pins_revision_hashes_bytes_and_refuses_overwrite(tmp_path, 
             chunk, payload = payload[:size], payload[size:]
             return chunk
     monkeypatch.setattr(fc.urllib.request, "urlopen", lambda *a, **k: Response())
-    monkeypatch.setattr(fc, "EXPECTED_RAW_SHA256", hashlib.sha256(b"league,league_name,country\\n").hexdigest())
+    monkeypatch.setattr(fc, "EXPECTED_RAW_SHA256", hashlib.sha256(b"league,league_name,country\n").hexdigest())
     output = tmp_path / "raw.csv"
     manifest = fc.acquire(output)
     assert output.read_bytes() == b"league,league_name,country\n"
