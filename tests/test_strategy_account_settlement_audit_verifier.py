@@ -144,7 +144,7 @@ def test_verifies_exact_account_audit_and_emits_report_proof():
 
 def test_same_forecast_id_in_another_account_is_not_visible():
     ledger = settled_ledger()
-    verifier = AccountSettlementAuditVerifier(ledger=ledger, policy=policy())
+    verifier = AccountSettlementAuditVerifier(ledger=ledger, policy=policy(), result_verifier=result_verifier())
     assert verifier.verify_account_settlements(
         account_id="acct-b", market_id="over_2_5", candidate_id="champion",
         settlement_evidence=[],
@@ -154,7 +154,7 @@ def test_same_forecast_id_in_another_account_is_not_visible():
 
 def test_rejects_missing_or_extra_report_evidence():
     ledger = settled_ledger()
-    verifier = AccountSettlementAuditVerifier(ledger=ledger, policy=policy())
+    verifier = AccountSettlementAuditVerifier(ledger=ledger, policy=policy(), result_verifier=result_verifier())
     with pytest.raises(PermissionError, match="exactly match"):
         verifier.verify_account_settlements(
             account_id="acct-a", market_id="over_2_5", candidate_id="champion",
@@ -166,7 +166,7 @@ def test_rejects_missing_or_extra_report_evidence():
 def test_rejects_duplicate_report_evidence():
     ledger = settled_ledger()
     evidence = report_evidence(ledger)
-    verifier = AccountSettlementAuditVerifier(ledger=ledger, policy=policy())
+    verifier = AccountSettlementAuditVerifier(ledger=ledger, policy=policy(), result_verifier=result_verifier())
     with pytest.raises(PermissionError, match="duplicate"):
         verifier.verify_account_settlements(
             account_id="acct-a", market_id="over_2_5", candidate_id="champion",
@@ -186,7 +186,7 @@ def test_rejects_tampered_provenance_and_unknown_source():
             return rows
         def get_fixture_binding_for_account(self, account, forecast):
             return ledger.get_fixture_binding_for_account(account, forecast)
-    verifier = AccountSettlementAuditVerifier(ledger=TamperedLedger(), policy=policy())
+    verifier = AccountSettlementAuditVerifier(ledger=TamperedLedger(), policy=policy(), result_verifier=result_verifier())
     with pytest.raises(PermissionError, match="not trusted"):
         verifier.verify_account_settlements(
             account_id="acct-a", market_id="over_2_5", candidate_id="champion",
@@ -197,7 +197,7 @@ def test_rejects_tampered_provenance_and_unknown_source():
 
 def test_rejects_wrong_market_and_candidate_scope():
     ledger = settled_ledger()
-    verifier = AccountSettlementAuditVerifier(ledger=ledger, policy=policy())
+    verifier = AccountSettlementAuditVerifier(ledger=ledger, policy=policy(), result_verifier=result_verifier())
     with pytest.raises(PermissionError, match="only supports"):
         verifier.verify_account_settlements(
             account_id="acct-a", market_id="match_winner", candidate_id="champion",
