@@ -72,7 +72,7 @@ def test_audit_reports_kickoff_and_publication_time_gap(tmp_path):
 
 def test_audit_detects_score_and_goal_timing_conflicts(tmp_path):
     source = tmp_path / "input.csv"
-    _write_csv(source, [_row(ft_result="4:1", all_goal_times="12,55,88")])
+    _write_csv(source, [_row(ft_result="4:1", all_goal_times="12,55")])
     report = fc.audit(source, tmp_path / "audit")
     assert "full_time_score_mismatch" in (tmp_path / "audit.quarantine.jsonl").read_text()
     assert report["goal_timing_count_mismatch"] == 1
