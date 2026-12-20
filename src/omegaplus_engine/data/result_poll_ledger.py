@@ -123,10 +123,12 @@ class ResultPollLedger:
         if raw_payload is not None and not isinstance(raw_payload, bytes):
             raise TypeError("raw_payload must be exact response bytes or None")
         if result_state == "poll_error":
-            if not error_code or raw_payload is not None:
-                raise ValueError("failed polls require error_code and must not store a success payload")
-        elif error_code is not None or http_status is None or not raw_payload:
-            raise ValueError("successful observations require status and non-empty raw payload")
+            if not error_code:
+                raise ValueError("failed polls require an error_code")
+            if http_status is None and raw_payload is not None:
+                raise ValueError("transport failures without an HTTP response cannot have a payload")
+        elif error_code is not None or http_status is None or not 200 <= http_status < 300 or not raw_payload:
+            raise ValueError("successful observations require a 2xx status and non-empty raw payload")
         if canonical_fixture_id is not None and not canonical_fixture_id.strip():
             raise ValueError("canonical_fixture_id must be non-empty when supplied")
         if not isinstance(provenance, Mapping) or any(
@@ -230,6 +232,16 @@ def execute_result_poll(
     recorded = clock()
     if not isinstance(response, ResultPollResponse):
         raise TypeError("transport must return ResultPollResponse")
+    if not 200 <= response.http_status < 300:
+        return ledger.append(
+            provider_id=provider_id, provider_fixture_id=provider_fixture_id,
+            canonical_fixture_id=canonical_fixture_id,
+            request_started_at_utc=started, response_received_at_utc=received,
+            ledger_recorded_at_utc=recorded, source_endpoint=source_endpoint,
+            http_status=response.http_status, raw_payload=response.raw_payload,
+            result_state="poll_error", provenance=provenance,
+            error_code=f"http_status_{response.http_status}",
+        )
     return ledger.append(
         provider_id=provider_id, provider_fixture_id=provider_fixture_id,
         canonical_fixture_id=canonical_fixture_id,
