@@ -5,7 +5,14 @@
   const base = () => {
     const meta = document.querySelector('meta[name="omegaplus-admin-api-base"]');
     const value = meta && meta.content ? meta.content.trim() : "";
-    return value.replace(/\/$/, "");
+    if (!value) return "";
+    try {
+      const parsed = new URL(value, window.location.origin);
+      if (parsed.origin !== window.location.origin || parsed.username || parsed.password || parsed.search || parsed.hash) return "";
+      return parsed.pathname.replace(/\/$/, "");
+    } catch (_) {
+      return "";
+    }
   };
   const accountId = () => {
     const meta = document.querySelector('meta[name="omegaplus-admin-account-id"]');
