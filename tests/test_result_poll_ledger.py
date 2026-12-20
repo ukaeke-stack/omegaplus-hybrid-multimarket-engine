@@ -28,7 +28,7 @@ def append(ledger, *, state, minute, poll_id=None, collection_kind="prospective"
         canonical_fixture_id=None,
         request_started_at_utc=at,
         response_received_at_utc=at + timedelta(seconds=2),
-        ledger_recorded_at_utc=at + timedelta(seconds=3),
+        ledger_append_started_at_utc=at + timedelta(seconds=3),
         source_endpoint=ENDPOINT,
         http_status=200,
         raw_payload=state.encode(),
@@ -58,7 +58,7 @@ def test_transport_boundary_timestamps_and_exact_payload_are_persisted(tmp_path)
     assert row["poll_id"] == poll_id
     assert row["request_started_at_utc"] == started.isoformat()
     assert row["response_received_at_utc"] == received.isoformat()
-    assert row["ledger_recorded_at_utc"] == recorded.isoformat()
+    assert row["ledger_append_started_at_utc"] == recorded.isoformat()
     assert row["raw_payload"] == b'{"status":"completed"}'
     assert len(row["raw_payload_sha256"]) == 64
 
@@ -122,7 +122,7 @@ def test_append_only_and_duplicate_replay_is_rejected(tmp_path):
     [
         ("request_started_at_utc", datetime(2026, 12, 20, 8, 0)),
         ("response_received_at_utc", datetime(2026, 12, 20, 8, 0)),
-        ("ledger_recorded_at_utc", datetime(2026, 12, 20, 8, 0)),
+        ("ledger_append_started_at_utc", datetime(2026, 12, 20, 8, 0)),
     ],
 )
 def test_naive_timestamps_are_rejected(tmp_path, field, value):
@@ -131,7 +131,7 @@ def test_naive_timestamps_are_rejected(tmp_path, field, value):
         provider_id="provider-a", provider_fixture_id="fixture-a",
         canonical_fixture_id=None, request_started_at_utc=BASE,
         response_received_at_utc=BASE + timedelta(seconds=1),
-        ledger_recorded_at_utc=BASE + timedelta(seconds=2),
+        ledger_append_started_at_utc=BASE + timedelta(seconds=2),
         source_endpoint=ENDPOINT, http_status=200, raw_payload=b"{}",
         result_state="unknown", provenance=PROVENANCE,
     )
@@ -148,7 +148,7 @@ def test_inconsistent_timestamp_order_is_rejected(tmp_path):
             canonical_fixture_id=None,
             request_started_at_utc=BASE + timedelta(seconds=2),
             response_received_at_utc=BASE,
-            ledger_recorded_at_utc=BASE + timedelta(seconds=3),
+            ledger_append_started_at_utc=BASE + timedelta(seconds=3),
             source_endpoint=ENDPOINT, http_status=200, raw_payload=b"{}",
             result_state="unknown", provenance=PROVENANCE,
         )
@@ -185,7 +185,7 @@ def test_failed_poll_requires_error_code_and_no_body(tmp_path):
             provider_id="provider-a", provider_fixture_id="fixture-a",
             canonical_fixture_id=None, request_started_at_utc=BASE,
             response_received_at_utc=BASE + timedelta(seconds=1),
-            ledger_recorded_at_utc=BASE + timedelta(seconds=2),
+            ledger_append_started_at_utc=BASE + timedelta(seconds=2),
             source_endpoint=ENDPOINT, http_status=None, raw_payload=b"error",
             result_state="poll_error", provenance=PROVENANCE,
         )
@@ -212,3 +212,59 @@ def test_non_2xx_response_is_preserved_as_failed_attempt_not_result(tmp_path):
     assert row["raw_payload"] == b"temporarily unavailable"
     assert row["raw_payload_sha256"] is not None
     assert ledger.availability_interval("provider-a", "fixture-a").first_completed_at_utc is None
+
+
+def test_malformed_transport_object_is_recorded_as_failed_attempt(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    execute_result_poll(
+        ledger, provider_id="provider-a", provider_fixture_id="fixture-a",
+        canonical_fixture_id=None, source_endpoint=ENDPOINT,
+        transport=lambda: {"http_status": 200, "body": b"{}", "state": "completed"},
+        clock=clock_sequence(BASE, BASE + timedelta(seconds=2), BASE + timedelta(seconds=3)),
+        provenance=PROVENANCE,
+    )
+    row = ledger.attempts("provider-a", "fixture-a")[0]
+    assert row["result_state"] == "poll_error"
+    assert row["error_code"] == "invalid_transport_response"
+    assert row["raw_payload"] is None
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        ResultPollResponse(True, b"{}", "completed"),
+        ResultPollResponse("200", b"{}", "completed"),
+        ResultPollResponse(200, "not-bytes", "completed"),
+        ResultPollResponse(200, b"{}", []),
+        ResultPollResponse(200, b"", "completed"),
+    ],
+)
+def test_malformed_transport_fields_are_recorded_without_success_classification(tmp_path, response):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    execute_result_poll(
+        ledger, provider_id="provider-a", provider_fixture_id="fixture-a",
+        canonical_fixture_id=None, source_endpoint=ENDPOINT,
+        transport=lambda: response,
+        clock=clock_sequence(BASE, BASE + timedelta(seconds=2), BASE + timedelta(seconds=3)),
+        provenance=PROVENANCE,
+    )
+    row = ledger.attempts("provider-a", "fixture-a")[0]
+    assert row["result_state"] == "poll_error"
+    assert row["error_code"] in {"malformed_transport_response", "empty_success_payload"}
+    assert ledger.availability_interval("provider-a", "fixture-a").first_completed_at_utc is None
+
+
+def test_explicit_poll_id_rejects_replay_of_same_logical_attempt(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    poll_id = "d53b97d2-90c9-42f2-8aab-2b9d2b3e18a1"
+    call = dict(
+        ledger=ledger, provider_id="provider-a", provider_fixture_id="fixture-a",
+        canonical_fixture_id=None, source_endpoint=ENDPOINT,
+        transport=lambda: ResultPollResponse(200, b"{}", "unknown"),
+        clock=clock_sequence(BASE, BASE + timedelta(seconds=2), BASE + timedelta(seconds=3)),
+        provenance=PROVENANCE, poll_id=poll_id,
+    )
+    execute_result_poll(**call)
+    with pytest.raises(sqlite3.IntegrityError):
+        execute_result_poll(**call)
+    assert len(ledger.attempts("provider-a", "fixture-a")) == 1
