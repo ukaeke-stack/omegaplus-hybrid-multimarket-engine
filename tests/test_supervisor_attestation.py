@@ -127,3 +127,48 @@ def test_future_issue_time_beyond_clock_skew_is_rejected():
     )
     with pytest.raises(ValueError, match="future"):
         verify(value)
+
+
+@pytest.mark.parametrize("changes", [
+    {"generation": True},
+    {"maintenance_token": None},
+    {"issued_at": None},
+    {"expires_at": 123},
+    {"fence_held": 1},
+    {"writers": None},
+    {"signature": None},
+])
+def test_malformed_attestation_envelope_fails_with_value_error(changes):
+    value = replace(attestation(), **changes)
+    with pytest.raises(ValueError, match="envelope is malformed"):
+        verify(value)
+
+
+def test_nested_writer_mutation_invalidates_signature():
+    value = attestation()
+    value.writers[0]["state"] = "running"
+    with pytest.raises(ValueError, match="signature verification failed"):
+        verify(value)
+
+
+def test_unknown_writer_fields_are_rejected():
+    value = attestation()
+    changed = tuple(
+        {**item, "unexpected": "value"} if item["instance_id"] == "results-a" else item
+        for item in value.writers
+    )
+    with pytest.raises(ValueError, match="inventory is malformed"):
+        verify(replace(value, writers=changed))
+
+
+def test_expected_writer_identity_with_missing_metadata_is_rejected():
+    invalid = WriterIdentity("results-a", "results-backfill", "", "host-1")
+    with pytest.raises(ValueError, match="expected writer inventory fields"):
+        verify(attestation(), expected_writers=(invalid,))
+
+
+def test_empty_inventory_is_accepted_only_against_explicit_empty_expected_inventory():
+    value = attestation(writers=())
+    result = verify(value, expected_writers=())
+    assert result["verified"] is True
+    assert result["writer_count"] == 0
