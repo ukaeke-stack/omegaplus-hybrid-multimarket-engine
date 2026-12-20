@@ -93,6 +93,7 @@ def test_completed_fixture_poll_preserves_raw_bytes_and_allowlisted_headers(tmp_
     assert row["response_headers_json"] == '{"content-type":"application/json","x-request-id":"req-123"}'
     assert row["canonical_fixture_id"] == "canonical-1"
     assert row["collection_kind"] == "prospective"
+    assert row["schema_version"] == 3
     assert "test-secret" not in requests[0][0].full_url
     assert requests[0][0].get_header("X-apisports-key") == "test-secret"
 
