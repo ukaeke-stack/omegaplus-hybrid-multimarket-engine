@@ -246,7 +246,6 @@ class AccountScopedForecastLedger:
         market_id: str, candidate_id: str, canonical_match_id: str,
         home_goals: int, away_goals: int, outcome: int, settled_at_utc: str,
         source_provenance: dict[str, Any],
-        *,
         authenticated_evidence: tuple[Any, ...] | None = None,
     ) -> None:
         if not authenticated_evidence:
