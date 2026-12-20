@@ -140,7 +140,7 @@ def test_malformed_journal_is_rejected(tmp_path):
     path.write_text(json.dumps({"state": "activated"}), encoding="utf-8")
     journal = ResultsActivationJournal(path)
 
-    with pytest.raises(ValueError, match="malformed"):
+    with pytest.raises(ValueError, match="fields do not match"):
         journal.recover()
 
 
