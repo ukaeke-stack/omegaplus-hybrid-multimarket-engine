@@ -90,6 +90,10 @@ def resolve_results_database(
 
     journal = ResultsActivationJournal(journal_file)
     record = journal.recover()
+    if record.state == "prepared":
+        raise RuntimeError(
+            "results activation is prepared but not finalized; writable startup is blocked"
+        )
     journal_active = _absolute_without_symlink_alias(
         record.active_path, field="journal active database path"
     )
