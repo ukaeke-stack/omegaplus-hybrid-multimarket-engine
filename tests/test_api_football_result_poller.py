@@ -379,3 +379,34 @@ def test_clock_capture_failure_is_excluded_from_availability_interval(tmp_path):
     interval = ledger.availability_interval(PROVIDER_ID, "123")
     assert interval.last_not_settled_at_utc is not None
     assert interval.first_completed_at_utc is None
+
+
+
+def test_capture_failure_survives_restart_and_is_append_only(tmp_path):
+    database = tmp_path / "result-polls.sqlite"
+    ledger = ResultPollLedger(database)
+    identifier = ledger.append_capture_failure(
+        provider_id=PROVIDER_ID, provider_fixture_id="123",
+        canonical_fixture_id=None, request_started_at_utc=BASE,
+        response_received_at_utc=None, ledger_append_started_at_utc=None,
+        source_endpoint="https://v3.football.api-sports.io/fixtures?id=123",
+        http_status=200, raw_payload=fixture_payload(),
+        response_headers={"content-type": "application/json"},
+        error_code="response_clock_unavailable",
+    )
+    reopened = ResultPollLedger(database)
+    rows = reopened.capture_failures(PROVIDER_ID, "123")
+    assert len(rows) == 1
+    assert rows[0]["poll_id"] == identifier
+    assert rows[0]["raw_payload"] == fixture_payload()
+    with reopened._connect() as db:
+        with pytest.raises(Exception, match="append-only"):
+            db.execute(
+                "UPDATE result_poll_capture_failures SET error_code='changed' WHERE poll_id=?",
+                (identifier,),
+            )
+        with pytest.raises(Exception, match="append-only"):
+            db.execute(
+                "DELETE FROM result_poll_capture_failures WHERE poll_id=?",
+                (identifier,),
+            )
