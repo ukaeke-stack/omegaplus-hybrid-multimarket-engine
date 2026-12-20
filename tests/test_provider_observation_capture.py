@@ -187,6 +187,23 @@ def test_provider_snapshot_rejects_untyped_market_offers():
     with pytest.raises(TypeError, match="ProviderMarketOffer"):
         ProviderMarketSnapshot((object(),), batch())
 
+def test_provider_snapshot_rejects_missing_source_observation_timestamp():
+    mapped = replace(offer(), external_market_id="m-1", source_observed_at=None)
+    with pytest.raises(ValueError, match="source observation timestamp"):
+        ProviderMarketSnapshot((mapped,), batch(provider_id="licensed-feed"))
+
+
+def test_provider_snapshot_rejects_duplicate_external_market_ids():
+    mapped = replace(offer(), external_market_id="m-1")
+    with pytest.raises(ValueError, match="unique external market IDs"):
+        ProviderMarketSnapshot((mapped, mapped), batch(provider_id="licensed-feed"))
+
+
+def test_provider_snapshot_rejects_offer_not_in_exact_response():
+    mapped = replace(offer(), external_market_id="not-in-response")
+    with pytest.raises(ValueError, match="map to a source record"):
+        ProviderMarketSnapshot((mapped,), batch(provider_id="licensed-feed"))
+
 
 def test_scheduled_cycle_captures_same_response_snapshot_before_discovery(tmp_path):
     ledger = ObservationLedger(tmp_path / "observations.sqlite")

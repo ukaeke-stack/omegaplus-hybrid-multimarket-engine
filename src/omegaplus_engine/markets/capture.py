@@ -149,7 +149,11 @@ class ProviderMarketSnapshot:
             raise TypeError("snapshot offers must be ProviderMarketOffer instances")
         if any(offer.provider != self.observation.provider_id for offer in self.offers):
             raise ValueError("snapshot offers must belong to the observation provider")
+        offer_ids = [offer.external_market_id for offer in self.offers]
+        if len(set(offer_ids)) != len(offer_ids):
+            raise ValueError("snapshot offers must have unique external market IDs")
+        if any(offer.source_observed_at is None for offer in self.offers):
+            raise ValueError("every snapshot offer must include a source observation timestamp")
         source_ids = {record.source_record_id for record in self.observation.records}
-        offer_ids = {offer.external_market_id for offer in self.offers}
-        if not offer_ids.issubset(source_ids):
+        if not set(offer_ids).issubset(source_ids):
             raise ValueError("every offer must map to a source record in the captured response")
