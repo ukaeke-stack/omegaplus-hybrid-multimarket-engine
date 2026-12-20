@@ -246,3 +246,22 @@ def test_finalized_recovery_still_checks_preserved_backup_digest(tmp_path):
 
     with pytest.raises(RuntimeError, match="identity or preserved backup"):
         journal.recover()
+
+
+def test_finalized_recovery_reads_committed_wal_without_checkpointing(tmp_path):
+    journal, active, candidate, backup, record = setup_activation(tmp_path)
+    journal.activate()
+    journal.finalize()
+    db = sqlite3.connect(active)
+    try:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("CREATE TABLE wal_runtime (value TEXT)")
+        db.execute("INSERT INTO wal_runtime VALUES ('committed-in-wal')")
+        db.commit()
+    finally:
+        db.close()
+
+    assert (tmp_path / "results.sqlite-wal").exists()
+    recovered = ResultsActivationJournal(journal.path).recover()
+    assert recovered.state == "finalized"
+    assert (tmp_path / "results.sqlite-wal").exists()
