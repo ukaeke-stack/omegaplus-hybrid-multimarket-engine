@@ -6,7 +6,7 @@ import json
 import pytest
 
 from omegaplus_engine.data.ingest import MatchRecord
-from omegaplus_engine.data.result_evidence import HMACResultEvidenceVerifier
+from omegaplus_engine.data.result_evidence import HMACResultEvidenceVerifier, VerifiedResultPayload
 from omegaplus_engine.data.results_verification import ResultSourceTrustPolicy
 from omegaplus_engine.strategy.account_final_result_evidence import AccountAuthenticatedFinalResult
 from omegaplus_engine.strategy.account_forecast_ledger import AccountScopedForecastLedger
@@ -45,6 +45,50 @@ def result(source):
         final_status="FT", match_record=record, provider_payload=verified,
     )
 
+
+
+def test_rejects_manually_constructed_verified_payload():
+    record = MatchRecord(
+        match_id="fixture-1", kickoff_utc=KICKOFF, competition="League One",
+        home_team="Alpha", away_team="Beta", home_goals=2, away_goals=1,
+        source="provider-a", retrieved_at_utc=NOW,
+    )
+    fabricated = VerifiedResultPayload(
+        source_id="provider-a", key_id="key-1", timestamp=str(int(NOW.timestamp())),
+        raw_body=b'{"fixture":"fixture-1","status":"FT","score":[2,1]}',
+        sha256=hashlib.sha256(b'{"fixture":"fixture-1","status":"FT","score":[2,1]}').hexdigest(),
+        signature_hex="0" * 64, verified_at_utc=NOW,
+    )
+    with pytest.raises(PermissionError, match="issued by the configured result verifier"):
+        AccountAuthenticatedFinalResult(
+            canonical_match_id="fixture-1", competition="League One",
+            home_team="Alpha", away_team="Beta", kickoff_utc=KICKOFF,
+            final_status="FT", match_record=record, provider_payload=fabricated,
+        )
+
+
+def test_rejects_modified_verifier_payload_digest_before_settlement():
+    ledger = AccountScopedForecastLedger()
+    for account in ("acct-a",):
+        ledger.record_published_forecast(
+            account, "over_2_5", "champion", "same-forecast",
+            "2026-12-17T08:00:00Z", {"market_id": "over_2_5"},
+        )
+        ledger.record_fixture_binding(
+            account, "same-forecast", canonical_match_id="fixture-1",
+            competition="League One", home_team="Alpha", away_team="Beta",
+            kickoff_utc=KICKOFF.isoformat(), mapping_provenance="reviewed",
+            reviewed_by="reviewer", bound_at_utc="2026-12-17T08:01:00Z",
+        )
+    forged = result("provider-a")
+    object.__setattr__(forged.provider_payload, "sha256", "0" * 64)
+    writer = AccountBoundResultConsensusWriter(ledger=ledger, policy=policy())
+    with pytest.raises(PermissionError, match="unverified or modified"):
+        writer.settle_forecast(
+            account_id="acct-a", forecast_id="same-forecast",
+            results=[forged, result("provider-b")], settled_at_utc=NOW.isoformat(),
+        )
+    ledger.close()
 
 def settled_ledger():
     ledger = AccountScopedForecastLedger()
