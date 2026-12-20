@@ -34,6 +34,10 @@ to share a directory. Journal recovery can update the journal and atomically res
 the active file when recovering a verified interrupted transition; SQLite validation
 itself uses read-only connections and does not checkpoint or mutate WAL state.
 
+## Blocking lifecycle limitation
+
+The current activation journal validates the activated SQLite file against the full-file candidate SHA-256 captured at cutover. Normal worker writes change that digest. Therefore this resolver is not safe to wire into a long-running writer until the journal lifecycle is redesigned: a restart after ordinary persisted results may fail closed, and restoring the pre-activation backup after runtime writes could discard new observations. Issue #729 tracks the required durable in-database activation identity, explicit finalization state, and post-finalization rollback/snapshot protocol. Do not enable this resolver for production workers before that work is complete.
+
 ## Remaining integration gates
 
 - Wire one canonical resolver into every results writer and worker before any
