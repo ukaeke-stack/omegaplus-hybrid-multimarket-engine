@@ -1,0 +1,229 @@
+from datetime import datetime, timedelta, timezone
+from email.message import Message
+from urllib.error import HTTPError
+from urllib.request import Request
+
+import pytest
+
+from omegaplus_engine.data.result_poll_ledger import ResultPollLedger
+from omegaplus_engine.data.api_football_result_poller import (
+    ApiFootballFixtureResultPoller,
+    PROVIDER_ID,
+)
+
+
+BASE = datetime(2026, 12, 20, 8, 0, tzinfo=timezone.utc)
+
+
+class FakeResponse:
+    def __init__(self, status, body, headers=None):
+        self.status = status
+        self.body = body
+        self.headers = headers or {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self):
+        return self.body
+
+
+def fixture_payload(fixture_id="123", status="FT"):
+    return (
+        b'{"response":[{"fixture":{"id":'
+        + str(fixture_id).encode()
+        + b',"status":{"short":"' + status.encode()
+        + b'"}},"goals":{"home":1,"away":0}}]}'
+    )
+
+
+def clock_for(attempts=1):
+    values = []
+    for i in range(attempts):
+        start = BASE + timedelta(seconds=i * 10)
+        values.extend([start, start + timedelta(seconds=2), start + timedelta(seconds=3)])
+    iterator = iter(values)
+    return lambda: next(iterator)
+
+
+def monotonic_for(attempts=1):
+    iterator = iter([i for n in range(attempts) for i in (n * 1000, n * 1000 + 250)])
+    return lambda: next(iterator)
+
+
+def make_poller(tmp_path, responses, *, attempts=1, **kwargs):
+    ledger = ResultPollLedger(tmp_path / "result-polls.sqlite")
+    queue = list(responses)
+    requests = []
+
+    def opener(request, timeout):
+        assert isinstance(request, Request)
+        requests.append((request, timeout))
+        item = queue.pop(0)
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+    poller = ApiFootballFixtureResultPoller(
+        ledger, api_key="test-secret", opener=opener, sleep=lambda _: None,
+        clock=clock_for(attempts), monotonic_clock=monotonic_for(attempts),
+        **kwargs,
+    )
+    return poller, ledger, requests
+
+
+def test_completed_fixture_poll_preserves_raw_bytes_and_allowlisted_headers(tmp_path):
+    raw = fixture_payload()
+    response = FakeResponse(200, raw, {
+        "content-type": "application/json",
+        "x-request-id": "req-123",
+        "x-apisports-key": "must-not-be-stored",
+    })
+    poller, ledger, requests = make_poller(tmp_path, [response])
+    result = poller.poll_fixture("123", canonical_fixture_id="canonical-1")
+    row = ledger.attempts(PROVIDER_ID, "123")[0]
+
+    assert result.result_state == "completed"
+    assert result.attempts == 1
+    assert row["raw_payload"] == raw
+    assert row["raw_payload_sha256"]
+    assert row["response_headers_json"] == '{"content-type":"application/json","x-request-id":"req-123"}'
+    assert row["canonical_fixture_id"] == "canonical-1"
+    assert row["collection_kind"] == "prospective"
+    assert row["schema_version"] == 3
+    assert "test-secret" not in requests[0][0].full_url
+    assert requests[0][0].get_header("X-apisports-key") == "test-secret"
+
+
+@pytest.mark.parametrize(
+    ("provider_status", "expected"),
+    [("NS", "not_settled"), ("1H", "not_settled"), ("FT", "completed"),
+     ("AET", "completed"), ("PEN", "completed"), ("PST", "postponed"),
+     ("ABD", "abandoned"), ("CANC", "unknown"), ("MYSTERY", "unknown")],
+)
+def test_provider_status_mapping_is_conservative(tmp_path, provider_status, expected):
+    poller, ledger, _ = make_poller(
+        tmp_path, [FakeResponse(200, fixture_payload(status=provider_status))]
+    )
+    result = poller.poll_fixture("123")
+    row = ledger.attempts(PROVIDER_ID, "123")[0]
+    assert result.result_state == expected
+    assert row["result_state"] == expected
+
+
+def test_malformed_json_is_recorded_as_failed_attempt_not_unknown_result(tmp_path):
+    raw = b"{not-json"
+    poller, ledger, _ = make_poller(tmp_path, [FakeResponse(200, raw)])
+    result = poller.poll_fixture("123")
+    row = ledger.attempts(PROVIDER_ID, "123")[0]
+    assert result.result_state == "poll_error"
+    assert row["error_code"] == "invalid_json"
+    assert row["raw_payload"] == raw
+
+
+def test_fixture_identity_mismatch_is_quarantined(tmp_path):
+    poller, ledger, _ = make_poller(
+        tmp_path, [FakeResponse(200, fixture_payload(fixture_id="999"))]
+    )
+    result = poller.poll_fixture("123")
+    row = ledger.attempts(PROVIDER_ID, "123")[0]
+    assert result.result_state == "poll_error"
+    assert row["error_code"] == "fixture_identity_mismatch"
+
+
+def test_retryable_http_failure_and_success_are_two_distinct_attempts(tmp_path):
+    poller, ledger, _ = make_poller(
+        tmp_path,
+        [FakeResponse(503, b"temporary"), FakeResponse(200, fixture_payload())],
+        attempts=2, max_retries=1,
+    )
+    result = poller.poll_fixture("123")
+    rows = ledger.attempts(PROVIDER_ID, "123")
+    assert result.result_state == "completed"
+    assert result.attempts == 2
+    assert len({row["poll_id"] for row in rows}) == 2
+    assert [row["result_state"] for row in rows] == ["poll_error", "completed"]
+    assert rows[0]["http_status"] == 503
+    assert rows[0]["raw_payload"] == b"temporary"
+
+
+def test_network_timeout_is_recorded_and_retried_without_payload(tmp_path):
+    poller, ledger, _ = make_poller(
+        tmp_path, [TimeoutError(), FakeResponse(200, fixture_payload())],
+        attempts=2, max_retries=1,
+    )
+    result = poller.poll_fixture("123")
+    rows = ledger.attempts(PROVIDER_ID, "123")
+    assert result.result_state == "completed"
+    assert [row["error_code"] for row in rows] == ["transport_TimeoutError", None]
+    assert rows[0]["raw_payload"] is None
+    assert rows[0]["http_status"] is None
+
+
+def test_non_retryable_http_failure_is_not_treated_as_result(tmp_path):
+    poller, ledger, _ = make_poller(
+        tmp_path, [FakeResponse(403, b"forbidden")], max_retries=3,
+    )
+    result = poller.poll_fixture("123")
+    row = ledger.attempts(PROVIDER_ID, "123")[0]
+    assert result.result_state == "poll_error"
+    assert result.attempts == 1
+    assert row["error_code"] == "http_status_403"
+
+
+def test_invalid_fixture_id_is_rejected_before_transport(tmp_path):
+    poller, ledger, requests = make_poller(tmp_path, [])
+    with pytest.raises(ValueError, match="numeric"):
+        poller.poll_fixture("../123")
+    assert requests == []
+    assert ledger.attempts(PROVIDER_ID, "123") == ()
+
+
+def test_result_poll_ledger_restart_preserves_prospective_attempt(tmp_path):
+    poller, ledger, _ = make_poller(tmp_path, [FakeResponse(200, fixture_payload())])
+    poller.poll_fixture("123")
+    reopened = ResultPollLedger(tmp_path / "result-polls.sqlite")
+    assert reopened.attempts(PROVIDER_ID, "123")[0]["result_state"] == "completed"
+
+
+def test_each_poll_is_a_new_attempt_not_historical_backfill(tmp_path):
+    poller, ledger, _ = make_poller(
+        tmp_path, [FakeResponse(200, fixture_payload()), FakeResponse(200, fixture_payload())],
+        attempts=2,
+    )
+    poller.poll_fixture("123")
+    poller.poll_fixture("123")
+    rows = ledger.attempts(PROVIDER_ID, "123")
+    assert len(rows) == 2
+    assert all(row["collection_kind"] == "prospective" for row in rows)
+
+
+def test_malformed_http_status_is_failed_without_untrusted_body(tmp_path):
+    poller, ledger, _ = make_poller(
+        tmp_path, [FakeResponse("200", fixture_payload())]
+    )
+    result = poller.poll_fixture("123")
+    row = ledger.attempts(PROVIDER_ID, "123")[0]
+    assert result.result_state == "poll_error"
+    assert row["error_code"] == "invalid_http_status"
+    assert row["http_status"] is None
+    assert row["raw_payload"] is None
+
+
+def test_response_header_allowlist_rejects_line_breaks(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "result-polls.sqlite")
+    with pytest.raises(ValueError, match="single-line"):
+        ledger.append(
+            provider_id=PROVIDER_ID, provider_fixture_id="123",
+            canonical_fixture_id=None,
+            request_started_at_utc=BASE,
+            response_received_at_utc=BASE + timedelta(seconds=1),
+            ledger_append_started_at_utc=BASE + timedelta(seconds=2),
+            source_endpoint="https://v3.football.api-sports.io/fixtures?id=123",
+            http_status=200, raw_payload=b"{}", result_state="unknown",
+            provenance={"adapter": "test"},
+            response_headers={"etag": "bad\r\nheader"},
+        )

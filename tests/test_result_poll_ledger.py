@@ -332,6 +332,7 @@ def test_monotonic_clock_rollback_is_preserved_as_failed_attempt(tmp_path):
     assert row["result_state"] == "poll_error"
     assert row["error_code"] == "monotonic_clock_anomaly"
     assert row["transport_elapsed_ns"] is None
+    assert row["response_headers_json"] == "{}"
 
 
 def test_invalid_monotonic_clock_start_fails_before_transport(tmp_path):
@@ -354,6 +355,7 @@ def test_schema_upgrade_adds_monotonic_elapsed_column_without_losing_rows(tmp_pa
     append(ledger, state="not_settled", minute=0)
     with sqlite3.connect(path) as db:
         db.execute("ALTER TABLE result_poll_attempts DROP COLUMN transport_elapsed_ns")
+        db.execute("ALTER TABLE result_poll_attempts DROP COLUMN response_headers_json")
     upgraded = ResultPollLedger(path)
     row = upgraded.attempts("provider-a", "fixture-a")[0]
     assert row["result_state"] == "not_settled"
