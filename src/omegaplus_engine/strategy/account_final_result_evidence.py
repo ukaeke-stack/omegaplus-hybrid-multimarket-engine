@@ -16,8 +16,8 @@ class AccountAuthenticatedFinalResult:
     provider_payload: VerifiedResultPayload
 
     def __post_init__(self):
-        if not isinstance(self.provider_payload, VerifiedResultPayload):
-            raise PermissionError("provider payload must be cryptographically verified")
+        if type(self.provider_payload) is not VerifiedResultPayload or not self.provider_payload.has_valid_verification_seal():
+            raise PermissionError("provider payload must be issued by the configured result verifier")
         for name, value in (("kickoff_utc", self.kickoff_utc), ("record kickoff_utc", self.match_record.kickoff_utc)):
             if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
                 raise PermissionError(f"{name} must be timezone-aware")
