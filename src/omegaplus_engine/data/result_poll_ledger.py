@@ -237,6 +237,14 @@ def execute_result_poll(
     received = clock()
     recorded = clock()
     if not isinstance(response, ResultPollResponse):
+        ledger.append(
+            provider_id=provider_id, provider_fixture_id=provider_fixture_id,
+            canonical_fixture_id=canonical_fixture_id,
+            request_started_at_utc=started, response_received_at_utc=received,
+            ledger_recorded_at_utc=recorded, source_endpoint=source_endpoint,
+            http_status=None, raw_payload=None, result_state="poll_error",
+            provenance=provenance, error_code="invalid_transport_response",
+        )
         raise TypeError("transport must return ResultPollResponse")
     if not 200 <= response.http_status < 300:
         return ledger.append(
