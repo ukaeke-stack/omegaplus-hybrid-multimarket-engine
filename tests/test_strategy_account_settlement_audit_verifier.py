@@ -321,3 +321,51 @@ def test_audit_rejects_tampered_persisted_provider_body():
             settlement_evidence=report_evidence(ledger),
         )
     ledger.close()
+
+
+
+def test_idempotent_settlement_retry_requires_identical_durable_evidence():
+    ledger = settled_ledger()
+    writer = AccountBoundResultConsensusWriter(ledger=ledger, policy=policy())
+    reused = writer.settle_forecast(
+        account_id="acct-a", forecast_id="same-forecast",
+        results=[result("provider-a"), result("provider-b")],
+        settled_at_utc=NOW.isoformat(),
+    )
+    assert reused["status"] == "existing_settlement_reused"
+    row = ledger.list_verified_settlements_for_account(
+        "acct-a", "over_2_5", "champion"
+    )[0]
+    assert len(ledger.list_settlement_provider_evidence(
+        "acct-a", row["settlement_id"]
+    )) == 2
+    ledger.close()
+
+
+def test_idempotent_retry_rejects_legacy_settlement_without_durable_evidence():
+    ledger = settled_ledger()
+    row = ledger.list_verified_settlements_for_account(
+        "acct-a", "over_2_5", "champion"
+    )[0]
+    # Simulate a pre-evidence legacy database row; production triggers remain enabled
+    # except for this controlled fixture mutation.
+    ledger._db.execute("DROP TRIGGER settlement_provider_evidence_no_delete")
+    ledger._db.execute(
+        "DELETE FROM settlement_provider_evidence WHERE account_id=? AND settlement_id=?",
+        ("acct-a", row["settlement_id"]),
+    )
+    ledger._db.execute("""
+        CREATE TRIGGER settlement_provider_evidence_no_delete
+        BEFORE DELETE ON settlement_provider_evidence BEGIN
+            SELECT RAISE(ABORT, 'settlement provider evidence is immutable');
+        END
+    """)
+    ledger._db.commit()
+    writer = AccountBoundResultConsensusWriter(ledger=ledger, policy=policy())
+    with pytest.raises(PermissionError, match="same complete authenticated provider evidence"):
+        writer.settle_forecast(
+            account_id="acct-a", forecast_id="same-forecast",
+            results=[result("provider-a"), result("provider-b")],
+            settled_at_utc=NOW.isoformat(),
+        )
+    ledger.close()
