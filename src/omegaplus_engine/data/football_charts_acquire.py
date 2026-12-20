@@ -294,9 +294,20 @@ def main() -> int:
     directory.mkdir(parents=True, exist_ok=True)
     raw = directory / FILENAME
     manifest = acquire(raw)
+    report = audit(raw, directory / "football-charts")
+    quality_path = directory / "football-charts.quality.json"
+    quarantine_path = directory / "football-charts.quarantine.jsonl"
+    manifest.update({
+        "processing_status": "acquired_and_audited",
+        "quality_report": str(quality_path),
+        "quality_report_sha256": _sha256(quality_path),
+        "quarantine": str(quarantine_path),
+        "quarantine_sha256": _sha256(quarantine_path),
+        "quarantined_rows": report["quarantined_rows"],
+        "strict_chronological_readiness": report["strict_chronological_readiness"],
+    })
     manifest_path = directory / "acquisition.manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    report = audit(raw, directory / "football-charts")
     print(json.dumps({"acquisition": manifest, "audit": report}, indent=2, sort_keys=True))
     return 0
 
