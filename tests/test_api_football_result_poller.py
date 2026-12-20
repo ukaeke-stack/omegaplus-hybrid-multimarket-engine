@@ -225,5 +225,5 @@ def test_response_header_allowlist_rejects_line_breaks(tmp_path):
             source_endpoint="https://v3.football.api-sports.io/fixtures?id=123",
             http_status=200, raw_payload=b"{}", result_state="unknown",
             provenance={"adapter": "test"},
-            response_headers={"etag": "bad\\r\\nheader"},
+            response_headers={"etag": "bad\r\nheader"},
         )
