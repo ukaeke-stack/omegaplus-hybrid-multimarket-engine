@@ -1,15 +1,19 @@
 """Strict report-to-ledger audit verification for account-scoped settlements."""
 from __future__ import annotations
 import json
+from datetime import datetime
+from omegaplus_engine.data.result_evidence import HMACResultEvidenceVerifier
 from omegaplus_engine.data.results_verification import ResultSourceTrustPolicy
 
 class AccountSettlementAuditVerifier:
-    def __init__(self, *, ledger, policy: ResultSourceTrustPolicy):
+    def __init__(self, *, ledger, policy: ResultSourceTrustPolicy, result_verifier: HMACResultEvidenceVerifier):
         if not isinstance(policy, ResultSourceTrustPolicy):
             raise ValueError("policy must be a ResultSourceTrustPolicy")
         if policy.source_independence_groups is None:
             raise ValueError("account settlement audit requires explicit source independence groups")
-        self.ledger, self.policy = ledger, policy
+        if not isinstance(result_verifier, HMACResultEvidenceVerifier):
+            raise ValueError("result_verifier must be a configured HMACResultEvidenceVerifier")
+        self.ledger, self.policy, self.result_verifier = ledger, policy, result_verifier
 
     def verify_account_settlements(self, *, account_id: str, market_id: str, candidate_id: str, settlement_evidence):
         if not isinstance(account_id, str) or not account_id.strip():
@@ -43,6 +47,40 @@ class AccountSettlementAuditVerifier:
                 raise PermissionError("settlement source provenance is malformed") from exc
             if not isinstance(provenance, dict):
                 raise PermissionError("settlement source provenance must be an object")
+            durable_rows = self.ledger.list_settlement_provider_evidence(account_id, row["settlement_id"])
+            if not durable_rows:
+                raise PermissionError("settlement has no durable authenticated provider evidence")
+            verified_payloads = []
+            normalized_sources = []
+            for stored in durable_rows:
+                try:
+                    raw_body = bytes(stored["raw_body"])
+                    if __import__("hashlib").sha256(raw_body).hexdigest() != stored["raw_body_sha256"]:
+                        raise PermissionError("persisted provider payload digest mismatch")
+                    verified = self.result_verifier.verify_persisted_evidence(
+                        source_id=stored["source_id"], key_id=stored["key_id"],
+                        timestamp=stored["signed_timestamp"], signature_hex=stored["signature_hex"],
+                        raw_body=raw_body,
+                        verified_at_utc=datetime.fromisoformat(stored["verified_at_utc"].replace("Z", "+00:00")),
+                    )
+                    payload = json.loads(raw_body.decode("utf-8"))
+                    fixture = payload.get("fixture") if isinstance(payload, dict) else None
+                    status = payload.get("status") if isinstance(payload, dict) else None
+                    score = payload.get("score") if isinstance(payload, dict) else None
+                    if fixture != row["canonical_match_id"] or status != "FT":
+                        raise PermissionError("persisted provider payload fixture or status mismatch")
+                    if not isinstance(score, (list, tuple)) or len(score) != 2:
+                        raise PermissionError("persisted provider payload score is malformed")
+                    if type(score[0]) is not int or type(score[1]) is not int:
+                        raise PermissionError("persisted provider payload score is malformed")
+                    if (score[0], score[1]) != (row["home_goals"], row["away_goals"]):
+                        raise PermissionError("persisted provider payload score conflicts with settlement")
+                    normalized_sources.append(verified.source_id)
+                    verified_payloads.append(verified)
+                except (UnicodeDecodeError, TypeError, ValueError, KeyError) as exc:
+                    raise PermissionError("persisted provider evidence is malformed or unverifiable") from exc
+            if len(normalized_sources) != len(set(normalized_sources)):
+                raise PermissionError("durable provider evidence contains duplicate sources")
             sources = provenance.get("verified_source_ids")
             groups = provenance.get("independence_group_ids")
             if (
@@ -57,6 +95,8 @@ class AccountSettlementAuditVerifier:
                 or len(groups) != len(set(groups))
             ):
                 raise PermissionError("settlement independence provenance contains invalid or duplicate groups")
+            if sorted(normalized_sources) != sorted(sources):
+                raise PermissionError("durable authenticated sources do not match settlement provenance")
             if any(source not in self.policy.trusted_source_ids for source in sources):
                 raise PermissionError("settlement contains a source that is not trusted")
             expected_groups = {self.policy.source_independence_groups.get(source) for source in sources}
