@@ -1,5 +1,6 @@
 """Strict report-to-ledger audit verification for account-scoped settlements."""
 from __future__ import annotations
+import hashlib
 import json
 from datetime import datetime
 from omegaplus_engine.data.result_evidence import HMACResultEvidenceVerifier
@@ -50,12 +51,11 @@ class AccountSettlementAuditVerifier:
             durable_rows = self.ledger.list_settlement_provider_evidence(account_id, row["settlement_id"])
             if not durable_rows:
                 raise PermissionError("settlement has no durable authenticated provider evidence")
-            verified_payloads = []
             normalized_sources = []
             for stored in durable_rows:
                 try:
                     raw_body = bytes(stored["raw_body"])
-                    if __import__("hashlib").sha256(raw_body).hexdigest() != stored["raw_body_sha256"]:
+                    if hashlib.sha256(raw_body).hexdigest() != stored["raw_body_sha256"]:
                         raise PermissionError("persisted provider payload digest mismatch")
                     verified = self.result_verifier.verify_persisted_evidence(
                         source_id=stored["source_id"], key_id=stored["key_id"],
@@ -76,7 +76,6 @@ class AccountSettlementAuditVerifier:
                     if (score[0], score[1]) != (row["home_goals"], row["away_goals"]):
                         raise PermissionError("persisted provider payload score conflicts with settlement")
                     normalized_sources.append(verified.source_id)
-                    verified_payloads.append(verified)
                 except (UnicodeDecodeError, TypeError, ValueError, KeyError) as exc:
                     raise PermissionError("persisted provider evidence is malformed or unverifiable") from exc
             if len(normalized_sources) != len(set(normalized_sources)):
