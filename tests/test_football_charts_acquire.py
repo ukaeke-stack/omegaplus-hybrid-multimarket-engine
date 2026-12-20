@@ -87,6 +87,9 @@ def test_audit_detects_duplicate_identity_and_conflicting_score(tmp_path):
     report = fc.audit(source, tmp_path / "audit")
     assert report["duplicate_fixture_groups_or_rows"] == 1
     assert len(report["score_conflicts"]) == 1
+    quarantined = [json.loads(line) for line in (tmp_path / "audit.quarantine.jsonl").read_text().splitlines()]
+    assert [item["source_line"] for item in quarantined] == [2, 3]
+    assert report["duplicate_fixture_rows_quarantined"] == 2
 
 
 def test_audit_rejects_wrong_schema_without_quality_outputs(tmp_path):
