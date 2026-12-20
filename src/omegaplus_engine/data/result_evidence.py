@@ -123,3 +123,57 @@ class HMACResultEvidenceVerifier:
             verified_at_utc=current,
             _verification_seal=_VERIFICATION_SEAL,
         )
+
+
+    def verify_persisted_evidence(
+        self,
+        *,
+        source_id: str,
+        key_id: str,
+        timestamp: str,
+        signature_hex: str,
+        raw_body: bytes,
+        verified_at_utc: datetime | None = None,
+    ) -> VerifiedResultPayload:
+        """Recheck a stored HMAC envelope without reapplying capture-time freshness.
+
+        The signed timestamp is still authenticated. Freshness must have been
+        enforced when the response was first ingested; replay-age checks are not
+        meaningful when auditing an immutable historical record after restart.
+        """
+        if not isinstance(source_id, str) or not source_id.strip():
+            raise ValueError("source_id must be non-empty")
+        if not isinstance(key_id, str) or not key_id.strip():
+            raise ValueError("key_id must be non-empty")
+        if not isinstance(timestamp, str) or not timestamp.isdigit():
+            raise ValueError("timestamp must be a Unix-seconds integer string")
+        if not isinstance(raw_body, bytes):
+            raise ValueError("raw_body must be bytes")
+        if not isinstance(signature_hex, str) or len(signature_hex) != 64:
+            raise PermissionError("invalid persisted result signature")
+        try:
+            supplied = bytes.fromhex(signature_hex)
+            datetime.fromtimestamp(int(timestamp), tz=timezone.utc)
+        except (ValueError, OverflowError, OSError) as exc:
+            raise PermissionError("invalid persisted result signature or timestamp") from exc
+        secret = self._keys.get((source_id.strip(), key_id.strip()))
+        if secret is None:
+            raise PermissionError("unknown persisted result signing key")
+        expected = hmac.new(
+            secret, timestamp.encode("ascii") + b"." + raw_body, hashlib.sha256
+        ).digest()
+        if not hmac.compare_digest(expected, supplied):
+            raise PermissionError("persisted result signature verification failed")
+        current = verified_at_utc or datetime.now(timezone.utc)
+        if not isinstance(current, datetime) or current.tzinfo is None or current.utcoffset() is None:
+            raise ValueError("verified_at_utc must be timezone-aware")
+        return VerifiedResultPayload(
+            source_id=source_id.strip(),
+            key_id=key_id.strip(),
+            timestamp=timestamp,
+            raw_body=raw_body,
+            sha256=hashlib.sha256(raw_body).hexdigest(),
+            signature_hex=signature_hex.lower(),
+            verified_at_utc=current.astimezone(timezone.utc),
+            _verification_seal=_VERIFICATION_SEAL,
+        )
