@@ -204,7 +204,7 @@ class ApiFootballFixtureResultPoller:
             except HTTPError as exc:
                 body = exc.read()
                 response = _HttpAttempt(exc.code, body, _safe_headers(exc.headers))
-            except (URLError, OSError, TimeoutError) as exc:
+            except Exception as exc:
                 transport_error = type(exc).__name__
 
             received = self.clock()
@@ -244,7 +244,14 @@ class ApiFootballFixtureResultPoller:
             assert response is not None
             state = "poll_error"
             error = clock_error
-            if not 200 <= response.status < 300:
+            status_valid = (
+                isinstance(response.status, int) and not isinstance(response.status, bool)
+                and 100 <= response.status <= 599
+            )
+            if not status_valid:
+                error = error or "invalid_http_status"
+                response = _HttpAttempt(0, b"", {})
+            elif not 200 <= response.status < 300:
                 error = error or f"http_status_{response.status}"
             elif not response.body:
                 error = error or "empty_success_payload"
