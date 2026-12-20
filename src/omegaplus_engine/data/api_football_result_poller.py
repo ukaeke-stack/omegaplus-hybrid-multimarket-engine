@@ -178,12 +178,6 @@ class ApiFootballFixtureResultPoller:
         last_state = "poll_error"
 
         for attempt_index in range(self.max_retries + 1):
-            started = self.clock()
-            if not isinstance(started, datetime) or started.tzinfo is None or started.utcoffset() is None:
-                raise ValueError("request clock must return timezone-aware timestamps")
-            mono_start = self.monotonic_clock()
-            if isinstance(mono_start, bool) or not isinstance(mono_start, int) or mono_start < 0:
-                raise ValueError("monotonic clock must return a non-negative integer")
             request = Request(
                 endpoint,
                 headers={
@@ -193,6 +187,12 @@ class ApiFootballFixtureResultPoller:
                 },
                 method="GET",
             )
+            started = self.clock()
+            if not isinstance(started, datetime) or started.tzinfo is None or started.utcoffset() is None:
+                raise ValueError("request clock must return timezone-aware timestamps")
+            mono_start = self.monotonic_clock()
+            if isinstance(mono_start, bool) or not isinstance(mono_start, int) or mono_start < 0:
+                raise ValueError("monotonic clock must return a non-negative integer")
             response: _HttpAttempt | None = None
             transport_error: str | None = None
             try:
