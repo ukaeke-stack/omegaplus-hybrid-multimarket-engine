@@ -16,8 +16,8 @@ import sqlite3
 import tempfile
 from typing import Literal
 
-ActivationState = Literal["prepared", "activated", "rolled_back"]
-_SCHEMA_VERSION = 1
+ActivationState = Literal["prepared", "activated", "finalized", "rolled_back"]
+_SCHEMA_VERSION = 2
 
 
 def _sha256(path: Path) -> str:
@@ -54,10 +54,12 @@ def _atomic_write(path: Path, payload: bytes) -> None:
         raise
 
 
-def _validate_database(path: Path) -> None:
+def _validate_database(path: Path, *, allow_wal: bool = False) -> None:
     if not path.is_file() or path.is_symlink():
         raise ValueError(f"database is missing or is a symlink: {path}")
-    if Path(str(path) + "-wal").exists() or Path(str(path) + "-shm").exists():
+    if not allow_wal and (
+        Path(str(path) + "-wal").exists() or Path(str(path) + "-shm").exists()
+    ):
         raise ValueError(f"database has WAL/SHM sidecars; checkpoint and close it first: {path}")
     db = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=10)
     try:
@@ -75,6 +77,64 @@ def _same_directory(paths: tuple[Path, ...]) -> None:
     parents = {path.parent.resolve() for path in paths}
     if len(parents) != 1:
         raise ValueError("active, candidate, backup and journal must share one directory")
+
+def _write_activation_identity(path: Path, *, generation: int, migration_id: str) -> None:
+    """Embed a durable cutover identity that survives ordinary runtime writes."""
+    db = sqlite3.connect(path, timeout=10)
+    try:
+        db.execute(
+            """CREATE TABLE omegaplus_activation_identity (
+                singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+                schema_version INTEGER NOT NULL,
+                generation INTEGER NOT NULL,
+                migration_id TEXT NOT NULL
+            )"""
+        )
+        db.execute(
+            "INSERT INTO omegaplus_activation_identity VALUES (1, ?, ?, ?)",
+            (_SCHEMA_VERSION, generation, migration_id),
+        )
+        # The identity is the stable recovery anchor after normal SQLite writes.
+        # Prevent accidental application-level mutation or deletion of that anchor.
+        db.executescript(
+            """
+            CREATE TRIGGER omegaplus_activation_identity_no_update
+            BEFORE UPDATE ON omegaplus_activation_identity
+            BEGIN
+                SELECT RAISE(ABORT, 'activation identity is immutable');
+            END;
+            CREATE TRIGGER omegaplus_activation_identity_no_delete
+            BEFORE DELETE ON omegaplus_activation_identity
+            BEGIN
+                SELECT RAISE(ABORT, 'activation identity is immutable');
+            END;
+            """
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def _has_activation_identity(path: Path, record: "ActivationRecord") -> bool:
+    """Check stable activation identity without hashing mutable SQLite pages."""
+    if not path.is_file() or path.is_symlink():
+        return False
+    try:
+        db = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=10)
+        try:
+            row = db.execute(
+                "SELECT schema_version, generation, migration_id "
+                "FROM omegaplus_activation_identity WHERE singleton=1"
+            ).fetchone()
+        finally:
+            db.close()
+    except sqlite3.Error:
+        return False
+    return row == (_SCHEMA_VERSION, record.generation, record.migration_id)
+
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,7 +174,7 @@ class ResultsActivationJournal:
                 or isinstance(record.generation, bool) or not isinstance(record.generation, int)
                 or record.generation < 1
                 or not isinstance(record.migration_id, str) or not record.migration_id.strip()
-                or record.state not in ("prepared", "activated", "rolled_back")
+                or record.state not in ("prepared", "activated", "finalized", "rolled_back")
                 or any(not isinstance(value, str) or len(value) != 64
                        or any(ch not in "0123456789abcdef" for ch in value)
                        for value in (record.prior_sha256, record.candidate_sha256))
@@ -154,6 +214,12 @@ class ResultsActivationJournal:
         if backup.exists() or backup.is_symlink():
             raise FileExistsError("backup path already exists")
         prior_digest = _sha256(active)
+        # Embed stable identity before taking the immutable activation-time digest.
+        # This identity survives ordinary runtime writes after explicit finalization.
+        _write_activation_identity(
+            candidate, generation=generation, migration_id=migration_id.strip()
+        )
+        _validate_database(candidate)
         candidate_digest = _sha256(candidate)
         temporary = backup.with_name(f".{backup.name}.copying")
         if temporary.exists():
@@ -215,10 +281,27 @@ class ResultsActivationJournal:
             updated = ActivationRecord(**{**asdict(record), "state": "rolled_back"})
             self._write(updated)
             return updated
-        expected_active = record.candidate_sha256 if record.state == "activated" else record.prior_sha256
-        if active_digest != expected_active or not backup_ok:
-            raise RuntimeError("activation journal and database digests disagree")
-        return record
+        if record.state == "activated":
+            if active_digest != record.candidate_sha256 or not backup_ok:
+                raise RuntimeError("activation journal and database digests disagree")
+            if not _has_activation_identity(active, record):
+                raise RuntimeError("activated database identity does not match journal")
+            return record
+
+        if record.state == "finalized":
+            if not backup_ok or not _has_activation_identity(active, record):
+                raise RuntimeError("finalized database identity or preserved backup is invalid")
+            # Runtime page ingestion uses WAL. Read-only checks must include
+            # committed WAL frames rather than reject healthy sidecars.
+            _validate_database(active, allow_wal=True)
+            return record
+
+        if record.state == "rolled_back":
+            if active_digest != record.prior_sha256 or not backup_ok:
+                raise RuntimeError("rolled-back database and backup digests disagree")
+            return record
+
+        raise RuntimeError("unsupported activation state")
 
     def activate(self) -> ActivationRecord:
         record = self.recover()
@@ -236,10 +319,25 @@ class ResultsActivationJournal:
         self._write(updated)
         return updated
 
+    def finalize(self) -> ActivationRecord:
+        """Make the cutover permanent before workers accept mutable runtime writes."""
+        record = self.recover()
+        if record.state != "activated":
+            raise RuntimeError("only a verified activated database can be finalized")
+        active = Path(record.active_path)
+        if _sha256(active) != record.candidate_sha256:
+            raise RuntimeError("active database changed before activation finalization")
+        if not _has_activation_identity(active, record):
+            raise RuntimeError("active database identity does not match journal")
+        _validate_database(active)
+        updated = ActivationRecord(**{**asdict(record), "state": "finalized"})
+        self._write(updated)
+        return updated
+
     def rollback(self) -> ActivationRecord:
         record = self.recover()
         if record.state != "activated":
-            raise RuntimeError("only an activated database can be rolled back")
+            raise RuntimeError("only an activated, not finalized, database can be rolled back")
         active, backup = Path(record.active_path), Path(record.backup_path)
         if _sha256(active) != record.candidate_sha256:
             raise RuntimeError("active database no longer matches the activated candidate")
