@@ -117,3 +117,14 @@ def test_acquisition_rejects_unexpected_source_digest_and_cleans_partial(tmp_pat
         fc.acquire(output)
     assert not output.exists()
     assert not (tmp_path / "raw.csv.partial").exists()
+
+
+def test_audit_distinguishes_missing_half_time_score_from_invalid_score(tmp_path):
+    source = tmp_path / "input.csv"
+    _write_csv(source, [_row(ht_result=""), _row(ht_result="3:0")])
+    report = fc.audit(source, tmp_path / "audit")
+    reasons = [json.loads(line)["reasons"] for line in (tmp_path / "audit.quarantine.jsonl").read_text().splitlines()]
+    assert "missing_half_time_score" in reasons[0]
+    assert "invalid_half_time_score" in reasons[1]
+    assert report["quarantine_reason_counts"]["missing_half_time_score"] == 1
+    assert report["quarantine_reason_counts"]["invalid_half_time_score"] == 1
