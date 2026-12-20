@@ -54,8 +54,8 @@ test("Admin Control Centre is reachable and covers core operational administrati
  assert.match(js,/\["admin","Admin Control Centre"/);
  assert.match(js,/admin:renderAdmin/);
  for(const label of ["Identity & access","Users & moderation","Plans, billing & entitlements","Data providers & API credentials","Collection & scheduling","Models & release governance","Markets & prediction policy","Performance & settlement","Security & audit","Operations & recovery","Application configuration"]) assert.ok(js.includes(label),label);
- assert.match(js,/no administrative actions are active/);
- assert.match(js,/does not grant admin privileges/);
+ assert.match(js,/no administrative writes are active/);
+ assert.match(js,/account scope is not configured\. No request was sent/);
  assert.match(js,/Autonomous wagering/);
  assert.match(css,/\.ow-admin-grid/);
 });
