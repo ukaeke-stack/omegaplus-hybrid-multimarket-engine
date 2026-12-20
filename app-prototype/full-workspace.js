@@ -208,9 +208,18 @@
       ["Application configuration","Feature flags, environment settings, regional defaults, maintenance notices and release metadata.","CONFIGURATION API · NOT CONNECTED"]
     ];
     const cards = areas.map((item) => '<article class="ow-admin-card"><div class="ow-admin-card-top"><b>' + safe(item[0]) + '</b><span class="ow-state">' + safe(item[2]) + '</span></div><p>' + safe(item[1]) + '</p><small>Controls are unavailable until the authenticated admin API is implemented.</small></article>').join("");
+    const roles = api.roles && Array.isArray(api.roles.roles) ? api.roles.roles : [];
+    const assignments = api.assignments && Array.isArray(api.assignments.assignments) ? api.assignments.assignments : [];
+    const events = api.audit && Array.isArray(api.audit.events) ? api.audit.events : [];
+    const readOnlyPanel = api.status === "authenticated"
+      ? panel("Authenticated read-only records","Data returned by the server for the configured account scope. No changes can be made from this view.",
+          '<div class="ow-admin-read-grid"><section><b>Available roles</b><ul>' + (roles.length ? roles.map((role) => '<li>' + safe(String(role)) + '</li>').join("") : '<li>Unavailable or not permitted</li>') + '</ul></section>' +
+          '<section><b>Role assignments · ' + assignments.length + '</b><ul>' + (assignments.length ? assignments.slice(0,8).map((item) => '<li><b>' + safe(String(item.subject_id || "Unknown subject")) + '</b> · ' + safe(String(item.role || "Unknown role")) + '</li>').join("") : '<li>No visible assignments or access denied</li>') + '</ul></section>' +
+          '<section><b>Audit events · ' + events.length + '</b><ul>' + (events.length ? events.slice(0,8).map((item) => '<li><b>' + safe(String(item.action || "Event")) + '</b> · ' + safe(String(item.occurred_at_utc || "Timestamp unavailable")) + '</li>').join("") : '<li>No visible events or access denied</li>') + '</ul></section></div>')
+      : "";
     return hero("RESTRICTED OPERATIONS","Admin Control Centre","Central administration for users, providers, model governance, security and application operations.") +
       '<section class="ow-admin-api-status" aria-live="polite"><div><b>Admin API connection</b><span id="ow-admin-api-state">' + safe(apiLabels[api.status] || api.status) + '</span></div><button type="button" class="ow-button secondary" data-workspace-action="admin-api-refresh">Check authenticated session</button><small id="ow-admin-api-detail">' + safe(api.detail) + '</small></section>' +
-      '<div class="ow-admin-warning"><b>Design preview · no administrative actions are active</b><span>Production authentication, authorization, backend configuration and audit storage are not connected. This screen does not grant admin privileges and cannot change production settings.</span></div>' +
+      '<div class="ow-admin-warning"><b>Read-only preview · no administrative writes are active</b><span>Authentication and account permissions are checked by the server when configured. Provider, model, billing and operational write services remain unavailable. This screen cannot change production settings.</span></div>' +\n      readOnlyPanel +
       '<div class="ow-stat-grid">' +
       stat("Admin identity","Not verified","Admin authentication service unavailable") +
       stat("Provider health","Unknown","No live health probes configured") +
