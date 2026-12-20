@@ -231,3 +231,27 @@ def test_malformed_transport_return_is_recorded_as_failed_attempt(tmp_path):
     assert row["error_code"] == "invalid_transport_response"
     assert row["response_received_at_utc"] is None
     assert row["raw_payload"] is None
+
+
+
+@pytest.mark.parametrize("provider_state", ["finished", "FT", "", None, 17])
+def test_unrecognized_provider_state_is_preserved_as_unknown(tmp_path, provider_state):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    raw = b'{"status":"provider-specific-new-state"}'
+    execute_result_poll(
+        ledger,
+        provider_id="provider-a",
+        provider_fixture_id="fixture-a",
+        canonical_fixture_id=None,
+        source_endpoint=ENDPOINT,
+        transport=lambda: ResultPollResponse(200, raw, provider_state),
+        clock=clock_sequence(
+            BASE, BASE + timedelta(seconds=4), BASE + timedelta(seconds=5)
+        ),
+        provenance=PROVENANCE,
+    )
+    row = ledger.attempts("provider-a", "fixture-a")[0]
+    assert row["result_state"] == "unknown"
+    assert row["raw_payload"] == raw
+    assert row["provenance_json"].find("unrecognized_provider_state_to_unknown") >= 0
+    assert ledger.availability_interval("provider-a", "fixture-a").first_completed_at_utc is None
