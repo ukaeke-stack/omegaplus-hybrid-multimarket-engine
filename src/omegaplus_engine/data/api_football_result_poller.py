@@ -255,7 +255,10 @@ class ApiFootballFixtureResultPoller:
                 last_state = "poll_error"
                 break
 
-            mono_end = self.monotonic_clock()
+            try:
+                mono_end = self.monotonic_clock()
+            except Exception:
+                mono_end = None
             try:
                 append_started = self.clock()
             except Exception:
