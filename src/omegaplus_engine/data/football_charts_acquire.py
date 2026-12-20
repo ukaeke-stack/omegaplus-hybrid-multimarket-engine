@@ -230,7 +230,7 @@ def audit(csv_path: str | Path, output_prefix: str | Path) -> dict:
             entry = quarantine_by_line[line]
             entry["reasons"] = sorted(set(entry["reasons"]))
             quarantine_reasons.update(entry["reasons"])
-            qout.write(json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\\n")
+            qout.write(json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n")
 
     quarantine_count = len(quarantine_by_line)
     quality = {
