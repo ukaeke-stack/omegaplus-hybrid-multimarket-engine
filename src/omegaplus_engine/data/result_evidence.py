@@ -29,7 +29,14 @@ class VerifiedResultPayload:
     _verification_seal: object = field(default=None, repr=False, compare=False)
 
     def has_valid_verification_seal(self) -> bool:
-        return self._verification_seal is _VERIFICATION_SEAL
+        return (
+            self._verification_seal is _VERIFICATION_SEAL
+            and isinstance(self.raw_body, bytes)
+            and isinstance(self.sha256, str)
+            and hmac.compare_digest(hashlib.sha256(self.raw_body).hexdigest(), self.sha256)
+            and isinstance(self.signature_hex, str)
+            and len(self.signature_hex) == 64
+        )
 
 
 class HMACResultEvidenceVerifier:
