@@ -160,3 +160,31 @@ def test_database_with_uncheckpointed_wal_is_rejected(tmp_path):
             generation=1,
             migration_id="m1",
         )
+
+
+def test_recovery_recognizes_crash_after_rollback_replace_before_journal_update(tmp_path):
+    journal, active, candidate, backup, record = setup_activation(tmp_path)
+    journal.activate()
+    # Simulate rollback's durable file replacement without its journal update.
+    temporary = active.with_name(f".{active.name}.restoring")
+    import shutil
+    shutil.copyfile(backup, temporary)
+    os.replace(temporary, active)
+
+    recovered = journal.recover()
+    assert recovered.state == "rolled_back"
+    assert read_value(active) == "legacy"
+    assert read_value(backup) == "legacy"
+
+
+def test_rollback_resumes_a_verified_leftover_restore_temporary(tmp_path):
+    journal, active, candidate, backup, record = setup_activation(tmp_path)
+    journal.activate()
+    temporary = active.with_name(f".{active.name}.restoring")
+    import shutil
+    shutil.copyfile(backup, temporary)
+
+    rolled_back = journal.rollback()
+    assert rolled_back.state == "rolled_back"
+    assert read_value(active) == "legacy"
+    assert not temporary.exists()
