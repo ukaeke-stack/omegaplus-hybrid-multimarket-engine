@@ -25,6 +25,13 @@ def policy():
     )
 
 
+
+def result_verifier():
+    return HMACResultEvidenceVerifier({
+        ("provider-a", "key-1"): b"provider-a-secret-material-32-bytes-minimum",
+        ("provider-b", "key-1"): b"provider-b-secret-material-32-bytes-minimum",
+    })
+
 def result(source):
     secret = (source + "-secret-material-32-bytes-minimum").encode()
     raw = json.dumps({"fixture": "fixture-1", "status": "FT", "score": (2, 1)}).encode()
@@ -120,7 +127,7 @@ def report_evidence(ledger):
 
 def test_verifies_exact_account_audit_and_emits_report_proof():
     ledger = settled_ledger()
-    verifier = AccountSettlementAuditVerifier(ledger=ledger, policy=policy())
+    verifier = AccountSettlementAuditVerifier(ledger=ledger, policy=policy(), result_verifier=result_verifier())
     result = verifier.verify_account_settlements(
         account_id="acct-a", market_id="over_2_5", candidate_id="champion",
         settlement_evidence=report_evidence(ledger),
@@ -255,3 +262,62 @@ def test_persisted_hmac_evidence_rejects_body_or_signature_tampering():
             signature_hex="0" * 64, raw_body=raw,
             verified_at_utc=NOW + timedelta(days=30),
         )
+
+
+def test_legacy_direct_settlement_write_is_rejected():
+    ledger = AccountScopedForecastLedger()
+    ledger.record_published_forecast(
+        "acct-a", "over_2_5", "champion", "legacy-forecast",
+        "2026-12-17T08:00:00Z", {"market_id": "over_2_5"},
+    )
+    ledger.record_fixture_binding(
+        "acct-a", "legacy-forecast", canonical_match_id="fixture-1",
+        competition="League One", home_team="Alpha", away_team="Beta",
+        kickoff_utc=KICKOFF.isoformat(), mapping_provenance="reviewed",
+        reviewed_by="reviewer", bound_at_utc="2026-12-17T08:01:00Z",
+    )
+    with pytest.raises(PermissionError, match="requires verifier-issued"):
+        ledger.record_verified_settlement(
+            account_id="acct-a", settlement_id="legacy-settle",
+            forecast_id="legacy-forecast", market_id="over_2_5",
+            candidate_id="champion", canonical_match_id="fixture-1",
+            home_goals=2, away_goals=1, outcome=1,
+            settled_at_utc=NOW.isoformat(),
+            source_provenance={
+                "verified_source_ids": ["provider-a", "provider-b"],
+                "independence_group_ids": ["group-a", "group-b"],
+            },
+        )
+    assert ledger.list_verified_settlements_for_account(
+        "acct-a", "over_2_5", "champion"
+    ) == []
+    ledger.close()
+
+
+def test_audit_rejects_tampered_persisted_provider_body():
+    ledger = settled_ledger()
+    row = ledger.list_verified_settlements_for_account(
+        "acct-a", "over_2_5", "champion"
+    )[0]
+    evidence = ledger.list_settlement_provider_evidence("acct-a", row["settlement_id"])
+    assert len(evidence) == 2
+    # Use a proxy to model storage corruption without bypassing immutable DB triggers.
+    class TamperedEvidenceLedger:
+        def list_verified_settlements_for_account(self, account, market, candidate):
+            return ledger.list_verified_settlements_for_account(account, market, candidate)
+        def get_fixture_binding_for_account(self, account, forecast):
+            return ledger.get_fixture_binding_for_account(account, forecast)
+        def list_settlement_provider_evidence(self, account, settlement):
+            rows = ledger.list_settlement_provider_evidence(account, settlement)
+            rows[0]["raw_body"] = bytes(rows[0]["raw_body"]) + b" "
+            return rows
+    verifier = AccountSettlementAuditVerifier(
+        ledger=TamperedEvidenceLedger(), policy=policy(),
+        result_verifier=result_verifier(),
+    )
+    with pytest.raises(PermissionError, match="digest mismatch"):
+        verifier.verify_account_settlements(
+            account_id="acct-a", market_id="over_2_5", candidate_id="champion",
+            settlement_evidence=report_evidence(ledger),
+        )
+    ledger.close()
