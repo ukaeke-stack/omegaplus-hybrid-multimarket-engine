@@ -114,3 +114,9 @@
 .ow-admin-card>small{font-size:9px;line-height:1.5;color:#9a6c25}
 .ow-admin-dependencies{margin:0;padding-left:18px;color:#59657c;font-size:10px;line-height:2}
 @media(max-width:650px){.ow-admin-grid{grid-template-columns:1fr}.ow-admin-card-top{flex-wrap:wrap}.ow-admin-card .ow-state{max-width:100%}}
+
+.ow-admin-api-status{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:13px 15px;margin:0 0 15px;border:1px solid #dfe3ed;border-radius:10px;background:#fff}
+.ow-admin-api-status>div{display:flex;flex-direction:column;gap:4px}
+.ow-admin-api-status b{font-size:11px;color:#303b58}
+.ow-admin-api-status span,.ow-admin-api-status small{font-size:10px;line-height:1.5;color:#707c93}
+.ow-admin-api-status small{flex:1 1 100%}
