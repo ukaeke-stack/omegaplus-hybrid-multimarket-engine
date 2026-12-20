@@ -189,3 +189,26 @@ def test_failed_poll_requires_error_code_and_no_body(tmp_path):
             source_endpoint=ENDPOINT, http_status=None, raw_payload=b"error",
             result_state="poll_error", provenance=PROVENANCE,
         )
+
+
+def test_non_2xx_response_is_preserved_as_failed_attempt_not_result(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    execute_result_poll(
+        ledger,
+        provider_id="provider-a",
+        provider_fixture_id="fixture-a",
+        canonical_fixture_id=None,
+        source_endpoint=ENDPOINT,
+        transport=lambda: ResultPollResponse(503, b"temporarily unavailable", "completed"),
+        clock=clock_sequence(
+            BASE, BASE + timedelta(seconds=4), BASE + timedelta(seconds=5)
+        ),
+        provenance=PROVENANCE,
+    )
+    row = ledger.attempts("provider-a", "fixture-a")[0]
+    assert row["result_state"] == "poll_error"
+    assert row["http_status"] == 503
+    assert row["error_code"] == "http_status_503"
+    assert row["raw_payload"] == b"temporarily unavailable"
+    assert row["raw_payload_sha256"] is not None
+    assert ledger.availability_interval("provider-a", "fixture-a").first_completed_at_utc is None
