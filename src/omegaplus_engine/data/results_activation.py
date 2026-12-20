@@ -94,6 +94,22 @@ def _write_activation_identity(path: Path, *, generation: int, migration_id: str
             "INSERT INTO omegaplus_activation_identity VALUES (1, ?, ?, ?)",
             (_SCHEMA_VERSION, generation, migration_id),
         )
+        # The identity is the stable recovery anchor after normal SQLite writes.
+        # Prevent accidental application-level mutation or deletion of that anchor.
+        db.executescript(
+            """
+            CREATE TRIGGER omegaplus_activation_identity_no_update
+            BEFORE UPDATE ON omegaplus_activation_identity
+            BEGIN
+                SELECT RAISE(ABORT, 'activation identity is immutable');
+            END;
+            CREATE TRIGGER omegaplus_activation_identity_no_delete
+            BEFORE DELETE ON omegaplus_activation_identity
+            BEGIN
+                SELECT RAISE(ABORT, 'activation identity is immutable');
+            END;
+            """
+        )
         db.commit()
     except Exception:
         db.rollback()
