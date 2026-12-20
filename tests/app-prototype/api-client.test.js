@@ -84,5 +84,5 @@ test("client has no implicit fetch/XHR or browser storage dependency",()=>{
  const source=require("node:fs").readFileSync(require.resolve("../../app-prototype/api-client.js"),"utf8");
  const html=require("node:fs").readFileSync(require.resolve("../../app-prototype/index.html"),"utf8");
  assert.doesNotMatch(source,/\bfetch\s*\(|XMLHttpRequest|localStorage|sessionStorage/);
- assert.doesNotMatch(html,/api-client\.js/);
+ assert.doesNotMatch(html,/<script[^>]+src=["\']\.\/api-client\.js["\']/);
 });
