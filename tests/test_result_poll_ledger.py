@@ -257,14 +257,30 @@ def test_malformed_transport_fields_are_recorded_without_success_classification(
 def test_explicit_poll_id_rejects_replay_of_same_logical_attempt(tmp_path):
     ledger = ResultPollLedger(tmp_path / "polls.sqlite")
     poll_id = "d53b97d2-90c9-42f2-8aab-2b9d2b3e18a1"
-    call = dict(
-        ledger=ledger, provider_id="provider-a", provider_fixture_id="fixture-a",
-        canonical_fixture_id=None, source_endpoint=ENDPOINT,
-        transport=lambda: ResultPollResponse(200, b"{}", "unknown"),
-        clock=clock_sequence(BASE, BASE + timedelta(seconds=2), BASE + timedelta(seconds=3)),
-        provenance=PROVENANCE, poll_id=poll_id,
-    )
-    execute_result_poll(**call)
+    def invoke():
+        return execute_result_poll(
+            ledger, provider_id="provider-a", provider_fixture_id="fixture-a",
+            canonical_fixture_id=None, source_endpoint=ENDPOINT,
+            transport=lambda: ResultPollResponse(200, b"{}", "unknown"),
+            clock=clock_sequence(BASE, BASE + timedelta(seconds=2), BASE + timedelta(seconds=3)),
+            provenance=PROVENANCE, poll_id=poll_id,
+        )
+    invoke()
     with pytest.raises(sqlite3.IntegrityError):
-        execute_result_poll(**call)
+        invoke()
     assert len(ledger.attempts("provider-a", "fixture-a")) == 1
+
+
+
+def test_legacy_timestamp_column_is_migrated_without_losing_rows(tmp_path):
+    path = tmp_path / "polls.sqlite"
+    ledger = ResultPollLedger(path)
+    append(ledger, state="not_settled", minute=0)
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "ALTER TABLE result_poll_attempts "
+            "RENAME COLUMN ledger_append_started_at_utc TO ledger_recorded_at_utc"
+        )
+    migrated = ResultPollLedger(path)
+    row = migrated.attempts("provider-a", "fixture-a")[0]
+    assert row["ledger_append_started_at_utc"] == (BASE + timedelta(seconds=3)).isoformat()
