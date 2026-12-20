@@ -120,3 +120,9 @@
 .ow-admin-api-status b{font-size:11px;color:#303b58}
 .ow-admin-api-status span,.ow-admin-api-status small{font-size:10px;line-height:1.5;color:#707c93}
 .ow-admin-api-status small{flex:1 1 100%}
+
+.ow-admin-read-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.ow-admin-read-grid section{min-width:0;padding:12px;border:1px solid var(--ow-border,#e5e8f0);border-radius:9px;background:var(--ow-surface,#fff)}
+.ow-admin-read-grid section>b{font-size:11px}
+.ow-admin-read-grid ul{margin:9px 0 0;padding-left:18px;font-size:11px;line-height:1.7;overflow-wrap:anywhere}
+@media(max-width:650px){.ow-admin-read-grid{grid-template-columns:1fr}}
