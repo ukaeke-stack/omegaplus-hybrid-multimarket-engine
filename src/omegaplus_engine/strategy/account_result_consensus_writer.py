@@ -2,6 +2,7 @@
 from __future__ import annotations
 from datetime import datetime, timezone
 import hashlib, json
+from omegaplus_engine.data.result_evidence import VerifiedResultPayload
 from omegaplus_engine.data.results_verification import ResultSourceTrustPolicy, reconcile_result_sources
 from omegaplus_engine.strategy.account_final_result_evidence import AccountAuthenticatedFinalResult
 
@@ -15,8 +16,14 @@ class AccountBoundResultConsensusWriter:
 
     def settle_forecast(self, *, account_id: str, forecast_id: str, results, settled_at_utc: str):
         rows = tuple(results)
-        if not rows or any(not isinstance(x, AccountAuthenticatedFinalResult) for x in rows):
-            raise PermissionError("all settlement inputs must be authenticated final results")
+        if not rows or any(type(x) is not AccountAuthenticatedFinalResult for x in rows):
+            raise PermissionError("all settlement inputs must be exact authenticated final-result instances")
+        for item in rows:
+            payload = item.provider_payload
+            if type(payload) is not VerifiedResultPayload or not payload.has_valid_verification_seal():
+                raise PermissionError("settlement input contains an unverified or modified provider payload")
+            if item.match_record.source != payload.source_id:
+                raise PermissionError("settlement record source does not match its verified payload")
         consensus = reconcile_result_sources([x.match_record for x in rows], self.policy)
         binding = self.ledger.get_fixture_binding_for_account(account_id, forecast_id)
         if not binding:
@@ -53,5 +60,6 @@ class AccountBoundResultConsensusWriter:
             canonical_match_id=record.match_id, home_goals=record.home_goals,
             away_goals=record.away_goals, outcome=outcome, settled_at_utc=settled_at_utc,
             source_provenance=provenance,
+            authenticated_evidence=tuple(x.provider_payload for x in rows),
         )
         return {"status":stored["status"],"settlement_id":settlement_id,"outcome":outcome}

@@ -8,6 +8,8 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Any
 
+from omegaplus_engine.data.result_evidence import VerifiedResultPayload
+
 
 class AccountScopedForecastLedger:
     """SQLite ledger whose primary keys and every read are account-scoped."""
@@ -75,6 +77,28 @@ class AccountScopedForecastLedger:
             FOREIGN KEY (account_id, forecast_id)
                 REFERENCES published_forecasts(account_id, forecast_id)
         );
+        CREATE TABLE IF NOT EXISTS settlement_provider_evidence (
+            account_id TEXT NOT NULL,
+            settlement_id TEXT NOT NULL,
+            source_id TEXT NOT NULL,
+            key_id TEXT NOT NULL,
+            signed_timestamp TEXT NOT NULL,
+            signature_hex TEXT NOT NULL,
+            raw_body BLOB NOT NULL,
+            raw_body_sha256 TEXT NOT NULL,
+            verified_at_utc TEXT NOT NULL,
+            PRIMARY KEY (account_id, settlement_id, source_id),
+            FOREIGN KEY (account_id, settlement_id)
+                REFERENCES verified_settlements(account_id, settlement_id)
+        );
+        CREATE TRIGGER IF NOT EXISTS settlement_provider_evidence_no_update
+        BEFORE UPDATE ON settlement_provider_evidence BEGIN
+            SELECT RAISE(ABORT, 'settlement provider evidence is immutable');
+        END;
+        CREATE TRIGGER IF NOT EXISTS settlement_provider_evidence_no_delete
+        BEFORE DELETE ON settlement_provider_evidence BEGIN
+            SELECT RAISE(ABORT, 'settlement provider evidence is immutable');
+        END;
         CREATE TRIGGER IF NOT EXISTS verified_settlements_no_update
         BEFORE UPDATE ON verified_settlements BEGIN
             SELECT RAISE(ABORT, 'verified settlement is immutable');
@@ -224,7 +248,17 @@ class AccountScopedForecastLedger:
         market_id: str, candidate_id: str, canonical_match_id: str,
         home_goals: int, away_goals: int, outcome: int, settled_at_utc: str,
         source_provenance: dict[str, Any],
+        authenticated_evidence: tuple[Any, ...] | None = None,
     ) -> None:
+        if not authenticated_evidence:
+            raise PermissionError("settlement requires verifier-issued provider evidence")
+        if not isinstance(authenticated_evidence, tuple):
+            raise PermissionError("authenticated evidence must be an immutable tuple")
+        for envelope in authenticated_evidence:
+            if type(envelope) is not VerifiedResultPayload or not envelope.has_valid_verification_seal():
+                raise PermissionError("settlement contains invalid authenticated provider evidence")
+        if len({x.source_id for x in authenticated_evidence}) != len(authenticated_evidence):
+            raise PermissionError("settlement provider evidence contains duplicate sources")
         account_id = self._required(account_id, "account_id")
         settlement_id = self._required(settlement_id, "settlement_id")
         forecast_id = self._required(forecast_id, "forecast_id")
@@ -272,17 +306,73 @@ class AccountScopedForecastLedger:
             ))
             if existing_values != values:
                 raise ValueError("conflicting reuse of verified settlement identifier")
+            stored_evidence = self._db.execute(
+                """SELECT source_id,key_id,signed_timestamp,signature_hex,raw_body,
+                          raw_body_sha256,verified_at_utc
+                   FROM settlement_provider_evidence
+                   WHERE account_id=? AND settlement_id=? ORDER BY source_id""",
+                (account_id, settlement_id),
+            ).fetchall()
+            expected_evidence = sorted(
+                (
+                    envelope.source_id, envelope.key_id, envelope.timestamp,
+                    envelope.signature_hex, envelope.raw_body, envelope.sha256,
+                    envelope.verified_at_utc.astimezone(timezone.utc).isoformat(),
+                )
+                for envelope in authenticated_evidence
+            )
+            actual_evidence = [
+                (
+                    item["source_id"], item["key_id"], item["signed_timestamp"],
+                    item["signature_hex"], bytes(item["raw_body"]),
+                    item["raw_body_sha256"], item["verified_at_utc"],
+                )
+                for item in stored_evidence
+            ]
+            if actual_evidence != expected_evidence:
+                raise PermissionError(
+                    "existing settlement does not have the same complete authenticated provider evidence"
+                )
             return {"status": "existing_settlement_reused", "settlement_id": settlement_id}
-        self._db.execute(
-            "INSERT INTO verified_settlements VALUES (?,?,?,?,?,?,?,?,?,?,?)", values
-        )
-        self._db.commit()
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            self._db.execute(
+                "INSERT INTO verified_settlements VALUES (?,?,?,?,?,?,?,?,?,?,?)", values
+            )
+            for envelope in authenticated_evidence:
+                self._db.execute(
+                    """INSERT INTO settlement_provider_evidence
+                    (account_id,settlement_id,source_id,key_id,signed_timestamp,
+                     signature_hex,raw_body,raw_body_sha256,verified_at_utc)
+                    VALUES (?,?,?,?,?,?,?,?,?)""",
+                    (account_id, settlement_id, envelope.source_id, envelope.key_id,
+                     envelope.timestamp, envelope.signature_hex, sqlite3.Binary(envelope.raw_body),
+                     envelope.sha256, envelope.verified_at_utc.astimezone(timezone.utc).isoformat()),
+                )
+            self._db.commit()
+        except Exception:
+            self._db.rollback()
+            raise
         return {"status": "settlement_recorded", "settlement_id": settlement_id}
 
     def list_verified_settlements_for_account(self, account_id: str, market_id: str, candidate_id: str):
         rows = self._db.execute(
             "SELECT * FROM verified_settlements WHERE account_id=? AND market_id=? AND candidate_id=? ORDER BY settlement_id",
             (account_id, market_id, candidate_id),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+    def list_settlement_provider_evidence(self, account_id: str, settlement_id: str):
+        """Return immutable raw provider evidence scoped to one account settlement."""
+        account_id = self._required(account_id, "account_id")
+        settlement_id = self._required(settlement_id, "settlement_id")
+        rows = self._db.execute(
+            """SELECT source_id,key_id,signed_timestamp,signature_hex,raw_body,
+                      raw_body_sha256,verified_at_utc
+               FROM settlement_provider_evidence
+               WHERE account_id=? AND settlement_id=? ORDER BY source_id""",
+            (account_id, settlement_id),
         ).fetchall()
         return [dict(row) for row in rows]
 
