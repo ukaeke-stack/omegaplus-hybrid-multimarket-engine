@@ -59,5 +59,6 @@ class AccountBoundResultConsensusWriter:
             canonical_match_id=record.match_id, home_goals=record.home_goals,
             away_goals=record.away_goals, outcome=outcome, settled_at_utc=settled_at_utc,
             source_provenance=provenance,
+            authenticated_evidence=tuple(x.provider_payload for x in rows),
         )
         return {"status":stored["status"],"settlement_id":settlement_id,"outcome":outcome}
