@@ -47,6 +47,7 @@ def test_acquisition_pins_revision_hashes_bytes_and_refuses_overwrite(tmp_path, 
             chunk, payload = payload[:size], payload[size:]
             return chunk
     monkeypatch.setattr(fc.urllib.request, "urlopen", lambda *a, **k: Response())
+    monkeypatch.setattr(fc, "EXPECTED_RAW_SHA256", hashlib.sha256(b"league,league_name,country\\n").hexdigest())
     output = tmp_path / "raw.csv"
     manifest = fc.acquire(output)
     assert output.read_bytes() == b"league,league_name,country\n"
@@ -98,3 +99,21 @@ def test_audit_rejects_wrong_schema_without_quality_outputs(tmp_path):
     with pytest.raises(ValueError, match="header"):
         fc.audit(source, tmp_path / "audit")
     assert not (tmp_path / "audit.quality.json").exists()
+
+
+def test_acquisition_rejects_unexpected_source_digest_and_cleans_partial(tmp_path, monkeypatch):
+    payload = b"unexpected source bytes"
+    class Response:
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def read(self, size=-1):
+            nonlocal payload
+            chunk, payload = payload[:size], payload[size:]
+            return chunk
+    monkeypatch.setattr(fc.urllib.request, "urlopen", lambda *a, **k: Response())
+    monkeypatch.setattr(fc, "EXPECTED_RAW_SHA256", "0" * 64)
+    output = tmp_path / "raw.csv"
+    with pytest.raises(ValueError, match="SHA-256"):
+        fc.acquire(output)
+    assert not output.exists()
+    assert not (tmp_path / "raw.csv.partial").exists()
