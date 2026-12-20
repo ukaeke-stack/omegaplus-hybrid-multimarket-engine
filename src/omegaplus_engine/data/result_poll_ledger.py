@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -16,7 +17,7 @@ from pathlib import Path
 from typing import Callable, Mapping
 
 
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 _STATES = {"not_settled", "completed", "corrected", "postponed", "abandoned", "unknown"}
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS result_poll_attempts (
@@ -28,6 +29,7 @@ CREATE TABLE IF NOT EXISTS result_poll_attempts (
     request_started_at_utc TEXT NOT NULL,
     response_received_at_utc TEXT NOT NULL,
     ledger_append_started_at_utc TEXT NOT NULL,
+    transport_elapsed_ns INTEGER,
     source_endpoint TEXT NOT NULL,
     http_status INTEGER,
     raw_payload_sha256 TEXT,
@@ -93,6 +95,10 @@ class ResultPollLedger:
                     "ALTER TABLE result_poll_attempts "
                     "RENAME COLUMN ledger_recorded_at_utc TO ledger_append_started_at_utc"
                 )
+                columns.remove("ledger_recorded_at_utc")
+                columns.add("ledger_append_started_at_utc")
+            if "transport_elapsed_ns" not in columns:
+                db.execute("ALTER TABLE result_poll_attempts ADD COLUMN transport_elapsed_ns INTEGER")
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.database, timeout=10)
@@ -107,6 +113,7 @@ class ResultPollLedger:
         http_status: int | None, raw_payload: bytes | None, result_state: str,
         provenance: Mapping[str, str], collection_kind: str = "prospective",
         error_code: str | None = None, poll_id: str | None = None,
+        transport_elapsed_ns: int | None = None,
     ) -> str:
         for value, field in ((provider_id, "provider_id"),
                              (provider_fixture_id, "provider_fixture_id")):
@@ -116,10 +123,17 @@ class ResultPollLedger:
         started = _utc(request_started_at_utc, "request_started_at_utc")
         received = _utc(response_received_at_utc, "response_received_at_utc")
         append_started = _utc(ledger_append_started_at_utc, "ledger_append_started_at_utc")
-        if request_started_at_utc.astimezone(timezone.utc) > response_received_at_utc.astimezone(timezone.utc):
-            raise ValueError("response receipt cannot precede request start")
-        if response_received_at_utc.astimezone(timezone.utc) > ledger_append_started_at_utc.astimezone(timezone.utc):
-            raise ValueError("append start cannot precede response receipt")
+        wall_clock_order_valid = (
+            request_started_at_utc.astimezone(timezone.utc) <= response_received_at_utc.astimezone(timezone.utc)
+            <= ledger_append_started_at_utc.astimezone(timezone.utc)
+        )
+        if not wall_clock_order_valid and result_state != "poll_error":
+            raise ValueError("successful observation has inconsistent wall-clock ordering")
+        if transport_elapsed_ns is not None and (
+            isinstance(transport_elapsed_ns, bool) or not isinstance(transport_elapsed_ns, int)
+            or transport_elapsed_ns < 0
+        ):
+            raise ValueError("transport_elapsed_ns must be a non-negative integer or None")
         if not isinstance(result_state, str) or (result_state not in _STATES and result_state != "poll_error"):
             raise ValueError("unsupported result_state")
         if collection_kind not in {"prospective", "historical_backfill"}:
@@ -159,13 +173,14 @@ class ResultPollLedger:
                     canonical_fixture_id, request_started_at_utc,
                     response_received_at_utc, ledger_append_started_at_utc,
                     source_endpoint, http_status, raw_payload_sha256, raw_payload,
-                    result_state, provenance_json, collection_kind, error_code
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    result_state, provenance_json, collection_kind, error_code,
+                    transport_elapsed_ns
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (identifier, _SCHEMA_VERSION, provider_id, provider_fixture_id,
                  canonical_fixture_id, started, received, append_started, source_endpoint,
                  http_status, digest, sqlite3.Binary(payload) if payload is not None else None,
                  result_state, json.dumps(dict(provenance), sort_keys=True, separators=(",", ":")),
-                 collection_kind, error_code),
+                 collection_kind, error_code, transport_elapsed_ns),
             )
         return identifier
 
@@ -214,85 +229,82 @@ def execute_result_poll(
     clock: Callable[[], datetime],
     provenance: Mapping[str, str],
     poll_id: str | None = None,
+    monotonic_clock: Callable[[], int] = time.monotonic_ns,
 ) -> str:
-    """Measure request start/receipt immediately around transport invocation.
+    """Capture UTC wall times and monotonic transport duration independently.
 
-    Supply the same poll_id when retrying the same logical transport attempt; the
-    primary-key constraint then rejects duplicate persistence. Leave it unset for
-    a new, distinct poll attempt.
-
-    Failed transports are persisted as attempts without treating exception text or
-    an absent body as a successful result observation; the original exception is
-    re-raised after the failure record is durable.
+    Reuse poll_id only when retrying persistence of the same logical attempt.
+    The append-start timestamp is sampled before SQLite append, not at durable
+    commit. Wall-clock anomalies are retained as failed attempts, never outcomes.
     """
     started = clock()
-    if started.tzinfo is None or started.utcoffset() is None:
+    if not isinstance(started, datetime) or started.tzinfo is None or started.utcoffset() is None:
         raise ValueError("request clock must return timezone-aware timestamps")
+    mono_start = monotonic_clock()
+    if isinstance(mono_start, bool) or not isinstance(mono_start, int) or mono_start < 0:
+        raise ValueError("monotonic clock must return a non-negative integer nanosecond value")
+
     try:
         response = transport()
     except Exception as exc:
         received = clock()
-        recorded = clock()
+        append_started = clock()
+        mono_end = monotonic_clock()
+        elapsed = mono_end - mono_start if (
+            isinstance(mono_end, int) and not isinstance(mono_end, bool) and mono_end >= mono_start
+        ) else None
         ledger.append(
             provider_id=provider_id, provider_fixture_id=provider_fixture_id,
             canonical_fixture_id=canonical_fixture_id,
             request_started_at_utc=started, response_received_at_utc=received,
-            ledger_append_started_at_utc=recorded, source_endpoint=source_endpoint,
+            ledger_append_started_at_utc=append_started, source_endpoint=source_endpoint,
             http_status=None, raw_payload=None, result_state="poll_error",
             provenance=provenance, error_code=type(exc).__name__, poll_id=poll_id,
+            transport_elapsed_ns=elapsed,
         )
         raise
+
     received = clock()
-    recorded = clock()
-    # Sampled before the SQLite append begins; this is not a durable commit time.
-    if not isinstance(response, ResultPollResponse):
+    append_started = clock()
+    mono_end = monotonic_clock()
+    mono_valid = isinstance(mono_end, int) and not isinstance(mono_end, bool) and mono_end >= mono_start
+    elapsed = mono_end - mono_start if mono_valid else None
+    wall_valid = (
+        isinstance(received, datetime) and received.tzinfo is not None and received.utcoffset() is not None
+        and isinstance(append_started, datetime) and append_started.tzinfo is not None and append_started.utcoffset() is not None
+        and started.astimezone(timezone.utc) <= received.astimezone(timezone.utc)
+        <= append_started.astimezone(timezone.utc)
+    )
+    clock_error = None if mono_valid and wall_valid else (
+        "monotonic_clock_anomaly" if not mono_valid else "wall_clock_order_anomaly"
+    )
+
+    def persist(status, payload, state, error=None):
         return ledger.append(
             provider_id=provider_id, provider_fixture_id=provider_fixture_id,
             canonical_fixture_id=canonical_fixture_id,
             request_started_at_utc=started, response_received_at_utc=received,
-            ledger_append_started_at_utc=recorded, source_endpoint=source_endpoint,
-            http_status=None, raw_payload=None, result_state="poll_error",
-            provenance=provenance, error_code="invalid_transport_response", poll_id=poll_id,
+            ledger_append_started_at_utc=append_started, source_endpoint=source_endpoint,
+            http_status=status, raw_payload=payload,
+            result_state=state if error is None else "poll_error",
+            provenance=provenance, error_code=error, poll_id=poll_id,
+            transport_elapsed_ns=elapsed,
         )
 
+    if not isinstance(response, ResultPollResponse):
+        return persist(None, None, "poll_error", clock_error or "invalid_transport_response")
     status, payload, state = response.http_status, response.raw_payload, response.result_state
     valid_status = isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599
     valid_payload = isinstance(payload, bytes)
     valid_state = isinstance(state, str) and state in _STATES
     if not valid_status or not valid_payload or not valid_state:
-        return ledger.append(
-            provider_id=provider_id, provider_fixture_id=provider_fixture_id,
-            canonical_fixture_id=canonical_fixture_id,
-            request_started_at_utc=started, response_received_at_utc=received,
-            ledger_append_started_at_utc=recorded, source_endpoint=source_endpoint,
-            http_status=status if valid_status else None,
-            raw_payload=payload if valid_status and valid_payload else None,
-            result_state="poll_error", provenance=provenance,
-            error_code="malformed_transport_response", poll_id=poll_id,
+        return persist(
+            status if valid_status else None,
+            payload if valid_status and valid_payload else None,
+            "poll_error", clock_error or "malformed_transport_response",
         )
     if not 200 <= status < 300:
-        return ledger.append(
-            provider_id=provider_id, provider_fixture_id=provider_fixture_id,
-            canonical_fixture_id=canonical_fixture_id,
-            request_started_at_utc=started, response_received_at_utc=received,
-            ledger_append_started_at_utc=recorded, source_endpoint=source_endpoint,
-            http_status=status, raw_payload=payload, result_state="poll_error",
-            provenance=provenance, error_code=f"http_status_{status}", poll_id=poll_id,
-        )
+        return persist(status, payload, "poll_error", clock_error or f"http_status_{status}")
     if not payload:
-        return ledger.append(
-            provider_id=provider_id, provider_fixture_id=provider_fixture_id,
-            canonical_fixture_id=canonical_fixture_id,
-            request_started_at_utc=started, response_received_at_utc=received,
-            ledger_append_started_at_utc=recorded, source_endpoint=source_endpoint,
-            http_status=status, raw_payload=payload, result_state="poll_error",
-            provenance=provenance, error_code="empty_success_payload", poll_id=poll_id,
-        )
-    return ledger.append(
-        provider_id=provider_id, provider_fixture_id=provider_fixture_id,
-        canonical_fixture_id=canonical_fixture_id,
-        request_started_at_utc=started, response_received_at_utc=received,
-        ledger_append_started_at_utc=recorded, source_endpoint=source_endpoint,
-        http_status=status, raw_payload=payload, result_state=state,
-        provenance=provenance, poll_id=poll_id,
-    )
+        return persist(status, payload, "poll_error", clock_error or "empty_success_payload")
+    return persist(status, payload, state, clock_error)
