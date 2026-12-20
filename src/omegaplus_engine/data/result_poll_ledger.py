@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Callable, Mapping
 
 
-_SCHEMA_VERSION = 2
+_SCHEMA_VERSION = 3
 _STATES = {"not_settled", "completed", "corrected", "postponed", "abandoned", "unknown"}
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS result_poll_attempts (
