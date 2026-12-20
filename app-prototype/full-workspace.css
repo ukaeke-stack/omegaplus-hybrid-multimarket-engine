@@ -101,3 +101,16 @@
  #workspace-screen .ow-panel-head>.ow-button{max-width:100%;white-space:normal}
  #workspace-screen .ow-chat-message{max-width:100%;overflow-wrap:anywhere}
 }
+
+/* Admin Control Centre */
+.ow-admin-warning{display:flex;flex-direction:column;gap:5px;padding:13px 15px;margin:0 0 16px;border:1px solid #e8c98d;border-radius:10px;background:#fff8e9}
+.ow-admin-warning b{font-size:11px;color:#76501a}.ow-admin-warning span{font-size:10px;line-height:1.6;color:#856c43}
+.ow-admin-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.ow-admin-card{min-width:0;padding:13px;border:1px solid #e6e9f1;border-radius:9px;background:#fbfcfe}
+.ow-admin-card-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.ow-admin-card-top>b{font-size:11px;color:#303b58}
+.ow-admin-card .ow-state{white-space:normal;text-align:center;max-width:48%;line-height:1.35}
+.ow-admin-card p{font-size:10px;line-height:1.55;color:#707c93;margin:9px 0}
+.ow-admin-card>small{font-size:9px;line-height:1.5;color:#9a6c25}
+.ow-admin-dependencies{margin:0;padding-left:18px;color:#59657c;font-size:10px;line-height:2}
+@media(max-width:650px){.ow-admin-grid{grid-template-columns:1fr}.ow-admin-card-top{flex-wrap:wrap}.ow-admin-card .ow-state{max-width:100%}}
