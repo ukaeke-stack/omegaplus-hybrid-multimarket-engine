@@ -198,3 +198,31 @@ def test_each_poll_is_a_new_attempt_not_historical_backfill(tmp_path):
     rows = ledger.attempts(PROVIDER_ID, "123")
     assert len(rows) == 2
     assert all(row["collection_kind"] == "prospective" for row in rows)
+
+
+def test_malformed_http_status_is_failed_without_untrusted_body(tmp_path):
+    poller, ledger, _ = make_poller(
+        tmp_path, [FakeResponse("200", fixture_payload())]
+    )
+    result = poller.poll_fixture("123")
+    row = ledger.attempts(PROVIDER_ID, "123")[0]
+    assert result.result_state == "poll_error"
+    assert row["error_code"] == "invalid_http_status"
+    assert row["http_status"] is None
+    assert row["raw_payload"] is None
+
+
+def test_response_header_allowlist_rejects_line_breaks(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "result-polls.sqlite")
+    with pytest.raises(ValueError, match="single-line"):
+        ledger.append(
+            provider_id=PROVIDER_ID, provider_fixture_id="123",
+            canonical_fixture_id=None,
+            request_started_at_utc=BASE,
+            response_received_at_utc=BASE + timedelta(seconds=1),
+            ledger_append_started_at_utc=BASE + timedelta(seconds=2),
+            source_endpoint="https://v3.football.api-sports.io/fixtures?id=123",
+            http_status=200, raw_payload=b"{}", result_state="unknown",
+            provenance={"adapter": "test"},
+            response_headers={"etag": "bad\\r\\nheader"},
+        )
