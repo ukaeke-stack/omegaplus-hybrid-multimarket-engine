@@ -1,0 +1,57 @@
+name: Football Charts pinned acquisition and audit
+
+on:
+  push:
+    branches:
+      - feature/model-12-football-charts-acquisition-audit
+    paths:
+      - ".github/workflows/football-charts-acquisition.yml"
+      - "src/omegaplus_engine/data/football_charts_acquire.py"
+      - "tests/test_football_charts_acquire.py"
+      - "pyproject.toml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/football-charts-acquisition.yml"
+      - "src/omegaplus_engine/data/football_charts_acquire.py"
+      - "tests/test_football_charts_acquire.py"
+      - "pyproject.toml"
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install --upgrade pip
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest tests/test_football_charts_acquire.py
+
+  acquire-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install --upgrade pip
+      - run: python -m pip install -e .
+      - name: Download immutable licensed dataset and audit
+        run: omegaplus-acquire-football-charts --output-dir artifacts/football-charts
+      - name: Upload raw source and audit evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: football-charts-pinned-acquisition-audit
+          path: artifacts/football-charts/
+          if-no-files-found: error
+          retention-days: 90
