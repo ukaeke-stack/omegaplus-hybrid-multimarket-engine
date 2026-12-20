@@ -268,3 +268,22 @@ def test_finalized_recovery_reads_committed_wal_without_checkpointing(tmp_path):
         assert db.execute("SELECT value FROM wal_runtime").fetchone()[0] == "committed-in-wal"
     finally:
         db.close()
+
+
+
+def test_activation_identity_rejects_update_and_delete(tmp_path):
+    journal, active, candidate, backup, record = setup_activation(tmp_path)
+    journal.activate()
+    journal.finalize()
+
+    with sqlite3.connect(active) as db:
+        with pytest.raises(sqlite3.IntegrityError, match="activation identity is immutable"):
+            db.execute(
+                "UPDATE omegaplus_activation_identity SET migration_id='tampered' "
+                "WHERE singleton=1"
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="activation identity is immutable"):
+            db.execute("DELETE FROM omegaplus_activation_identity WHERE singleton=1")
+
+    recovered = ResultsActivationJournal(journal.path).recover()
+    assert recovered.state == "finalized"
