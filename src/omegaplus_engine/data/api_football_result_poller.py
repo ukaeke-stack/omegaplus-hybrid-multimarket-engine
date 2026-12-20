@@ -250,6 +250,7 @@ class ApiFootballFixtureResultPoller:
                     response.body if response is not None and isinstance(response.body, bytes)
                     else None
                 )
+                capture_poll_id = str(uuid.uuid4())
                 self.ledger.append_capture_failure(
                     provider_id=self.provider_id,
                     provider_fixture_id=provider_fixture_id,
@@ -263,8 +264,9 @@ class ApiFootballFixtureResultPoller:
                     response_headers=response.headers if response is not None else {},
                     error_code="response_clock_unavailable",
                     transport_elapsed_ns=elapsed,
-                    poll_id=str(uuid.uuid4()),
+                    poll_id=capture_poll_id,
                 )
+                poll_ids.append(capture_poll_id)
                 last_state = "poll_error"
                 break
 
@@ -290,6 +292,7 @@ class ApiFootballFixtureResultPoller:
                     response.body if response is not None and isinstance(response.body, bytes)
                     else None
                 )
+                capture_poll_id = str(uuid.uuid4())
                 self.ledger.append_capture_failure(
                     provider_id=self.provider_id,
                     provider_fixture_id=provider_fixture_id,
@@ -303,8 +306,9 @@ class ApiFootballFixtureResultPoller:
                     response_headers=response.headers if response is not None else {},
                     error_code="append_clock_unavailable",
                     transport_elapsed_ns=elapsed,
-                    poll_id=str(uuid.uuid4()),
+                    poll_id=capture_poll_id,
                 )
+                poll_ids.append(capture_poll_id)
                 last_state = "poll_error"
                 break
 
