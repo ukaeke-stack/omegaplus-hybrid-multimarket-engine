@@ -89,17 +89,20 @@ def resolve_results_database(
         return ResultsDatabaseResolution(path=active, mode="explicit_legacy")
 
     journal = ResultsActivationJournal(journal_file)
-    record = journal.recover()
-    if record.state == "prepared":
-        raise RuntimeError(
-            "results activation is prepared but not finalized; writable startup is blocked"
-        )
+    # Validate configured identity before recovery: recovery can atomically
+    # replace the active file, so a misconfigured worker must not trigger it.
+    initial_record = journal._read()
     journal_active = _absolute_without_symlink_alias(
-        record.active_path, field="journal active database path"
+        initial_record.active_path, field="journal active database path"
     )
     if journal_active != active:
         raise RuntimeError(
             "configured results database path disagrees with activation journal"
+        )
+    record = journal.recover()
+    if record.state == "prepared":
+        raise RuntimeError(
+            "results activation is prepared but not finalized; writable startup is blocked"
         )
     _validate_read_only_database(active)
 
