@@ -7,12 +7,16 @@
     const value = meta && meta.content ? meta.content.trim() : "";
     return value.replace(/\/$/, "");
   };
+  const accountId = () => {
+    const meta = document.querySelector('meta[name="omegaplus-admin-account-id"]');
+    return meta && meta.content ? meta.content.trim() : "";
+  };
   async function get(path) {
     const response = await fetch(base() + "/v1/admin" + path, {
       method:"GET",
       credentials:"same-origin",
       cache:"no-store",
-      headers:{Accept:"application/json"}
+      headers:{Accept:"application/json","X-Account-ID":accountId()}
     });
     let payload = null;
     try { payload = await response.json(); } catch (_) {}
@@ -26,9 +30,9 @@
   async function refresh() {
     state.checked = true;
     state.session = state.roles = state.assignments = state.audit = null;
-    if (!base()) {
+    if (!base() || !accountId()) {
       state.status = "not_configured";
-      state.detail = "Admin API base URL is not configured. No request was sent.";
+      state.detail = "Admin API base URL or account scope is not configured. No request was sent.";
       return state;
     }
     try {
