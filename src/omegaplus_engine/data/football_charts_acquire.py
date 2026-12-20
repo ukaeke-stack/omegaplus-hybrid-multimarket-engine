@@ -110,10 +110,11 @@ def audit(csv_path: str | Path, output_prefix: str | Path) -> dict:
     leagues: set[str] = set()
     countries: set[str] = set()
     seasons: set[str] = set()
-    seen: dict[tuple[str, str, str, str, str], tuple[str, int]] = {}
+    seen: dict[tuple[str, str, str, str, str], tuple[str, int, dict]] = {}
     duplicates = []
     conflicts = []
-    quarantine_count = 0
+    quarantine_by_line: dict[int, dict] = {}
+    quarantine_reasons = Counter()
     kickoff_valid = 0
     kickoff_missing = 0
     kickoff_invalid = 0
@@ -130,11 +131,10 @@ def audit(csv_path: str | Path, output_prefix: str | Path) -> dict:
             raise ValueError("source CSV header does not match the pinned reviewed schema")
         for line, row in enumerate(reader, start=2):
             total_rows += 1
-            counts["rows"] += 1
             errors: list[str] = []
-            for key in ("league", "league_name", "country", "season", "match_date", "home_team", "away_team"):
-                if not (row.get(key) or "").strip():
-                    errors.append(f"missing_{key}")
+            for field in ("league", "league_name", "country", "season", "match_date", "home_team", "away_team"):
+                if not (row.get(field) or "").strip():
+                    errors.append(f"missing_{field}")
             leagues.add(row["league"])
             countries.add(row["country"])
             seasons.add(row["season"])
@@ -207,24 +207,32 @@ def audit(csv_path: str | Path, output_prefix: str | Path) -> dict:
             )
             score_pair = row.get("ft_result", "")
             if key in seen:
-                previous_score, previous_line = seen[key]
+                previous_score, previous_line, previous_row = seen[key]
                 record = {"key": list(key), "first_line": previous_line, "duplicate_line": line,
                           "first_score": previous_score, "duplicate_score": score_pair}
                 duplicates.append(record)
                 if previous_score != score_pair:
                     conflicts.append(record)
+                prior = quarantine_by_line.setdefault(previous_line, {
+                    "source_line": previous_line, "reasons": [], "raw_row": previous_row,
+                })
+                prior["reasons"].append("duplicate_fixture_identity")
                 errors.append("duplicate_fixture_identity")
             else:
-                seen[key] = (score_pair, line)
+                seen[key] = (score_pair, line, dict(row))
 
             if errors:
-                quarantine_count += 1
-                qout.write(json.dumps({
-                    "source_line": line,
-                    "reasons": sorted(set(errors)),
-                    "raw_row": row,
-                }, ensure_ascii=False, sort_keys=True) + "\n")
+                quarantine_by_line[line] = {
+                    "source_line": line, "reasons": sorted(set(errors)), "raw_row": row,
+                }
 
+        for line in sorted(quarantine_by_line):
+            entry = quarantine_by_line[line]
+            entry["reasons"] = sorted(set(entry["reasons"]))
+            quarantine_reasons.update(entry["reasons"])
+            qout.write(json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\\n")
+
+    quarantine_count = len(quarantine_by_line)
     quality = {
         "dataset": REPOSITORY,
         "revision": REVISION,
@@ -241,6 +249,8 @@ def audit(csv_path: str | Path, output_prefix: str | Path) -> dict:
         "goal_timing_missing": timing_missing,
         "goal_timing_count_mismatch": timing_count_mismatch,
         "duplicate_fixture_groups_or_rows": len(duplicates),
+        "duplicate_fixture_rows_quarantined": sum("duplicate_fixture_identity" in item["reasons"] for item in quarantine_by_line.values()),
+        "quarantine_reason_counts": dict(sorted(quarantine_reasons.items())),
         "score_conflicts": conflicts,
         "duplicate_details": duplicates,
         "quarantined_rows": quarantine_count,
