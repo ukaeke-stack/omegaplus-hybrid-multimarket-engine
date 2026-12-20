@@ -289,3 +289,94 @@ def test_poller_rejects_unapproved_base_url_before_transport(tmp_path, base_url)
             ledger, api_key="test-secret", base_url=base_url,
             opener=lambda *_args, **_kwargs: pytest.fail("transport must not run"),
         )
+
+
+
+def _clock_raising_on(call_number):
+    calls = {"n": 0}
+    def clock():
+        calls["n"] += 1
+        if calls["n"] == call_number:
+            raise OSError("wall clock unavailable")
+        return BASE + timedelta(seconds=calls["n"])
+    return clock
+
+
+def test_response_clock_failure_preserves_raw_response_as_failed_capture(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "result-polls.sqlite")
+    response = FakeResponse(200, fixture_payload(), {"content-type": "application/json"})
+    poller = ApiFootballFixtureResultPoller(
+        ledger, api_key="test-secret", opener=lambda *_a, **_k: response,
+        clock=_clock_raising_on(2), monotonic_clock=monotonic_for(1),
+    )
+    result = poller.poll_fixture("123")
+    failures = ledger.capture_failures(PROVIDER_ID, "123")
+    assert result.result_state == "poll_error"
+    assert len(failures) == 1
+    assert failures[0]["error_code"] == "response_clock_unavailable"
+    assert failures[0]["request_started_at_utc"] is not None
+    assert failures[0]["response_received_at_utc"] is None
+    assert failures[0]["ledger_append_started_at_utc"] is None
+    assert failures[0]["http_status"] == 200
+    assert failures[0]["raw_payload"] == fixture_payload()
+    assert failures[0]["result_poll_state"] if "result_poll_state" in failures[0] else True
+
+
+def test_append_clock_failure_preserves_response_time_but_not_append_time(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "result-polls.sqlite")
+    response = FakeResponse(200, fixture_payload(), {"etag": "etag-1"})
+    poller = ApiFootballFixtureResultPoller(
+        ledger, api_key="test-secret", opener=lambda *_a, **_k: response,
+        clock=_clock_raising_on(3), monotonic_clock=monotonic_for(1),
+    )
+    result = poller.poll_fixture("123")
+    failures = ledger.capture_failures(PROVIDER_ID, "123")
+    assert result.result_state == "poll_error"
+    assert len(failures) == 1
+    assert failures[0]["error_code"] == "append_clock_unavailable"
+    assert failures[0]["response_received_at_utc"] is not None
+    assert failures[0]["ledger_append_started_at_utc"] is None
+    assert failures[0]["raw_payload"] == fixture_payload()
+
+
+def test_request_clock_failure_prevents_transport_and_records_nothing(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "result-polls.sqlite")
+    calls = []
+    def broken_clock():
+        calls.append("clock")
+        raise OSError("clock unavailable")
+    poller = ApiFootballFixtureResultPoller(
+        ledger, api_key="test-secret",
+        opener=lambda *_a, **_k: calls.append("transport"),
+        clock=broken_clock,
+    )
+    with pytest.raises(OSError, match="clock unavailable"):
+        poller.poll_fixture("123")
+    assert calls == ["clock"]
+    assert ledger.attempts(PROVIDER_ID, "123") == ()
+    assert ledger.capture_failures(PROVIDER_ID, "123") == ()
+
+
+def test_clock_capture_failure_is_excluded_from_availability_interval(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "result-polls.sqlite")
+    ledger.append(
+        provider_id=PROVIDER_ID, provider_fixture_id="123",
+        canonical_fixture_id=None,
+        request_started_at_utc=BASE,
+        response_received_at_utc=BASE + timedelta(seconds=1),
+        ledger_append_started_at_utc=BASE + timedelta(seconds=2),
+        source_endpoint="https://v3.football.api-sports.io/fixtures?id=123",
+        http_status=200, raw_payload=fixture_payload(status="NS"),
+        result_state="not_settled", provenance={"test": "true"},
+    )
+    ledger.append_capture_failure(
+        provider_id=PROVIDER_ID, provider_fixture_id="123",
+        canonical_fixture_id=None, request_started_at_utc=BASE + timedelta(minutes=1),
+        response_received_at_utc=None, ledger_append_started_at_utc=None,
+        source_endpoint="https://v3.football.api-sports.io/fixtures?id=123",
+        http_status=200, raw_payload=fixture_payload(status="FT"),
+        response_headers={}, error_code="response_clock_unavailable",
+    )
+    interval = ledger.availability_interval(PROVIDER_ID, "123")
+    assert interval.last_not_settled_at_utc is not None
+    assert interval.first_completed_at_utc is None
