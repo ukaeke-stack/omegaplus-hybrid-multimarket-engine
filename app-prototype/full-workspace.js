@@ -207,6 +207,7 @@
     ];
     const cards = areas.map((item) => '<article class="ow-admin-card"><div class="ow-admin-card-top"><b>' + safe(item[0]) + '</b><span class="ow-state">' + safe(item[2]) + '</span></div><p>' + safe(item[1]) + '</p><small>Controls are unavailable until the authenticated admin API is implemented.</small></article>').join("");
     return hero("RESTRICTED OPERATIONS","Admin Control Centre","Central administration for users, providers, model governance, security and application operations.") +
+      '<section class="ow-admin-api-status" aria-live="polite"><div><b>Admin API connection</b><span id="ow-admin-api-state">Not checked · no credentials requested by this screen</span></div><button type="button" class="ow-button secondary" data-workspace-action="admin-api-refresh">Check authenticated session</button><small id="ow-admin-api-detail">Read-only check. Uses the browser’s existing same-origin secure session; no token is collected or stored here.</small></section>' +
       '<div class="ow-admin-warning"><b>Design preview · no administrative actions are active</b><span>Production authentication, authorization, backend configuration and audit storage are not connected. This screen does not grant admin privileges and cannot change production settings.</span></div>' +
       '<div class="ow-stat-grid">' +
       stat("Admin identity","Not verified","Admin authentication service unavailable") +
@@ -304,6 +305,13 @@
           $("page-name").textContent = view === "fixtures" ? "Fixtures" : view === "history" ? "Request History" : view === "command" ? "Command Centre" : "Multi-Match Builder";
           window.scrollTo({top:0,behavior:"auto"});
         }
+      } else if (name === "admin-api-refresh") {
+        const button = actionEl;
+        button.disabled = true;
+        button.textContent = "Checking…";
+        if (window.OmegaAdminApiClient) {
+          window.OmegaAdminApiClient.refresh().then(() => { if (current === "admin") show("admin"); }).catch(() => { if (current === "admin") show("admin"); }).finally(() => { if (button.isConnected) { button.disabled = false; button.textContent = "Check authenticated session"; } });
+        } else { button.disabled = false; button.textContent = "Client unavailable"; }
       } else if (name === "clear-chat") {
         assistantHistory = [];
         try { sessionStorage.removeItem("omegaplus.assistant.history.v1"); } catch (_) {}
