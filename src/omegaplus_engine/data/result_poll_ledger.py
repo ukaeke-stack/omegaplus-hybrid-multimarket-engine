@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS result_poll_attempts (
     provider_fixture_id TEXT NOT NULL,
     canonical_fixture_id TEXT,
     request_started_at_utc TEXT NOT NULL,
-    response_received_at_utc TEXT NOT NULL,
+    response_received_at_utc TEXT,
     ledger_recorded_at_utc TEXT NOT NULL,
     source_endpoint TEXT NOT NULL,
     http_status INTEGER,
@@ -96,7 +96,7 @@ class ResultPollLedger:
     def append(
         self, *, provider_id: str, provider_fixture_id: str,
         canonical_fixture_id: str | None,
-        request_started_at_utc: datetime, response_received_at_utc: datetime,
+        request_started_at_utc: datetime, response_received_at_utc: datetime | None,
         ledger_recorded_at_utc: datetime, source_endpoint: str,
         http_status: int | None, raw_payload: bytes | None, result_state: str,
         provenance: Mapping[str, str], collection_kind: str = "prospective",
@@ -108,12 +108,15 @@ class ResultPollLedger:
                 raise ValueError(f"{field} cannot be empty")
         _endpoint(source_endpoint)
         started = _utc(request_started_at_utc, "request_started_at_utc")
-        received = _utc(response_received_at_utc, "response_received_at_utc")
+        received = (_utc(response_received_at_utc, "response_received_at_utc")\n                    if response_received_at_utc is not None else None)
         recorded = _utc(ledger_recorded_at_utc, "ledger_recorded_at_utc")
-        if request_started_at_utc.astimezone(timezone.utc) > response_received_at_utc.astimezone(timezone.utc):
-            raise ValueError("response receipt cannot precede request start")
-        if response_received_at_utc.astimezone(timezone.utc) > ledger_recorded_at_utc.astimezone(timezone.utc):
-            raise ValueError("ledger recording cannot precede response receipt")
+        if request_started_at_utc.astimezone(timezone.utc) > ledger_recorded_at_utc.astimezone(timezone.utc):
+            raise ValueError("ledger recording cannot precede request start")
+        if response_received_at_utc is not None:
+            if request_started_at_utc.astimezone(timezone.utc) > response_received_at_utc.astimezone(timezone.utc):
+                raise ValueError("response receipt cannot precede request start")
+            if response_received_at_utc.astimezone(timezone.utc) > ledger_recorded_at_utc.astimezone(timezone.utc):
+                raise ValueError("ledger recording cannot precede response receipt")
         if result_state not in _STATES and result_state != "poll_error":
             raise ValueError("unsupported result_state")
         if collection_kind not in {"prospective", "historical_backfill"}:
@@ -125,8 +128,10 @@ class ResultPollLedger:
         if result_state == "poll_error":
             if not error_code:
                 raise ValueError("failed polls require an error_code")
-            if http_status is None and raw_payload is not None:
-                raise ValueError("transport failures without an HTTP response cannot have a payload")
+            if http_status is None and (raw_payload is not None or response_received_at_utc is not None):
+                raise ValueError("transport failures cannot claim a response receipt or payload")
+            if http_status is not None and response_received_at_utc is None:
+                raise ValueError("HTTP failures require a response receipt timestamp")
         elif error_code is not None or http_status is None or not 200 <= http_status < 300 or not raw_payload:
             raise ValueError("successful observations require a 2xx status and non-empty raw payload")
         if canonical_fixture_id is not None and not canonical_fixture_id.strip():
