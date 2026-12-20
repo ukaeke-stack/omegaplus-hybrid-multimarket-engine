@@ -58,6 +58,10 @@ def test_admin_api_assigns_and_revokes_scoped_roles_with_audit_events():
     assert created.status_code == 201
     assert created.json()["data"]["status"] == "assigned"
 
+    assignments = client.get("/v1/admin/roles/assignments", headers=headers)
+    assert assignments.status_code == 200
+    assert assignments.json()["data"]["assignments"][0]["subject_id"] == "support-1"
+
     audit = client.get("/v1/admin/audit/events", headers=headers)
     assert audit.status_code == 200
     assert [event["action"] for event in audit.json()["data"]["events"]] == ["role.assigned"]
@@ -71,6 +75,8 @@ def test_admin_api_assigns_and_revokes_scoped_roles_with_audit_events():
     assert [event["action"] for event in audit.json()["data"]["events"]] == [
         "role.assigned", "role.revoked"
     ]
+    assignments = client.get("/v1/admin/roles/assignments", headers=headers)
+    assert assignments.json()["data"]["assignments"] == []
     store.close()
 
 
