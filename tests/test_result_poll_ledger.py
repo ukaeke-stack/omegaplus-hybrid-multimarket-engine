@@ -284,3 +284,76 @@ def test_legacy_timestamp_column_is_migrated_without_losing_rows(tmp_path):
     migrated = ResultPollLedger(path)
     row = migrated.attempts("provider-a", "fixture-a")[0]
     assert row["ledger_append_started_at_utc"] == (BASE + timedelta(seconds=3)).isoformat()
+
+
+def test_monotonic_elapsed_is_recorded_independently_of_wall_clock(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    ticks = iter([10000, 13500])
+    execute_result_poll(
+        ledger, provider_id="provider-a", provider_fixture_id="fixture-a",
+        canonical_fixture_id=None, source_endpoint=ENDPOINT,
+        transport=lambda: ResultPollResponse(200, b"{}", "completed"),
+        clock=clock_sequence(BASE, BASE + timedelta(seconds=2), BASE + timedelta(seconds=3)),
+        monotonic_clock=lambda: next(ticks), provenance=PROVENANCE,
+    )
+    row = ledger.attempts("provider-a", "fixture-a")[0]
+    assert row["transport_elapsed_ns"] == 3500
+    assert row["result_state"] == "completed"
+
+
+def test_wall_clock_rollback_is_preserved_as_failed_attempt(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    execute_result_poll(
+        ledger, provider_id="provider-a", provider_fixture_id="fixture-a",
+        canonical_fixture_id=None, source_endpoint=ENDPOINT,
+        transport=lambda: ResultPollResponse(200, b'{"state":"completed"}', "completed"),
+        clock=clock_sequence(BASE, BASE - timedelta(seconds=2), BASE - timedelta(seconds=1)),
+        monotonic_clock=iter([100, 200]).__next__, provenance=PROVENANCE,
+    )
+    row = ledger.attempts("provider-a", "fixture-a")[0]
+    assert row["result_state"] == "poll_error"
+    assert row["error_code"] == "wall_clock_order_anomaly"
+    assert row["transport_elapsed_ns"] == 100
+    assert row["raw_payload"] == b'{"state":"completed"}'
+
+
+def test_monotonic_clock_rollback_is_preserved_as_failed_attempt(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    ticks = iter([200, 100])
+    execute_result_poll(
+        ledger, provider_id="provider-a", provider_fixture_id="fixture-a",
+        canonical_fixture_id=None, source_endpoint=ENDPOINT,
+        transport=lambda: ResultPollResponse(200, b"{}", "completed"),
+        clock=clock_sequence(BASE, BASE + timedelta(seconds=2), BASE + timedelta(seconds=3)),
+        monotonic_clock=lambda: next(ticks), provenance=PROVENANCE,
+    )
+    row = ledger.attempts("provider-a", "fixture-a")[0]
+    assert row["result_state"] == "poll_error"
+    assert row["error_code"] == "monotonic_clock_anomaly"
+    assert row["transport_elapsed_ns"] is None
+
+
+def test_invalid_monotonic_clock_start_fails_before_transport(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    called = []
+    with pytest.raises(ValueError, match="monotonic clock"):
+        execute_result_poll(
+            ledger, provider_id="provider-a", provider_fixture_id="fixture-a",
+            canonical_fixture_id=None, source_endpoint=ENDPOINT,
+            transport=lambda: called.append(True),
+            clock=clock_sequence(BASE), monotonic_clock=lambda: True,
+            provenance=PROVENANCE,
+        )
+    assert called == []
+
+
+def test_schema_upgrade_adds_monotonic_elapsed_column_without_losing_rows(tmp_path):
+    path = tmp_path / "polls.sqlite"
+    ledger = ResultPollLedger(path)
+    append(ledger, state="not_settled", minute=0)
+    with sqlite3.connect(path) as db:
+        db.execute("ALTER TABLE result_poll_attempts DROP COLUMN transport_elapsed_ns")
+    upgraded = ResultPollLedger(path)
+    row = upgraded.attempts("provider-a", "fixture-a")[0]
+    assert row["result_state"] == "not_settled"
+    assert row["transport_elapsed_ns"] is None
