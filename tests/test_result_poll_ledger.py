@@ -79,6 +79,8 @@ def test_transport_error_is_durably_recorded_without_success_payload_then_rerais
     row = ledger.attempts("provider-a", "fixture-a")[0]
     assert row["result_state"] == "poll_error"
     assert row["error_code"] == "TimeoutError"
+    assert row["response_received_at_utc"] is None
+    assert row["ledger_recorded_at_utc"] == (BASE + timedelta(seconds=8)).isoformat()
     assert row["raw_payload"] is None
     assert row["raw_payload_sha256"] is None
 
