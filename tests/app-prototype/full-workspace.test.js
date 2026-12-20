@@ -83,3 +83,12 @@ test("Admin API client performs read-only same-origin session checks without bro
  assert.match(workspace,/admin-api-refresh/);
  assert.match(workspace,/window\.OmegaAdminApiClient\.snapshot/);
 });
+
+test("Admin API client requires configured account scope and sends it as a server-validated header",()=>{
+ const js=read("app-prototype/admin-api-client.js"),html=read("app-prototype/index.html");
+ assert.match(js,/omegaplus-admin-account-id/);
+ assert.match(js,/X-Account-ID/);
+ assert.match(js,/!base\(\) \|\| !accountId\(\)/);
+ assert.match(html,/name="omegaplus-admin-api-base" content=""/);
+ assert.match(html,/name="omegaplus-admin-account-id" content=""/);
+});
