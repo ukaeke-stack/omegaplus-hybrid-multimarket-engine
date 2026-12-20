@@ -258,10 +258,12 @@ def test_finalized_recovery_reads_committed_wal_without_checkpointing(tmp_path):
         db.execute("CREATE TABLE wal_runtime (value TEXT)")
         db.execute("INSERT INTO wal_runtime VALUES ('committed-in-wal')")
         db.commit()
+
+        wal_path = Path(str(active) + "-wal")
+        assert wal_path.exists()
+        recovered = ResultsActivationJournal(journal.path).recover()
+        assert recovered.state == "finalized"
+        assert wal_path.exists()
+        assert db.execute("SELECT value FROM wal_runtime").fetchone()[0] == "committed-in-wal"
     finally:
         db.close()
-
-    assert (tmp_path / "results.sqlite-wal").exists()
-    recovered = ResultsActivationJournal(journal.path).recover()
-    assert recovered.state == "finalized"
-    assert (tmp_path / "results.sqlite-wal").exists()
