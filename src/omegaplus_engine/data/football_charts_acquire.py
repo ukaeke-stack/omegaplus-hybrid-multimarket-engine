@@ -34,6 +34,7 @@ EXPECTED_COLUMNS = (
 SCORE = re.compile(r"^(0|[1-9][0-9]*):(0|[1-9][0-9]*)$")
 GOAL_MINUTE = re.compile(r"^[0-9]{1,3}$")
 MAX_BYTES = 25 * 1024 * 1024
+EXPECTED_RAW_SHA256 = "08d1a0863d703550fe6e7fb1ef9faed4ea3cea95c664012373b1a1e1f159be10"
 
 
 def _sha256(path: Path) -> str:
@@ -68,6 +69,9 @@ def acquire(output: str | Path, *, timeout: int = 60) -> dict:
                 target.write(chunk)
         if size == 0:
             raise ValueError("downloaded dataset is empty")
+        actual_sha256 = digest.hexdigest()
+        if actual_sha256 != EXPECTED_RAW_SHA256:
+            raise ValueError("downloaded dataset SHA-256 does not match the pinned source digest")
         temporary.replace(destination)
     except Exception:
         temporary.unlink(missing_ok=True)
