@@ -319,6 +319,8 @@ def test_response_clock_failure_preserves_raw_response_as_failed_capture(tmp_pat
     assert failures[0]["ledger_append_started_at_utc"] is None
     assert failures[0]["http_status"] == 200
     assert failures[0]["raw_payload"] == fixture_payload()
+    assert result.attempts == 1
+    assert result.poll_ids == (failures[0]["poll_id"],)
 
 
 def test_append_clock_failure_preserves_response_time_but_not_append_time(tmp_path):
@@ -336,6 +338,8 @@ def test_append_clock_failure_preserves_response_time_but_not_append_time(tmp_pa
     assert failures[0]["response_received_at_utc"] is not None
     assert failures[0]["ledger_append_started_at_utc"] is None
     assert failures[0]["raw_payload"] == fixture_payload()
+    assert result.attempts == 1
+    assert result.poll_ids == (failures[0]["poll_id"],)
 
 
 def test_request_clock_failure_prevents_transport_and_records_nothing(tmp_path):
