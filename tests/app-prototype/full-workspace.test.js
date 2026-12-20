@@ -50,7 +50,7 @@ test("Tips and Results labels local accuracy as non-authoritative and withholds 
 test("Tips & Results reads the local prediction ledger and exposes both publication and settlement evidence",()=>{const js=read("app-prototype/full-workspace.js");assert.match(js,/omegaplus\.prediction-ledger\.v1/);assert.match(js,/LOCAL BROWSER RECORDS ONLY/);assert.match(js,/Publication evidence:/);assert.match(js,/Settlement evidence:/);assert.match(js,/Correction: supersedes/);assert.match(js,/Model:/);});
 
 test("Admin Control Centre is reachable and covers core operational administration domains",()=>{
- const js=read("app-prototype/full-workspace.js"),css=read("app-prototype/full-workspace.css");
+ const js=read("app-prototype/full-workspace.js"),css=read("app-prototype/full-workspace.css"),client=read("app-prototype/admin-api-client.js");
  assert.match(js,/\["admin","Admin Control Centre"/);
  assert.match(js,/admin:renderAdmin/);
  for(const label of ["Identity & access","Users & moderation","Plans, billing & entitlements","Data providers & API credentials","Collection & scheduling","Models & release governance","Markets & prediction policy","Performance & settlement","Security & audit","Operations & recovery","Application configuration"]) assert.ok(js.includes(label),label);
