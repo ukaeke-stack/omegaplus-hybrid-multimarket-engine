@@ -26,7 +26,7 @@ def _row(**overrides):
 
 def _write_csv(path, rows):
     with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=HEADER, lineterminator="\\n")
+        writer = csv.DictWriter(handle, fieldnames=HEADER, lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
 
