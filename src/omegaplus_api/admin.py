@@ -7,6 +7,7 @@ supply an identity-provider integration and a managed transactional store.
 from __future__ import annotations
 
 from collections.abc import Callable
+import sqlite3
 from uuid import uuid4
 
 from fastapi import FastAPI, Header, HTTPException, Request
@@ -78,8 +79,6 @@ def create_app(
         account_id: str = Header(alias="X-Account-ID", min_length=1, max_length=200),
     ) -> dict:
         actor = principal_for(request)
-        if account_id not in actor.account_scopes and "*" not in actor.account_scopes:
-            raise HTTPException(status_code=403, detail="permission_denied")
         permissions = [
             permission.value
             for permission in Permission
@@ -103,6 +102,15 @@ def create_app(
         require(request, account_id, Permission.ROLES_READ)
         return _envelope({"roles": [role.value for role in Role if role is not Role.SUPER_ADMIN]})
 
+    @app.get("/v1/admin/roles/assignments")
+    def read_role_assignments(
+        request: Request,
+        account_id: str = Header(alias="X-Account-ID", min_length=1, max_length=200),
+    ) -> dict:
+        actor = require(request, account_id, Permission.ROLES_READ)
+        assignments = store.list_role_assignments(actor, account_id=account_id)
+        return _envelope({"assignments": list(assignments)})
+
     @app.post("/v1/admin/roles/assignments", status_code=201)
     def assign_role(
         payload: RoleAssignmentRequest,
@@ -124,7 +132,7 @@ def create_app(
             raise HTTPException(status_code=422, detail=str(exc)) from None
         except Exception as exc:
             # Do not expose SQL or storage internals to the caller.
-            if exc.__class__.__name__ == "IntegrityError":
+            if isinstance(exc, sqlite3.IntegrityError):
                 raise HTTPException(status_code=409, detail="assignment_conflict") from None
             raise
         return _envelope({"event_id": event_id, "status": "assigned"})
