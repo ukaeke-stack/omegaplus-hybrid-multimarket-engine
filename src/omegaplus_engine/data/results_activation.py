@@ -207,6 +207,12 @@ class ResultsActivationJournal:
                 return updated
             raise RuntimeError("ambiguous prepared activation state; refusing automatic recovery")
 
+        if record.state == "activated" and active_digest == record.prior_sha256 and backup_ok:
+            # Rollback may have durably replaced the active file immediately
+            # before a process crash prevented the journal state update.
+            updated = ActivationRecord(**{**asdict(record), "state": "rolled_back"})
+            self._write(updated)
+            return updated
         expected_active = record.candidate_sha256 if record.state == "activated" else record.prior_sha256
         if active_digest != expected_active or not backup_ok:
             raise RuntimeError("activation journal and database digests disagree")
@@ -245,12 +251,17 @@ class ResultsActivationJournal:
         if not backup.is_file() or _sha256(backup) != expected_digest:
             raise RuntimeError("known-good backup is missing or has changed")
         temporary = active.with_name(f".{active.name}.restoring")
-        if temporary.exists():
-            raise FileExistsError("stale restore temporary exists; manual review required")
         try:
-            shutil.copyfile(backup, temporary)
-            with temporary.open("rb") as stream:
-                os.fsync(stream.fileno())
+            if temporary.exists():
+                # Resume an interrupted restore only when the leftover file is
+                # byte-identical to the preserved backup and passes SQLite checks.
+                if _sha256(temporary) != expected_digest:
+                    raise FileExistsError("stale restore temporary differs from backup")
+                _validate_database(temporary)
+            else:
+                shutil.copyfile(backup, temporary)
+                with temporary.open("rb") as stream:
+                    os.fsync(stream.fileno())
             if _sha256(temporary) != expected_digest:
                 raise RuntimeError("restored database digest mismatch")
             os.replace(temporary, active)
