@@ -8,6 +8,8 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Any
 
+from omegaplus_engine.data.result_evidence import VerifiedResultPayload
+
 
 class AccountScopedForecastLedger:
     """SQLite ledger whose primary keys and every read are account-scoped."""
@@ -253,7 +255,7 @@ class AccountScopedForecastLedger:
         if not isinstance(authenticated_evidence, tuple):
             raise PermissionError("authenticated evidence must be an immutable tuple")
         for envelope in authenticated_evidence:
-            if type(envelope).__name__ != "VerifiedResultPayload" or not envelope.has_valid_verification_seal():
+            if type(envelope) is not VerifiedResultPayload or not envelope.has_valid_verification_seal():
                 raise PermissionError("settlement contains invalid authenticated provider evidence")
         if len({x.source_id for x in authenticated_evidence}) != len(authenticated_evidence):
             raise PermissionError("settlement provider evidence contains duplicate sources")
