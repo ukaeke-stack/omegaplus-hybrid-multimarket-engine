@@ -266,12 +266,14 @@ class ApiFootballFixtureResultPoller:
             self._append(
                 fixture_id=provider_fixture_id, canonical_fixture_id=canonical_fixture_id,
                 endpoint=endpoint, started=started, received=received,
-                append_started=append_started, elapsed=elapsed, status=response.status,
-                body=response.body, state=state, error_code=error,
+                append_started=append_started, elapsed=elapsed,
+                status=response.status if status_valid else None,
+                body=response.body if status_valid else None,
+                state=state, error_code=error,
                 headers=response.headers, poll_id=poll_id,
             )
             last_state = state
-            if response.status in (429, 500, 502, 503, 504) and attempt_index < self.max_retries:
+            if status_valid and response.status in (429, 500, 502, 503, 504) and attempt_index < self.max_retries:
                 self.sleep(min(2 ** attempt_index, 8))
                 continue
             break
