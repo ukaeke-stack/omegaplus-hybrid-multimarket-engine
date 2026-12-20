@@ -92,3 +92,11 @@ test("Admin API client requires configured account scope and sends it as a serve
  assert.match(html,/name="omegaplus-admin-api-base" content=""/);
  assert.match(html,/name="omegaplus-admin-account-id" content=""/);
 });
+
+test("Admin API session client rejects cross-origin and credential-bearing API base URLs",()=>{
+ const js=read("app-prototype/admin-api-client.js");
+ assert.match(js,/new URL\(value, window\.location\.origin\)/);
+ assert.match(js,/parsed\.origin !== window\.location\.origin/);
+ assert.match(js,/parsed\.username \|\| parsed\.password \|\| parsed\.search \|\| parsed\.hash/);
+ assert.match(js,/credentials:"same-origin"/);
+});
