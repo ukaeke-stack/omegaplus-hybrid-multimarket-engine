@@ -227,3 +227,65 @@ def test_response_header_allowlist_rejects_line_breaks(tmp_path):
             provenance={"adapter": "test"},
             response_headers={"etag": "bad\r\nheader"},
         )
+
+
+class BrokenReadResponse(FakeResponse):
+    def read(self):
+        raise OSError("response stream interrupted")
+
+
+class BrokenBody:
+    def read(self):
+        raise OSError("error body stream interrupted")
+
+
+def test_success_response_body_read_failure_is_preserved_without_payload(tmp_path):
+    poller, ledger, _ = make_poller(
+        tmp_path, [BrokenReadResponse(200, b"ignored", {"content-type": "application/json"})]
+    )
+    result = poller.poll_fixture("123")
+    row = ledger.attempts(PROVIDER_ID, "123")[0]
+    assert result.result_state == "poll_error"
+    assert row["error_code"] == "response_body_OSError"
+    assert row["http_status"] == 200
+    assert row["raw_payload"] is None
+    assert row["response_headers_json"] == '{"content-type":"application/json"}'
+
+
+def test_http_error_body_read_failure_preserves_status_without_payload(tmp_path):
+    headers = {"content-type": "application/json", "x-request-id": "req-503"}
+    error = HTTPError(
+        "https://v3.football.api-sports.io/fixtures?id=123",
+        503, "service unavailable", headers, BrokenBody(),
+    )
+    poller, ledger, _ = make_poller(
+        tmp_path, [error], max_retries=0,
+    )
+    result = poller.poll_fixture("123")
+    row = ledger.attempts(PROVIDER_ID, "123")[0]
+    assert result.result_state == "poll_error"
+    assert row["error_code"] == "http_error_body_OSError"
+    assert row["http_status"] == 503
+    assert row["raw_payload"] is None
+    assert row["response_headers_json"] == '{"content-type":"application/json","x-request-id":"req-503"}'
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "http://v3.football.api-sports.io",
+        "https://evil.example",
+        "https://user:pass@v3.football.api-sports.io",
+        "https://v3.football.api-sports.io/other",
+        "https://v3.football.api-sports.io?next=evil",
+        "https://v3.football.api-sports.io#fragment",
+        "https://v3.football.api-sports.io:444",
+    ],
+)
+def test_poller_rejects_unapproved_base_url_before_transport(tmp_path, base_url):
+    ledger = ResultPollLedger(tmp_path / "result-polls.sqlite")
+    with pytest.raises(ValueError, match="official API-Football"):
+        ApiFootballFixtureResultPoller(
+            ledger, api_key="test-secret", base_url=base_url,
+            opener=lambda *_args, **_kwargs: pytest.fail("transport must not run"),
+        )
