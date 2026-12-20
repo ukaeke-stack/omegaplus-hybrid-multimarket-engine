@@ -188,3 +188,61 @@ def test_rollback_resumes_a_verified_leftover_restore_temporary(tmp_path):
     assert rolled_back.state == "rolled_back"
     assert read_value(active) == "legacy"
     assert not temporary.exists()
+
+
+def test_finalized_database_survives_runtime_writes_and_repeated_restarts(tmp_path):
+    journal, active, candidate, backup, record = setup_activation(tmp_path)
+    journal.activate()
+    finalized = journal.finalize()
+    assert finalized.state == "finalized"
+
+    # Runtime writes are expected to change the SQLite file digest.
+    with sqlite3.connect(active) as db:
+        db.execute("CREATE TABLE runtime_results (fixture_id TEXT PRIMARY KEY)")
+        db.execute("INSERT INTO runtime_results VALUES ('fixture-1')")
+        db.commit()
+
+    first_restart = ResultsActivationJournal(journal.path).recover()
+    second_restart = ResultsActivationJournal(journal.path).recover()
+    assert first_restart.state == "finalized"
+    assert second_restart.state == "finalized"
+    with sqlite3.connect(active) as db:
+        assert db.execute("SELECT fixture_id FROM runtime_results").fetchone()[0] == "fixture-1"
+
+
+def test_finalized_database_cannot_be_rolled_back_to_stale_backup(tmp_path):
+    journal, active, candidate, backup, record = setup_activation(tmp_path)
+    journal.activate()
+    journal.finalize()
+    with sqlite3.connect(active) as db:
+        db.execute("CREATE TABLE runtime_results (fixture_id TEXT PRIMARY KEY)")
+        db.execute("INSERT INTO runtime_results VALUES ('fixture-after-cutover')")
+        db.commit()
+
+    with pytest.raises(RuntimeError, match="not finalized"):
+        journal.rollback()
+    with sqlite3.connect(active) as db:
+        assert db.execute("SELECT fixture_id FROM runtime_results").fetchone()[0] == "fixture-after-cutover"
+
+
+def test_finalized_recovery_fails_closed_if_activation_identity_is_removed(tmp_path):
+    journal, active, candidate, backup, record = setup_activation(tmp_path)
+    journal.activate()
+    journal.finalize()
+    with sqlite3.connect(active) as db:
+        db.execute("DROP TABLE omegaplus_activation_identity")
+        db.commit()
+
+    with pytest.raises(RuntimeError, match="identity or preserved backup"):
+        journal.recover()
+
+
+def test_finalized_recovery_still_checks_preserved_backup_digest(tmp_path):
+    journal, active, candidate, backup, record = setup_activation(tmp_path)
+    journal.activate()
+    journal.finalize()
+    backup.unlink()
+    make_db(backup, "tampered")
+
+    with pytest.raises(RuntimeError, match="identity or preserved backup"):
+        journal.recover()
