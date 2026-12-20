@@ -194,6 +194,8 @@ class ResultsActivationJournal:
         candidate_digest = _sha256(candidate) if candidate.is_file() else None
 
         if record.state == "prepared":
+            if active_digest == record.prior_sha256 and backup_ok and candidate.is_file() and candidate_digest != record.candidate_sha256:
+                raise RuntimeError("candidate changed after activation preparation")
             if active_digest == record.prior_sha256 and candidate_digest == record.candidate_sha256 and backup_ok:
                 return record
             if active_digest == record.candidate_sha256 and candidate_digest is None and backup_ok:
