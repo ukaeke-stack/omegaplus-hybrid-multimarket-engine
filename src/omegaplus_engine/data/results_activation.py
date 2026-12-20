@@ -54,10 +54,12 @@ def _atomic_write(path: Path, payload: bytes) -> None:
         raise
 
 
-def _validate_database(path: Path) -> None:
+def _validate_database(path: Path, *, allow_wal: bool = False) -> None:
     if not path.is_file() or path.is_symlink():
         raise ValueError(f"database is missing or is a symlink: {path}")
-    if Path(str(path) + "-wal").exists() or Path(str(path) + "-shm").exists():
+    if not allow_wal and (
+        Path(str(path) + "-wal").exists() or Path(str(path) + "-shm").exists()
+    ):
         raise ValueError(f"database has WAL/SHM sidecars; checkpoint and close it first: {path}")
     db = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=10)
     try:
@@ -273,7 +275,9 @@ class ResultsActivationJournal:
         if record.state == "finalized":
             if not backup_ok or not _has_activation_identity(active, record):
                 raise RuntimeError("finalized database identity or preserved backup is invalid")
-            _validate_database(active)
+            # Runtime page ingestion uses WAL. Read-only checks must include
+            # committed WAL frames rather than reject healthy sidecars.
+            _validate_database(active, allow_wal=True)
             return record
 
         if record.state == "rolled_back":
