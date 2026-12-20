@@ -109,12 +109,17 @@ class ResultsActivationJournal:
             record = ActivationRecord(**raw)
         except (OSError, TypeError, json.JSONDecodeError) as exc:
             raise ValueError("activation journal is missing or malformed") from exc
-        if (record.schema_version != _SCHEMA_VERSION
-                or isinstance(record.generation, bool) or record.generation < 1
-                or not record.migration_id
+        if (isinstance(record.schema_version, bool) or not isinstance(record.schema_version, int)
+                or record.schema_version != _SCHEMA_VERSION
+                or isinstance(record.generation, bool) or not isinstance(record.generation, int)
+                or record.generation < 1
+                or not isinstance(record.migration_id, str) or not record.migration_id.strip()
                 or record.state not in ("prepared", "activated", "rolled_back")
-                or len(record.prior_sha256) != 64
-                or len(record.candidate_sha256) != 64):
+                or any(not isinstance(value, str) or len(value) != 64
+                       or any(ch not in "0123456789abcdef" for ch in value)
+                       for value in (record.prior_sha256, record.candidate_sha256))
+                or any(not isinstance(value, str) or not value
+                       for value in (record.active_path, record.candidate_path, record.backup_path))):
             raise ValueError("activation journal values are invalid")
         return record
 
