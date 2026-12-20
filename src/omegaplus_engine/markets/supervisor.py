@@ -33,6 +33,11 @@ class SupervisorAttestation:
     signature: str
 
 
+_WRITER_KEYS = frozenset({
+    "instance_id", "worker_kind", "build_id", "host_id", "state",
+})
+
+
 def _utc(value: datetime) -> datetime:
     if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
         raise ValueError("supervisor timestamps must be timezone-aware")
@@ -52,6 +57,15 @@ def _payload(attestation: SupervisorAttestation) -> dict[str, object]:
         "fence_held": attestation.fence_held,
         "writers": list(attestation.writers),
     }
+
+
+def _validate_identity(writer: WriterIdentity, *, label: str) -> tuple[str, str, str, str]:
+    if not isinstance(writer, WriterIdentity):
+        raise ValueError(f"{label} contains an invalid identity")
+    fields = (writer.instance_id, writer.worker_kind, writer.build_id, writer.host_id)
+    if any(not isinstance(value, str) or not value.strip() for value in fields):
+        raise ValueError(f"{label} fields must be non-empty strings")
+    return fields
 
 
 def sign_supervisor_attestation(
@@ -79,19 +93,17 @@ def sign_supervisor_attestation(
     normalized: list[dict[str, str]] = []
     seen: set[str] = set()
     for writer in writers:
-        if not isinstance(writer, WriterIdentity):
-            raise ValueError("writer inventory contains an invalid identity")
-        fields = (writer.instance_id, writer.worker_kind, writer.build_id, writer.host_id)
-        if any(not isinstance(value, str) or not value.strip() for value in fields):
-            raise ValueError("writer identity fields must be non-empty strings")
-        if writer.instance_id in seen:
+        instance_id, worker_kind, build_id, host_id = _validate_identity(
+            writer, label="writer inventory"
+        )
+        if instance_id in seen:
             raise ValueError("writer inventory contains duplicate instance IDs")
-        seen.add(writer.instance_id)
+        seen.add(instance_id)
         normalized.append({
-            "instance_id": writer.instance_id,
-            "worker_kind": writer.worker_kind,
-            "build_id": writer.build_id,
-            "host_id": writer.host_id,
+            "instance_id": instance_id,
+            "worker_kind": worker_kind,
+            "build_id": build_id,
+            "host_id": host_id,
             "state": "stopped",
         })
     normalized.sort(key=lambda item: item["instance_id"])
@@ -127,16 +139,35 @@ def verify_supervisor_attestation(
             or not isinstance(clock_skew_seconds, int) or clock_skew_seconds < 0):
         raise ValueError("attestation age and clock-skew limits are invalid")
     if (not isinstance(generation, int) or isinstance(generation, bool) or generation < 1
-            or not isinstance(maintenance_token, str) or not maintenance_token):
+            or not isinstance(maintenance_token, str) or not maintenance_token.strip()):
         raise ValueError("expected maintenance identity is invalid")
+
+    # Validate the signed envelope's shape before canonical serialization. This
+    # prevents malformed dataclass instances from escaping as TypeError/JSON errors.
+    if (not isinstance(attestation.maintenance_token, str)
+            or not attestation.maintenance_token.strip()
+            or isinstance(attestation.generation, bool)
+            or not isinstance(attestation.generation, int)
+            or attestation.generation < 1
+            or not isinstance(attestation.issued_at, str)
+            or not isinstance(attestation.expires_at, str)
+            or not isinstance(attestation.fence_held, bool)
+            or not isinstance(attestation.writers, tuple)
+            or not isinstance(attestation.signature, str)):
+        raise ValueError("attestation envelope is malformed")
+    for item in attestation.writers:
+        if (not isinstance(item, dict) or set(item) != _WRITER_KEYS
+                or any(not isinstance(value, str) for value in item.values())):
+            raise ValueError("attested writer inventory is malformed")
 
     expected: dict[str, tuple[str, str, str]] = {}
     for writer in expected_writers:
-        if not isinstance(writer, WriterIdentity):
-            raise ValueError("expected writer inventory contains an invalid identity")
-        if writer.instance_id in expected:
+        instance_id, worker_kind, build_id, host_id = _validate_identity(
+            writer, label="expected writer inventory"
+        )
+        if instance_id in expected:
             raise ValueError("expected writer inventory contains duplicate instance IDs")
-        expected[writer.instance_id] = (writer.worker_kind, writer.build_id, writer.host_id)
+        expected[instance_id] = (worker_kind, build_id, host_id)
 
     try:
         issued = datetime.fromisoformat(attestation.issued_at)
@@ -146,7 +177,8 @@ def verify_supervisor_attestation(
     except (TypeError, ValueError) as exc:
         raise ValueError("attestation timestamps are invalid") from exc
 
-    if attestation.maintenance_token != maintenance_token or attestation.generation != generation:
+    if (attestation.maintenance_token != maintenance_token.strip()
+            or attestation.generation != generation):
         raise ValueError("attestation belongs to a different maintenance generation")
     if attestation.fence_held is not True:
         raise ValueError("supervisor process-start/write fence is not held")
@@ -158,7 +190,7 @@ def verify_supervisor_attestation(
         raise ValueError("attestation is stale")
 
     supplied_signature = attestation.signature
-    if not isinstance(supplied_signature, str) or len(supplied_signature) != 64:
+    if len(supplied_signature) != 64:
         raise ValueError("attestation signature is malformed")
     expected_signature = hmac.new(
         signing_key, _canonical(_payload(attestation)), hashlib.sha256
@@ -168,17 +200,15 @@ def verify_supervisor_attestation(
 
     observed: dict[str, tuple[str, str, str]] = {}
     for item in attestation.writers:
-        if not isinstance(item, dict):
-            raise ValueError("attested writer inventory is malformed")
-        instance_id = item.get("instance_id")
-        if not isinstance(instance_id, str) or not instance_id or instance_id in observed:
+        instance_id = item["instance_id"]
+        if not instance_id or instance_id in observed:
             raise ValueError("attested writer identity is missing or duplicated")
-        if item.get("state") != "stopped":
+        if item["state"] != "stopped":
             raise ValueError(f"writer {instance_id} is not confirmed stopped")
-        values = (item.get("worker_kind"), item.get("build_id"), item.get("host_id"))
-        if any(not isinstance(value, str) or not value for value in values):
+        values = (item["worker_kind"], item["build_id"], item["host_id"])
+        if any(not value for value in values):
             raise ValueError("attested writer metadata is incomplete")
-        observed[instance_id] = values  # type: ignore[assignment]
+        observed[instance_id] = values
 
     if observed != expected:
         missing = sorted(set(expected) - set(observed))
