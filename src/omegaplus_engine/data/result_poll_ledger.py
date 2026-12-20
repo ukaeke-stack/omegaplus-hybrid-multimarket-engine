@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS result_poll_attempts (
     canonical_fixture_id TEXT,
     request_started_at_utc TEXT NOT NULL,
     response_received_at_utc TEXT NOT NULL,
-    ledger_recorded_at_utc TEXT NOT NULL,
+    ledger_append_started_at_utc TEXT NOT NULL,
     source_endpoint TEXT NOT NULL,
     http_status INTEGER,
     raw_payload_sha256 TEXT,
@@ -97,7 +97,7 @@ class ResultPollLedger:
         self, *, provider_id: str, provider_fixture_id: str,
         canonical_fixture_id: str | None,
         request_started_at_utc: datetime, response_received_at_utc: datetime,
-        ledger_recorded_at_utc: datetime, source_endpoint: str,
+        ledger_append_started_at_utc: datetime, source_endpoint: str,
         http_status: int | None, raw_payload: bytes | None, result_state: str,
         provenance: Mapping[str, str], collection_kind: str = "prospective",
         error_code: str | None = None, poll_id: str | None = None,
@@ -109,17 +109,20 @@ class ResultPollLedger:
         _endpoint(source_endpoint)
         started = _utc(request_started_at_utc, "request_started_at_utc")
         received = _utc(response_received_at_utc, "response_received_at_utc")
-        recorded = _utc(ledger_recorded_at_utc, "ledger_recorded_at_utc")
+        append_started = _utc(ledger_append_started_at_utc, "ledger_append_started_at_utc")
         if request_started_at_utc.astimezone(timezone.utc) > response_received_at_utc.astimezone(timezone.utc):
             raise ValueError("response receipt cannot precede request start")
-        if response_received_at_utc.astimezone(timezone.utc) > ledger_recorded_at_utc.astimezone(timezone.utc):
-            raise ValueError("ledger recording cannot precede response receipt")
-        if result_state not in _STATES and result_state != "poll_error":
+        if response_received_at_utc.astimezone(timezone.utc) > ledger_append_started_at_utc.astimezone(timezone.utc):
+            raise ValueError("append start cannot precede response receipt")
+        if not isinstance(result_state, str) or (result_state not in _STATES and result_state != "poll_error"):
             raise ValueError("unsupported result_state")
         if collection_kind not in {"prospective", "historical_backfill"}:
             raise ValueError("collection_kind must be prospective or historical_backfill")
-        if http_status is not None and (isinstance(http_status, bool) or not 100 <= http_status <= 599):
-            raise ValueError("http_status must be between 100 and 599")
+        if http_status is not None and (
+            isinstance(http_status, bool) or not isinstance(http_status, int)
+            or not 100 <= http_status <= 599
+        ):
+            raise ValueError("http_status must be an integer between 100 and 599")
         if raw_payload is not None and not isinstance(raw_payload, bytes):
             raise TypeError("raw_payload must be exact response bytes or None")
         if result_state == "poll_error":
@@ -148,12 +151,12 @@ class ResultPollLedger:
                 """INSERT INTO result_poll_attempts (
                     poll_id, schema_version, provider_id, provider_fixture_id,
                     canonical_fixture_id, request_started_at_utc,
-                    response_received_at_utc, ledger_recorded_at_utc,
+                    response_received_at_utc, ledger_append_started_at_utc,
                     source_endpoint, http_status, raw_payload_sha256, raw_payload,
                     result_state, provenance_json, collection_kind, error_code
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (identifier, _SCHEMA_VERSION, provider_id, provider_fixture_id,
-                 canonical_fixture_id, started, received, recorded, source_endpoint,
+                 canonical_fixture_id, started, received, append_started, source_endpoint,
                  http_status, digest, sqlite3.Binary(payload) if payload is not None else None,
                  result_state, json.dumps(dict(provenance), sort_keys=True, separators=(",", ":")),
                  collection_kind, error_code),
@@ -170,7 +173,7 @@ class ResultPollLedger:
                    FROM result_poll_attempts
                    WHERE provider_id=? AND provider_fixture_id=?
                      AND collection_kind='prospective'
-                   ORDER BY response_received_at_utc, ledger_recorded_at_utc, poll_id""",
+                   ORDER BY response_received_at_utc, ledger_append_started_at_utc, poll_id""",
                 (provider_id, provider_fixture_id),
             ).fetchall()
         last_unsettled = None
@@ -192,7 +195,7 @@ class ResultPollLedger:
             rows = db.execute(
                 """SELECT * FROM result_poll_attempts
                    WHERE provider_id=? AND provider_fixture_id=?
-                   ORDER BY response_received_at_utc, ledger_recorded_at_utc, poll_id""",
+                   ORDER BY response_received_at_utc, ledger_append_started_at_utc, poll_id""",
                 (provider_id, provider_fixture_id),
             ).fetchall()
         return tuple(dict(row) for row in rows)
@@ -204,8 +207,13 @@ def execute_result_poll(
     transport: Callable[[], ResultPollResponse],
     clock: Callable[[], datetime],
     provenance: Mapping[str, str],
+    poll_id: str | None = None,
 ) -> str:
     """Measure request start/receipt immediately around transport invocation.
+
+    Supply the same poll_id when retrying the same logical transport attempt; the
+    primary-key constraint then rejects duplicate persistence. Leave it unset for
+    a new, distinct poll attempt.
 
     Failed transports are persisted as attempts without treating exception text or
     an absent body as a successful result observation; the original exception is
@@ -223,30 +231,62 @@ def execute_result_poll(
             provider_id=provider_id, provider_fixture_id=provider_fixture_id,
             canonical_fixture_id=canonical_fixture_id,
             request_started_at_utc=started, response_received_at_utc=received,
-            ledger_recorded_at_utc=recorded, source_endpoint=source_endpoint,
+            ledger_append_started_at_utc=recorded, source_endpoint=source_endpoint,
             http_status=None, raw_payload=None, result_state="poll_error",
-            provenance=provenance, error_code=type(exc).__name__,
+            provenance=provenance, error_code=type(exc).__name__, poll_id=poll_id,
         )
         raise
     received = clock()
     recorded = clock()
+    # Sampled before the SQLite append begins; this is not a durable commit time.
     if not isinstance(response, ResultPollResponse):
-        raise TypeError("transport must return ResultPollResponse")
-    if not 200 <= response.http_status < 300:
         return ledger.append(
             provider_id=provider_id, provider_fixture_id=provider_fixture_id,
             canonical_fixture_id=canonical_fixture_id,
             request_started_at_utc=started, response_received_at_utc=received,
-            ledger_recorded_at_utc=recorded, source_endpoint=source_endpoint,
-            http_status=response.http_status, raw_payload=response.raw_payload,
+            ledger_append_started_at_utc=recorded, source_endpoint=source_endpoint,
+            http_status=None, raw_payload=None, result_state="poll_error",
+            provenance=provenance, error_code="invalid_transport_response", poll_id=poll_id,
+        )
+
+    status, payload, state = response.http_status, response.raw_payload, response.result_state
+    valid_status = isinstance(status, int) and not isinstance(status, bool) and 100 <= status <= 599
+    valid_payload = isinstance(payload, bytes)
+    valid_state = isinstance(state, str) and state in _STATES
+    if not valid_status or not valid_payload or not valid_state:
+        return ledger.append(
+            provider_id=provider_id, provider_fixture_id=provider_fixture_id,
+            canonical_fixture_id=canonical_fixture_id,
+            request_started_at_utc=started, response_received_at_utc=received,
+            ledger_append_started_at_utc=recorded, source_endpoint=source_endpoint,
+            http_status=status if valid_status else None,
+            raw_payload=payload if valid_status and valid_payload else None,
             result_state="poll_error", provenance=provenance,
-            error_code=f"http_status_{response.http_status}",
+            error_code="malformed_transport_response", poll_id=poll_id,
+        )
+    if not 200 <= status < 300:
+        return ledger.append(
+            provider_id=provider_id, provider_fixture_id=provider_fixture_id,
+            canonical_fixture_id=canonical_fixture_id,
+            request_started_at_utc=started, response_received_at_utc=received,
+            ledger_append_started_at_utc=recorded, source_endpoint=source_endpoint,
+            http_status=status, raw_payload=payload, result_state="poll_error",
+            provenance=provenance, error_code=f"http_status_{status}", poll_id=poll_id,
+        )
+    if not payload:
+        return ledger.append(
+            provider_id=provider_id, provider_fixture_id=provider_fixture_id,
+            canonical_fixture_id=canonical_fixture_id,
+            request_started_at_utc=started, response_received_at_utc=received,
+            ledger_append_started_at_utc=recorded, source_endpoint=source_endpoint,
+            http_status=status, raw_payload=payload, result_state="poll_error",
+            provenance=provenance, error_code="empty_success_payload", poll_id=poll_id,
         )
     return ledger.append(
         provider_id=provider_id, provider_fixture_id=provider_fixture_id,
         canonical_fixture_id=canonical_fixture_id,
         request_started_at_utc=started, response_received_at_utc=received,
-        ledger_recorded_at_utc=recorded, source_endpoint=source_endpoint,
-        http_status=response.http_status, raw_payload=response.raw_payload,
-        result_state=response.result_state, provenance=provenance,
+        ledger_append_started_at_utc=recorded, source_endpoint=source_endpoint,
+        http_status=status, raw_payload=payload, result_state=state,
+        provenance=provenance, poll_id=poll_id,
     )
