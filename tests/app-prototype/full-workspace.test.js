@@ -108,3 +108,10 @@ test("Admin Control Centre renders server-returned role, assignment and audit re
  assert.match(css,/\.ow-admin-read-grid/);
  assert.match(js,/no administrative writes are active/);
 });
+
+test("Admin identity summary uses only the server-confirmed session principal and scope",()=>{
+ const js=read("app-prototype/full-workspace.js");
+ assert.match(js,/api\.session && api\.session\.subject_id/);
+ assert.match(js,/api\.session\.account_id/);
+ assert.match(js,/api\.session\.step_up_verified/);
+});
