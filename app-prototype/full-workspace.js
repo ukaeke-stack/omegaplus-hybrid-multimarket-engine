@@ -192,6 +192,8 @@
       '</div>';
   }
   function renderAdmin() {
+    const api = window.OmegaAdminApiClient ? window.OmegaAdminApiClient.snapshot() : {status:"client_unavailable",detail:"Admin API client is not loaded."};
+    const apiLabels = {not_checked:"Not checked",not_configured:"Not configured",authenticated:"Authenticated",unauthenticated:"Not authenticated",permission_limited:"Permission limited",unavailable:"Unavailable",client_unavailable:"Client unavailable"};
     const areas = [
       ["Identity & access","Admin accounts, role assignments, MFA enforcement, session revocation and least-privilege policies.","AUTH SERVICE · NOT CONNECTED"],
       ["Users & moderation","Account search, verification, suspension, reinstatement, abuse review and user-data requests.","USER API · NOT CONNECTED"],
@@ -207,7 +209,7 @@
     ];
     const cards = areas.map((item) => '<article class="ow-admin-card"><div class="ow-admin-card-top"><b>' + safe(item[0]) + '</b><span class="ow-state">' + safe(item[2]) + '</span></div><p>' + safe(item[1]) + '</p><small>Controls are unavailable until the authenticated admin API is implemented.</small></article>').join("");
     return hero("RESTRICTED OPERATIONS","Admin Control Centre","Central administration for users, providers, model governance, security and application operations.") +
-      '<section class="ow-admin-api-status" aria-live="polite"><div><b>Admin API connection</b><span id="ow-admin-api-state">Not checked · no credentials requested by this screen</span></div><button type="button" class="ow-button secondary" data-workspace-action="admin-api-refresh">Check authenticated session</button><small id="ow-admin-api-detail">Read-only check. Uses the browser’s existing same-origin secure session; no token is collected or stored here.</small></section>' +
+      '<section class="ow-admin-api-status" aria-live="polite"><div><b>Admin API connection</b><span id="ow-admin-api-state">' + safe(apiLabels[api.status] || api.status) + '</span></div><button type="button" class="ow-button secondary" data-workspace-action="admin-api-refresh">Check authenticated session</button><small id="ow-admin-api-detail">' + safe(api.detail) + '</small></section>' +
       '<div class="ow-admin-warning"><b>Design preview · no administrative actions are active</b><span>Production authentication, authorization, backend configuration and audit storage are not connected. This screen does not grant admin privileges and cannot change production settings.</span></div>' +
       '<div class="ow-stat-grid">' +
       stat("Admin identity","Not verified","Admin authentication service unavailable") +
