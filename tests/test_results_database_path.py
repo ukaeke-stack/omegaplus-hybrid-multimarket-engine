@@ -125,3 +125,48 @@ def test_recovery_runs_before_database_is_returned(tmp_path):
     result = resolve_results_database(active, journal_path=journal_path)
     assert result.mode == "activated"
     assert result.path == active
+
+
+
+def test_corrupt_journal_fails_closed(tmp_path):
+    active = tmp_path / "results.sqlite"
+    make_db(active, "legacy")
+    journal_path = tmp_path / "results.activation.json"
+    journal_path.write_text('{"state":"activated"}', encoding="utf-8")
+    with pytest.raises(ValueError, match="missing or malformed"):
+        resolve_results_database(active, journal_path=journal_path)
+
+
+def test_activated_database_digest_mismatch_fails_closed(tmp_path):
+    active, _, _, journal_path, journal = prepared(tmp_path)
+    journal.activate()
+    with sqlite3.connect(active) as db:
+        db.execute("INSERT INTO evidence VALUES ('tampered')")
+    with pytest.raises(RuntimeError, match="digests disagree"):
+        resolve_results_database(active, journal_path=journal_path)
+
+
+def test_missing_preserved_backup_fails_closed(tmp_path):
+    active, _, backup, journal_path, journal = prepared(tmp_path)
+    journal.activate()
+    backup.unlink()
+    with pytest.raises(RuntimeError, match="digests disagree"):
+        resolve_results_database(active, journal_path=journal_path)
+
+
+def test_symlinked_parent_directory_is_rejected(tmp_path):
+    real_dir = tmp_path / "real"
+    real_dir.mkdir()
+    active = real_dir / "results.sqlite"
+    make_db(active, "legacy")
+    alias_dir = tmp_path / "alias"
+    try:
+        alias_dir.symlink_to(real_dir, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("directory symlinks are unavailable on this platform")
+    with pytest.raises(ValueError, match="symlink"):
+        resolve_results_database(
+            alias_dir / "results.sqlite",
+            journal_path=alias_dir / "activation.json",
+            allow_legacy_without_journal=True,
+        )
