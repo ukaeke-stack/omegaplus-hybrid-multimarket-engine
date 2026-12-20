@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import sqlite3
 
@@ -357,3 +358,22 @@ def test_schema_upgrade_adds_monotonic_elapsed_column_without_losing_rows(tmp_pa
     row = upgraded.attempts("provider-a", "fixture-a")[0]
     assert row["result_state"] == "not_settled"
     assert row["transport_elapsed_ns"] is None
+
+
+def test_concurrent_duplicate_attempt_id_has_one_durable_winner(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    poll_id = "7a4a2b0f-b47f-4c0a-9c41-bb4a3a9d09d1"
+
+    def write_attempt():
+        return append(ledger, state="unknown", minute=1, poll_id=poll_id)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(write_attempt) for _ in range(2)]
+    outcomes = []
+    for future in futures:
+        try:
+            outcomes.append(future.result())
+        except sqlite3.IntegrityError:
+            outcomes.append("duplicate")
+    assert outcomes.count("duplicate") == 1
+    assert len(ledger.attempts("provider-a", "fixture-a")) == 1
