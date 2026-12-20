@@ -1,0 +1,34 @@
+services:
+  - type: worker
+    name: omegaplus-hybrid-data-acquisition
+    runtime: python
+    plan: starter
+    region: frankfurt
+    buildCommand: pip install .
+    startCommand: omegaplus-data-acquisition-worker
+    autoDeploy: true
+    disk:
+      name: omegaplus-acquisition-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: OMEGAPLUS_MATCH_DB
+        value: /data/omegaplus-matches.sqlite
+      - key: OMEGAPLUS_STATISTICS_DB
+        value: /data/omegaplus-statistics.sqlite
+      - key: OMEGAPLUS_SCHEDULER_DB
+        value: /data/omegaplus-scheduler.sqlite
+      - key: OMEGAPLUS_STATISTICS_TIMEZONE
+        value: Africa/Lagos
+      - key: OMEGAPLUS_RESULTS_BACKFILL_TIMEZONE
+        value: Africa/Lagos
+      - key: OMEGAPLUS_API_FOOTBALL_RESULTS_BACKFILL_ENABLED
+        value: "false"
+      - key: OMEGAPLUS_API_FOOTBALL_STATISTICS_ENABLED
+        value: "false"
+      - key: OMEGAPLUS_RESULTS_BACKFILL_INTERVAL_SECONDS
+        value: "900"
+      - key: OMEGAPLUS_STATISTICS_INTERVAL_SECONDS
+        value: "900"
+      - key: APIFOOTBALL_KEY
+        sync: false
