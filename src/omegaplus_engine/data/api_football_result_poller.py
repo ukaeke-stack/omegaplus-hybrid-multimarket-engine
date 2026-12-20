@@ -231,11 +231,24 @@ class ApiFootballFixtureResultPoller:
             try:
                 received = self.clock()
             except Exception:
-                mono_end = self.monotonic_clock()
+                try:
+                    mono_end = self.monotonic_clock()
+                except Exception:
+                    mono_end = None
                 elapsed = (
                     mono_end - mono_start
                     if isinstance(mono_end, int) and not isinstance(mono_end, bool)
                     and mono_end >= mono_start else None
+                )
+                safe_status = (
+                    response.status if response is not None
+                    and isinstance(response.status, int)
+                    and not isinstance(response.status, bool)
+                    and 100 <= response.status <= 599 else None
+                )
+                safe_body = (
+                    response.body if response is not None and isinstance(response.body, bytes)
+                    else None
                 )
                 self.ledger.append_capture_failure(
                     provider_id=self.provider_id,
@@ -245,8 +258,8 @@ class ApiFootballFixtureResultPoller:
                     response_received_at_utc=None,
                     ledger_append_started_at_utc=None,
                     source_endpoint=endpoint,
-                    http_status=response.status if response is not None else None,
-                    raw_payload=response.body if response is not None else None,
+                    http_status=safe_status,
+                    raw_payload=safe_body,
                     response_headers=response.headers if response is not None else {},
                     error_code="response_clock_unavailable",
                     transport_elapsed_ns=elapsed,
@@ -267,6 +280,16 @@ class ApiFootballFixtureResultPoller:
                     if isinstance(mono_end, int) and not isinstance(mono_end, bool)
                     and mono_end >= mono_start else None
                 )
+                safe_status = (
+                    response.status if response is not None
+                    and isinstance(response.status, int)
+                    and not isinstance(response.status, bool)
+                    and 100 <= response.status <= 599 else None
+                )
+                safe_body = (
+                    response.body if response is not None and isinstance(response.body, bytes)
+                    else None
+                )
                 self.ledger.append_capture_failure(
                     provider_id=self.provider_id,
                     provider_fixture_id=provider_fixture_id,
@@ -275,8 +298,8 @@ class ApiFootballFixtureResultPoller:
                     response_received_at_utc=received,
                     ledger_append_started_at_utc=None,
                     source_endpoint=endpoint,
-                    http_status=response.status if response is not None else None,
-                    raw_payload=response.body if response is not None else None,
+                    http_status=safe_status,
+                    raw_payload=safe_body,
                     response_headers=response.headers if response is not None else {},
                     error_code="append_clock_unavailable",
                     transport_elapsed_ns=elapsed,
