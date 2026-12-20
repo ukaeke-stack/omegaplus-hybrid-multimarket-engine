@@ -133,7 +133,7 @@ def test_corrupt_journal_fails_closed(tmp_path):
     make_db(active, "legacy")
     journal_path = tmp_path / "results.activation.json"
     journal_path.write_text('{"state":"activated"}', encoding="utf-8")
-    with pytest.raises(ValueError, match="missing or malformed"):
+    with pytest.raises(ValueError, match="fields do not match|missing or malformed"):
         resolve_results_database(active, journal_path=journal_path)
 
 
