@@ -2,6 +2,7 @@
 from __future__ import annotations
 from datetime import datetime, timezone
 import hashlib, json
+from omegaplus_engine.data.result_evidence import VerifiedResultPayload
 from omegaplus_engine.data.results_verification import ResultSourceTrustPolicy, reconcile_result_sources
 from omegaplus_engine.strategy.account_final_result_evidence import AccountAuthenticatedFinalResult
 
@@ -19,7 +20,7 @@ class AccountBoundResultConsensusWriter:
             raise PermissionError("all settlement inputs must be exact authenticated final-result instances")
         for item in rows:
             payload = item.provider_payload
-            if type(payload).__name__ != "VerifiedResultPayload" or not payload.has_valid_verification_seal():
+            if type(payload) is not VerifiedResultPayload or not payload.has_valid_verification_seal():
                 raise PermissionError("settlement input contains an unverified or modified provider payload")
             if item.match_record.source != payload.source_id:
                 raise PermissionError("settlement record source does not match its verified payload")
