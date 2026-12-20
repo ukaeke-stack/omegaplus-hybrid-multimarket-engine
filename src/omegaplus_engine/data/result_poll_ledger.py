@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS result_poll_attempts (
     response_received_at_utc TEXT NOT NULL,
     ledger_append_started_at_utc TEXT NOT NULL,
     transport_elapsed_ns INTEGER,
+    response_headers_json TEXT NOT NULL DEFAULT '{}',
     source_endpoint TEXT NOT NULL,
     http_status INTEGER,
     raw_payload_sha256 TEXT,
@@ -99,6 +100,11 @@ class ResultPollLedger:
                 columns.add("ledger_append_started_at_utc")
             if "transport_elapsed_ns" not in columns:
                 db.execute("ALTER TABLE result_poll_attempts ADD COLUMN transport_elapsed_ns INTEGER")
+            if "response_headers_json" not in columns:
+                db.execute(
+                    "ALTER TABLE result_poll_attempts "
+                    "ADD COLUMN response_headers_json TEXT NOT NULL DEFAULT '{}'"
+                )
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.database, timeout=10)
@@ -114,6 +120,7 @@ class ResultPollLedger:
         provenance: Mapping[str, str], collection_kind: str = "prospective",
         error_code: str | None = None, poll_id: str | None = None,
         transport_elapsed_ns: int | None = None,
+        response_headers: Mapping[str, str] | None = None,
     ) -> str:
         for value, field in ((provider_id, "provider_id"),
                              (provider_fixture_id, "provider_fixture_id")):
@@ -159,6 +166,21 @@ class ResultPollLedger:
             for k, v in provenance.items()
         ):
             raise ValueError("provenance must be a string-to-string mapping")
+        allowed_headers = {
+            "content-type", "date", "etag", "last-modified", "cache-control",
+            "expires", "x-request-id", "x-provider-revision",
+        }
+        safe_headers: dict[str, str] = {}
+        for name, value in (response_headers or {}).items():
+            if not isinstance(name, str) or not isinstance(value, str):
+                raise ValueError("response headers must be string pairs")
+            normalized = name.strip().lower()
+            if normalized not in allowed_headers:
+                continue
+            if "\r" in value or "\n" in value:
+                raise ValueError("response header values must be single-line strings")
+            safe_headers[normalized] = value
+        headers_json = json.dumps(safe_headers, sort_keys=True, separators=(",", ":"))
         payload = raw_payload
         digest = hashlib.sha256(payload).hexdigest() if payload is not None else None
         identifier = poll_id or str(uuid.uuid4())
@@ -174,13 +196,13 @@ class ResultPollLedger:
                     response_received_at_utc, ledger_append_started_at_utc,
                     source_endpoint, http_status, raw_payload_sha256, raw_payload,
                     result_state, provenance_json, collection_kind, error_code,
-                    transport_elapsed_ns
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    transport_elapsed_ns, response_headers_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (identifier, _SCHEMA_VERSION, provider_id, provider_fixture_id,
                  canonical_fixture_id, started, received, append_started, source_endpoint,
                  http_status, digest, sqlite3.Binary(payload) if payload is not None else None,
                  result_state, json.dumps(dict(provenance), sort_keys=True, separators=(",", ":")),
-                 collection_kind, error_code, transport_elapsed_ns),
+                 collection_kind, error_code, transport_elapsed_ns, headers_json),
             )
         return identifier
 
