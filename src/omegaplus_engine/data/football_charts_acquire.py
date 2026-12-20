@@ -184,7 +184,10 @@ def audit(csv_path: str | Path, output_prefix: str | Path) -> dict:
             ht = _score(row.get("ht_result", ""))
             if ft is None or (hg, ag) != ft:
                 errors.append("full_time_score_mismatch")
-            if ht is None or (hg >= 0 and ag >= 0 and (ht[0] > hg or ht[1] > ag)):
+            ht_raw = (row.get("ht_result") or "").strip()
+            if not ht_raw:
+                errors.append("missing_half_time_score")
+            elif ht is None or (hg >= 0 and ag >= 0 and (ht[0] > hg or ht[1] > ag)):
                 errors.append("invalid_half_time_score")
             expected_result = "H" if hg > ag else "A" if ag > hg else "D"
             if hg >= 0 and ag >= 0 and row.get("result") != expected_result:
