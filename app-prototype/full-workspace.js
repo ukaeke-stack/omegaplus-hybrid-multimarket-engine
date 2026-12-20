@@ -219,7 +219,8 @@
       : "";
     return hero("RESTRICTED OPERATIONS","Admin Control Centre","Central administration for users, providers, model governance, security and application operations.") +
       '<section class="ow-admin-api-status" aria-live="polite"><div><b>Admin API connection</b><span id="ow-admin-api-state">' + safe(apiLabels[api.status] || api.status) + '</span></div><button type="button" class="ow-button secondary" data-workspace-action="admin-api-refresh">Check authenticated session</button><small id="ow-admin-api-detail">' + safe(api.detail) + '</small></section>' +
-      '<div class="ow-admin-warning"><b>Read-only preview · no administrative writes are active</b><span>Authentication and account permissions are checked by the server when configured. Provider, model, billing and operational write services remain unavailable. This screen cannot change production settings.</span></div>' +\n      readOnlyPanel +
+      '<div class="ow-admin-warning"><b>Read-only preview · no administrative writes are active</b><span>Authentication and account permissions are checked by the server when configured. Provider, model, billing and operational write services remain unavailable. This screen cannot change production settings.</span></div>' +
+      readOnlyPanel +
       '<div class="ow-stat-grid">' +
       stat("Admin identity","Not verified","Admin authentication service unavailable") +
       stat("Provider health","Unknown","No live health probes configured") +
