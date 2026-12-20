@@ -64,7 +64,21 @@ test("Admin Control Centre does not expose pretend live controls or client-side 
  const start=js.indexOf("function renderAdmin()");
  const end=js.indexOf("function renderHistory()",start);
  const admin=js.slice(start,end);
- assert.doesNotMatch(admin,/<input|<select|<form|data-workspace-action/);
+ assert.doesNotMatch(admin,/<input|<select|<form/);\n assert.match(admin,/data-workspace-action="admin-api-refresh"/);
  assert.match(admin,/server-side permissions/);
  assert.match(admin,/[Aa]ppend-only audit events/);
+});
+
+test("Admin API client performs read-only same-origin session checks without browser-supplied identity",()=>{
+ const js=read("app-prototype/admin-api-client.js"),html=read("app-prototype/index.html"),workspace=read("app-prototype/full-workspace.js");
+ assert.ok(html.indexOf("admin-api-client.js")<html.indexOf("full-workspace.js"));
+ assert.match(js,/credentials:"same-origin"/);
+ assert.match(js,/method:"GET"/);
+ assert.match(js,/cache:"no-store"/);
+ assert.match(js,/\/session/);
+ assert.match(js,/\/roles\/assignments/);
+ assert.match(js,/\/audit\/events/);
+ assert.doesNotMatch(js,/localStorage|sessionStorage|Authorization\s*:/);
+ assert.match(workspace,/admin-api-refresh/);
+ assert.match(workspace,/window\.OmegaAdminApiClient\.snapshot/);
 });
