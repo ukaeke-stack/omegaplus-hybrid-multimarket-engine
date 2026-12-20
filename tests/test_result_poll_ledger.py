@@ -143,7 +143,7 @@ def test_naive_timestamps_are_rejected(tmp_path, field, value):
 
 def test_inconsistent_timestamp_order_is_rejected(tmp_path):
     ledger = ResultPollLedger(tmp_path / "polls.sqlite")
-    with pytest.raises(ValueError, match="response receipt"):
+    with pytest.raises(ValueError, match="wall-clock ordering"):
         ledger.append(
             provider_id="provider-a", provider_fixture_id="fixture-a",
             canonical_fixture_id=None,
