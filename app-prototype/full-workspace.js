@@ -222,7 +222,7 @@
       '<div class="ow-admin-warning"><b>Read-only preview · no administrative writes are active</b><span>Authentication and account permissions are checked by the server when configured. Provider, model, billing and operational write services remain unavailable. This screen cannot change production settings.</span></div>' +
       readOnlyPanel +
       '<div class="ow-stat-grid">' +
-      stat("Admin identity","Not verified","Admin authentication service unavailable") +
+      stat("Admin identity",api.session && api.session.subject_id ? safe(String(api.session.subject_id)) : "Not verified",api.session && api.session.account_id ? "Account scope " + safe(String(api.session.account_id)) + (api.session.step_up_verified ? " · step-up verified" : " · step-up not verified") : "Admin authentication service unavailable") +
       stat("Provider health","Unknown","No live health probes configured") +
       stat("Collectors","Disabled","No collector can be started here") +
       stat("Model release","Blocked","Deployment quality gates not connected") +
