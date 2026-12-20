@@ -259,11 +259,21 @@ def execute_result_poll(
             result_state="poll_error", provenance=provenance,
             error_code=f"http_status_{response.http_status}",
         )
+    # Preserve the raw provider response even when its parsed state is new,
+    # malformed or not a string. Unknown state is evidence, not a dropped poll.
+    recognized_state = (
+        response.result_state
+        if isinstance(response.result_state, str) and response.result_state in _STATES
+        else "unknown"
+    )
+    poll_provenance = dict(provenance)
+    if recognized_state == "unknown" and response.result_state != "unknown":
+        poll_provenance["state_mapping"] = "unrecognized_provider_state_to_unknown"
     return ledger.append(
         provider_id=provider_id, provider_fixture_id=provider_fixture_id,
         canonical_fixture_id=canonical_fixture_id,
         request_started_at_utc=started, response_received_at_utc=received,
         ledger_recorded_at_utc=recorded, source_endpoint=source_endpoint,
         http_status=response.http_status, raw_payload=response.raw_payload,
-        result_state=response.result_state, provenance=provenance,
+        result_state=recognized_state, provenance=poll_provenance,
     )
