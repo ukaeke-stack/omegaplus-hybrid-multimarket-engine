@@ -201,3 +201,57 @@ def test_rejects_wrong_market_and_candidate_scope():
         settlement_evidence=[],
     )["verified_settlements"] == []
     ledger.close()
+
+
+def test_persisted_hmac_evidence_can_be_reverified_after_capture_window():
+    source = "provider-a"
+    secret = (source + "-secret-material-32-bytes-minimum").encode()
+    raw = json.dumps(
+        {"fixture": "fixture-1", "status": "FT", "score": (2, 1)}
+    ).encode()
+    timestamp = str(int(NOW.timestamp()))
+    signature = hmac.new(
+        secret, timestamp.encode() + b"." + raw, hashlib.sha256
+    ).hexdigest()
+    verifier_after_restart = HMACResultEvidenceVerifier(
+        {(source, "key-1"): secret}, max_age_seconds=300
+    )
+
+    persisted = verifier_after_restart.verify_persisted_evidence(
+        source_id=source,
+        key_id="key-1",
+        timestamp=timestamp,
+        signature_hex=signature,
+        raw_body=raw,
+        verified_at_utc=NOW + timedelta(days=30),
+    )
+
+    assert persisted.has_valid_verification_seal()
+    assert persisted.source_id == source
+    assert persisted.sha256 == hashlib.sha256(raw).hexdigest()
+
+
+def test_persisted_hmac_evidence_rejects_body_or_signature_tampering():
+    source = "provider-a"
+    secret = (source + "-secret-material-32-bytes-minimum").encode()
+    raw = b'{"fixture":"fixture-1","status":"FT","score":[2,1]}'
+    timestamp = str(int(NOW.timestamp()))
+    signature = hmac.new(
+        secret, timestamp.encode() + b"." + raw, hashlib.sha256
+    ).hexdigest()
+    verifier_after_restart = HMACResultEvidenceVerifier(
+        {(source, "key-1"): secret}
+    )
+
+    with pytest.raises(PermissionError, match="signature verification failed"):
+        verifier_after_restart.verify_persisted_evidence(
+            source_id=source, key_id="key-1", timestamp=timestamp,
+            signature_hex=signature, raw_body=raw + b" ",
+            verified_at_utc=NOW + timedelta(days=30),
+        )
+    with pytest.raises(PermissionError, match="signature verification failed"):
+        verifier_after_restart.verify_persisted_evidence(
+            source_id=source, key_id="key-1", timestamp=timestamp,
+            signature_hex="0" * 64, raw_body=raw,
+            verified_at_utc=NOW + timedelta(days=30),
+        )
