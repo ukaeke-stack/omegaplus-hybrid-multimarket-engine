@@ -100,3 +100,11 @@ test("Admin API session client rejects cross-origin and credential-bearing API b
  assert.match(js,/parsed\.username \|\| parsed\.password \|\| parsed\.search \|\| parsed\.hash/);
  assert.match(js,/credentials:"same-origin"/);
 });
+
+test("Admin Control Centre renders server-returned role, assignment and audit records as escaped read-only data",()=>{
+ const js=read("app-prototype/full-workspace.js"),css=read("app-prototype/full-workspace.css");
+ for(const phrase of ["Authenticated read-only records","api.roles.roles","api.assignments.assignments","api.audit.events","safe(String(item.subject_id","safe(String(item.action"]) assert.ok(js.includes(phrase),phrase);
+ assert.match(js,/readOnlyPanel/);
+ assert.match(css,/\.ow-admin-read-grid/);
+ assert.match(js,/no administrative writes are active/);
+});
