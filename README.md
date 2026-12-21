@@ -8,7 +8,8 @@ A standalone, evidence-first football modelling platform. The first engineering 
 - Strict CSV ingestion with row-level validation.
 - Chronological train/validation/test splitting.
 - Automated tests for the validation split.
-- No historical dataset has been imported or independently verified yet.
+- Football Charts 2026.10 has been acquired as a versioned GitHub Actions artifact and checksum/row-quality audited (76,991 rows; 92 competitions; 42 countries); it has **not** been promoted into the canonical repository data store.
+- The archive lacks per-match first-publication and point-in-time feature evidence. Strict chronological training eligibility remains zero; no historical model training is authorized from this archive yet.
 - No model has been trained, calibrated, or approved for live use.
 
 ## Development sequence
