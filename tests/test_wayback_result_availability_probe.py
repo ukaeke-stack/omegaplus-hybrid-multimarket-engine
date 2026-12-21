@@ -3,6 +3,8 @@ import importlib.util
 import json
 import tempfile
 import unittest
+
+import pytest
 from pathlib import Path
 from unittest.mock import patch
 
@@ -297,3 +299,39 @@ def test_cdx_query_rejects_falsy_non_list_json_responses(monkeypatch, payload):
     monkeypatch.setattr(MODULE, "fetch_bytes", lambda *args, **kwargs: json.dumps(payload).encode())
     with pytest.raises(ValueError, match="expected a list"):
         MODULE.query_cdx("https://example.org/m1", "2025-05-11T12:15:00Z")
+
+
+def test_fetch_bytes_retries_transient_url_error_and_returns_response(monkeypatch):
+    from urllib.error import URLError
+    from unittest.mock import Mock
+
+    response = Mock()
+    response.__enter__ = Mock(return_value=response)
+    response.__exit__ = Mock(return_value=False)
+    response.read.return_value = b"archived page"
+    opener = Mock(side_effect=[URLError("temporary outage"), response])
+    monkeypatch.setattr(MODULE, "urlopen", opener)
+    monkeypatch.setattr(MODULE.time, "sleep", lambda _: None)
+
+    assert MODULE.fetch_bytes("https://example.org/page", attempts=2) == b"archived page"
+    assert opener.call_count == 2
+
+
+def test_fetch_bytes_does_not_retry_permanent_http_error(monkeypatch):
+    from urllib.error import HTTPError
+    from unittest.mock import Mock
+
+    opener = Mock(side_effect=HTTPError(
+        "https://example.org/page", 404, "not found", {}, None
+    ))
+    monkeypatch.setattr(MODULE, "urlopen", opener)
+
+    with pytest.raises(HTTPError):
+        MODULE.fetch_bytes("https://example.org/page", attempts=3)
+    assert opener.call_count == 1
+
+
+def test_fetch_bytes_rejects_zero_attempts():
+    with pytest.raises(ValueError, match="attempts must be at least one"):
+        MODULE.fetch_bytes("https://example.org/page", attempts=0)
+
