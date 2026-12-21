@@ -794,3 +794,23 @@ between a verified archive capture and exact first publication; it always
 reports zero strict training-eligible rows. Tests cover accepted evidence,
 review metadata, duplicate identities, invalid status, timestamp mismatch,
 invalid hashes and impossible retrieval chronology.
+
+
+## Stratified official-page pilot expansion — 2026-12-21
+
+The curated manifest has been expanded from seven to nine fixtures with two
+additional official match-centre pages:
+
+- Serie A: Juventus 1–0 Inter, 16 February 2025, official Inter match centre
+  reports 20:45 local CET; stored kickoff is 19:45 UTC.
+  https://www.inter.it/en/match_center/5272
+- LALIGA: Atlético de Madrid 2–4 FC Barcelona, 16 March 2025, official
+  LALIGA page reports 20:00 local CET; stored kickoff is 19:00 UTC.
+  https://www.laliga.com/en-GB/match/temporada-2024-2025-laliga-ea-sports-atletico-de-madrid-fc-barcelona-28
+
+These rows add another domestic top-flight competition and another LALIGA
+match-centre format. The source pages establish fixture identity, final score,
+and displayed local kickoff; UTC conversions account for the applicable CET
+offset on both dates. Archive capture yield for the expanded manifest is not
+yet known and will be measured by the next pilot run. These fixtures are not
+training-eligible merely because their official pages are verified today.
