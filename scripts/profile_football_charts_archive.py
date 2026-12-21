@@ -185,8 +185,13 @@ def profile_archive(csv_path: Path) -> dict:
         "dataset": "Football Charts 2026.10",
         "source_file": csv_path.name,
         "profile_type": "descriptive_coverage_and_label_quality",
+        "duplicate_handling": "all rows sharing a duplicate fixture key are quarantined from profile rates",
         "totals": {
             **totals,
+            "source_rows": len(source_rows),
+            "duplicate_fixture_keys_quarantined": len(duplicate_keys),
+            "duplicate_rows_quarantined": quarantined_rows,
+            "rows_without_complete_fixture_key": sum(not all(key) for key in fixture_keys),
             "competition_count": len(groups),
             "country_count": len(countries),
             "over_2_5_base_rate": round(totals["over_2_5"] / score_valid, 6) if score_valid else None,
@@ -197,6 +202,7 @@ def profile_archive(csv_path: Path) -> dict:
         "competition_coverage": competition_rows,
         "limitations": [
             "Historical over-2.5 base rates are descriptive, not predictions or betting edges.",
+            "Duplicate fixture keys are quarantined, but records without a complete fixture key cannot be deduplicated by this profile.",
             "Competition coverage and row counts do not prove source completeness or independent verification.",
             "Kickoff timestamps do not prove when result labels or historical features became available.",
             "Strict point-in-time training eligibility is not measured or increased by this profile.",
