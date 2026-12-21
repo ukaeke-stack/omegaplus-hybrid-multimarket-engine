@@ -32,7 +32,8 @@ def test_discovery_creates_pending_proposal_not_approved_binding(tmp_path):
     assert result == {"proposals_submitted": 1, "observations_skipped": 0}
     assert len(pending) == 1
     assert pending[0].provider_fixture_id == "123"
-    assert pending[0].review_status == "pending_review"
+    assert pending[0].proposal_id
+    assert pending[0].provider_status == "NS"
 
 
 def test_non_scheduled_and_other_provider_observations_are_skipped(tmp_path):
