@@ -150,11 +150,47 @@ class ResultPollLedger:
             db.execute("DROP TABLE result_poll_attempts__v2_backup")
             for obj in objects:
                 db.execute(obj["sql"])
+
+            legacy_capture_table = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='result_poll_capture_failures'"
+            ).fetchone()
+            legacy_capture_count = 0
+            if legacy_capture_table:
+                legacy_rows = db.execute(
+                    "SELECT * FROM result_poll_capture_failures ORDER BY rowid"
+                ).fetchall()
+                for row in legacy_rows:
+                    db.execute(
+                        """INSERT INTO result_poll_attempts (
+                            poll_id, schema_version, provider_id, provider_fixture_id,
+                            canonical_fixture_id, request_started_at_utc,
+                            response_received_at_utc, ledger_append_started_at_utc,
+                            transport_elapsed_ns, response_headers_json, source_endpoint,
+                            http_status, raw_payload_sha256, raw_payload, result_state,
+                            provenance_json, collection_kind, error_code
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'poll_error',
+                                  '{"capture_failure":"true"}', 'prospective', ?)""",
+                        (row["poll_id"], row["schema_version"], row["provider_id"],
+                         row["provider_fixture_id"], row["canonical_fixture_id"],
+                         row["request_started_at_utc"], row["response_received_at_utc"],
+                         row["ledger_append_started_at_utc"], row["transport_elapsed_ns"],
+                         row["response_headers_json"], row["source_endpoint"], row["http_status"],
+                         row["raw_payload_sha256"], row["raw_payload"], row["error_code"]),
+                    )
+                legacy_capture_count = len(legacy_rows)
+                legacy_triggers = db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='trigger' "
+                    "AND tbl_name='result_poll_capture_failures'"
+                ).fetchall()
+                for trigger in legacy_triggers:
+                    db.execute(f'DROP TRIGGER "{trigger["name"]}"')
+                db.execute("DROP TABLE result_poll_capture_failures")
+
             actual = {row["name"]: row for row in db.execute("PRAGMA table_info(result_poll_attempts)")}
             if any(actual[name]["notnull"] for name in required):
                 raise RuntimeError("nullable timestamp migration verification failed")
             migrated_count = db.execute("SELECT COUNT(*) FROM result_poll_attempts").fetchone()[0]
-            if migrated_count != original_count:
+            if migrated_count != original_count + legacy_capture_count:
                 raise RuntimeError("nullable timestamp migration changed the row count")
             recreated = {
                 (row["type"], row["name"])
