@@ -41,7 +41,7 @@ END;
 CREATE TABLE IF NOT EXISTS fixture_candidate_reviews (
     review_id TEXT PRIMARY KEY,
     proposal_id TEXT NOT NULL REFERENCES fixture_candidate_proposals(proposal_id),
-    decision TEXT NOT NULL CHECK(decision IN ('dismissed','duplicate')),
+    decision TEXT NOT NULL CHECK(decision IN ('verified','dismissed','duplicate')),
     reviewer TEXT NOT NULL,
     rationale TEXT NOT NULL,
     reviewed_at_utc TEXT NOT NULL
@@ -164,8 +164,8 @@ class FixtureCandidateRegistry:
         proposal_id = _required(proposal_id, "proposal_id")
         reviewer = _required(reviewer, "reviewer")
         rationale = _required(rationale, "rationale")
-        if decision not in {"dismissed", "duplicate"}:
-            raise ValueError("decision must be dismissed or duplicate")
+        if decision not in {"verified", "dismissed", "duplicate"}:
+            raise ValueError("decision must be verified, dismissed or duplicate")
         if not isinstance(reviewed_at, datetime) or reviewed_at.tzinfo is None or reviewed_at.utcoffset() is None:
             raise ValueError("reviewed_at must be timezone-aware")
         stamp = reviewed_at.astimezone(timezone.utc).isoformat()
