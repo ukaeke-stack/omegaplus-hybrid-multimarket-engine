@@ -115,3 +115,21 @@ def test_fetch_bytes_rejects_zero_retry_attempts():
 
     with pytest.raises(ValueError, match="at least one"):
         MODULE.fetch_bytes("https://example.org", attempts=0)
+
+
+def test_result_match_requires_local_context_not_terms_scattered_across_page():
+    page = (
+        b"<html><body>Arsenal navigation Chelsea table "
+        + (b"unrelated content " * 100)
+        + b"final score 2-1</body></html>"
+    )
+    assert MODULE.find_result_context(page, "Arsenal", "Chelsea", "2-1") is None
+
+
+def test_result_context_returns_a_bounded_review_snippet():
+    page = b"<html><body>Match report: Arsenal 2 - 1 Chelsea, full time.</body></html>"
+    snippet = MODULE.find_result_context(page, "Arsenal", "Chelsea", "2-1")
+    assert snippet is not None
+    assert "arsenal" in snippet
+    assert "chelsea" in snippet
+    assert "2 - 1" in snippet
