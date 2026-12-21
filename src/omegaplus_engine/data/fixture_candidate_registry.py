@@ -155,7 +155,12 @@ class FixtureCandidateRegistry:
                 ) ORDER BY p.created_at_utc,p.proposal_id LIMIT ?""",
                 (provider_id,limit),
             ).fetchall()
-        return tuple(FixtureCandidate(**{key: row[key] for key in FixtureCandidate.__dataclass_fields__}) for row in rows)
+        return tuple(
+            FixtureCandidate(
+                **{key: row[key] for key in FixtureCandidate.__dataclass_fields__}
+            )
+            for row in rows
+        )
 
     def review(
         self, *, proposal_id: str, decision: str, reviewer: str,
@@ -166,7 +171,11 @@ class FixtureCandidateRegistry:
         rationale = _required(rationale, "rationale")
         if decision not in {"verified", "dismissed", "duplicate"}:
             raise ValueError("decision must be verified, dismissed or duplicate")
-        if not isinstance(reviewed_at, datetime) or reviewed_at.tzinfo is None or reviewed_at.utcoffset() is None:
+        if (
+            not isinstance(reviewed_at, datetime)
+            or reviewed_at.tzinfo is None
+            or reviewed_at.utcoffset() is None
+        ):
             raise ValueError("reviewed_at must be timezone-aware")
         stamp = reviewed_at.astimezone(timezone.utc).isoformat()
         identifier = _required(review_id, "review_id") if review_id else str(uuid.uuid4())
