@@ -41,7 +41,8 @@ class _BindingLookup(Protocol):
 
 class _FixturePoller(Protocol):
     def poll_fixture(
-        self, provider_fixture_id: str, *, canonical_fixture_id: str | None = None
+        self, provider_fixture_id: str, *, canonical_fixture_id: str | None = None,
+        provenance: dict[str, str] | None = None
     ) -> FixturePollResult: ...
 
 
