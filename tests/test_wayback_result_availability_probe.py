@@ -3,9 +3,9 @@ import importlib.util
 import json
 import tempfile
 import unittest
+from pathlib import Path
 
 import pytest
-from pathlib import Path
 from unittest.mock import patch
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / "scripts" / "wayback_result_availability_probe.py"
