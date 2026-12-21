@@ -273,7 +273,7 @@ def test_cdx_query_rejects_malformed_capture_row(monkeypatch):
     import json
     import pytest
 
-    header = ["urlkey", "timestamp", "original"]
+    header = ["urlkey", "timestamp", "original", "mimetype", "statuscode", "digest", "length"]
     payload = [header, ["key", "20250511130000"]]
     monkeypatch.setattr(MODULE, "fetch_bytes", lambda *args, **kwargs: json.dumps(payload).encode())
     with pytest.raises(ValueError, match="field count mismatch"):
@@ -284,7 +284,7 @@ def test_cdx_query_rejects_multiple_resume_keys_in_one_page(monkeypatch):
     import json
     import pytest
 
-    header = ["urlkey", "timestamp"]
+    header = ["urlkey", "timestamp", "original", "mimetype", "statuscode", "digest", "length"]
     payload = [header, [], ["resume-a"], ["resume-b"]]
     monkeypatch.setattr(MODULE, "fetch_bytes", lambda *args, **kwargs: json.dumps(payload).encode())
     with pytest.raises(ValueError, match="multiple resume keys"):
@@ -335,3 +335,55 @@ def test_fetch_bytes_rejects_zero_attempts():
     with pytest.raises(ValueError, match="attempts must be at least one"):
         MODULE.fetch_bytes("https://example.org/page", attempts=0)
 
+
+
+
+def test_fetch_bytes_rejects_oversized_response(monkeypatch):
+    from unittest.mock import Mock
+
+    response = Mock()
+    response.__enter__ = Mock(return_value=response)
+    response.__exit__ = Mock(return_value=False)
+    response.read.return_value = b"12345"
+    monkeypatch.setattr(MODULE, "urlopen", Mock(return_value=response))
+
+    with pytest.raises(ValueError, match="exceeds maximum size"):
+        MODULE.fetch_bytes("https://example.org/page", max_bytes=4)
+    response.read.assert_called_once_with(5)
+
+
+@pytest.mark.parametrize("max_bytes", [0, -1, True, 1.5])
+def test_fetch_bytes_rejects_invalid_response_size_limit(max_bytes):
+    with pytest.raises(ValueError, match="max_bytes must be a positive integer"):
+        MODULE.fetch_bytes("https://example.org/page", max_bytes=max_bytes)
+
+
+def test_cdx_query_rejects_non_string_capture_fields(monkeypatch):
+    import json
+
+    header = ["urlkey", "timestamp", "original", "mimetype", "statuscode", "digest", "length"]
+    row = ["key", "20250511130000", "https://example.org/m1", "text/html", "200", None, "100"]
+    monkeypatch.setattr(MODULE, "fetch_bytes", lambda *args, **kwargs: json.dumps([header, row]).encode())
+    with pytest.raises(ValueError, match="fields must be strings"):
+        MODULE.query_cdx("https://example.org/m1", "2025-05-11T12:15:00Z")
+
+
+def test_cdx_query_rejects_invalid_capture_timestamp(monkeypatch):
+    import json
+
+    header = ["urlkey", "timestamp", "original", "mimetype", "statuscode", "digest", "length"]
+    row = ["key", "not-a-timestamp", "https://example.org/m1", "text/html", "200", "d", "100"]
+    monkeypatch.setattr(MODULE, "fetch_bytes", lambda *args, **kwargs: json.dumps([header, row]).encode())
+    with pytest.raises(ValueError, match="invalid capture timestamp"):
+        MODULE.query_cdx("https://example.org/m1", "2025-05-11T12:15:00Z")
+
+
+def test_cdx_query_rejects_header_missing_required_columns(monkeypatch):
+    import json
+
+    monkeypatch.setattr(
+        MODULE, "fetch_bytes",
+        lambda *args, **kwargs: json.dumps([["timestamp", "original"]]).encode(),
+    )
+    with pytest.raises(ValueError, match="response header"):
+        MODULE.query_cdx("https://example.org/m1", "2025-05-11T12:15:00Z")
