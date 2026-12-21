@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Mapping, Sequence
+import re
 
 from omegaplus_engine.data.schema_v2 import CanonicalMatchV2, to_feature_match_record
 from omegaplus_engine.data.availability_evidence import AvailabilityEvidence
@@ -17,6 +18,29 @@ from omegaplus_engine.data.feature_snapshot import (
 )
 from omegaplus_engine.data.team_mapping import TeamMapping
 from omegaplus_engine.features.pre_match import build_team_form_features
+
+
+def _verified_result_matches_record(
+    evidence: AvailabilityEvidence, record: CanonicalMatchV2
+) -> bool:
+    """Require reviewed evidence to identify the exact canonical fixture and score.
+
+    Name comparison is deliberately conservative: aliases must be resolved
+    before evidence is attached rather than guessed inside the training gate.
+    """
+    if evidence.subject != "result" or evidence.review_status != "verified":
+        return False
+    normalize = lambda value: " ".join(value.casefold().split())
+    if normalize(evidence.observed_home_team or "") != normalize(record.home_team):
+        return False
+    if normalize(evidence.observed_away_team or "") != normalize(record.away_team):
+        return False
+    score = re.fullmatch(r"\s*(\d+)\s*[-:]\s*(\d+)\s*", evidence.observed_score or "")
+    return bool(
+        score
+        and int(score.group(1)) == record.home_goals
+        and int(score.group(2)) == record.away_goals
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +136,7 @@ def build_v2_feature_dataset(
                 or label_bound is None
                 or label_bound < target.kickoff_utc
                 or not label_evidence.is_usable_by(training_cutoff_utc)
+                or not _verified_result_matches_record(label_evidence, source)
             ):
                 availability_excluded_targets += 1
                 continue
@@ -131,6 +156,7 @@ def build_v2_feature_dataset(
                     or history_bound is None
                     or history_bound < historical.kickoff_utc
                     or not history_evidence.is_usable_by(target.kickoff_utc)
+                    or not _verified_result_matches_record(history_evidence, historical_source)
                 ):
                     availability_excluded_history_observations += 1
                     continue
