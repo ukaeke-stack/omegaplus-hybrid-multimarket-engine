@@ -26,6 +26,12 @@ from omegaplus_engine.markets.polling import ProviderPollingRegistry
 
 
 AUTHORIZED_PROVIDERS = frozenset({PROVIDER_ID})
+INTEGRITY_ERROR_CODES = frozenset({
+    "invalid_json", "invalid_response_schema", "invalid_fixture_record",
+    "missing_fixture_identity", "invalid_fixture_identity",
+    "fixture_identity_mismatch", "invalid_fixture_status",
+    "invalid_http_status", "empty_success_payload",
+})
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,10 +186,23 @@ class ProspectiveResultPollWorker:
                 canonical_fixture_id=candidate.canonical_fixture_id,
             )
             success = result.result_state != "poll_error"
+            result_error_code = getattr(result, "error_code", None)
             finish_at = _utc(self.clock())
             if self.polling.owns_active_lease(
                 PROVIDER_ID, lease_token=token, now=finish_at
             ):
+                if result_error_code in INTEGRITY_ERROR_CODES:
+                    self.polling.quarantine(
+                        PROVIDER_ID, lease_token=token,
+                        reason_code=result_error_code,
+                        actor="prospective-result-worker", now=finish_at,
+                    )
+                    return ProspectiveResultWorkerResult(
+                        "quarantined",
+                        provider_fixture_id=candidate.provider_fixture_id,
+                        canonical_fixture_id=candidate.canonical_fixture_id,
+                        attempts=result.attempts, error_code=result_error_code,
+                    )
                 self.polling.finish(
                     PROVIDER_ID, lease_token=token, success=success,
                     now=finish_at,
