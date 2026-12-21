@@ -223,3 +223,36 @@ def test_cdx_query_flags_safety_cap(monkeypatch):
     assert meta["pages_fetched"] == "2"
     assert meta["page_limit_reached"] == "true"
     assert meta["resume_key_used"] == "true"
+
+
+
+def test_cdx_query_rejects_repeated_resume_key(monkeypatch):
+    import json
+    import pytest
+
+    header = ["urlkey", "timestamp", "original", "mimetype", "statuscode", "digest", "length"]
+    payload = json.dumps([header, [], ["same-token"]]).encode()
+    monkeypatch.setattr(MODULE, "fetch_bytes", lambda *args, **kwargs: payload)
+    with pytest.raises(RuntimeError, match="resume key repeated"):
+        MODULE.query_cdx("https://example.org/m1", "2025-05-11T12:15:00Z")
+
+
+def test_cdx_query_rejects_unexpected_json_header(monkeypatch):
+    import pytest
+
+    monkeypatch.setattr(MODULE, "fetch_bytes", lambda *args, **kwargs: b'{"unexpected": "object"}')
+    with pytest.raises(ValueError, match="Unexpected CDX JSON response header"):
+        MODULE.query_cdx("https://example.org/m1", "2025-05-11T12:15:00Z")
+
+
+def test_cdx_query_reports_empty_result_without_claiming_truncation(monkeypatch):
+    import json
+
+    monkeypatch.setattr(MODULE, "fetch_bytes", lambda *args, **kwargs: json.dumps([]).encode())
+    rows = MODULE.query_cdx("https://example.org/m1", "2025-05-11T12:15:00Z")
+    assert len(rows) == 1
+    meta = rows[0]
+    assert meta["_cdx_metadata"] is True
+    assert meta["pages_fetched"] == "0"
+    assert meta["page_limit_reached"] == "false"
+    assert meta["resume_key_used"] == "false"
