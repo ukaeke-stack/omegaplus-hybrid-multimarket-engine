@@ -85,6 +85,9 @@ def main() -> int:
     statistics_interval = int(os.getenv(
         "OMEGAPLUS_STATISTICS_INTERVAL_SECONDS", "900"
     ))
+    reviewed_poll_interval = int(os.getenv(
+        "OMEGAPLUS_REVIEWED_POLL_INTERVAL_SECONDS", "300"
+    ))
     results_worker = ResultsBackfillWorker(
         match_database=match_database,
         scheduler_database=scheduler_database,
@@ -135,7 +138,7 @@ def main() -> int:
             ),
             binding_registry=bindings,
             poller=poller,
-            interval_seconds=int(os.getenv("OMEGAPLUS_REVIEWED_POLL_INTERVAL_SECONDS", "300")),
+            interval_seconds=reviewed_poll_interval,
             lease_seconds=int(os.getenv("OMEGAPLUS_REVIEWED_POLL_LEASE_SECONDS", "120")),
             heartbeat_interval_seconds=float(os.getenv(
                 "OMEGAPLUS_REVIEWED_POLL_HEARTBEAT_SECONDS", "20"
@@ -151,7 +154,10 @@ def main() -> int:
 
     signal.signal(signal.SIGTERM, request_stop)
     signal.signal(signal.SIGINT, request_stop)
-    sleep_seconds = min(results_interval, statistics_interval)
+    sleep_seconds = min(
+        results_interval, statistics_interval,
+        reviewed_poll_interval if reviewed_polling_enabled else results_interval,
+    )
 
     while not stop.is_set():
         results_result = results_worker.run_once()
