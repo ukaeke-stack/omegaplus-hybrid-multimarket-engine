@@ -120,6 +120,6 @@ def test_review_queue_rejects_duplicate_match_ids_and_unknown_status(tmp_path):
 
 def test_review_queue_requires_all_columns(tmp_path):
     queue = tmp_path / "review.csv"
-    queue.write_text("match_id,review_status\\nmatch-1,pending\\n", encoding="utf-8")
+    queue.write_text("match_id,review_status\nmatch-1,pending\n", encoding="utf-8")
     with pytest.raises(ValueError, match="missing required columns"):
         compile_review_queue(queue, tmp_path / "compiled.json")
