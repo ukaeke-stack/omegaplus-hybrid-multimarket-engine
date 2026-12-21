@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import sqlite3
 import time
 import uuid
@@ -119,7 +120,7 @@ class ResultPollLedger:
             if response_received_at_utc is not None else None
         )
         recorded = _utc(append_started_at_utc, "append_started_at_utc")
-        if transport_elapsed_seconds is not None and (isinstance(transport_elapsed_seconds, bool) or not isinstance(transport_elapsed_seconds, (int, float)) or transport_elapsed_seconds < 0):
+        if transport_elapsed_seconds is not None and (isinstance(transport_elapsed_seconds, bool) or not isinstance(transport_elapsed_seconds, (int, float)) or not math.isfinite(transport_elapsed_seconds) or transport_elapsed_seconds < 0):
             raise ValueError("transport_elapsed_seconds must be a non-negative number")
         if response_received_at_utc is not None:
         if result_state not in _STATES and result_state != "poll_error":
@@ -150,7 +151,7 @@ class ResultPollLedger:
         digest = hashlib.sha256(payload).hexdigest() if payload is not None else None
         if idempotency_key is not None and (not isinstance(idempotency_key, str) or not idempotency_key.strip()):
             raise ValueError("idempotency_key must be a non-empty stable string")
-        fingerprint_material = json.dumps({"provider_id":provider_id,"provider_fixture_id":provider_fixture_id,"request_started_at_utc":started,"response_received_at_utc":received,"source_endpoint":source_endpoint,"http_status":http_status,"raw_payload_sha256":digest,"result_state":result_state,"collection_kind":collection_kind,"error_code":error_code}, sort_keys=True, separators=(",", ":"))
+        fingerprint_material = json.dumps({"provider_id":provider_id,"provider_fixture_id":provider_fixture_id,"canonical_fixture_id":canonical_fixture_id,"request_started_at_utc":started,"response_received_at_utc":received,"source_endpoint":source_endpoint,"http_status":http_status,"raw_payload_sha256":digest,"result_state":result_state,"collection_kind":collection_kind,"error_code":error_code}, sort_keys=True, separators=(",", ":"))
         fingerprint = hashlib.sha256(fingerprint_material.encode()).hexdigest()
         identifier = poll_id or str(uuid.uuid4())
         try:
@@ -172,7 +173,7 @@ class ResultPollLedger:
                     response_received_at_utc, append_started_at_utc, transport_elapsed_seconds,
                     source_endpoint, http_status, raw_payload_sha256, raw_payload,
                     result_state, provenance_json, collection_kind, error_code
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (identifier, idempotency_key, fingerprint, _SCHEMA_VERSION, provider_id, provider_fixture_id,
                  canonical_fixture_id, started, received, recorded, transport_elapsed_seconds, source_endpoint,
                  http_status, digest, sqlite3.Binary(payload) if payload is not None else None,
@@ -255,6 +256,8 @@ def execute_result_poll(
         )
         raise
     received_mono = monotonic_clock()
+    if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in (started_mono, received_mono)):
+        raise ValueError("monotonic clock must return finite numeric values")
     elapsed = received_mono - started_mono
     if elapsed < 0:
         raise ValueError("monotonic clock moved backwards")
