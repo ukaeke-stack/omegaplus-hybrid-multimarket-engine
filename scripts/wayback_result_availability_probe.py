@@ -225,94 +225,94 @@ def audit_manifest(manifest: Path, output_dir: Path, delay_seconds: float = 0.25
     records = []
     for row in rows:
         kickoff = parse_aware_utc(row["kickoff_utc"])
-            cdx_error = None
-            cdx_meta = {}
-            try:
-                queried = query_cdx(row["official_result_url"], row["kickoff_utc"])
-                cdx_meta = next((item for item in queried if item.get("_cdx_metadata")), {})
-                captures = sorted(
-                    [item for item in queried if not item.get("_cdx_metadata")],
-                    key=lambda item: item.get("timestamp", ""),
-                )
-            except Exception as exc:
-                captures = []
-                cdx_error = f"{type(exc).__name__}: {exc}"
-            capture_audits = []
-            matching_evidence = []
-            for capture in captures:
-                timestamp = capture.get("timestamp", "")
-                original = capture.get("original") or row["official_result_url"]
-                snapshot_url = f"https://web.archive.org/web/{timestamp}id_/{original}"
-                audit = {
-                    "capture_timestamp": timestamp,
-                    "capture_at_utc": None,
-                    "snapshot_url": snapshot_url,
-                    "cdx_digest": capture.get("digest"),
-                    "cdx_length": capture.get("length"),
-                    "fetch_status": "not_attempted",
-                }
-                try:
-                    capture_dt = datetime.strptime(timestamp, "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
-                    audit["capture_at_utc"] = capture_dt.isoformat()
-                    if capture_dt < kickoff:
-                        audit["fetch_status"] = "rejected_pre_kickoff"
-                        capture_audits.append(audit)
-                        continue
-                    body = fetch_bytes(snapshot_url)
-                    audit["fetch_status"] = "fetched"
-                    audit["content_bytes"] = len(body)
-                    audit["content_sha256"] = hashlib.sha256(body).hexdigest()
-                    audit["result_context"] = find_result_context(
-                        body, row["home_team"], row["away_team"], row["score"]
-                    )
-                    audit["matches_expected_teams_and_score"] = audit["result_context"] is not None
-                    if audit["matches_expected_teams_and_score"]:
-                        matching_evidence.append(audit)
-                except Exception as exc:
-                    audit["fetch_status"] = "fetch_error"
-                    audit["fetch_error"] = f"{type(exc).__name__}: {exc}"
-                capture_audits.append(audit)
-                if delay_seconds:
-                    time.sleep(delay_seconds)
-
-            earliest = matching_evidence[0] if matching_evidence else None
-            record = {
-                "match_id": row["match_id"],
-                "kickoff_utc": kickoff.isoformat(),
-                "official_result_url": row["official_result_url"],
-                "home_team": row["home_team"],
-                "away_team": row["away_team"],
-                "expected_score": row["score"],
-                "capture_count": len(captures),
-                "cdx_pages_fetched": int(cdx_meta.get("pages_fetched", "1" if captures else "0")),
-                "cdx_page_size": int(cdx_meta.get("page_size", str(CDX_CAPTURE_PAGE_SIZE))),
-                "cdx_page_limit_reached": cdx_meta.get("page_limit_reached", "false") == "true",
-                "cdx_resume_key_used": cdx_meta.get("resume_key_used", "false") == "true",
-                "captures_examined": len(capture_audits),
-                "cdx_query_error": cdx_error,
-                "matching_capture_count": len(matching_evidence),
-                "evidence_found": bool(earliest),
-                "capture_audit": capture_audits,
-                "parser_version": PARSER_VERSION,
+        cdx_error = None
+        cdx_meta = {}
+        try:
+            queried = query_cdx(row["official_result_url"], row["kickoff_utc"])
+            cdx_meta = next((item for item in queried if item.get("_cdx_metadata")), {})
+            captures = sorted(
+                [item for item in queried if not item.get("_cdx_metadata")],
+                key=lambda item: item.get("timestamp", ""),
+            )
+        except Exception as exc:
+            captures = []
+            cdx_error = f"{type(exc).__name__}: {exc}"
+        capture_audits = []
+        matching_evidence = []
+        for capture in captures:
+            timestamp = capture.get("timestamp", "")
+            original = capture.get("original") or row["official_result_url"]
+            snapshot_url = f"https://web.archive.org/web/{timestamp}id_/{original}"
+            audit = {
+                "capture_timestamp": timestamp,
+                "capture_at_utc": None,
+                "snapshot_url": snapshot_url,
+                "cdx_digest": capture.get("digest"),
+                "cdx_length": capture.get("length"),
+                "fetch_status": "not_attempted",
             }
-            if earliest:
-                record.update({
-                    "earliest_observed_capture_utc": earliest["capture_at_utc"],
-                    "capture_timestamp_is_exact_publication_time": False,
-                    "availability_interpretation": (
-                        "the expected teams and score were present in the archived page; "
-                        "result content is evidenced no later than this capture"
-                    ),
-                    "snapshot_url": earliest["snapshot_url"],
-                    "cdx_digest": earliest["cdx_digest"],
-                    "content_sha256": earliest["content_sha256"],
-                    "content_bytes": earliest["content_bytes"],
-                })
-            else:
-                record["interpretation"] = (
-                    "no archived capture verified; absence is not proof that the result was unavailable"
+            try:
+                capture_dt = datetime.strptime(timestamp, "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
+                audit["capture_at_utc"] = capture_dt.isoformat()
+                if capture_dt < kickoff:
+                    audit["fetch_status"] = "rejected_pre_kickoff"
+                    capture_audits.append(audit)
+                    continue
+                body = fetch_bytes(snapshot_url)
+                audit["fetch_status"] = "fetched"
+                audit["content_bytes"] = len(body)
+                audit["content_sha256"] = hashlib.sha256(body).hexdigest()
+                audit["result_context"] = find_result_context(
+                    body, row["home_team"], row["away_team"], row["score"]
                 )
-            records.append(record)
+                audit["matches_expected_teams_and_score"] = audit["result_context"] is not None
+                if audit["matches_expected_teams_and_score"]:
+                    matching_evidence.append(audit)
+            except Exception as exc:
+                audit["fetch_status"] = "fetch_error"
+                audit["fetch_error"] = f"{type(exc).__name__}: {exc}"
+            capture_audits.append(audit)
+            if delay_seconds:
+                time.sleep(delay_seconds)
+
+        earliest = matching_evidence[0] if matching_evidence else None
+        record = {
+            "match_id": row["match_id"],
+            "kickoff_utc": kickoff.isoformat(),
+            "official_result_url": row["official_result_url"],
+            "home_team": row["home_team"],
+            "away_team": row["away_team"],
+            "expected_score": row["score"],
+            "capture_count": len(captures),
+            "cdx_pages_fetched": int(cdx_meta.get("pages_fetched", "1" if captures else "0")),
+            "cdx_page_size": int(cdx_meta.get("page_size", str(CDX_CAPTURE_PAGE_SIZE))),
+            "cdx_page_limit_reached": cdx_meta.get("page_limit_reached", "false") == "true",
+            "cdx_resume_key_used": cdx_meta.get("resume_key_used", "false") == "true",
+            "captures_examined": len(capture_audits),
+            "cdx_query_error": cdx_error,
+            "matching_capture_count": len(matching_evidence),
+            "evidence_found": bool(earliest),
+            "capture_audit": capture_audits,
+            "parser_version": PARSER_VERSION,
+        }
+        if earliest:
+            record.update({
+                "earliest_observed_capture_utc": earliest["capture_at_utc"],
+                "capture_timestamp_is_exact_publication_time": False,
+                "availability_interpretation": (
+                    "the expected teams and score were present in the archived page; "
+                    "result content is evidenced no later than this capture"
+                ),
+                "snapshot_url": earliest["snapshot_url"],
+                "cdx_digest": earliest["cdx_digest"],
+                "content_sha256": earliest["content_sha256"],
+                "content_bytes": earliest["content_bytes"],
+            })
+        else:
+            record["interpretation"] = (
+                "no archived capture verified; absence is not proof that the result was unavailable"
+            )
+        records.append(record)
 
     report = {
         "method": "Wayback CDX capture index plus archived official-page content verification",
