@@ -141,3 +141,72 @@ def test_clock_domain_adapter_can_be_injected_into_result_poll_wrapper(tmp_path)
     assert row["clock_domain_id"] == domain_id
     assert row["monotonic_received"] == 102.0
     assert row["transport_elapsed_seconds"] == 2.0
+
+
+def test_linux_poll_entrypoint_resolves_identity_before_transport(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from omegaplus_engine.data import clock_domain
+    from omegaplus_engine.data.result_poll_ledger import (
+        ResultPollLedger,
+        ResultPollResponse,
+        execute_linux_result_poll,
+    )
+
+    domain_id = "linux:test-boot:monotonic:test-clock"
+    monkeypatch.setattr(clock_domain, "linux_monotonic_clock_domain_id", lambda: domain_id)
+    base = datetime(2026, 12, 21, 8, 0, tzinfo=timezone.utc)
+    times = iter([base, base + timedelta(seconds=1), base + timedelta(seconds=2)])
+    monotonic = iter([10.0, 11.0])
+    ledger = ResultPollLedger(tmp_path / "linux-entry.sqlite")
+    transport_called = []
+
+    execute_linux_result_poll(
+        ledger,
+        provider_id="offline-test-provider",
+        provider_fixture_id="linux-entry-fixture",
+        canonical_fixture_id=None,
+        source_endpoint="https://example.test/results",
+        transport=lambda: (
+            transport_called.append(True)
+            or ResultPollResponse(200, b'{"status":"completed"}', "completed")
+        ),
+        clock=lambda: next(times),
+        monotonic_clock=lambda: next(monotonic),
+        provenance={"test": "offline"},
+    )
+
+    row = ledger.attempts("offline-test-provider", "linux-entry-fixture")[0]
+    assert transport_called == [True]
+    assert row["clock_domain_id"] == domain_id
+    assert row["monotonic_received"] == 11.0
+
+
+def test_linux_poll_entrypoint_does_not_call_transport_without_identity(tmp_path, monkeypatch):
+    from omegaplus_engine.data import clock_domain
+    from omegaplus_engine.data.result_poll_ledger import (
+        ResultPollLedger,
+        execute_linux_result_poll,
+    )
+
+    def unavailable():
+        raise RuntimeError("boot identity unavailable")
+
+    monkeypatch.setattr(clock_domain, "linux_monotonic_clock_domain_id", unavailable)
+    called = []
+    ledger = ResultPollLedger(tmp_path / "identity-fail.sqlite")
+
+    with pytest.raises(RuntimeError, match="boot identity unavailable"):
+        execute_linux_result_poll(
+            ledger,
+            provider_id="offline-test-provider",
+            provider_fixture_id="identity-fail-fixture",
+            canonical_fixture_id=None,
+            source_endpoint="https://example.test/results",
+            transport=lambda: called.append(True),
+            clock=lambda: None,
+            provenance={"test": "offline"},
+        )
+
+    assert called == []
+    assert ledger.attempts("offline-test-provider", "identity-fail-fixture") == ()
