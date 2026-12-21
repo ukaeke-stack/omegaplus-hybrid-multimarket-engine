@@ -25,8 +25,8 @@ class Clock:
 class FakePoller:
     def __init__(self):
         self.calls = []
-    def poll_fixture(self, fixture_id, *, canonical_fixture_id=None):
-        self.calls.append((fixture_id, canonical_fixture_id))
+    def poll_fixture(self, fixture_id, *, canonical_fixture_id=None, provenance=None):
+        self.calls.append((fixture_id, canonical_fixture_id, provenance))
         return object()
 
 
@@ -69,7 +69,7 @@ def test_worker_polls_only_reviewed_candidates_and_finishes_lease(tmp_path):
     ])
     assert result.status == "batch_processed"
     assert (result.dispatched, result.skipped) == (1, 2)
-    assert poller.calls == [("1", "canonical-1")]
+    assert poller.calls == [("1", "canonical-1", {})]
     assert worker.polling.health(WORKER_ID)["lease_token"] is None
 
 
