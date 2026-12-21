@@ -58,6 +58,8 @@ def main() -> int:
     counts = Counter()
     duplicate_keys: set[tuple[str, ...]] = set()
     seen_keys: set[tuple[str, ...]] = set()
+    key_scores: dict[tuple[str, ...], tuple[int, int]] = {}
+    conflicting_duplicate_keys: set[tuple[str, ...]] = set()
     kickoff_min = None
     kickoff_max = None
     competitions: set[str] = set()
@@ -120,6 +122,15 @@ def main() -> int:
                 expected_result = "H" if hg > ag else "A" if ag > hg else "D"
                 if row["result"].strip() != expected_result:
                     counts["result_code_mismatch"] += 1
+                ft = parse_score((row.get("ft_result") or "").strip())
+                if ft is None or ft != (hg, ag):
+                    counts["ft_result_mismatch"] += 1
+                if all(key):
+                    prior = key_scores.get(key)
+                    if prior is None:
+                        key_scores[key] = (hg, ag)
+                    elif prior != (hg, ag):
+                        conflicting_duplicate_keys.add(key)
             except (ValueError, TypeError):
                 counts["score_invalid"] += 1
 
@@ -167,6 +178,13 @@ def main() -> int:
         "kickoff_utc_max": kickoff_max,
         "quality_counts": dict(sorted(counts.items())),
         "duplicate_fixture_key_count": len(duplicate_keys),
+        "conflicting_duplicate_fixture_key_count": len(conflicting_duplicate_keys),
+        "label_archive_candidate_rows_before_availability_gate": max(
+            0, counts["rows"] - counts["kickoff_missing"] - counts["kickoff_invalid"]
+            - counts["kickoff_timezone_missing"] - counts["score_invalid"]
+            - counts["score_total_mismatch"] - counts["result_code_mismatch"]
+            - counts["ft_result_mismatch"]
+        ),
         "strict_training_eligible_rows": 0,
         "training_eligibility_note": (
             "This release has no per-match result-publication/availability timestamp. "
@@ -184,6 +202,7 @@ def main() -> int:
         or counts["score_invalid"] > 0
         or counts["score_total_mismatch"] > 0
         or counts["result_code_mismatch"] > 0
+        or counts["ft_result_mismatch"] > 0
         or counts["kickoff_date_mismatch"] > 0
     )
     return 1 if critical else 0
