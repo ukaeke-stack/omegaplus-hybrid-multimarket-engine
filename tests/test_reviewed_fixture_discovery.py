@@ -31,6 +31,9 @@ def test_snapshot_persists_exact_recent_provider_identity(tmp_path):
     )
     assert len(result.candidates) == 1
     assert result.candidates[0].provider_fixture_id == "123"
+    assert result.candidates[0].discovery_snapshot_id == result.snapshot_id
+    assert result.candidates[0].fixture_observation_id == 1
+    assert result.candidates[0].observation_fingerprint.startswith("sha256:")
     assert result.observation_ids == (1,)
     assert len(result.content_sha256) == 64
 
