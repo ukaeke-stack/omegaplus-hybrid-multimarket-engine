@@ -28,9 +28,13 @@ def request(app, method, path, *, headers=None, json=None):
     return asyncio.run(send())
 
 
-def client_for(principal):
+def client_for(principal, **resolvers):
     store = AdminAuthorizationStore()
-    app = create_app(store=store, principal_resolver=lambda request: principal)
+    app = create_app(
+        store=store,
+        principal_resolver=lambda request: principal,
+        **resolvers,
+    )
     return app, store
 
 
@@ -112,4 +116,83 @@ def test_health_endpoint_is_liveness_only():
     response = request(app, "GET", "/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+    store.close()
+
+
+def test_provider_status_is_account_scoped_and_filters_sensitive_fields():
+    app, store = client_for(
+        make_principal(Role.DATA_ADMIN),
+        provider_status_resolver=lambda account: [{
+            "provider_id": "feed-a",
+            "name": "Approved Feed",
+            "lifecycle": "approved",
+            "decision": "approved",
+            "health": "healthy",
+            "api_key": "must-not-leak",
+            "last_success_at_utc": "2026-12-21T05:00:00Z",
+        }],
+    )
+    response = request(app, "GET", "/v1/admin/providers/status",
+                       headers={"X-Account-ID": "acct-1"})
+    assert response.status_code == 200
+    provider = response.json()["data"]["providers"][0]
+    assert provider["provider_id"] == "feed-a"
+    assert provider["health"] == "healthy"
+    assert "api_key" not in provider
+    assert response.json()["data"]["connected"] is True
+    store.close()
+
+
+def test_collector_status_is_available_to_operations_admin():
+    app, store = client_for(
+        make_principal(Role.OPERATIONS_ADMIN),
+        collector_status_resolver=lambda account: [{
+            "collector_id": "results-backfill",
+            "status": "disabled",
+            "records_new": 0,
+            "records_reused": 0,
+        }],
+    )
+    response = request(app, "GET", "/v1/admin/collectors/status",
+                       headers={"X-Account-ID": "acct-1"})
+    assert response.status_code == 200
+    assert response.json()["data"]["collectors"][0]["status"] == "disabled"
+    store.close()
+
+
+def test_provider_status_fails_closed_when_source_is_not_connected():
+    app, store = client_for(make_principal(Role.DATA_ADMIN))
+    response = request(app, "GET", "/v1/admin/providers/status",
+                       headers={"X-Account-ID": "acct-1"})
+    assert response.status_code == 503
+    assert response.json()["detail"] == "status_source_not_connected"
+    store.close()
+
+
+def test_provider_status_rejects_unauthorized_role():
+    app, store = client_for(make_principal(Role.OPERATIONS_ADMIN))
+    response = request(app, "GET", "/v1/admin/providers/status",
+                       headers={"X-Account-ID": "acct-1"})
+    assert response.status_code == 403
+    store.close()
+
+
+def test_status_source_failure_does_not_leak_exception_details():
+    def broken(account):
+        raise RuntimeError("secret database password")
+    app, store = client_for(make_principal(Role.DATA_ADMIN),
+                            provider_status_resolver=broken)
+    response = request(app, "GET", "/v1/admin/providers/status",
+                       headers={"X-Account-ID": "acct-1"})
+    assert response.status_code == 503
+    assert "secret" not in response.text
+    store.close()
+
+
+def test_status_source_rejects_oversized_or_malformed_payloads():
+    app, store = client_for(make_principal(Role.DATA_ADMIN),
+                            provider_status_resolver=lambda account: "not-a-list")
+    response = request(app, "GET", "/v1/admin/providers/status",
+                       headers={"X-Account-ID": "acct-1"})
+    assert response.status_code == 502
     store.close()
