@@ -693,3 +693,10 @@ publication timestamps or archives with captures close to match completion.
 ## CDX capture-limit transparency — 2026-12-21
 
 The probe now reports the configured 100-capture CDX limit per manifest row and flags any row that returns exactly 100 captures as potentially truncated. Aggregate reports expose the number of rows at that limit and explicitly state that such capture lists are not exhaustive. This is a conservative completeness warning, not pagination: rows below the limit are not automatically guaranteed exhaustive, and rows at the limit require a follow-up retrieval strategy before negative coverage conclusions. A regression test exercises the limit flag. Parser version is now 1.5.0. This change does not alter evidence semantics or strict training eligibility, which remains zero.
+
+
+## CDX resume-key pagination — 2026-12-21
+
+The Wayback probe now retrieves captures in 100-row pages using the CDX server's `showResumeKey=true` / `resumeKey=` mechanism. The requested field list includes `urlkey`, which the CDX documentation identifies as important for correct resume-key behavior. The probe follows opaque resume keys, rejects repeated keys to avoid an infinite loop, and stops after a configurable 100-page safety cap. Per-match audit records now include pages fetched, page size, whether resume-key pagination was used, and whether the safety cap was reached. Reaching the cap is explicitly reported as potentially incomplete rather than treated as exhaustive.
+
+Regression tests cover multi-page continuation and safety-cap reporting. This improves capture-index completeness but does not change the evidence interpretation: archive capture time remains only an upper bound on public availability, and strict historical training eligibility remains zero. The official CDX server documentation describes resume-key pagination and the requirement to request a resumption key when a query exceeds its limit: https://github.com/internetarchive/wayback/blob/master/wayback-cdx-server/README.md
