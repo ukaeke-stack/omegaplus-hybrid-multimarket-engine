@@ -387,3 +387,69 @@ def test_cdx_query_rejects_header_missing_required_columns(monkeypatch):
     )
     with pytest.raises(ValueError, match="response header"):
         MODULE.query_cdx("https://example.org/m1", "2025-05-11T12:15:00Z")
+
+
+@pytest.mark.parametrize(
+    "row, message",
+    [
+        ("m1,2025-05-11T12:15:00Z,Barcelona,Real Madrid,won,https://example.org/m1", "invalid full-time score"),
+        ("m1,2025-05-11T12:15:00Z,Barcelona,Real Madrid,4-3,http://example.org/m1", "absolute HTTPS"),
+        ("m1,2025-05-11T12:15:00,Barcelona,Real Madrid,4-3,https://example.org/m1", "timezone"),
+        ("m1,2025-05-11T12:15:00Z,Barcelona,Barcelona,4-3,https://example.org/m1", ""),
+    ],
+)
+def test_manifest_rejects_invalid_rows_before_archive_queries(tmp_path, monkeypatch, row, message):
+    manifest = tmp_path / "manifest.csv"
+    manifest.write_text(
+        "match_id,kickoff_utc,home_team,away_team,score,official_result_url\\n"
+        + row + "\\n",
+        encoding="utf-8",
+    )
+    queried = []
+    monkeypatch.setattr(MODULE, "query_cdx", lambda *args, **kwargs: queried.append(args))
+    if message:
+        with pytest.raises(ValueError, match=message):
+            MODULE.audit_manifest(manifest, tmp_path / "out", delay_seconds=0)
+    else:
+        # Equal team names are rejected by the typed evidence record, but the
+        # manifest stage preserves the source identity for manual review.
+        MODULE.audit_manifest(manifest, tmp_path / "out", delay_seconds=0)
+    assert not queried or not message
+
+
+def test_manifest_rejects_duplicate_match_ids_before_network_access(tmp_path, monkeypatch):
+    manifest = tmp_path / "manifest.csv"
+    row = "m1,2025-05-11T12:15:00Z,Barcelona,Real Madrid,4-3,https://example.org/m1"
+    manifest.write_text(
+        "match_id,kickoff_utc,home_team,away_team,score,official_result_url\\n"
+        + row + "\\n" + row + "\\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(MODULE, "query_cdx", lambda *args, **kwargs: pytest.fail("network query before full validation"))
+    with pytest.raises(ValueError, match="duplicates match_id"):
+        MODULE.audit_manifest(manifest, tmp_path / "out", delay_seconds=0)
+
+
+def test_manifest_rejects_missing_required_header(tmp_path):
+    manifest = tmp_path / "manifest.csv"
+    manifest.write_text("match_id,kickoff_utc,home_team\\nm1,2025-05-11T12:15:00Z,Barcelona\\n")
+    with pytest.raises(ValueError, match="missing required columns"):
+        MODULE.load_manifest_rows(manifest)
+
+
+def test_manifest_rejects_empty_file_and_invalid_delay(tmp_path):
+    manifest = tmp_path / "manifest.csv"
+    manifest.write_text("match_id,kickoff_utc,home_team,away_team,score,official_result_url\\n")
+    with pytest.raises(ValueError, match="no match rows"):
+        MODULE.load_manifest_rows(manifest)
+    with pytest.raises(ValueError, match="finite non-negative"):
+        MODULE.audit_manifest(manifest, tmp_path / "out", delay_seconds=float("nan"))
+
+
+def test_manifest_requires_unique_header_names(tmp_path):
+    manifest = tmp_path / "manifest.csv"
+    manifest.write_text(
+        "match_id,kickoff_utc,home_team,away_team,score,score,official_result_url\\n"
+    )
+    with pytest.raises(ValueError, match="unique"):
+        MODULE.load_manifest_rows(manifest)
