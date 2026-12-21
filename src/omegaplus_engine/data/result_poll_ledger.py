@@ -135,6 +135,7 @@ class ResultPollLedger:
         )
         if rebuilt_sql == table_sql:
             raise RuntimeError("cannot safely derive nullable timestamp schema")
+        original_count = db.execute("SELECT COUNT(*) FROM result_poll_attempts").fetchone()[0]
         db.execute("BEGIN IMMEDIATE")
         try:
             for obj in objects:
@@ -152,9 +153,19 @@ class ResultPollLedger:
             actual = {row["name"]: row for row in db.execute("PRAGMA table_info(result_poll_attempts)")}
             if any(actual[name]["notnull"] for name in required):
                 raise RuntimeError("nullable timestamp migration verification failed")
-            old_count = db.execute("SELECT COUNT(*) FROM result_poll_attempts").fetchone()[0]
-            if old_count < 0:
-                raise RuntimeError("invalid migrated row count")
+            migrated_count = db.execute("SELECT COUNT(*) FROM result_poll_attempts").fetchone()[0]
+            if migrated_count != original_count:
+                raise RuntimeError("nullable timestamp migration changed the row count")
+            recreated = {
+                (row["type"], row["name"])
+                for row in db.execute(
+                    "SELECT type, name FROM sqlite_master "
+                    "WHERE tbl_name='result_poll_attempts' AND type IN ('index','trigger')"
+                )
+            }
+            expected = {(obj["type"], obj["name"]) for obj in objects}
+            if not expected.issubset(recreated):
+                raise RuntimeError("nullable timestamp migration did not restore all indexes/triggers")
             db.commit()
         except Exception:
             db.rollback()
