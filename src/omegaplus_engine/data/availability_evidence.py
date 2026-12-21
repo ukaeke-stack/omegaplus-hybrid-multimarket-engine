@@ -133,7 +133,7 @@ class AvailabilityEvidence:
                     _text(getattr(self, field), field)
                 if self.observed_home_team.casefold() == self.observed_away_team.casefold():
                     raise ValueError("observed home and away teams cannot be identical")
-                if re.fullmatch(r"\\d+\\s*[-:]\\s*\\d+", self.observed_score.strip()) is None:
+                if re.fullmatch(r"\d+\s*[-:]\s*\d+", self.observed_score.strip()) is None:
                     raise ValueError("observed_score must be a full-time score such as '2-1'")
         elif reviewed is not None or self.reviewer_id is not None:
             raise ValueError("review metadata is only allowed for verified evidence")
