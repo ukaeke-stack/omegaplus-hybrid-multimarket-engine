@@ -214,3 +214,40 @@ class ProspectiveResultPollWorker:
             return ProspectiveResultWorkerResult(
                 "failed", error_code=type(exc).__name__
             )
+
+
+def main() -> int:
+    """Run the opt-in worker as a standalone supervised process."""
+    enabled = os.getenv(
+        "OMEGAPLUS_API_FOOTBALL_PROSPECTIVE_RESULTS_ENABLED", "false"
+    ).strip().lower() in {"1", "true", "yes"}
+    interval = int(os.getenv("OMEGAPLUS_PROSPECTIVE_RESULTS_INTERVAL_SECONDS", "900"))
+    worker = ProspectiveResultPollWorker(
+        binding_database=os.getenv(
+            "OMEGAPLUS_FIXTURE_BINDING_DB", "omegaplus-fixture-bindings.sqlite"
+        ),
+        ledger_database=os.getenv(
+            "OMEGAPLUS_RESULT_POLL_DB", "omegaplus-result-polls.sqlite"
+        ),
+        scheduler_database=os.getenv(
+            "OMEGAPLUS_SCHEDULER_DB", "omegaplus-scheduler.sqlite"
+        ),
+        interval_seconds=interval,
+        lease_seconds=int(os.getenv("OMEGAPLUS_PROSPECTIVE_RESULTS_LEASE_SECONDS", "180")),
+        enabled=enabled,
+    )
+    while True:
+        result = worker.run_once()
+        print(json.dumps({
+            "service": "omegaplus-prospective-result-worker",
+            "status": result.status,
+            "provider_fixture_id": result.provider_fixture_id,
+            "canonical_fixture_id": result.canonical_fixture_id,
+            "attempts": result.attempts,
+            "error_code": result.error_code,
+        }, sort_keys=True), flush=True)
+        time.sleep(interval)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
