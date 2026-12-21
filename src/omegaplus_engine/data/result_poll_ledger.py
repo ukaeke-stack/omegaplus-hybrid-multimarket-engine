@@ -305,15 +305,6 @@ class ResultPollLedger:
             ).fetchall()
         return tuple(dict(row) for row in rows)
 
-    def capture_failures(self, provider_id: str, provider_fixture_id: str) -> tuple[dict, ...]:
-        with self._connect() as db:
-            rows = db.execute(
-                """SELECT * FROM result_poll_capture_failures
-                   WHERE provider_id=? AND provider_fixture_id=? ORDER BY rowid""",
-                (provider_id, provider_fixture_id),
-            ).fetchall()
-        return tuple(dict(row) for row in rows)
-
     def availability_interval(
         self, provider_id: str, provider_fixture_id: str
     ) -> ResultAvailabilityInterval:
