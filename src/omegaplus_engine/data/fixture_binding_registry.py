@@ -35,6 +35,49 @@ CREATE TRIGGER IF NOT EXISTS fixture_binding_no_delete
 BEFORE DELETE ON fixture_binding_decisions BEGIN
     SELECT RAISE(ABORT, 'fixture binding decisions are append-only');
 END;
+CREATE TABLE IF NOT EXISTS fixture_candidate_proposals (
+    proposal_id TEXT PRIMARY KEY,
+    provider_id TEXT NOT NULL,
+    provider_fixture_id TEXT NOT NULL,
+    kickoff_utc TEXT NOT NULL,
+    competition TEXT NOT NULL,
+    home_team TEXT NOT NULL,
+    away_team TEXT NOT NULL,
+    provider_status TEXT NOT NULL,
+    source TEXT NOT NULL,
+    evidence_fingerprint TEXT NOT NULL,
+    observed_at_utc TEXT NOT NULL,
+    created_at_utc TEXT NOT NULL,
+    UNIQUE(provider_id, provider_fixture_id, evidence_fingerprint)
+);
+CREATE INDEX IF NOT EXISTS idx_fixture_candidate_review
+ON fixture_candidate_proposals(provider_id, created_at_utc);
+CREATE TRIGGER IF NOT EXISTS fixture_candidate_no_update
+BEFORE UPDATE ON fixture_candidate_proposals BEGIN
+    SELECT RAISE(ABORT, 'fixture candidate proposals are append-only');
+END;
+CREATE TRIGGER IF NOT EXISTS fixture_candidate_no_delete
+BEFORE DELETE ON fixture_candidate_proposals BEGIN
+    SELECT RAISE(ABORT, 'fixture candidate proposals are append-only');
+END;
+CREATE TABLE IF NOT EXISTS fixture_candidate_reviews (
+    review_id TEXT PRIMARY KEY,
+    proposal_id TEXT NOT NULL REFERENCES fixture_candidate_proposals(proposal_id),
+    decision TEXT NOT NULL CHECK(decision IN ('dismissed','duplicate')),
+    reviewer TEXT NOT NULL,
+    rationale TEXT NOT NULL,
+    reviewed_at_utc TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_fixture_candidate_reviews
+ON fixture_candidate_reviews(proposal_id, reviewed_at_utc);
+CREATE TRIGGER IF NOT EXISTS fixture_candidate_review_no_update
+BEFORE UPDATE ON fixture_candidate_reviews BEGIN
+    SELECT RAISE(ABORT, 'fixture candidate reviews are append-only');
+END;
+CREATE TRIGGER IF NOT EXISTS fixture_candidate_review_no_delete
+BEFORE DELETE ON fixture_candidate_reviews BEGIN
+    SELECT RAISE(ABORT, 'fixture candidate reviews are append-only');
+END;
 """
 
 
@@ -180,3 +223,138 @@ class FixtureBindingRegistry:
             )
             for row in rows
         )
+
+
+@dataclass(frozen=True, slots=True)
+class FixtureCandidateProposal:
+    proposal_id: str
+    provider_id: str
+    provider_fixture_id: str
+    kickoff_utc: str
+    competition: str
+    home_team: str
+    away_team: str
+    provider_status: str
+    source: str
+    evidence_fingerprint: str
+    observed_at_utc: str
+    review_status: str
+
+
+def _required_timestamp(value: str, field: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field} must be a non-empty ISO-8601 timestamp")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError(f"{field} must be an ISO-8601 timestamp") from exc
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError(f"{field} must include a timezone")
+    return parsed.astimezone(timezone.utc).isoformat()
+
+
+def _candidate_from_row(row: sqlite3.Row, review_status: str) -> FixtureCandidateProposal:
+    return FixtureCandidateProposal(
+        proposal_id=row["proposal_id"],
+        provider_id=row["provider_id"],
+        provider_fixture_id=row["provider_fixture_id"],
+        kickoff_utc=row["kickoff_utc"],
+        competition=row["competition"],
+        home_team=row["home_team"],
+        away_team=row["away_team"],
+        provider_status=row["provider_status"],
+        source=row["source"],
+        evidence_fingerprint=row["evidence_fingerprint"],
+        observed_at_utc=row["observed_at_utc"],
+        review_status=review_status,
+    )
+
+
+def _registry_propose_candidate(
+    self: FixtureBindingRegistry, *, provider_id: str, provider_fixture_id: str,
+    kickoff_utc: str, competition: str, home_team: str, away_team: str,
+    provider_status: str, source: str, evidence_fingerprint: str,
+    observed_at_utc: str, proposal_id: str | None = None,
+) -> str:
+    provider_id = _required(provider_id, "provider_id")
+    provider_fixture_id = _required(provider_fixture_id, "provider_fixture_id")
+    competition = _required(competition, "competition")
+    home_team = _required(home_team, "home_team")
+    away_team = _required(away_team, "away_team")
+    provider_status = _required(provider_status, "provider_status")
+    source = _required(source, "source")
+    evidence_fingerprint = _required(evidence_fingerprint, "evidence_fingerprint")
+    kickoff_utc = _required_timestamp(kickoff_utc, "kickoff_utc")
+    observed_at_utc = _required_timestamp(observed_at_utc, "observed_at_utc")
+    identifier = _required(proposal_id, "proposal_id") if proposal_id else str(uuid.uuid4())
+    with self._connect() as db:
+        db.execute(
+            """INSERT OR IGNORE INTO fixture_candidate_proposals
+            (proposal_id,provider_id,provider_fixture_id,kickoff_utc,competition,
+             home_team,away_team,provider_status,source,evidence_fingerprint,
+             observed_at_utc,created_at_utc)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (identifier,provider_id,provider_fixture_id,kickoff_utc,competition,
+             home_team,away_team,provider_status,source,evidence_fingerprint,
+             observed_at_utc,datetime.now(timezone.utc).isoformat()),
+        )
+        row = db.execute(
+            """SELECT proposal_id FROM fixture_candidate_proposals
+            WHERE provider_id=? AND provider_fixture_id=? AND evidence_fingerprint=?""",
+            (provider_id,provider_fixture_id,evidence_fingerprint),
+        ).fetchone()
+    return row["proposal_id"]
+
+
+def _registry_pending_candidates(
+    self: FixtureBindingRegistry, *, provider_id: str, limit: int = 500,
+) -> tuple[FixtureCandidateProposal, ...]:
+    provider_id = _required(provider_id, "provider_id")
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise ValueError("limit must be a positive integer")
+    with self._connect() as db:
+        rows = db.execute(
+            """SELECT p.* FROM fixture_candidate_proposals p
+            WHERE p.provider_id=? AND NOT EXISTS (
+                SELECT 1 FROM fixture_candidate_reviews r WHERE r.proposal_id=p.proposal_id
+            )
+            ORDER BY p.created_at_utc,p.proposal_id LIMIT ?""",
+            (provider_id,limit),
+        ).fetchall()
+    return tuple(_candidate_from_row(row,"pending_review") for row in rows)
+
+
+def _registry_review_candidate(
+    self: FixtureBindingRegistry, *, proposal_id: str, decision: str,
+    reviewer: str, rationale: str, reviewed_at: datetime,
+    review_id: str | None = None,
+) -> str:
+    proposal_id = _required(proposal_id,"proposal_id")
+    reviewer = _required(reviewer,"reviewer")
+    rationale = _required(rationale,"rationale")
+    if decision not in {"dismissed","duplicate"}:
+        raise ValueError("decision must be dismissed or duplicate")
+    stamp = _utc(reviewed_at)
+    identifier = _required(review_id,"review_id") if review_id else str(uuid.uuid4())
+    with self._connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        exists = db.execute(
+            "SELECT 1 FROM fixture_candidate_proposals WHERE proposal_id=?",
+            (proposal_id,),
+        ).fetchone()
+        if exists is None:
+            db.rollback()
+            raise ValueError("unknown fixture candidate proposal")
+        db.execute(
+            """INSERT INTO fixture_candidate_reviews
+            (review_id,proposal_id,decision,reviewer,rationale,reviewed_at_utc)
+            VALUES (?,?,?,?,?,?)""",
+            (identifier,proposal_id,decision,reviewer,rationale,stamp),
+        )
+        db.commit()
+    return identifier
+
+
+FixtureBindingRegistry.propose_candidate = _registry_propose_candidate
+FixtureBindingRegistry.pending_candidates = _registry_pending_candidates
+FixtureBindingRegistry.review_candidate = _registry_review_candidate
