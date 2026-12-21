@@ -732,3 +732,14 @@ are committed but not yet confirmed green.
 ## CDX malformed-response hardening — 2026-12-21
 
 Parser version 1.6.1 validates the decoded JSON container type before checking for an empty result. This prevents JSON `null`, `false`, numeric zero and an empty string from being misclassified as a legitimate zero-capture CDX response. Only an actual empty JSON list represents an empty result page. Regression tests cover all four falsy non-list values. This is parser-integrity hardening only; it does not change archive evidence semantics or strict training eligibility (still zero).
+
+
+## Bounded Wayback retrieval retry tests — 2026-12-21
+
+The archive probe's HTTP retrieval retry policy is now regression-tested:
+transient URL failures are retried with bounded exponential backoff, permanent
+HTTP 4xx responses such as 404 are not retried, and invalid retry counts are
+rejected before network access. This protects the evidence audit from turning
+transient retrieval failures into apparent negative results. Fetch failures
+remain explicitly unknown; they are not evidence that a result page lacked
+the score. These tests do not alter the point-in-time evidence gate.
