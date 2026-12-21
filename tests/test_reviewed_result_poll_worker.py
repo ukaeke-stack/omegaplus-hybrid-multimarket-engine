@@ -63,13 +63,21 @@ def test_worker_polls_only_reviewed_candidates_and_finishes_lease(tmp_path):
     worker, registry, poller, clock = make_worker(tmp_path)
     approve(registry, "1")
     result = worker.run_once([
-        DiscoveredProviderFixture(PROVIDER, "1"),
+        DiscoveredProviderFixture(
+            PROVIDER, "1", "snapshot-1", 7, "sha256:" + "a" * 64
+        ),
         DiscoveredProviderFixture(PROVIDER, "2"),
         DiscoveredProviderFixture("wrong-provider", "3"),
     ])
     assert result.status == "batch_processed"
     assert (result.dispatched, result.skipped) == (1, 2)
-    assert poller.calls == [("1", "canonical-1", {})]
+    assert poller.calls == [(
+        "1", "canonical-1", {
+            "discovery_snapshot_id": "snapshot-1",
+            "fixture_observation_id": "7",
+            "observation_fingerprint": "sha256:" + "a" * 64,
+        }
+    )]
     assert worker.polling.health(WORKER_ID)["lease_token"] is None
 
 
@@ -92,9 +100,11 @@ def test_duplicate_batch_is_rejected_before_lease_or_poll(tmp_path):
 
 def test_heartbeat_renews_lease_during_slow_poll(tmp_path):
     class SlowPoller(FakePoller):
-        def poll_fixture(self, fixture_id, *, canonical_fixture_id=None):
+        def poll_fixture(self, fixture_id, *, canonical_fixture_id=None, provenance=None):
             time.sleep(0.05)
-            return super().poll_fixture(fixture_id, canonical_fixture_id=canonical_fixture_id)
+            return super().poll_fixture(
+                fixture_id, canonical_fixture_id=canonical_fixture_id, provenance=provenance
+            )
 
     worker, registry, poller, _ = make_worker(
         tmp_path, poller=SlowPoller(), heartbeat=0.005
@@ -131,7 +141,7 @@ def test_lease_loss_stops_dispatching_later_candidates(tmp_path):
     ])
     assert result.status == "lease_lost"
     assert result.dispatched == 1
-    assert poller.calls == [("1", "canonical-1")]
+    assert poller.calls == [("1", "canonical-1", {})]
 
 
 def test_poller_exception_is_recorded_as_worker_failure(tmp_path):
