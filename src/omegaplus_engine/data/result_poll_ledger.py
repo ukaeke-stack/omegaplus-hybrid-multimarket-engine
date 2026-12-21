@@ -362,3 +362,20 @@ def execute_result_poll(
         idempotency_key=idempotency_key, transport_elapsed_seconds=elapsed,
         clock_domain_id=clock_domain_id, monotonic_received=(received_mono if clock_domain_id is not None else None),
     )
+
+
+def execute_linux_result_poll(
+    ledger: ResultPollLedger, **kwargs
+) -> str:
+    """Execute a poll using the host's verified Linux monotonic clock domain.
+
+    Identity is resolved before transport invocation. If the host boot identity
+    cannot be established, no provider request is made. This is an offline-safe
+    integration entry point; enabling any collector remains a separate gate.
+    """
+    from .clock_domain import linux_monotonic_clock_domain_id
+
+    if "clock_domain_id" in kwargs:
+        raise TypeError("clock_domain_id is managed by execute_linux_result_poll")
+    domain_id = linux_monotonic_clock_domain_id()
+    return execute_result_poll(ledger, clock_domain_id=domain_id, **kwargs)
