@@ -778,3 +778,19 @@ remain no_candidate. Neither state constitutes human verification or training
 eligibility. Regression tests cover malformed headers, duplicate IDs, invalid
 scores, insecure URLs, timezone omissions, empty manifests and invalid delay
 values.
+
+
+## Human review compilation gate — 2026-12-21
+
+The generated review queue now records the collector retrieval timestamp.
+`scripts/compile_availability_review_queue.py` converts only explicitly
+human-verified rows into the typed `AvailabilityEvidence` schema. Pending and
+no-candidate rows are excluded; rejected rows are counted but never compiled.
+Verified rows must include reviewer identity, review timestamp and review note,
+match the archive capture timestamp, reference a Wayback snapshot, retain a
+CDX digest and result context, and pass the typed evidence model's timestamp,
+URL, fixture and SHA-256 validation. The compiler preserves the distinction
+between a verified archive capture and exact first publication; it always
+reports zero strict training-eligible rows. Tests cover accepted evidence,
+review metadata, duplicate identities, invalid status, timestamp mismatch,
+invalid hashes and impossible retrieval chronology.
