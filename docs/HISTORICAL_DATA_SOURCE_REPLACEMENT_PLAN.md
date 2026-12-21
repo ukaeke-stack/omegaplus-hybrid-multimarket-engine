@@ -688,3 +688,8 @@ The pilot's three candidates are therefore a limited evidence-yield signal,
 not a representative estimate of archive coverage. Continue with a stratified
 sample across competitions/seasons and prioritize sources exposing attributable
 publication timestamps or archives with captures close to match completion.
+
+
+## CDX capture-limit transparency — 2026-12-21
+
+The probe now reports the configured 100-capture CDX limit per manifest row and flags any row that returns exactly 100 captures as potentially truncated. Aggregate reports expose the number of rows at that limit and explicitly state that such capture lists are not exhaustive. This is a conservative completeness warning, not pagination: rows below the limit are not automatically guaranteed exhaustive, and rows at the limit require a follow-up retrieval strategy before negative coverage conclusions. A regression test exercises the limit flag. Parser version is now 1.5.0. This change does not alter evidence semantics or strict training eligibility, which remains zero.
