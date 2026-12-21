@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -21,13 +22,16 @@ _STATES = {"not_settled", "completed", "corrected", "postponed", "abandoned", "u
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS result_poll_attempts (
     poll_id TEXT PRIMARY KEY,
+    idempotency_key TEXT UNIQUE,
+    attempt_fingerprint TEXT,
     schema_version INTEGER NOT NULL,
     provider_id TEXT NOT NULL,
     provider_fixture_id TEXT NOT NULL,
     canonical_fixture_id TEXT,
     request_started_at_utc TEXT NOT NULL,
     response_received_at_utc TEXT,
-    ledger_recorded_at_utc TEXT NOT NULL,
+    append_started_at_utc TEXT NOT NULL,
+    transport_elapsed_seconds REAL,
     source_endpoint TEXT NOT NULL,
     http_status INTEGER,
     raw_payload_sha256 TEXT,
@@ -97,10 +101,12 @@ class ResultPollLedger:
         self, *, provider_id: str, provider_fixture_id: str,
         canonical_fixture_id: str | None,
         request_started_at_utc: datetime, response_received_at_utc: datetime | None,
-        ledger_recorded_at_utc: datetime, source_endpoint: str,
+        append_started_at_utc: datetime, source_endpoint: str,
         http_status: int | None, raw_payload: bytes | None, result_state: str,
         provenance: Mapping[str, str], collection_kind: str = "prospective",
         error_code: str | None = None, poll_id: str | None = None,
+        idempotency_key: str | None = None,
+        transport_elapsed_seconds: float | None = None,
     ) -> str:
         for value, field in ((provider_id, "provider_id"),
                              (provider_fixture_id, "provider_fixture_id")):
@@ -112,14 +118,10 @@ class ResultPollLedger:
             _utc(response_received_at_utc, "response_received_at_utc")
             if response_received_at_utc is not None else None
         )
-        recorded = _utc(ledger_recorded_at_utc, "ledger_recorded_at_utc")
-        if request_started_at_utc.astimezone(timezone.utc) > ledger_recorded_at_utc.astimezone(timezone.utc):
-            raise ValueError("ledger recording cannot precede request start")
+        recorded = _utc(append_started_at_utc, "append_started_at_utc")
+        if transport_elapsed_seconds is not None and (isinstance(transport_elapsed_seconds, bool) or not isinstance(transport_elapsed_seconds, (int, float)) or transport_elapsed_seconds < 0):
+            raise ValueError("transport_elapsed_seconds must be a non-negative number")
         if response_received_at_utc is not None:
-            if request_started_at_utc.astimezone(timezone.utc) > response_received_at_utc.astimezone(timezone.utc):
-                raise ValueError("response receipt cannot precede request start")
-            if response_received_at_utc.astimezone(timezone.utc) > ledger_recorded_at_utc.astimezone(timezone.utc):
-                raise ValueError("ledger recording cannot precede response receipt")
         if result_state not in _STATES and result_state != "poll_error":
             raise ValueError("unsupported result_state")
         if collection_kind not in {"prospective", "historical_backfill"}:
@@ -146,22 +148,33 @@ class ResultPollLedger:
             raise ValueError("provenance must be a string-to-string mapping")
         payload = raw_payload
         digest = hashlib.sha256(payload).hexdigest() if payload is not None else None
+        if idempotency_key is not None and (not isinstance(idempotency_key, str) or not idempotency_key.strip()):
+            raise ValueError("idempotency_key must be a non-empty stable string")
+        fingerprint_material = json.dumps({"provider_id":provider_id,"provider_fixture_id":provider_fixture_id,"request_started_at_utc":started,"response_received_at_utc":received,"source_endpoint":source_endpoint,"http_status":http_status,"raw_payload_sha256":digest,"result_state":result_state,"collection_kind":collection_kind,"error_code":error_code}, sort_keys=True, separators=(",", ":"))
+        fingerprint = hashlib.sha256(fingerprint_material.encode()).hexdigest()
         identifier = poll_id or str(uuid.uuid4())
         try:
             uuid.UUID(identifier)
         except (ValueError, TypeError, AttributeError) as exc:
             raise ValueError("poll_id must be a UUID") from exc
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if idempotency_key is not None:
+                existing = db.execute("SELECT poll_id, attempt_fingerprint FROM result_poll_attempts WHERE idempotency_key=?", (idempotency_key,)).fetchone()
+                if existing is not None:
+                    if existing["attempt_fingerprint"] != fingerprint:
+                        raise ValueError("idempotency key was reused for a different logical attempt")
+                    return existing["poll_id"]
             db.execute(
                 """INSERT INTO result_poll_attempts (
-                    poll_id, schema_version, provider_id, provider_fixture_id,
+                    poll_id, idempotency_key, attempt_fingerprint, schema_version, provider_id, provider_fixture_id,
                     canonical_fixture_id, request_started_at_utc,
-                    response_received_at_utc, ledger_recorded_at_utc,
+                    response_received_at_utc, append_started_at_utc, transport_elapsed_seconds,
                     source_endpoint, http_status, raw_payload_sha256, raw_payload,
                     result_state, provenance_json, collection_kind, error_code
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (identifier, _SCHEMA_VERSION, provider_id, provider_fixture_id,
-                 canonical_fixture_id, started, received, recorded, source_endpoint,
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (identifier, idempotency_key, fingerprint, _SCHEMA_VERSION, provider_id, provider_fixture_id,
+                 canonical_fixture_id, started, received, recorded, transport_elapsed_seconds, source_endpoint,
                  http_status, digest, sqlite3.Binary(payload) if payload is not None else None,
                  result_state, json.dumps(dict(provenance), sort_keys=True, separators=(",", ":")),
                  collection_kind, error_code),
@@ -178,7 +191,7 @@ class ResultPollLedger:
                    FROM result_poll_attempts
                    WHERE provider_id=? AND provider_fixture_id=?
                      AND collection_kind='prospective'
-                   ORDER BY response_received_at_utc, ledger_recorded_at_utc, poll_id""",
+                   ORDER BY response_received_at_utc, append_started_at_utc, poll_id""",
                 (provider_id, provider_fixture_id),
             ).fetchall()
         last_unsettled = None
@@ -200,7 +213,7 @@ class ResultPollLedger:
             rows = db.execute(
                 """SELECT * FROM result_poll_attempts
                    WHERE provider_id=? AND provider_fixture_id=?
-                   ORDER BY response_received_at_utc, ledger_recorded_at_utc, poll_id""",
+                   ORDER BY response_received_at_utc, append_started_at_utc, poll_id""",
                 (provider_id, provider_fixture_id),
             ).fetchall()
         return tuple(dict(row) for row in rows)
@@ -212,6 +225,8 @@ def execute_result_poll(
     transport: Callable[[], ResultPollResponse],
     clock: Callable[[], datetime],
     provenance: Mapping[str, str],
+    idempotency_key: str | None = None,
+    monotonic_clock: Callable[[], float] = time.monotonic,
 ) -> str:
     """Measure request start/receipt immediately around transport invocation.
 
@@ -219,6 +234,7 @@ def execute_result_poll(
     an absent body as a successful result observation; the original exception is
     re-raised after the failure record is durable.
     """
+    started_mono = monotonic_clock()
     started = clock()
     if started.tzinfo is None or started.utcoffset() is None:
         raise ValueError("request clock must return timezone-aware timestamps")
@@ -232,11 +248,16 @@ def execute_result_poll(
             provider_id=provider_id, provider_fixture_id=provider_fixture_id,
             canonical_fixture_id=canonical_fixture_id,
             request_started_at_utc=started, response_received_at_utc=None,
-            ledger_recorded_at_utc=recorded, source_endpoint=source_endpoint,
+            append_started_at_utc=recorded, source_endpoint=source_endpoint,
             http_status=None, raw_payload=None, result_state="poll_error",
             provenance=provenance, error_code=type(exc).__name__,
+            idempotency_key=idempotency_key,
         )
         raise
+    received_mono = monotonic_clock()
+    elapsed = received_mono - started_mono
+    if elapsed < 0:
+        raise ValueError("monotonic clock moved backwards")
     received = clock()
     recorded = clock()
     if not isinstance(response, ResultPollResponse):
@@ -247,8 +268,20 @@ def execute_result_poll(
             ledger_recorded_at_utc=recorded, source_endpoint=source_endpoint,
             http_status=None, raw_payload=None, result_state="poll_error",
             provenance=provenance, error_code="invalid_transport_response",
+            idempotency_key=idempotency_key,
         )
         raise TypeError("transport must return ResultPollResponse")
+    if isinstance(response.http_status, bool) or not isinstance(response.http_status, int) or not 100 <= response.http_status <= 599 or not isinstance(response.raw_payload, bytes):
+        ledger.append(
+            provider_id=provider_id, provider_fixture_id=provider_fixture_id,
+            canonical_fixture_id=canonical_fixture_id,
+            request_started_at_utc=started, response_received_at_utc=received,
+            append_started_at_utc=recorded, source_endpoint=source_endpoint,
+            http_status=None, raw_payload=None, result_state="poll_error",
+            provenance=provenance, error_code="malformed_response_fields",
+            idempotency_key=idempotency_key, transport_elapsed_seconds=elapsed,
+        )
+        raise ValueError("transport response has invalid status or payload fields")
     if not 200 <= response.http_status < 300:
         return ledger.append(
             provider_id=provider_id, provider_fixture_id=provider_fixture_id,
@@ -258,6 +291,7 @@ def execute_result_poll(
             http_status=response.http_status, raw_payload=response.raw_payload,
             result_state="poll_error", provenance=provenance,
             error_code=f"http_status_{response.http_status}",
+            idempotency_key=idempotency_key, transport_elapsed_seconds=elapsed,
         )
     # Preserve the raw provider response even when its parsed state is new,
     # malformed or not a string. Unknown state is evidence, not a dropped poll.
@@ -276,4 +310,5 @@ def execute_result_poll(
         ledger_recorded_at_utc=recorded, source_endpoint=source_endpoint,
         http_status=response.http_status, raw_payload=response.raw_payload,
         result_state=recognized_state, provenance=poll_provenance,
+        idempotency_key=idempotency_key, transport_elapsed_seconds=elapsed,
     )
