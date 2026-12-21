@@ -272,3 +272,33 @@ no new match has been made training-eligible by adding this code.
 
 The human review timestamp must be at or after retrieval. The evidence content
 timestamp may predate retrieval, as expected for archived historical content.
+
+
+## Point-in-time feature-dataset gate — 2026-12-21
+
+The availability evidence contract is now connected to
+`build_v2_feature_dataset` in strict mode. When both an evidence map and an
+explicit timezone-aware training cutoff are supplied:
+
+1. A target training example is included only if its own final-result evidence
+   is human-verified and demonstrably available by the training cutoff.
+2. A historical match is included in a target's pre-match form history only if
+   its result evidence is human-verified and demonstrably available by that
+   target's kickoff.
+3. Provider processing timestamps, unknown evidence, pending/rejected review,
+   missing evidence and post-cutoff captures are excluded.
+4. The dataset reports target rows excluded for missing/late evidence and
+   history observations excluded for missing/late evidence.
+5. The existing non-strict builder remains available for exploratory feature
+   work; it must not be mistaken for a strict chronological training dataset.
+
+Regression tests cover a result captured after one target kickoff but before
+a later target kickoff, target-label evidence after the training cutoff,
+missing paired strict-mode inputs, and timezone-naive cutoffs. The full Python
+CI passed on the commit containing this integration (run 50771712116,
+commit `bae0600970089249c58807ec3d5f6e780f101777`).
+
+This is a policy-enforcement improvement, not a new source of historical
+availability evidence. No real match has yet been manually reviewed and
+entered into the typed evidence ledger. The Football Charts archive therefore
+still yields **zero verified strict training rows**.
