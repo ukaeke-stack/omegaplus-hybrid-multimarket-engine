@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -28,7 +28,6 @@ def aware_utc(value: str, field: str) -> datetime:
         raise ValueError(f"{field} must be an ISO-8601 timestamp") from exc
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise ValueError(f"{field} must include a timezone")
-    from datetime import timezone
     return parsed.astimezone(timezone.utc)
 
 
@@ -104,7 +103,7 @@ def compile_review_queue(queue_path: Path, output_path: Path) -> dict:
 
     output = {
         "schema_version": "1.0",
-        "generated_at_utc": datetime.now().astimezone().isoformat(),
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "source_queue": str(queue_path),
         "review_counts": counts,
         "compiled_verified_evidence_count": len(compiled),
@@ -116,7 +115,7 @@ def compile_review_queue(queue_path: Path, output_path: Path) -> dict:
         ),
     }
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(json.dumps(output, indent=2) + "\\n", encoding="utf-8")
+    output_path.write_text(json.dumps(output, indent=2) + "\n", encoding="utf-8")
     return output
 
 
