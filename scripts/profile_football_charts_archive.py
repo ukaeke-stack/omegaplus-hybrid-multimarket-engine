@@ -9,7 +9,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, datetime
 from pathlib import Path
 
@@ -69,7 +69,29 @@ def profile_archive(csv_path: Path) -> dict:
         missing = sorted(required - set(reader.fieldnames or []))
         if missing:
             raise ValueError(f"archive missing required columns: {missing}")
-        for row in reader:
+        source_rows = list(reader)
+
+    fixture_keys = []
+    key_counts = Counter()
+    for row in source_rows:
+        key = (
+            (row.get("league") or "").strip(),
+            (row.get("season") or "").strip(),
+            (row.get("kickoff_utc") or "").strip(),
+            (row.get("home_team") or "").strip(),
+            (row.get("away_team") or "").strip(),
+        )
+        fixture_keys.append(key)
+        if all(key):
+            key_counts[key] += 1
+    duplicate_keys = {key for key, count in key_counts.items() if count > 1}
+    quarantined_rows = sum(count for key, count in key_counts.items() if key in duplicate_keys)
+    unique_rows = [
+        row for row, key in zip(source_rows, fixture_keys)
+        if not all(key) or key not in duplicate_keys
+    ]
+
+    for row in unique_rows:
             totals["rows"] += 1
             country = (row.get("country") or "").strip()
             league = (row.get("league") or "").strip()
