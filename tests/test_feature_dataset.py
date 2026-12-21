@@ -197,3 +197,21 @@ def test_point_in_time_builder_rejects_result_evidence_predating_its_match_kicko
     m2 = dataset.examples[0]
     assert m2.features["home_team"]["overall"]["matches"] == 0
     assert dataset.availability_excluded_history_observations == 1
+
+
+def test_point_in_time_builder_rejects_untyped_evidence_values():
+    with pytest.raises(ValueError, match="AvailabilityEvidence"):
+        build_v2_feature_dataset(
+            [match("m1", 1, "A", "B", 1, 0)],
+            availability_evidence={"m1": object()},
+            training_cutoff_utc=datetime(2025, 8, 5, tzinfo=timezone.utc),
+        )
+
+
+def test_point_in_time_builder_rejects_non_datetime_training_cutoff():
+    with pytest.raises(ValueError, match="timezone-aware datetime"):
+        build_v2_feature_dataset(
+            [match("m1", 1, "A", "B", 1, 0)],
+            availability_evidence={},
+            training_cutoff_utc="2025-08-05T00:00:00Z",
+        )
