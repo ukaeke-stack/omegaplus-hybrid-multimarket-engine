@@ -76,6 +76,8 @@ def query_cdx(page_url: str, kickoff_utc: str) -> list[dict[str, str]]:
         payload = json.loads(fetch_bytes(CDX_ENDPOINT + "?" + urlencode(params)).decode("utf-8"))
         if not payload:
             break
+        if not isinstance(payload, list):
+            raise ValueError("Unexpected CDX JSON response: expected a list")
         header = payload[0]
         if not isinstance(header, list) or "timestamp" not in header:
             raise ValueError("Unexpected CDX JSON response header")
