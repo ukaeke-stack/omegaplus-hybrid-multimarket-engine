@@ -21,23 +21,22 @@ class StatsBombMatch:
     away_team: str
     home_goals: int
     away_goals: int
-    match_last_updated_utc: datetime | None
-    competition_match_available_utc: datetime | None
+    match_last_updated_raw: str | None
+    competition_match_available_raw: str | None
     result_available_at_utc: None = None
     source_url: str = "https://github.com/hudl/open-data"
 
-def _timestamp(value, field):
+def _timestamp_metadata(value, field):
+    """Validate ISO-8601 syntax but preserve source timezone semantics verbatim."""
     if value in (None, ""):
         return None
     if not isinstance(value, str):
         raise ValueError(f"{field} must be an ISO-8601 string")
     try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError as exc:
         raise ValueError(f"{field} must be ISO-8601") from exc
-    if parsed.tzinfo is None or parsed.utcoffset() is None:
-        raise ValueError(f"{field} must include timezone")
-    return parsed.astimezone(timezone.utc)
+    return value
 
 def load_statsbomb_open_data(competitions_path, matches_root, *, timezone_by_competition=None):
     """Load JSON exports. Convert kickoff only with an explicit IANA timezone map.
@@ -105,8 +104,8 @@ def load_statsbomb_open_data(competitions_path, matches_root, *, timezone_by_com
                 match_date=day, kickoff_local=local_kickoff,
                 kickoff_timezone=tzname, kickoff_utc=kickoff_utc,
                 home_team=hn, away_team=an, home_goals=hg, away_goals=ag,
-                match_last_updated_utc=_timestamp(m.get("last_updated"), "last_updated"),
-                competition_match_available_utc=_timestamp(meta.get("match_available"), "match_available"),
+                match_last_updated_raw=_timestamp_metadata(m.get("last_updated"), "last_updated"),
+                competition_match_available_raw=_timestamp_metadata(meta.get("match_available"), "match_available"),
             ))
     if not rows:
         raise ValueError("no matches in StatsBomb export")
