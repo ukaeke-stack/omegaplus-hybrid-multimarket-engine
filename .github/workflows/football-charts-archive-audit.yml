@@ -41,8 +41,8 @@ jobs:
 
       - name: Profile competition coverage and descriptive goal labels
         run: |
-          python scripts/profile_football_charts_archive.py \\
-            football_charts_matches.csv \\
+          python scripts/profile_football_charts_archive.py \
+            football_charts_matches.csv \
             --report football_charts_coverage_profile.json
 
       - name: Preserve validated source snapshot and audit report
