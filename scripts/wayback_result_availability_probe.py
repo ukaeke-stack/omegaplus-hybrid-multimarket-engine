@@ -21,7 +21,7 @@ from urllib.request import Request, urlopen
 
 CDX_ENDPOINT = "https://web.archive.org/cdx/search/cdx"
 USER_AGENT = "OMEGAPLUS-Research/1.1 (public archival evidence audit)"
-PARSER_VERSION = "1.2.0"
+PARSER_VERSION = "1.3.0"
 
 
 def fetch_bytes(url: str, timeout: int = 20, attempts: int = 3) -> bytes:
@@ -74,18 +74,44 @@ def _normalise_text(value: str) -> str:
     return re.sub(r"\s+", " ", value).strip()
 
 
-def page_contains_result(page: bytes, home_team: str, away_team: str, score: str) -> bool:
-    visible_text = re.sub(r"<[^>]+>", " ", page.decode("utf-8", errors="replace"))
+def find_result_context(
+    page: bytes, home_team: str, away_team: str, score: str, *, max_span: int = 600
+) -> str | None:
+    """Return a short visible-text window containing both teams and the score."""
+    decoded = page.decode("utf-8", errors="replace")
+    decoded = re.sub(r"<(script|style)\\b[^>]*>.*?</\\1\\s*>", " ", decoded,
+                     flags=re.IGNORECASE | re.DOTALL)
+    visible_text = re.sub(r"<[^>]+>", " ", decoded)
     visible_text = _normalise_text(visible_text)
     home = _normalise_text(home_team)
     away = _normalise_text(away_team)
-    compact_score = re.sub(r"\s+", "", score).casefold()
-    score_pattern = re.escape(compact_score).replace(r"\-", r"\s*[-:]\s*").replace(
-        r"\:", r"\s*[-:]\s*"
+    compact_score = re.sub(r"\\s+", "", score).casefold()
+    score_pattern = re.escape(compact_score).replace(r"\\-", r"\\s*[-:]\\s*").replace(
+        r"\\:", r"\\s*[-:]\\s*"
     )
-    return bool(home and away and home in visible_text and away in visible_text
-                and re.search(score_pattern, visible_text))
+    score_match = re.search(score_pattern, visible_text)
+    if not home or not away or score_match is None:
+        return None
+    home_positions = [match.start() for match in re.finditer(re.escape(home), visible_text)]
+    away_positions = [match.start() for match in re.finditer(re.escape(away), visible_text)]
+    score_position = score_match.start()
+    candidates = [
+        (min(home_pos, away_pos, score_position), max(
+            home_pos + len(home), away_pos + len(away), score_match.end()
+        ))
+        for home_pos in home_positions for away_pos in away_positions
+        if max(home_pos + len(home), away_pos + len(away), score_match.end())
+        - min(home_pos, away_pos, score_position) <= max_span
+    ]
+    if not candidates:
+        return None
+    left, right = min(candidates, key=lambda span: span[1] - span[0])
+    snippet = visible_text[max(0, left - 100):min(len(visible_text), right + 100)]
+    return snippet[:400]
 
+
+def page_contains_result(page: bytes, home_team: str, away_team: str, score: str) -> bool:
+    return find_result_context(page, home_team, away_team, score) is not None
 
 def audit_manifest(manifest: Path, output_dir: Path, delay_seconds: float = 0.25) -> dict:
     if delay_seconds < 0:
@@ -133,9 +159,10 @@ def audit_manifest(manifest: Path, output_dir: Path, delay_seconds: float = 0.25
                     audit["fetch_status"] = "fetched"
                     audit["content_bytes"] = len(body)
                     audit["content_sha256"] = hashlib.sha256(body).hexdigest()
-                    audit["matches_expected_teams_and_score"] = page_contains_result(
+                    audit["result_context"] = find_result_context(
                         body, row["home_team"], row["away_team"], row["score"]
                     )
+                    audit["matches_expected_teams_and_score"] = audit["result_context"] is not None
                     if audit["matches_expected_teams_and_score"]:
                         matching_evidence.append(audit)
                 except Exception as exc:
