@@ -309,7 +309,7 @@ def test_wall_clock_rollback_does_not_override_monotonic_transport_elapsed(tmp_p
     assert row["response_received_at_utc"] == earlier.isoformat()
 
 
-def test_monotonic_clock_rollback_is_rejected(tmp_path):
+def test_monotonic_clock_rollback_is_rejected_and_attempt_is_preserved(tmp_path):
     ledger = ResultPollLedger(tmp_path / "polls.sqlite")
     with pytest.raises(ValueError, match="monotonic clock moved backwards"):
         execute_result_poll(
@@ -319,6 +319,29 @@ def test_monotonic_clock_rollback_is_rejected(tmp_path):
             clock=clock_sequence(BASE, BASE + timedelta(seconds=1), BASE + timedelta(seconds=2)),
             provenance=PROVENANCE, monotonic_clock=clock_sequence(10.0, 9.0),
         )
+    row = ledger.attempts("provider-a", "fixture-a")[0]
+    assert row["result_state"] == "poll_error"
+    assert row["error_code"] == "monotonic_clock_moved_backwards"
+    assert row["response_received_at_utc"] == (BASE + timedelta(seconds=1)).isoformat()
+    assert row["raw_payload"] is None
+
+
+@pytest.mark.parametrize("samples", [(float("nan"), 2.0), (1.0, float("inf")), (True, 2.0)])
+def test_invalid_monotonic_sample_preserves_completed_transport_attempt(tmp_path, samples):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    with pytest.raises(ValueError, match="monotonic clock"):
+        execute_result_poll(
+            ledger, provider_id="provider-a", provider_fixture_id="fixture-a",
+            canonical_fixture_id=None, source_endpoint=ENDPOINT,
+            transport=lambda: ResultPollResponse(200, b'{"status":"completed"}', "completed"),
+            clock=clock_sequence(BASE, BASE + timedelta(seconds=1), BASE + timedelta(seconds=2)),
+            provenance=PROVENANCE, monotonic_clock=clock_sequence(*samples),
+        )
+    row = ledger.attempts("provider-a", "fixture-a")[0]
+    assert row["result_state"] == "poll_error"
+    assert row["error_code"] == "invalid_monotonic_clock_sample"
+    assert row["response_received_at_utc"] == (BASE + timedelta(seconds=1)).isoformat()
+    assert row["raw_payload"] is None
 
 
 def test_identical_payload_from_distinct_polls_remains_distinct(tmp_path):
