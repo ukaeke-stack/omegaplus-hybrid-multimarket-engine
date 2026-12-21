@@ -136,7 +136,10 @@ class FixtureDiscoverySnapshotStore:
             db.commit()
         return FixtureDiscoverySnapshot(
             snapshot_id, source_id, stamp, digest,
-            tuple(DiscoveredProviderFixture(x["provider_id"], x["provider_fixture_id"]) for x in normalized),
+            tuple(DiscoveredProviderFixture(
+                x["provider_id"], x["provider_fixture_id"], snapshot_id,
+                x["observation_id"], x["fingerprint"],
+            ) for x in normalized),
             tuple(x["observation_id"] for x in normalized),
         )
 
