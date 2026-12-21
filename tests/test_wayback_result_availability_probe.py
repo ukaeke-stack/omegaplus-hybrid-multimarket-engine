@@ -447,3 +447,24 @@ def test_manifest_requires_unique_header_names(tmp_path):
     )
     with pytest.raises(ValueError, match="unique"):
         MODULE.load_manifest_rows(manifest)
+
+
+def test_result_matcher_rejects_team_name_substrings():
+    page = b"<html><body>Arsenal Women 2 - 1 Chelsea</body></html>"
+    assert not MODULE.page_contains_result(page, "Arsenal", "Chelsea", "2-1")
+
+
+def test_result_matcher_rejects_score_digit_substrings():
+    assert not MODULE.page_contains_result(
+        b"<html><body>Arsenal 12 - 1 Chelsea</body></html>",
+        "Arsenal", "Chelsea", "2-1",
+    )
+    assert not MODULE.page_contains_result(
+        b"<html><body>Arsenal 2 - 10 Chelsea</body></html>",
+        "Arsenal", "Chelsea", "2-1",
+    )
+
+
+def test_result_matcher_accepts_punctuation_around_complete_fixture_tokens():
+    page = b"<html><body><span>Arsenal</span> [2 - 1] <span>Chelsea</span></body></html>"
+    assert MODULE.page_contains_result(page, "Arsenal", "Chelsea", "2-1")
