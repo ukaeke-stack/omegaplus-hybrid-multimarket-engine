@@ -46,7 +46,8 @@ def audit_manifest(manifest: Path, output_dir: Path, delay_seconds: float = 0.25
             missing = [field for field in required if not (row.get(field) or "").strip()]
             if missing:
                 raise ValueError(f"Manifest row missing {missing}: {row}")
-            captures = query_cdx(row["official_result_url"], row["kickoff_utc"])
+            captures = sorted(query_cdx(row["official_result_url"], row["kickoff_utc"]),
+                              key=lambda item: item.get("timestamp", ""))
             evidence = None
             for capture in captures:
                 timestamp = capture["timestamp"]
@@ -80,8 +81,8 @@ def audit_manifest(manifest: Path, output_dir: Path, delay_seconds: float = 0.25
     report = {
         "method": "Wayback CDX capture index plus archived official-page content verification",
         "timestamp_semantics": "capture timestamp is a conservative upper bound, not first publication time",
-        "records": records, "verified_result_pages": sum(bool(x.get("content_sha256")) for x in records),
-        "manifest_rows": len(records), "strict_training_eligible_rows": 0,
+        "records": records, "automated_candidate_pages": sum(bool(x.get("content_sha256")) for x in records),
+        "manual_review_required": True, "manifest_rows": len(records), "strict_training_eligible_rows": 0,
         "training_note": "This pilot alone cannot prove exact first-publication time or historical feature availability."
     }
     (output_dir / "wayback_result_availability_audit.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
