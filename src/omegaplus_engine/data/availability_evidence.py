@@ -124,10 +124,15 @@ class AvailabilityEvidence:
             raise ValueError("provider_processed_at_utc is only valid for PROVIDER_PROCESSED_AT_ONLY")
 
         if self.review_status == "verified":
-            if reviewed is None or not self.reviewer_id or not self.reviewer_id.strip():
+            if reviewed is None or not isinstance(self.reviewer_id, str) or not self.reviewer_id.strip():
                 raise ValueError("verified evidence requires reviewed_at_utc and reviewer_id")
             if reviewed < retrieved:
                 raise ValueError("reviewed_at_utc cannot be before evidence retrieval")
+            if self.subject == "result":
+                for field in ("observed_home_team", "observed_away_team", "observed_score"):
+                    _text(getattr(self, field), field)
+                if self.observed_home_team.casefold() == self.observed_away_team.casefold():
+                    raise ValueError("observed home and away teams cannot be identical")
         elif reviewed is not None or self.reviewer_id is not None:
             raise ValueError("review metadata is only allowed for verified evidence")
 
@@ -138,6 +143,41 @@ class AvailabilityEvidence:
                 raise ValueError("feature_snapshot_sha256 is only valid for feature_snapshot evidence")
         if self.subject == "feature_snapshot" and self.feature_snapshot_sha256 is None:
             raise ValueError("feature_snapshot evidence requires feature_snapshot_sha256")
+
+    def to_dict(self) -> dict[str, str | None]:
+        """Serialize the complete evidence assertion with explicit UTC semantics."""
+        timestamp_fields = (
+            "retrieved_at_utc", "source_published_at_utc", "archive_capture_at_utc",
+            "provider_processed_at_utc", "reviewed_at_utc",
+        )
+        result: dict[str, str | None] = {}
+        for field in self.__dataclass_fields__:
+            value = getattr(self, field)
+            result[field] = value.isoformat() if field in timestamp_fields and value is not None else value
+        return result
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, object]) -> "AvailabilityEvidence":
+        """Restore an evidence assertion from its explicit serialized fields."""
+        if not isinstance(payload, dict):
+            raise ValueError("evidence payload must be an object")
+        allowed = set(cls.__dataclass_fields__)
+        if set(payload) != allowed:
+            raise ValueError("evidence payload has missing or unexpected fields")
+        values = dict(payload)
+        for field in (
+            "retrieved_at_utc", "source_published_at_utc", "archive_capture_at_utc",
+            "provider_processed_at_utc", "reviewed_at_utc",
+        ):
+            value = values[field]
+            if value is not None:
+                if not isinstance(value, str):
+                    raise ValueError(f"{field} must be an ISO-8601 string")
+                try:
+                    values[field] = datetime.fromisoformat(value)
+                except ValueError as exc:
+                    raise ValueError(f"{field} is not a valid ISO-8601 timestamp") from exc
+        return cls(**values)
 
     @property
     def availability_bound_at_utc(self) -> datetime | None:
