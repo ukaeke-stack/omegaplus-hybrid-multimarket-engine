@@ -230,7 +230,7 @@ def test_malformed_transport_return_is_recorded_as_failed_attempt(tmp_path):
     row = ledger.attempts("provider-a", "fixture-a")[0]
     assert row["result_state"] == "poll_error"
     assert row["error_code"] == "invalid_transport_response"
-    assert row["response_received_at_utc"] is None
+    assert row["response_received_at_utc"] == (BASE + timedelta(seconds=2)).isoformat()
     assert row["raw_payload"] is None
 
 
