@@ -400,8 +400,8 @@ def test_cdx_query_rejects_header_missing_required_columns(monkeypatch):
 def test_manifest_rejects_invalid_rows_before_archive_queries(tmp_path, monkeypatch, row, message):
     manifest = tmp_path / "manifest.csv"
     manifest.write_text(
-        "match_id,kickoff_utc,home_team,away_team,score,official_result_url\\n"
-        + row + "\\n",
+        "match_id,kickoff_utc,home_team,away_team,score,official_result_url\n"
+        + row + "\n",
         encoding="utf-8",
     )
     queried = []
@@ -415,8 +415,8 @@ def test_manifest_rejects_duplicate_match_ids_before_network_access(tmp_path, mo
     manifest = tmp_path / "manifest.csv"
     row = "m1,2025-05-11T12:15:00Z,Barcelona,Real Madrid,4-3,https://example.org/m1"
     manifest.write_text(
-        "match_id,kickoff_utc,home_team,away_team,score,official_result_url\\n"
-        + row + "\\n" + row + "\\n",
+        "match_id,kickoff_utc,home_team,away_team,score,official_result_url\n"
+        + row + "\n" + row + "\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(MODULE, "query_cdx", lambda *args, **kwargs: pytest.fail("network query before full validation"))
@@ -426,14 +426,14 @@ def test_manifest_rejects_duplicate_match_ids_before_network_access(tmp_path, mo
 
 def test_manifest_rejects_missing_required_header(tmp_path):
     manifest = tmp_path / "manifest.csv"
-    manifest.write_text("match_id,kickoff_utc,home_team\\nm1,2025-05-11T12:15:00Z,Barcelona\\n")
+    manifest.write_text("match_id,kickoff_utc,home_team\nm1,2025-05-11T12:15:00Z,Barcelona\n")
     with pytest.raises(ValueError, match="missing required columns"):
         MODULE.load_manifest_rows(manifest)
 
 
 def test_manifest_rejects_empty_file_and_invalid_delay(tmp_path):
     manifest = tmp_path / "manifest.csv"
-    manifest.write_text("match_id,kickoff_utc,home_team,away_team,score,official_result_url\\n")
+    manifest.write_text("match_id,kickoff_utc,home_team,away_team,score,official_result_url\n")
     with pytest.raises(ValueError, match="no match rows"):
         MODULE.load_manifest_rows(manifest)
     with pytest.raises(ValueError, match="finite non-negative"):
@@ -443,7 +443,7 @@ def test_manifest_rejects_empty_file_and_invalid_delay(tmp_path):
 def test_manifest_requires_unique_header_names(tmp_path):
     manifest = tmp_path / "manifest.csv"
     manifest.write_text(
-        "match_id,kickoff_utc,home_team,away_team,score,score,official_result_url\\n"
+        "match_id,kickoff_utc,home_team,away_team,score,score,official_result_url\n"
     )
     with pytest.raises(ValueError, match="unique"):
         MODULE.load_manifest_rows(manifest)
