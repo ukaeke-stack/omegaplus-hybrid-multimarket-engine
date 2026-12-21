@@ -140,3 +140,9 @@ def test_evidence_deserializer_rejects_naive_timestamp_strings():
     payload["archive_capture_at_utc"] = "2025-05-11T20:00:00"
     with pytest.raises(ValueError, match="timezone-aware"):
         AvailabilityEvidence.from_dict(payload)
+
+
+
+def test_verified_result_requires_parseable_full_time_score():
+    with pytest.raises(ValueError, match="full-time score"):
+        base(observed_score="Barcelona won")
