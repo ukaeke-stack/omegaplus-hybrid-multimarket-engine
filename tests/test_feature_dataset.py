@@ -98,7 +98,7 @@ def test_feature_dataset_snapshot_excludes_outcome_labels_and_scores():
 
 
 
-def evidence(match_id, capture_day, capture_hour):
+def evidence(match_id, capture_day, capture_hour, *, home="Home FC", away="Away FC", score="2-0"):
     return AvailabilityEvidence(
         evidence_id=f"evidence-{match_id}",
         match_id=match_id,
@@ -113,9 +113,9 @@ def evidence(match_id, capture_day, capture_hour):
         review_status="verified",
         reviewed_at_utc=datetime(2026, 1, 2, tzinfo=timezone.utc),
         reviewer_id="human-reviewer",
-        observed_home_team="Home FC",
-        observed_away_team="Away FC",
-        observed_score="2-0",
+        observed_home_team=home,
+        observed_away_team=away,
+        observed_score=score,
     )
 
 
@@ -127,8 +127,8 @@ def test_point_in_time_builder_excludes_history_not_observed_by_target_kickoff()
     ]
     evidence_by_id = {
         "m1": evidence("m1", 2, 16),  # after m2 kickoff, before m3 kickoff
-        "m2": evidence("m2", 2, 18),  # before m3 kickoff
-        "m3": evidence("m3", 3, 18),
+        "m2": evidence("m2", 2, 18, score="1-2"),  # before m3 kickoff
+        "m3": evidence("m3", 3, 18, home="Away FC", away="Other", score="0-1"),
     }
     dataset = build_v2_feature_dataset(
         rows,
@@ -149,8 +149,8 @@ def test_point_in_time_builder_excludes_targets_without_label_evidence_by_traini
         match("m2", 2, "A", "C", 2, 1),
     ]
     evidence_by_id = {
-        "m1": evidence("m1", 1, 18),
-        "m2": evidence("m2", 6, 18),
+        "m1": evidence("m1", 1, 18, home="A", away="B", score="1-0"),
+        "m2": evidence("m2", 6, 18, home="A", away="C", score="2-1"),
     }
     dataset = build_v2_feature_dataset(
         rows,
@@ -184,8 +184,8 @@ def test_point_in_time_builder_rejects_result_evidence_predating_its_match_kicko
         match("m2", 2, "A", "C", 2, 1),
     ]
     evidence_by_id = {
-        "m1": evidence("m1", 1, 14),  # before the 15:00 kickoff
-        "m2": evidence("m2", 2, 18),
+        "m1": evidence("m1", 1, 14, home="A", away="B", score="1-0"),  # before kickoff
+        "m2": evidence("m2", 2, 18, home="A", away="C", score="2-1"),
     }
     dataset = build_v2_feature_dataset(
         rows,
@@ -225,3 +225,21 @@ def test_point_in_time_builder_rejects_non_mapping_evidence_container():
             availability_evidence=[],
             training_cutoff_utc=datetime(2025, 8, 5, tzinfo=timezone.utc),
         )
+
+
+def test_point_in_time_builder_rejects_evidence_for_wrong_fixture_or_score():
+    rows = [
+        match("m1", 1, "Home FC", "Away FC", 2, 0),
+        match("m2", 2, "Home FC", "Other", 1, 2),
+    ]
+    evidence_by_id = {
+        "m1": evidence("m1", 1, 18, home="Wrong FC", away="Away FC", score="2-0"),
+        "m2": evidence("m2", 2, 18, home="Home FC", away="Other", score="9-0"),
+    }
+    dataset = build_v2_feature_dataset(
+        rows,
+        availability_evidence=evidence_by_id,
+        training_cutoff_utc=datetime(2025, 8, 5, tzinfo=timezone.utc),
+    )
+    assert dataset.examples == ()
+    assert dataset.availability_excluded_targets == 2
