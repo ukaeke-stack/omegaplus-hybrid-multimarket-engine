@@ -21,7 +21,7 @@ from urllib.request import Request, urlopen
 
 CDX_ENDPOINT = "https://web.archive.org/cdx/search/cdx"
 USER_AGENT = "OMEGAPLUS-Research/1.1 (public archival evidence audit)"
-PARSER_VERSION = "1.3.0"
+PARSER_VERSION = "1.4.0"
 
 
 def fetch_bytes(url: str, timeout: int = 20, attempts: int = 3) -> bytes:
