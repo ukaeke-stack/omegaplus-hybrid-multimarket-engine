@@ -11,10 +11,10 @@ from omegaplus_engine.data.api_football import (
     ApiFootballError,
     import_fixture_observations,
 )
-from omegaplus_engine.data.fixture_store import CanonicalFixtureStore
+from omegaplus_engine.data.api_football_result_poller import PROVIDER_ID
 from omegaplus_engine.data.fixture_candidate_registry import FixtureCandidateRegistry
 from omegaplus_engine.data.fixture_discovery import propose_fixture_observations
-from omegaplus_engine.data.api_football_result_poller import PROVIDER_ID
+from omegaplus_engine.data.fixture_store import CanonicalFixtureStore
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -35,7 +35,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--candidate-database",
-        default=os.getenv("OMEGAPLUS_FIXTURE_CANDIDATE_DB", "omegaplus-fixture-candidates.sqlite"),
+        default=os.getenv(
+            "OMEGAPLUS_FIXTURE_CANDIDATE_DB", "omegaplus-fixture-candidates.sqlite"
+        ),
         help="Separate candidate review database",
     )
     parser.add_argument(
