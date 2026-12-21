@@ -822,3 +822,24 @@ source URL and capture token, captures predating kickoff, invalid or nonpositive
 content lengths, and official URLs containing credentials. This prevents a
 reviewed CSV row from changing its source or archive object while retaining a
 previously generated evidence hash.
+
+
+## Expanded nine-fixture Wayback pilot results — 2026-12-21
+
+The nine-row cross-league manifest completed its archive probe successfully
+(run `50872142830`, artifact `17467079030`, parser 1.8.0). Results:
+
+- 9 manifest fixtures; 13 CDX captures returned and examined.
+- 4 fixture rows had at least one archived page matching both expected teams
+  and score; 5 rows had no verified candidate.
+- 0 CDX query errors; 2 archived-page fetch errors (connection refused).
+- 0 rows reached the CDX pagination safety cap.
+- Strict training-eligible rows: 0.
+
+The two added fixtures had no verified result evidence in this sample:
+Juventus–Inter returned no captures; Atlético–Barcelona returned three captures,
+but none passed the current visible-text matching heuristic, and two fetches
+failed transiently. The four matching fixtures remain pending human review.
+This is a curated nine-match pilot, not a representative estimate of Wayback
+coverage or publication-time completeness. The 2 fetch errors remain unknown,
+not negative evidence.
