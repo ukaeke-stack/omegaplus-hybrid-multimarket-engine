@@ -24,13 +24,15 @@ def test_does_not_treat_provider_update_as_result_publication(tmp_path):
     row, = load_statsbomb_open_data(cp, root)
     assert row.kickoff_utc is None
     assert row.result_available_at_utc is None
-    assert row.competition_match_available_utc == datetime(2020, 1, 1, 12, tzinfo=timezone.utc)
+    assert row.competition_match_available_raw == "2020-01-01T12:00:00.000"
+    assert row.match_last_updated_raw == "2019-02-13T10:00:00.000"
 
 def test_explicit_competition_timezone_converts_kickoff(tmp_path):
     cp, root = fixture(tmp_path)
     row, = load_statsbomb_open_data(cp, root, timezone_by_competition={16: "Europe/Madrid"})
     assert row.kickoff_utc == datetime(2019, 2, 12, 19, tzinfo=timezone.utc)
     assert row.result_available_at_utc is None
+    assert row.match_last_updated_raw == "2019-02-13T10:00:00.000"
 
 def test_rejects_non_available_match(tmp_path):
     cp, root = fixture(tmp_path)
