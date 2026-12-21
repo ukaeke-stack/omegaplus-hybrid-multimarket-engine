@@ -346,7 +346,7 @@ def audit_manifest(manifest: Path, output_dir: Path, delay_seconds: float = 0.25
     )
     queue_fields = (
         "match_id", "kickoff_utc", "home_team", "away_team", "expected_score",
-        "official_result_url", "evidence_class", "availability_bound_at_utc",
+        "official_result_url", "retrieved_at_utc", "evidence_class", "availability_bound_at_utc",
         "snapshot_url", "capture_timestamp", "cdx_digest", "content_sha256",
         "content_bytes", "result_context", "parser_version", "review_status",
         "reviewer_id", "reviewed_at_utc", "review_note",
@@ -370,6 +370,7 @@ def audit_manifest(manifest: Path, output_dir: Path, delay_seconds: float = 0.25
                 "away_team": item["away_team"],
                 "expected_score": item["expected_score"],
                 "official_result_url": item["official_result_url"],
+                "retrieved_at_utc": report["generated_at_utc"],
                 "evidence_class": "ARCHIVE_CAPTURE_UPPER_BOUND" if selected else "",
                 "availability_bound_at_utc": selected.get("capture_at_utc", "") if selected else "",
                 "snapshot_url": selected.get("snapshot_url", "") if selected else "",
