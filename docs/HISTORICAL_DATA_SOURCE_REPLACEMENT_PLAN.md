@@ -241,3 +241,34 @@ The next data work is not to train a model. It is to build a manually grounded,
 multi-competition manifest and determine whether archived official pages
 contain reliably parseable result evidence. A separate point-in-time feature
 availability archive is still required.
+
+
+## Typed availability-evidence contract — 2026-12-21
+
+Added `src/omegaplus_engine/data/availability_evidence.py` and
+`tests/test_availability_evidence.py`. The contract records one evidence
+assertion against either a match result or a frozen feature snapshot. It keeps
+four evidence classes distinct:
+
+- `EXPLICIT_PUBLISHED_AT`: source-attributed publication timestamp.
+- `ARCHIVE_CAPTURE_UPPER_BOUND`: the expected content was observed in an
+  archived capture; it was available no later than that capture.
+- `PROVIDER_PROCESSED_AT_ONLY`: provider processing time, not publication time
+  and never sufficient for historical availability.
+- `UNKNOWN`: no defensible availability timestamp.
+
+Each record requires source identity/HTTPS URL, retrieval timestamp, parser
+version and content SHA-256. Archived evidence also requires a capture time.
+Verified records require human reviewer identity and review timestamp.
+Feature-snapshot evidence additionally requires the frozen feature snapshot
+SHA-256. All timestamps are timezone-aware and normalized to UTC.
+
+The `is_usable_by(cutoff)` policy returns true only for human-verified
+explicit-publication or archive-capture evidence whose supported timestamp is
+at or before the forecast cutoff. It intentionally returns false for provider
+processing timestamps, unknown evidence, pending reviews, and rejected
+evidence. This is an evidence contract, not a populated historical ledger:
+no new match has been made training-eligible by adding this code.
+
+The human review timestamp must be at or after retrieval. The evidence content
+timestamp may predate retrieval, as expected for archived historical content.
