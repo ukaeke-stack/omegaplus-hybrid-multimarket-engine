@@ -156,9 +156,9 @@ class ApiFootballFixtureResultPoller:
             raw_payload=body,
             result_state=state,
             provenance={
+                **dict(provenance or {}),
                 "adapter": "api-football-fixture-poller-v1",
                 "transport": "urllib",
-                **dict(provenance or {}),
             },
             error_code=error_code,
             poll_id=poll_id,
@@ -177,11 +177,22 @@ class ApiFootballFixtureResultPoller:
             raise ValueError("provider_fixture_id must be positive")
         if canonical_fixture_id is not None and not canonical_fixture_id.strip():
             raise ValueError("canonical_fixture_id must be non-empty when supplied")
-        if provenance is not None and (
-            not isinstance(provenance, Mapping)
-            or any(not isinstance(k, str) or not isinstance(v, str) for k, v in provenance.items())
-        ):
-            raise ValueError("provenance must be a string-to-string mapping")
+        allowed_provenance = {
+            "discovery_snapshot_id", "fixture_observation_id", "observation_fingerprint",
+        }
+        if provenance is not None:
+            if not isinstance(provenance, Mapping):
+                raise ValueError("provenance must be a mapping")
+            if set(provenance) - allowed_provenance:
+                raise ValueError("provenance contains unsupported fields")
+            if any(
+                not isinstance(k, str) or not isinstance(v, str) or not v or len(v) > 256
+                for k, v in provenance.items()
+            ):
+                raise ValueError("provenance values must be non-empty bounded strings")
+            fingerprint = provenance.get("observation_fingerprint")
+            if fingerprint is not None and not fingerprint.startswith("sha256:"):
+                raise ValueError("observation_fingerprint must be a SHA-256 fingerprint")
 
         query = urlencode({"id": provider_fixture_id})
         endpoint = f"{self.base_url}/fixtures?{query}"
