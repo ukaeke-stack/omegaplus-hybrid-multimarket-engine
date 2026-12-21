@@ -21,8 +21,9 @@ from urllib.request import Request, urlopen
 
 CDX_ENDPOINT = "https://web.archive.org/cdx/search/cdx"
 USER_AGENT = "OMEGAPLUS-Research/1.1 (public archival evidence audit)"
-PARSER_VERSION = "1.5.0"
-CDX_CAPTURE_LIMIT = 100
+PARSER_VERSION = "1.6.0"
+CDX_CAPTURE_PAGE_SIZE = 100
+CDX_MAX_PAGES = 100
 
 
 def fetch_bytes(url: str, timeout: int = 20, attempts: int = 3) -> bytes:
@@ -52,23 +53,57 @@ def parse_aware_utc(value: str) -> datetime:
 
 
 def query_cdx(page_url: str, kickoff_utc: str) -> list[dict[str, str]]:
+    """Retrieve CDX captures with resume-key pagination and explicit safety bounds."""
     kickoff = parse_aware_utc(kickoff_utc)
-    params = [
-        ("url", page_url),
-        ("output", "json"),
-        ("filter", "statuscode:200"),
-        ("filter", "mimetype:text/html"),
+    base_params = [
+        ("url", page_url), ("output", "json"),
+        ("filter", "statuscode:200"), ("filter", "mimetype:text/html"),
         ("from", kickoff.strftime("%Y%m%d%H%M%S")),
-        ("fl", "timestamp,original,mimetype,statuscode,digest,length"),
-        ("collapse", "digest"),
-        ("limit", "100"),
+        # urlkey is required for correct CDX resume-key behavior.
+        ("fl", "urlkey,timestamp,original,mimetype,statuscode,digest,length"),
+        ("collapse", "digest"), ("limit", str(CDX_CAPTURE_PAGE_SIZE)),
+        ("showResumeKey", "true"),
     ]
-    payload = json.loads(fetch_bytes(CDX_ENDPOINT + "?" + urlencode(params)).decode("utf-8"))
-    if not payload:
-        return []
-    header, *rows = payload
-    return [dict(zip(header, row)) for row in rows]
-
+    all_rows: list[dict[str, str]] = []
+    seen_resume_keys: set[str] = set()
+    pages = 0
+    truncated = False
+    resume_key = None
+    while pages < CDX_MAX_PAGES:
+        params = list(base_params)
+        if resume_key:
+            params.append(("resumeKey", resume_key))
+        payload = json.loads(fetch_bytes(CDX_ENDPOINT + "?" + urlencode(params)).decode("utf-8"))
+        if not payload:
+            break
+        header = payload[0]
+        if not isinstance(header, list) or "timestamp" not in header:
+            raise ValueError("Unexpected CDX JSON response header")
+        next_key = None
+        for item in payload[1:]:
+            if not isinstance(item, list) or not item:
+                continue
+            if len(item) == 1 and isinstance(item[0], str):
+                next_key = item[0]
+                continue
+            all_rows.append(dict(zip(header, item)))
+        pages += 1
+        if not next_key:
+            break
+        if next_key in seen_resume_keys:
+            raise RuntimeError("CDX resume key repeated; refusing pagination loop")
+        seen_resume_keys.add(next_key)
+        resume_key = next_key
+    else:
+        truncated = bool(resume_key)
+    all_rows.append({
+        "_cdx_metadata": True,
+        "pages_fetched": str(pages),
+        "page_size": str(CDX_CAPTURE_PAGE_SIZE),
+        "page_limit_reached": str(truncated).lower(),
+        "resume_key_used": str(bool(seen_resume_keys)).lower(),
+    })
+    return all_rows
 
 def _normalise_text(value: str) -> str:
     value = html.unescape(value).casefold()
@@ -127,9 +162,12 @@ def audit_manifest(manifest: Path, output_dir: Path, delay_seconds: float = 0.25
                 raise ValueError(f"Manifest row missing {missing}: {row}")
             kickoff = parse_aware_utc(row["kickoff_utc"])
             cdx_error = None
+            cdx_meta = {}
             try:
+                queried = query_cdx(row["official_result_url"], row["kickoff_utc"])
+                cdx_meta = next((item for item in queried if item.get("_cdx_metadata")), {})
                 captures = sorted(
-                    query_cdx(row["official_result_url"], row["kickoff_utc"]),
+                    [item for item in queried if not item.get("_cdx_metadata")],
                     key=lambda item: item.get("timestamp", ""),
                 )
             except Exception as exc:
@@ -182,8 +220,10 @@ def audit_manifest(manifest: Path, output_dir: Path, delay_seconds: float = 0.25
                 "away_team": row["away_team"],
                 "expected_score": row["score"],
                 "capture_count": len(captures),
-                "capture_limit": CDX_CAPTURE_LIMIT,
-                "capture_limit_reached": len(captures) >= CDX_CAPTURE_LIMIT,
+                "cdx_pages_fetched": int(cdx_meta.get("pages_fetched", "1" if captures else "0")),
+                "cdx_page_size": int(cdx_meta.get("page_size", str(CDX_CAPTURE_PAGE_SIZE))),
+                "cdx_page_limit_reached": cdx_meta.get("page_limit_reached", "false") == "true",
+                "cdx_resume_key_used": cdx_meta.get("resume_key_used", "false") == "true",
                 "captures_examined": len(capture_audits),
                 "cdx_query_error": cdx_error,
                 "matching_capture_count": len(matching_evidence),
@@ -219,8 +259,11 @@ def audit_manifest(manifest: Path, output_dir: Path, delay_seconds: float = 0.25
         "manifest_rows": len(records),
         "captures_returned": sum(item["capture_count"] for item in records),
         "captures_examined": sum(item["captures_examined"] for item in records),
-        "records_at_cdx_capture_limit": sum(item["capture_limit_reached"] for item in records),
-        "cdx_limit_semantics": "A row reaching the 100-capture CDX limit may be truncated; returned captures are not claimed to be exhaustive.",
+        "records_at_cdx_page_limit": sum(item["cdx_page_limit_reached"] for item in records),
+        "cdx_pagination_semantics": (
+            "CDX resume-key pagination uses 100-row pages and a 100-page safety cap. "
+            "Rows reaching that cap are flagged as potentially incomplete."
+        ),
         "matching_capture_pages": sum(item["evidence_found"] for item in records),
         "cdx_query_errors": sum(item["cdx_query_error"] is not None for item in records),
         "fetch_errors": sum(
