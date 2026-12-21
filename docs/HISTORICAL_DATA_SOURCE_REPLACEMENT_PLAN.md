@@ -652,3 +652,39 @@ A targeted source search identified four leads, none yet cleared for ingestion:
 4. **Made In Africa Sport (MIAS)** publicly describes a proprietary database of more than 8,000 historical NPFL matches. This may be a valuable future source, but no open download or reusable data licence is established. Treat as a permission/licensing lead only; do not scrape or acquire.
 
 The current Football Charts archive therefore remains unsuitable as the Nigeria/NPFL historical source. The NPFL gap is recorded explicitly rather than filled with unlicensed or unverifiable data. No paid service or new account has been activated.
+
+
+## Point-in-time gate boundary correction — 2026-12-21
+
+A further code review found an exact-boundary defect in the strict feature builder:
+result evidence whose availability bound equalled the match kickoff was
+previously accepted. A final score cannot be treated as observed at the exact
+kickoff instant. Both target-label and historical-feature checks now require
+the evidence bound to be **strictly later than kickoff**. A regression test
+covers the exact-equality case.
+
+This is a conservative boundary rule; it does not claim actual kickoff and
+scheduled kickoff are identical in every historical source. Rows with
+uncertain kickoff semantics remain subject to source-specific review.
+
+### Expanded archive pilot interpretation
+
+The expanded seven-URL sample produced 10 archived captures and three automated
+text-match candidates. None has been promoted to verified evidence. The
+candidate capture dates are months after their respective matches:
+- Brighton–Arsenal (4 January 2025): first matching observed capture 12 July 2025.
+- Manchester City–Brentford (14 September 2024): observed capture 23 July 2025.
+- Real Madrid–Celta (4 May 2025): observed capture 7 February 2026.
+
+These observations are too late to reconstruct result availability for the
+large intervening periods. They may only support historical feature use for
+forecast cutoffs at or after the respective capture timestamps, after manual
+verification. They cannot be backdated to matchday or treated as publication
+times. Three additional archive fetches timed out; those remain unknown rather
+than negative evidence. The other URL rows yielded no positive match; absence
+of a capture is not proof that a result was unavailable.
+
+The pilot's three candidates are therefore a limited evidence-yield signal,
+not a representative estimate of archive coverage. Continue with a stratified
+sample across competitions/seasons and prioritize sources exposing attributable
+publication timestamps or archives with captures close to match completion.
