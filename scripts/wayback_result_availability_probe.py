@@ -19,9 +19,11 @@ def query_cdx(page_url: str, kickoff_utc: str) -> list[dict[str, str]]:
     kickoff = datetime.fromisoformat(kickoff_utc.replace("Z", "+00:00"))
     if kickoff.tzinfo is None:
         raise ValueError("kickoff_utc must include a timezone")
-    params = {"url": page_url, "output": "json", "filter": "statuscode:200",
-              "filter2": "mimetype:text/html", "from": kickoff.astimezone(timezone.utc).strftime("%Y%m%d"),
-              "fl": "timestamp,original,mimetype,statuscode,digest,length", "collapse": "digest", "limit": "100"}
+    params = [("url", page_url), ("output", "json"), ("filter", "statuscode:200"),
+              ("filter", "mimetype:text/html"),
+              ("from", kickoff.astimezone(timezone.utc).strftime("%Y%m%d%H%M%S")),
+              ("fl", "timestamp,original,mimetype,statuscode,digest,length"),
+              ("collapse", "digest"), ("limit", "100")]
     payload = json.loads(fetch_bytes(CDX_ENDPOINT + "?" + urlencode(params)).decode("utf-8"))
     if not payload:
         return []
