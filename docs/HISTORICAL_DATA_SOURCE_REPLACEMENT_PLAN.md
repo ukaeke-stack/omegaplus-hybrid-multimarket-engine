@@ -747,7 +747,7 @@ the score. These tests do not alter the point-in-time evidence gate.
 
 ## Archive response-size and CDX schema hardening — 2026-12-21
 
-The Wayback retrieval helper now reads at most 20 MiB plus one sentinel byte
+Parser version 1.7.0 includes this hardening. The Wayback retrieval helper now reads at most 20 MiB plus one sentinel byte
 per response and rejects oversized bodies instead of buffering unbounded
 archive responses. The byte ceiling is configurable for tests and callers;
 invalid limits are rejected before network access. Retry handling remains
