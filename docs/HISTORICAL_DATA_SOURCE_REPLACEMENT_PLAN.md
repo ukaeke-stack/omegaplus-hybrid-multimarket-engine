@@ -443,3 +443,47 @@ counts for any subsequent evidence decision. The older parser 1.2.0 output is
 retained only as exploratory coverage information. No automated match has
 been upgraded to human-verified evidence, and strict training eligibility
 remains zero.
+
+
+## Four-fixture pilot result and manual-review queue — 2026-12-21
+
+The latest completed four-fixture pilot used parser version 1.3.0
+(workflow run `50773288158`, artifact `17425512504`). The run passed its
+workflow steps, including tests and network retrieval. The preserved JSON
+report records:
+
+| Fixture | CDX captures | Context matches | Earliest verified capture |
+|---|---:|---:|---|
+| FC Barcelona–Real Madrid, 4–3 | 1 | 0 | None |
+| AFC Bournemouth–Liverpool, 0–2 | 0 | 0 | None |
+| Brighton & Hove Albion–Arsenal, 1–1 | 5 | 4 | 2025-07-12 23:24:50 UTC |
+| Manchester City–Brentford, 2–1 | 1 | 1 | 2025-07-23 08:39:26 UTC |
+
+Total: 7 captures returned and examined, 2 fixtures with at least one
+automated context match, zero CDX query errors and zero fetch errors. The
+positive pages were captured months after their matches. They can only be
+candidate upper-bound evidence for a later forecast cutoff; they do not
+support forecasts made before those captures. The Barcelona page was captured
+but did not expose the expected score in the extracted visible text. The
+Bournemouth URL had no returned CDX capture. Neither outcome proves the score
+was unavailable at the time.
+
+The two positive snippets are promising but remain **pending manual review**.
+The machine parser cannot sign off its own fixture identity or certify that
+the archived page was an authoritative result record. No row has been promoted
+to `review_status=verified`, and strict training eligibility remains zero.
+
+Parser version 1.4.0 adds `availability_evidence_review_queue.csv` to the
+workflow artifact. It emits the earliest automated candidate for each fixture
+with the archived URL, capture timestamp, CDX digest, page-content SHA-256,
+short result context and explicit `pending` status. Fixtures with no positive
+match receive `no_candidate`; this is not a negative availability assertion.
+The full JSON retains all capture-level metadata. The queue intentionally
+leaves reviewer identity and review time blank; a human must inspect the
+archived page before a typed evidence record can be marked verified.
+
+Next: rerun the pilot on parser 1.4.0, inspect both positive archived pages
+and independently verify the exact fixture identity, score and page context.
+Only after a reviewer has completed that step may those records be added to
+the typed evidence ledger. Expand the sample across competitions only after
+the manual-review process proves reliable.
