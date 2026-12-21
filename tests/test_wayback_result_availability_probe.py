@@ -133,3 +133,41 @@ def test_result_context_returns_a_bounded_review_snippet():
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+def test_review_queue_exports_only_pending_candidates_and_no_candidate_rows(tmp_path, monkeypatch):
+    import csv
+
+    manifest = tmp_path / "manifest.csv"
+    manifest.write_text(
+        "match_id,kickoff_utc,home_team,away_team,score,official_result_url\\n"
+        "m1,2025-05-11T12:15:00Z,Barcelona,Real Madrid,4-3,https://example.org/m1\\n"
+        "m2,2025-05-12T12:15:00Z,Arsenal,Chelsea,2-0,https://example.org/m2\\n",
+        encoding="utf-8",
+    )
+    captures = {
+        "https://example.org/m1": [{
+            "timestamp": "20250511130000", "original": "https://example.org/m1",
+            "digest": "digest-m1", "length": "200",
+        }],
+        "https://example.org/m2": [],
+    }
+    monkeypatch.setattr(
+        MODULE, "query_cdx", lambda url, kickoff: captures[url]
+    )
+    monkeypatch.setattr(
+        MODULE, "fetch_bytes",
+        lambda url: b"<html>Barcelona 4-3 Real Madrid full time</html>",
+    )
+    MODULE.audit_manifest(manifest, tmp_path / "out", delay_seconds=0)
+    queue = tmp_path / "out" / "availability_evidence_review_queue.csv"
+    with queue.open(newline="", encoding="utf-8") as stream:
+        rows = list(csv.DictReader(stream))
+    assert len(rows) == 2
+    assert rows[0]["review_status"] == "pending"
+    assert rows[0]["evidence_class"] == "ARCHIVE_CAPTURE_UPPER_BOUND"
+    assert rows[0]["reviewer_id"] == ""
+    assert rows[0]["cdx_digest"] == "digest-m1"
+    assert rows[1]["review_status"] == "no_candidate"
+    assert rows[1]["availability_bound_at_utc"] == ""
