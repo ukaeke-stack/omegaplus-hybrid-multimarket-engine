@@ -67,11 +67,15 @@ def build_v2_feature_dataset(
     if strict_mode and (availability_evidence is None or training_cutoff_utc is None):
         raise ValueError("availability_evidence and training_cutoff_utc must be supplied together")
     if strict_mode and (
-        training_cutoff_utc.tzinfo is None or training_cutoff_utc.utcoffset() is None
+        not isinstance(training_cutoff_utc, datetime)
+        or training_cutoff_utc.tzinfo is None
+        or training_cutoff_utc.utcoffset() is None
     ):
-        raise ValueError("training_cutoff_utc must be timezone-aware")
+        raise ValueError("training_cutoff_utc must be a timezone-aware datetime")
     if strict_mode:
         for key, evidence in availability_evidence.items():
+            if not isinstance(evidence, AvailabilityEvidence):
+                raise ValueError("availability_evidence values must be AvailabilityEvidence records")
             if key != evidence.match_id:
                 raise ValueError("availability evidence mapping key must equal evidence.match_id")
             if evidence.subject != "result":
