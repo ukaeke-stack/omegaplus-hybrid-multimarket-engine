@@ -8,7 +8,7 @@ from omegaplus_engine.models.expected_goals import fit_expected_goals_model
 
 def match(mid, day, home, away, hg, ag, comp="League", retrieved=None):
     kickoff = datetime(2025, 8, day, 15, tzinfo=timezone.utc)
-    observed = retrieved or datetime(2025, 8, min(day + 1, 9), 15, tzinfo=timezone.utc)
+    observed = retrieved or datetime(2025, 8, day + 1, 15, tzinfo=timezone.utc)
     return MatchRecord(mid, kickoff, comp, home, away, hg, ag, "test", observed)
 
 
