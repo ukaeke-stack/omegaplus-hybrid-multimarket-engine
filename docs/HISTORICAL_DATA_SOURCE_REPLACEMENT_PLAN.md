@@ -160,9 +160,10 @@ count. Strict chronological training eligibility remains **zero**.
 
 A new standard-library probe, `scripts/wayback_result_availability_probe.py`,
 queries Internet Archive CDX for captures of official match-result pages after
-kickoff, fetches the archived HTML, and checks whether the page contains both
-team names and the expected score. It records the CDX timestamp, archived URL,
-CDX digest and SHA-256 of the captured content.
+kickoff, fetches the archived HTML, and heuristically checks whether the page contains
+both team names and the expected score. These are automated candidates only;
+manual inspection is required to rule out navigation/footer false positives.
+It records the CDX timestamp, archived URL, CDX digest and SHA-256 of the captured content.
 
 The probe deliberately labels a verified capture time as an **upper bound**:
 it proves that the result content was visible no later than that capture, not
