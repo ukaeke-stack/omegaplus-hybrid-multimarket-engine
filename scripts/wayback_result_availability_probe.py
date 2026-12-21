@@ -79,15 +79,26 @@ def query_cdx(page_url: str, kickoff_utc: str) -> list[dict[str, str]]:
         if not isinstance(payload, list):
             raise ValueError("Unexpected CDX JSON response: expected a list")
         header = payload[0]
-        if not isinstance(header, list) or "timestamp" not in header:
+        if (
+            not isinstance(header, list)
+            or not header
+            or "timestamp" not in header
+            or len(header) != len(set(header))
+        ):
             raise ValueError("Unexpected CDX JSON response header")
         next_key = None
         for item in payload[1:]:
-            if not isinstance(item, list) or not item:
+            if not isinstance(item, list):
+                raise ValueError("Unexpected CDX JSON response row: expected a list")
+            if not item:
                 continue
             if len(item) == 1 and isinstance(item[0], str):
+                if next_key is not None:
+                    raise ValueError("Unexpected CDX JSON response: multiple resume keys")
                 next_key = item[0]
                 continue
+            if len(item) != len(header):
+                raise ValueError("Unexpected CDX JSON response row: field count mismatch")
             all_rows.append(dict(zip(header, item)))
         pages += 1
         if not next_key:
