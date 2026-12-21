@@ -164,13 +164,13 @@ def find_result_context(
         return None
     # Require whole-token team names. Without boundaries, "Arsenal" could
     # match "Arsenal Women" and create a false fixture identity.
-    home_pattern = r"(?<![\\w])" + re.escape(home) + r"(?![\\w])"
-    away_pattern = r"(?<![\\w])" + re.escape(away) + r"(?![\\w])"
+    home_pattern = r"(?<![\w])" + re.escape(home) + r"(?![\w])"
+    away_pattern = r"(?<![\w])" + re.escape(away) + r"(?![\w])"
     home_positions = [match.start() for match in re.finditer(home_pattern, visible_text)]
     away_positions = [match.start() for match in re.finditer(away_pattern, visible_text)]
     # Scores must be complete numeric tokens; a 2-1 target must not match
     # inside 12-1, 2-10, or an unrelated longer number.
-    score_matches = list(re.finditer(r"(?<!\\d)(?:" + score_pattern + r")(?!\\d)", visible_text))
+    score_matches = list(re.finditer(r"(?<!\d)(?:" + score_pattern + r")(?!\d)", visible_text))
     candidates = []
     for home_pos in home_positions:
         for away_pos in away_positions:
