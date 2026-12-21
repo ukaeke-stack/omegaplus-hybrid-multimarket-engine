@@ -128,3 +128,56 @@ Every timestamp needs source, precision, semantics, evidence reference and confi
 ## Current state
 
 This document records a source decision and a safe acquisition plan. The Zenodo archive has been identified from its public catalogue metadata, but the canonical binary has **not** been downloaded, hashed, parsed or imported in this repository. No row counts from an actual downloaded file, no validation results and no increased training eligibility are claimed here.
+
+## Acquisition and independent audit update — 2026-12-21
+
+The pinned Zenodo release was downloaded by GitHub Actions and preserved as the
+workflow artifact `football-charts-zenodo-2026.10` (artifact ID
+`17421546649`, 30-day retention). The audit ran successfully on the branch.
+The independently re-downloaded artifact was inspected locally in this
+engineering session.
+
+Verified integrity:
+- Rows: 76,991; expected rows: 76,991.
+- Competitions: 92; countries: 42.
+- Kickoff UTC present and timezone-aware: 76,986 rows; missing: 5.
+- Published MD5 matches: `0b0a72c2c316e6b7a3f522d2e3fb258f`.
+- Downloaded SHA-256: `08d1a0863d703550fe6e7fb1ef9faed4ea3cea95c664012373b1a1e1f159be10`.
+- Two duplicate rows beyond first occurrences were found across two fixture keys;
+  one duplicate key has conflicting final scores. Both duplicate keys must be
+  quarantined pending reconciliation.
+- 78 goal-time count mismatches, 7 invalid goal-time rows, 2 partial goal-time
+  rows and 85 missing/invalid half-time scores were reported. These are
+  auxiliary-field defects and must not be silently imputed.
+
+The validator now cross-checks the explicit full-time score against home/away
+goal columns and the H/D/A result code, and reports duplicate-key conflicts.
+It estimates 76,984 kickoff-and-score archive candidates before the point-in-time
+availability gate. This is a label-archive candidate count, not a training-row
+count. Strict chronological training eligibility remains **zero**.
+
+## Result-availability evidence pilot
+
+A new standard-library probe, `scripts/wayback_result_availability_probe.py`,
+queries Internet Archive CDX for captures of official match-result pages after
+kickoff, fetches the archived HTML, and checks whether the page contains both
+team names and the expected score. It records the CDX timestamp, archived URL,
+CDX digest and SHA-256 of the captured content.
+
+The probe deliberately labels a verified capture time as an **upper bound**:
+it proves that the result content was visible no later than that capture, not
+when it was first published. No capture is not evidence that a result was
+unavailable. The probe does not independently certify feature availability.
+It requires a curated CSV manifest of official result-page URLs and expected
+scores; it has not yet been run against a real match manifest. No historical
+training eligibility is claimed from this pilot.
+
+Next gates:
+1. Build a small, manually verified official-page manifest spanning several
+   leagues and seasons; verify each URL, fixture identity and score independently.
+2. Run the Wayback probe and manually inspect a sample of captured pages.
+3. Measure evidence yield by competition/season and reject pages with ambiguous
+   fixture identity or score extraction.
+4. Keep exact-publication time and feature-availability time separate. Only
+   introduce conservative, defensible cutoff rules after a documented policy
+   review and chronological tests.
