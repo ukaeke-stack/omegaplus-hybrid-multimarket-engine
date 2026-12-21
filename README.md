@@ -10,9 +10,9 @@ A standalone, evidence-first football modelling platform. The first engineering 
 - Automated tests for the validation split.
 - Football Charts 2026.10 has been acquired as a versioned GitHub Actions artifact and checksum/row-quality audited (76,991 rows; 92 competitions; 42 countries); it has **not** been promoted into the canonical repository data store.
 - The archive lacks per-match first-publication and point-in-time feature evidence. Strict chronological training eligibility remains zero; no historical model training is authorized from this archive yet.
-- An Internet Archive pilot has expanded to six unique fixtures across seven official Premier League and LALIGA URLs, including report pages and match-centre pages. The completed four-fixture baseline found two automated candidates captured months after the matches; both remain pending manual review. The expanded run is in progress. Capture timestamps are upper bounds, not publication times.
+- An Internet Archive pilot covering six unique fixtures across seven official Premier League and LALIGA URLs returned 10 captures, with three automated result-context candidates. All three remain pending manual review; three additional capture fetches timed out. Capture timestamps are upper bounds, not publication times. Strict training eligibility remains zero.
 - Typed availability-evidence and strict feature-dataset gates are implemented, including fixture/score review metadata and deterministic model-input snapshots. No real historical evidence has been approved, so the strict eligible-row count remains zero.
-- A competition profiler now breaks down all 92 competitions by coverage, kickoff completeness and descriptive goal-label prevalence; its JSON report is included in the archive audit artifact.
+- A competition profiler now breaks down all 92 competitions by coverage, kickoff completeness and descriptive goal-label prevalence. Its JSON report is included in the successful archive audit artifact; it confirms the release has no Nigeria NPFL data.
 - No model has been trained, calibrated, or approved for live use.
 
 ## Development sequence
