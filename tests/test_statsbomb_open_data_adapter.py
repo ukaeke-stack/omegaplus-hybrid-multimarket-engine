@@ -13,8 +13,8 @@ def fixture(tmp_path):
     (root / "16.json").write_text(json.dumps([{
         "match_id": 1001, "competition": {"competition_id": 16, "competition_name": "Champions League"},
         "season": {"season_id": 4, "season_name": "2018/2019"}, "match_date": "2019-02-12",
-        "kick_off": "20:00:00.000", "home_team": {"name": "Home FC"},
-        "away_team": {"name": "Away FC"}, "home_score": 2, "away_score": 1,
+        "kick_off": "20:00:00.000", "home_team": {"home_team_name": "Home FC"},
+        "away_team": {"away_team_name": "Away FC"}, "home_score": 2, "away_score": 1,
         "match_status": "available", "last_updated": "2019-02-13T10:00:00.000"
     }]))
     return tmp_path / "competitions.json", root
