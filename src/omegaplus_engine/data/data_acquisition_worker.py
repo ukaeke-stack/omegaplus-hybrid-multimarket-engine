@@ -10,6 +10,7 @@ import time
 
 from omegaplus_engine.data.results_backfill_worker import ResultsBackfillWorker
 from omegaplus_engine.data.statistics_worker import StatisticsBackfillWorker
+from omegaplus_engine.data.prospective_result_worker import ProspectiveResultPollWorker
 
 
 def main() -> int:
