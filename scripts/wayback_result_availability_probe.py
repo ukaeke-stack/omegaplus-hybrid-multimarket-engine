@@ -1,43 +1,81 @@
 #!/usr/bin/env python3
-"""Probe archived official match pages for conservative result-availability evidence."""
+"""Probe archived official match pages for conservative result-availability evidence.
+
+A Wayback capture is evidence that content was observable no later than the
+capture timestamp. It is never treated as the original publication timestamp.
+"""
 from __future__ import annotations
-import argparse, csv, hashlib, html, json, re, time
+
+import argparse
+import csv
+import hashlib
+import html
+import json
+import re
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 CDX_ENDPOINT = "https://web.archive.org/cdx/search/cdx"
-USER_AGENT = "OMEGAPLUS-Research/1.0 (public archival evidence audit)"
+USER_AGENT = "OMEGAPLUS-Research/1.1 (public archival evidence audit)"
+PARSER_VERSION = "1.1.0"
+
 
 def fetch_bytes(url: str, timeout: int = 30) -> bytes:
     request = Request(url, headers={"User-Agent": USER_AGENT})
     with urlopen(request, timeout=timeout) as response:
         return response.read()
 
+
+def parse_aware_utc(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError("kickoff_utc must include an explicit timezone offset")
+    return parsed.astimezone(timezone.utc)
+
+
 def query_cdx(page_url: str, kickoff_utc: str) -> list[dict[str, str]]:
-    kickoff = datetime.fromisoformat(kickoff_utc.replace("Z", "+00:00"))
-    if kickoff.tzinfo is None:
-        raise ValueError("kickoff_utc must include a timezone")
-    params = [("url", page_url), ("output", "json"), ("filter", "statuscode:200"),
-              ("filter", "mimetype:text/html"),
-              ("from", kickoff.astimezone(timezone.utc).strftime("%Y%m%d%H%M%S")),
-              ("fl", "timestamp,original,mimetype,statuscode,digest,length"),
-              ("collapse", "digest"), ("limit", "100")]
+    kickoff = parse_aware_utc(kickoff_utc)
+    params = [
+        ("url", page_url),
+        ("output", "json"),
+        ("filter", "statuscode:200"),
+        ("filter", "mimetype:text/html"),
+        ("from", kickoff.strftime("%Y%m%d%H%M%S")),
+        ("fl", "timestamp,original,mimetype,statuscode,digest,length"),
+        ("collapse", "digest"),
+        ("limit", "100"),
+    ]
     payload = json.loads(fetch_bytes(CDX_ENDPOINT + "?" + urlencode(params)).decode("utf-8"))
     if not payload:
         return []
     header, *rows = payload
     return [dict(zip(header, row)) for row in rows]
 
+
+def _normalise_text(value: str) -> str:
+    value = html.unescape(value).casefold()
+    return re.sub(r"\s+", " ", value).strip()
+
+
 def page_contains_result(page: bytes, home_team: str, away_team: str, score: str) -> bool:
-    text = html.unescape(re.sub(r"<[^>]+>", " ", page.decode("utf-8", errors="replace")))
-    text = re.sub(r"\s+", " ", text).casefold()
-    score = re.sub(r"\s+", "", score).casefold()
-    score_pattern = re.escape(score).replace(r"\-", r"\s*[-:]\s*").replace(r"\:", r"\s*[-:]\s*")
-    return home_team.casefold() in text and away_team.casefold() in text and re.search(score_pattern, text) is not None
+    visible_text = re.sub(r"<[^>]+>", " ", page.decode("utf-8", errors="replace"))
+    visible_text = _normalise_text(visible_text)
+    home = _normalise_text(home_team)
+    away = _normalise_text(away_team)
+    compact_score = re.sub(r"\s+", "", score).casefold()
+    score_pattern = re.escape(compact_score).replace(r"\-", r"\s*[-:]\s*").replace(
+        r"\:", r"\s*[-:]\s*"
+    )
+    return bool(home and away and home in visible_text and away in visible_text
+                and re.search(score_pattern, visible_text))
+
 
 def audit_manifest(manifest: Path, output_dir: Path, delay_seconds: float = 0.25) -> dict:
+    if delay_seconds < 0:
+        raise ValueError("delay_seconds cannot be negative")
     output_dir.mkdir(parents=True, exist_ok=True)
     records = []
     with manifest.open(newline="", encoding="utf-8-sig") as stream:
@@ -46,47 +84,108 @@ def audit_manifest(manifest: Path, output_dir: Path, delay_seconds: float = 0.25
             missing = [field for field in required if not (row.get(field) or "").strip()]
             if missing:
                 raise ValueError(f"Manifest row missing {missing}: {row}")
-            captures = sorted(query_cdx(row["official_result_url"], row["kickoff_utc"]),
-                              key=lambda item: item.get("timestamp", ""))
-            evidence = None
+            kickoff = parse_aware_utc(row["kickoff_utc"])
+            captures = sorted(
+                query_cdx(row["official_result_url"], row["kickoff_utc"]),
+                key=lambda item: item.get("timestamp", ""),
+            )
+            capture_audits = []
+            matching_evidence = []
             for capture in captures:
-                timestamp = capture["timestamp"]
-                snapshot_url = f'https://web.archive.org/web/{timestamp}id_/{capture["original"]}'
+                timestamp = capture.get("timestamp", "")
+                original = capture.get("original") or row["official_result_url"]
+                snapshot_url = f"https://web.archive.org/web/{timestamp}id_/{original}"
+                audit = {
+                    "capture_timestamp": timestamp,
+                    "capture_at_utc": None,
+                    "snapshot_url": snapshot_url,
+                    "cdx_digest": capture.get("digest"),
+                    "cdx_length": capture.get("length"),
+                    "fetch_status": "not_attempted",
+                }
                 try:
+                    capture_dt = datetime.strptime(timestamp, "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
+                    audit["capture_at_utc"] = capture_dt.isoformat()
+                    if capture_dt < kickoff:
+                        audit["fetch_status"] = "rejected_pre_kickoff"
+                        capture_audits.append(audit)
+                        continue
                     body = fetch_bytes(snapshot_url)
+                    audit["fetch_status"] = "fetched"
+                    audit["content_bytes"] = len(body)
+                    audit["content_sha256"] = hashlib.sha256(body).hexdigest()
+                    audit["matches_expected_teams_and_score"] = page_contains_result(
+                        body, row["home_team"], row["away_team"], row["score"]
+                    )
+                    if audit["matches_expected_teams_and_score"]:
+                        matching_evidence.append(audit)
                 except Exception as exc:
-                    records.append({"match_id": row["match_id"], "capture_timestamp": timestamp,
-                                    "snapshot_url": snapshot_url, "fetch_error": str(exc)})
+                    audit["fetch_status"] = "fetch_error"
+                    audit["fetch_error"] = f"{type(exc).__name__}: {exc}"
+                capture_audits.append(audit)
+                if delay_seconds:
                     time.sleep(delay_seconds)
-                    continue
-                if page_contains_result(body, row["home_team"], row["away_team"], row["score"]):
-                    evidence = {
-                        "match_id": row["match_id"], "kickoff_utc": row["kickoff_utc"],
-                        "official_result_url": row["official_result_url"], "home_team": row["home_team"],
-                        "away_team": row["away_team"], "expected_score": row["score"],
-                        "earliest_observed_capture_utc": datetime.strptime(timestamp, "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc).isoformat(),
-                        "capture_timestamp_is_exact_publication_time": False,
-                        "availability_interpretation": "result content is evidenced no later than this archived capture",
-                        "snapshot_url": snapshot_url, "cdx_digest": capture.get("digest"),
-                        "content_sha256": hashlib.sha256(body).hexdigest(), "content_bytes": len(body)
-                    }
-                    break
-                time.sleep(delay_seconds)
-            records.append(evidence or {
-                "match_id": row["match_id"], "kickoff_utc": row["kickoff_utc"],
-                "official_result_url": row["official_result_url"], "capture_count": len(captures),
-                "evidence_found": False,
-                "interpretation": "no archived capture verified; absence is not proof that the result was unavailable"
-            })
+
+            earliest = matching_evidence[0] if matching_evidence else None
+            record = {
+                "match_id": row["match_id"],
+                "kickoff_utc": kickoff.isoformat(),
+                "official_result_url": row["official_result_url"],
+                "home_team": row["home_team"],
+                "away_team": row["away_team"],
+                "expected_score": row["score"],
+                "capture_count": len(captures),
+                "captures_examined": len(capture_audits),
+                "matching_capture_count": len(matching_evidence),
+                "evidence_found": bool(earliest),
+                "capture_audit": capture_audits,
+                "parser_version": PARSER_VERSION,
+            }
+            if earliest:
+                record.update({
+                    "earliest_observed_capture_utc": earliest["capture_at_utc"],
+                    "capture_timestamp_is_exact_publication_time": False,
+                    "availability_interpretation": (
+                        "the expected teams and score were present in the archived page; "
+                        "result content is evidenced no later than this capture"
+                    ),
+                    "snapshot_url": earliest["snapshot_url"],
+                    "cdx_digest": earliest["cdx_digest"],
+                    "content_sha256": earliest["content_sha256"],
+                    "content_bytes": earliest["content_bytes"],
+                })
+            else:
+                record["interpretation"] = (
+                    "no archived capture verified; absence is not proof that the result was unavailable"
+                )
+            records.append(record)
+
     report = {
         "method": "Wayback CDX capture index plus archived official-page content verification",
+        "parser_version": PARSER_VERSION,
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "timestamp_semantics": "capture timestamp is a conservative upper bound, not first publication time",
-        "records": records, "automated_candidate_pages": sum(bool(x.get("content_sha256")) for x in records),
-        "manual_review_required": True, "manifest_rows": len(records), "strict_training_eligible_rows": 0,
-        "training_note": "This pilot alone cannot prove exact first-publication time or historical feature availability."
+        "records": records,
+        "manifest_rows": len(records),
+        "captures_returned": sum(item["capture_count"] for item in records),
+        "captures_examined": sum(item["captures_examined"] for item in records),
+        "matching_capture_pages": sum(item["evidence_found"] for item in records),
+        "fetch_errors": sum(
+            capture["fetch_status"] == "fetch_error"
+            for item in records for capture in item["capture_audit"]
+        ),
+        "manual_review_required": True,
+        "strict_training_eligible_rows": 0,
+        "training_note": (
+            "This probe identifies manual-review candidates only. It cannot prove exact first-publication "
+            "time, feature availability, or strict historical training eligibility."
+        ),
     }
-    (output_dir / "wayback_result_availability_audit.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    (output_dir / "wayback_result_availability_audit.json").write_text(
+        json.dumps(report, indent=2) + "\n", encoding="utf-8"
+    )
     return report
+
 
 def main() -> int:
     parser = argparse.ArgumentParser()
@@ -95,8 +194,9 @@ def main() -> int:
     parser.add_argument("--delay-seconds", type=float, default=0.25)
     args = parser.parse_args()
     report = audit_manifest(args.manifest, args.output_dir, args.delay_seconds)
-    print(json.dumps({k: v for k, v in report.items() if k != "records"}, indent=2))
+    print(json.dumps({key: value for key, value in report.items() if key != "records"}, indent=2))
     return 0
+
 
 if __name__ == "__main__":
     raise SystemExit(main())
