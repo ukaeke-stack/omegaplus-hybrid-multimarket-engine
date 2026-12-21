@@ -8,10 +8,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Sequence
+from typing import Mapping, Sequence
 
 from omegaplus_engine.data.schema_v2 import CanonicalMatchV2, to_feature_match_record
-from omegaplus_engine.data.feature_snapshot import (
+from omegaplus_engine.data.availability_evidence import AvailabilityEvidence\nfrom omegaplus_engine.data.feature_snapshot import (
     FeatureValueSnapshot, build_feature_value_snapshot,
 )
 from omegaplus_engine.data.team_mapping import TeamMapping
@@ -37,6 +37,8 @@ class FeatureDataset:
     input_rows: int
     timestamped_rows: int
     date_only_excluded: int
+    availability_excluded_targets: int = 0
+    availability_excluded_history_observations: int = 0
 
 
 def build_v2_feature_dataset(
@@ -44,6 +46,8 @@ def build_v2_feature_dataset(
     *,
     team_mapping: TeamMapping | None = None,
     window: int = 5,
+    availability_evidence: Mapping[str, AvailabilityEvidence] | None = None,
+    training_cutoff_utc: datetime | None = None,
 ) -> FeatureDataset:
     """Build one pre-match example per timestamped fixture.
 
@@ -58,6 +62,19 @@ def build_v2_feature_dataset(
         raise ValueError("duplicate match_id values are not allowed")
     if isinstance(window, bool) or not isinstance(window, int) or window < 1:
         raise ValueError("window must be a positive integer")
+    strict_mode = availability_evidence is not None or training_cutoff_utc is not None
+    if strict_mode and (availability_evidence is None or training_cutoff_utc is None):
+        raise ValueError("availability_evidence and training_cutoff_utc must be supplied together")
+    if strict_mode and (
+        training_cutoff_utc.tzinfo is None or training_cutoff_utc.utcoffset() is None
+    ):
+        raise ValueError("training_cutoff_utc must be timezone-aware")
+    if strict_mode:
+        for key, evidence in availability_evidence.items():
+            if key != evidence.match_id:
+                raise ValueError("availability evidence mapping key must equal evidence.match_id")
+            if evidence.subject != "result":
+                raise ValueError("feature history requires result availability evidence")
 
     timestamped = [row for row in records if row.date_precision == "timestamp" and row.kickoff_utc is not None]
     legacy_rows = [to_feature_match_record(row) for row in timestamped]
@@ -73,11 +90,31 @@ def build_v2_feature_dataset(
         ))
 
     examples = []
+    availability_excluded_targets = 0
+    availability_excluded_history_observations = 0
     for source, target, home_name, away_name in normalized:
+        if strict_mode:
+            label_evidence = availability_evidence.get(source.match_id)
+            if (
+                label_evidence is None
+                or label_evidence.match_id != source.match_id
+                or not label_evidence.is_usable_by(training_cutoff_utc)
+            ):
+                availability_excluded_targets += 1
+                continue
         history = []
         for historical_source, historical, _, _ in normalized:
             if historical.kickoff_utc >= target.kickoff_utc:
                 continue
+            if strict_mode:
+                history_evidence = availability_evidence.get(historical_source.match_id)
+                if (
+                    history_evidence is None
+                    or history_evidence.match_id != historical_source.match_id
+                    or not history_evidence.is_usable_by(target.kickoff_utc)
+                ):
+                    availability_excluded_history_observations += 1
+                    continue
             history.append(type(historical)(
                 match_id=historical.match_id,
                 kickoff_utc=historical.kickoff_utc,
@@ -120,6 +157,8 @@ def build_v2_feature_dataset(
         input_rows=len(records),
         timestamped_rows=len(timestamped),
         date_only_excluded=len(records) - len(timestamped),
+        availability_excluded_targets=availability_excluded_targets,
+        availability_excluded_history_observations=availability_excluded_history_observations,
     )
 
 
