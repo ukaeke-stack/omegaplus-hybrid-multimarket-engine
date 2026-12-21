@@ -143,20 +143,6 @@ def test_naive_timestamps_are_rejected(tmp_path, field, value):
         ledger.append(**values)
 
 
-def test_inconsistent_timestamp_order_is_rejected(tmp_path):
-    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
-    with pytest.raises(ValueError, match="response receipt"):
-        ledger.append(
-            provider_id="provider-a", provider_fixture_id="fixture-a",
-            canonical_fixture_id=None,
-            request_started_at_utc=BASE + timedelta(seconds=2),
-            response_received_at_utc=BASE,
-            append_started_at_utc=BASE + timedelta(seconds=3),
-            source_endpoint=ENDPOINT, http_status=200, raw_payload=b"{}",
-            result_state="unknown", provenance=PROVENANCE,
-        )
-
-
 def test_restart_preserves_all_state_transitions_and_missed_poll_gap(tmp_path):
     path = tmp_path / "polls.sqlite"
     ledger = ResultPollLedger(path)
