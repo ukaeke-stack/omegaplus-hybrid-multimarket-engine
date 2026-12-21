@@ -145,3 +145,38 @@ class FixtureBindingRegistry:
                 (provider_id, provider_fixture_id),
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def approved_bindings(self, *, provider_id: str) -> tuple[ReviewedFixtureBinding, ...]:
+        """List the latest explicitly approved bindings for one provider.
+
+        This is a reviewed candidate queue, not an automatic fixture discovery
+        feed. Provider IDs and fixture IDs are never inferred from team names.
+        """
+        provider_id = _required(provider_id, "provider_id")
+        with self._connect() as db:
+            keys = db.execute(
+                """SELECT provider_fixture_id, MAX(rowid) AS latest_row
+                FROM fixture_binding_decisions WHERE provider_id=?
+                GROUP BY provider_fixture_id ORDER BY latest_row""",
+                (provider_id,),
+            ).fetchall()
+            rows = []
+            for key in keys:
+                row = db.execute(
+                    "SELECT * FROM fixture_binding_decisions WHERE rowid=?",
+                    (key["latest_row"],),
+                ).fetchone()
+                if row is not None and row["decision"] == "approved":
+                    rows.append(row)
+        return tuple(
+            ReviewedFixtureBinding(
+                provider_id=row["provider_id"],
+                provider_fixture_id=row["provider_fixture_id"],
+                canonical_fixture_id=row["canonical_fixture_id"],
+                reviewer=row["reviewer"],
+                provenance=row["provenance"],
+                decision_id=row["decision_id"],
+                decided_at_utc=row["decided_at_utc"],
+            )
+            for row in rows
+        )
