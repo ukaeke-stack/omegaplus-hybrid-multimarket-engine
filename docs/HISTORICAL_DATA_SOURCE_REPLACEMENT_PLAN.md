@@ -302,3 +302,24 @@ This is a policy-enforcement improvement, not a new source of historical
 availability evidence. No real match has yet been manually reviewed and
 entered into the typed evidence ledger. The Football Charts archive therefore
 still yields **zero verified strict training rows**.
+
+
+## Multi-match pilot expansion — 2026-12-21
+
+The manifest was expanded to four fixtures: the original LALIGA match plus
+three Premier League matches from 2024/25. Fixture identity, final score and
+kickoff were checked against official Premier League match-centre/report
+pages before adding the rows. The first four-row run (workflow 50771963659,
+artifact 17424849724) completed successfully:
+- Manifest rows: 4.
+- CDX captures returned/examined: 1.
+- Captures verifying expected teams and score: 0.
+- Three Premier League match-centre URLs had no CDX captures; the LALIGA
+  capture did not contain the expected team/score text.
+- Strict training eligibility remained zero.
+
+The next pilot revision replaces the three Premier League match-centre URLs
+with their official Premier League match-report articles, which explicitly
+contain the final score and team identities. This tests whether report pages
+have better archive coverage than the match-centre URLs. It remains a
+coverage experiment, not a claim that publication timestamps are available.
