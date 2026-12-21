@@ -1,6 +1,13 @@
+import importlib.util
 import unittest
+from pathlib import Path
 
-from scripts.wayback_result_availability_probe import page_contains_result
+MODULE_PATH = Path(__file__).resolve().parents[1] / "scripts" / "wayback_result_availability_probe.py"
+SPEC = importlib.util.spec_from_file_location("wayback_result_availability_probe", MODULE_PATH)
+MODULE = importlib.util.module_from_spec(SPEC)
+assert SPEC and SPEC.loader
+SPEC.loader.exec_module(MODULE)
+page_contains_result = MODULE.page_contains_result
 
 
 class WaybackEvidenceProbeTests(unittest.TestCase):
