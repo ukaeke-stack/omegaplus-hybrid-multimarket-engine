@@ -2,7 +2,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from omegaplus_engine.data.feature_dataset import build_v2_feature_dataset, snapshot_feature_dataset
+from omegaplus_engine.data.availability_evidence import AvailabilityEvidence\nfrom omegaplus_engine.data.feature_dataset import build_v2_feature_dataset, snapshot_feature_dataset
 from omegaplus_engine.data.schema_v2 import CanonicalMatchV2
 from omegaplus_engine.data.team_mapping import TeamMapping
 
@@ -94,3 +94,81 @@ def test_feature_dataset_snapshot_excludes_outcome_labels_and_scores():
         assert "target_over_2_5" not in example
         assert "home_goals" not in example
         assert "away_goals" not in example
+
+
+
+def evidence(match_id, capture_day, capture_hour):
+    return AvailabilityEvidence(
+        evidence_id=f"evidence-{match_id}",
+        match_id=match_id,
+        subject="result",
+        source_name="Official archived match page",
+        source_url=f"https://example.org/matches/{match_id}",
+        evidence_class="ARCHIVE_CAPTURE_UPPER_BOUND",
+        retrieved_at_utc=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        archive_capture_at_utc=datetime(2025, 8, capture_day, capture_hour, tzinfo=timezone.utc),
+        content_sha256="a" * 64,
+        parser_version="test-1",
+        review_status="verified",
+        reviewed_at_utc=datetime(2026, 1, 2, tzinfo=timezone.utc),
+        reviewer_id="human-reviewer",
+    )
+
+
+def test_point_in_time_builder_excludes_history_not_observed_by_target_kickoff():
+    rows = [
+        match("m1", 1, "Home FC", "Away FC", 2, 0),
+        match("m2", 2, "Home FC", "Away FC", 1, 2),
+        match("m3", 3, "Away FC", "Other", 0, 1),
+    ]
+    evidence_by_id = {
+        "m1": evidence("m1", 2, 16),  # after m2 kickoff, before m3 kickoff
+        "m2": evidence("m2", 2, 18),  # before m3 kickoff
+        "m3": evidence("m3", 3, 18),
+    }
+    dataset = build_v2_feature_dataset(
+        rows,
+        availability_evidence=evidence_by_id,
+        training_cutoff_utc=datetime(2025, 8, 5, tzinfo=timezone.utc),
+    )
+    m2 = next(item for item in dataset.examples if item.match_id == "m2")
+    m3 = next(item for item in dataset.examples if item.match_id == "m3")
+    assert m2.features["home_team"]["overall"]["matches"] == 0
+    assert m3.features["home_team"]["overall"]["matches"] == 2
+    assert dataset.availability_excluded_targets == 0
+    assert dataset.availability_excluded_history_observations == 1
+
+
+def test_point_in_time_builder_excludes_targets_without_label_evidence_by_training_cutoff():
+    rows = [
+        match("m1", 1, "A", "B", 1, 0),
+        match("m2", 2, "A", "C", 2, 1),
+    ]
+    evidence_by_id = {
+        "m1": evidence("m1", 1, 18),
+        "m2": evidence("m2", 6, 18),
+    }
+    dataset = build_v2_feature_dataset(
+        rows,
+        availability_evidence=evidence_by_id,
+        training_cutoff_utc=datetime(2025, 8, 5, tzinfo=timezone.utc),
+    )
+    assert [item.match_id for item in dataset.examples] == ["m1"]
+    assert dataset.availability_excluded_targets == 1
+
+
+def test_point_in_time_builder_requires_evidence_and_cutoff_together():
+    with pytest.raises(ValueError, match="must be supplied together"):
+        build_v2_feature_dataset(
+            [match("m1", 1, "A", "B", 1, 0)],
+            availability_evidence={},
+        )
+
+
+def test_point_in_time_builder_requires_timezone_aware_training_cutoff():
+    with pytest.raises(ValueError, match="timezone-aware"):
+        build_v2_feature_dataset(
+            [match("m1", 1, "A", "B", 1, 0)],
+            availability_evidence={},
+            training_cutoff_utc=datetime(2025, 8, 5),
+        )
