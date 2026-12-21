@@ -843,3 +843,15 @@ failed transiently. The four matching fixtures remain pending human review.
 This is a curated nine-match pilot, not a representative estimate of Wayback
 coverage or publication-time completeness. The 2 fetch errors remain unknown,
 not negative evidence.
+
+
+## Parser false-positive hardening — 2026-12-21
+
+The Wayback result-page matcher is now parser version **1.9.0**. Team names
+must occur as whole tokens, preventing a requested senior-team name from
+matching a longer name such as a women's or reserve-side label. Scores must
+also be complete numeric tokens, preventing a target such as 2–1 from matching
+inside 12–1 or 2–10. These checks reduce false-positive candidate generation;
+they do not establish fixture identity by themselves, and human review remains
+mandatory. Regression tests cover both false-positive classes and punctuation
+around valid team/score tokens. Strict training eligibility remains zero.
