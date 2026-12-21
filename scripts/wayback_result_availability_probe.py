@@ -74,10 +74,10 @@ def query_cdx(page_url: str, kickoff_utc: str) -> list[dict[str, str]]:
         if resume_key:
             params.append(("resumeKey", resume_key))
         payload = json.loads(fetch_bytes(CDX_ENDPOINT + "?" + urlencode(params)).decode("utf-8"))
-        if not payload:
-            break
         if not isinstance(payload, list):
             raise ValueError("Unexpected CDX JSON response: expected a list")
+        if not payload:
+            break
         header = payload[0]
         if (
             not isinstance(header, list)
