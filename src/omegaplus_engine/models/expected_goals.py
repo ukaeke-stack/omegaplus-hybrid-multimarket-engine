@@ -84,9 +84,27 @@ def fit_expected_goals_model(history: Iterable[MatchRecord], *, fit_cutoff_utc: 
     if not math.isfinite(strength) or strength <= 0:
         raise ValueError("prior_strength must be finite and positive")
     cutoff = fit_cutoff_utc.astimezone(timezone.utc)
-    rows = [r for r in history if r.kickoff_utc < cutoff]
+    eligible: list[MatchRecord] = []
+    for index, record in enumerate(history):
+        if not isinstance(record, MatchRecord):
+            raise ValueError(f"history[{index}] must be a MatchRecord")
+        for field, value in (
+            ("kickoff_utc", record.kickoff_utc),
+            ("retrieved_at_utc", record.retrieved_at_utc),
+        ):
+            if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+                raise ValueError(f"history[{index}].{field} must be timezone-aware")
+        kickoff = record.kickoff_utc.astimezone(timezone.utc)
+        retrieved = record.retrieved_at_utc.astimezone(timezone.utc)
+        if retrieved < kickoff:
+            raise ValueError(f"history[{index}].retrieved_at_utc precedes kickoff_utc")
+        # Retrieval time is an observation bound, not a provider publication time.
+        # Exclude outcomes first observed after this model's fit cutoff.
+        if kickoff < cutoff and retrieved < cutoff:
+            eligible.append(record)
+    rows = eligible
     if not rows:
-        raise ValueError("no historical fixtures exist before fit_cutoff_utc")
+        raise ValueError("no historical fixtures with observed results exist before fit_cutoff_utc")
     global_home = sum(r.home_goals for r in rows) / len(rows)
     global_away = sum(r.away_goals for r in rows) / len(rows)
     if global_home <= 0 or global_away <= 0:
