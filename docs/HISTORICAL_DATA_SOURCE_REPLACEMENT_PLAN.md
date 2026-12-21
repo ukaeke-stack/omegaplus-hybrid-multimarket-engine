@@ -350,3 +350,24 @@ processing timestamp alone remains insufficient.
 This is a data-contract and test improvement, not a claim that historical
 evidence has been acquired. The live pilot's negative result remains
 inconclusive, and strict chronological training eligibility remains zero.
+
+
+## Network resilience correction — 2026-12-21
+
+A subsequent rerun of the hardened Wayback probe passed its unit tests but the
+live CDX request timed out. The workflow therefore failed during the external
+network step and did not produce an audit artifact. This is an infrastructure
+failure, not a negative result-availability finding.
+
+Parser version 1.2.0 now retries transient HTTP/network failures with bounded
+backoff and records CDX query failures at the individual manifest-row level.
+A temporary archive outage will therefore produce a durable JSON audit report
+with `cdx_query_error`, rather than aborting before the artifact can be
+preserved. HTTP client/server transient statuses are retried; non-retryable
+HTTP errors remain explicit. Tests cover graceful outage reporting and invalid
+retry configuration.
+
+The workflow is expected to rerun from the updated probe. A completed
+workflow with a recorded CDX query error is classified as **inconclusive
+infrastructure evidence**, not zero capture coverage and not proof of
+non-availability.
