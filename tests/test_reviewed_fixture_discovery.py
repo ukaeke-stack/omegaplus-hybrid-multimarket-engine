@@ -59,4 +59,4 @@ def test_snapshot_excludes_stale_observations_and_out_of_window_kickoffs(tmp_pat
 def test_snapshot_rejects_non_allowlisted_source(tmp_path):
     snapshots = FixtureDiscoverySnapshotStore(tmp_path / "snapshots.sqlite")
     with pytest.raises(ValueError, match="not allowlisted"):
-        snapshots.append(source_id="unknown", retrieved_at_utc=NOW, items=[])
+        snapshots.append(source_id="unknown", captured_at_utc=NOW, items=[])
