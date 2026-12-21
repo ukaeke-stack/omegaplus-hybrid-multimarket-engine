@@ -1,10 +1,16 @@
 import csv
 import json
+import importlib.util
 from pathlib import Path
 
 import pytest
 
-from scripts.compile_availability_review_queue import compile_review_queue
+MODULE_PATH = Path(__file__).resolve().parents[1] / "scripts" / "compile_availability_review_queue.py"
+SPEC = importlib.util.spec_from_file_location("compile_availability_review_queue", MODULE_PATH)
+MODULE = importlib.util.module_from_spec(SPEC)
+assert SPEC and SPEC.loader
+SPEC.loader.exec_module(MODULE)
+compile_review_queue = MODULE.compile_review_queue
 
 FIELDS = [
     "match_id", "kickoff_utc", "home_team", "away_team", "expected_score",
