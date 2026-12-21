@@ -171,3 +171,25 @@ def test_review_queue_exports_only_pending_candidates_and_no_candidate_rows(tmp_
     assert rows[0]["cdx_digest"] == "digest-m1"
     assert rows[1]["review_status"] == "no_candidate"
     assert rows[1]["availability_bound_at_utc"] == ""
+
+
+def test_cdx_capture_limit_is_reported_as_possible_truncation(tmp_path, monkeypatch):
+    manifest = tmp_path / "manifest.csv"
+    manifest.write_text(
+        "match_id,kickoff_utc,home_team,away_team,score,official_result_url\n"
+        "m1,2025-05-11T12:15:00Z,Barcelona,Real Madrid,4-3,https://example.org/m1\n",
+        encoding="utf-8",
+    )
+    captures = [
+        {"timestamp": f"2025051113{i:02d}00", "original": "https://example.org/m1",
+         "digest": f"digest-{i}", "length": "100"}
+        for i in range(MODULE.CDX_CAPTURE_LIMIT)
+    ]
+    monkeypatch.setattr(MODULE, "query_cdx", lambda url, kickoff: captures)
+    monkeypatch.setattr(MODULE, "fetch_bytes", lambda url: b"<html>no matching result</html>")
+    report = MODULE.audit_manifest(manifest, tmp_path / "out", delay_seconds=0)
+    record = report["records"][0]
+    assert record["capture_limit_reached"] is True
+    assert record["capture_limit"] == 100
+    assert report["records_at_cdx_capture_limit"] == 1
+    assert "may be truncated" in report["cdx_limit_semantics"]
