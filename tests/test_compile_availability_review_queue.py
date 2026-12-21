@@ -129,3 +129,16 @@ def test_review_queue_requires_all_columns(tmp_path):
     queue.write_text("match_id,review_status\nmatch-1,pending\n", encoding="utf-8")
     with pytest.raises(ValueError, match="missing required columns"):
         compile_review_queue(queue, tmp_path / "compiled.json")
+
+
+@pytest.mark.parametrize("changes, message", [
+    ({"snapshot_url": "https://web.archive.org/web/20250511200000id_/https://evil.example/"}, "snapshot URL does not match"),
+    ({"content_bytes": "0"}, "content_bytes must be positive"),
+    ({"content_bytes": "not-a-number"}, "invalid content_bytes"),
+    ({"kickoff_utc": "2025-05-11T21:00:00+00:00"}, "archive capture predates kickoff"),
+])
+def test_verified_candidate_binds_archive_metadata_to_fixture(changes, message, tmp_path):
+    queue = tmp_path / "review.csv"
+    write_queue(queue, [row(**changes)])
+    with pytest.raises(ValueError, match=message):
+        compile_review_queue(queue, tmp_path / "compiled.json")
