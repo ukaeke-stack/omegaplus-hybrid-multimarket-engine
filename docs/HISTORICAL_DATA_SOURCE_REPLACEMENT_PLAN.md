@@ -700,3 +700,30 @@ The probe now reports the configured 100-capture CDX limit per manifest row and 
 The Wayback probe now retrieves captures in 100-row pages using the CDX server's `showResumeKey=true` / `resumeKey=` mechanism. The requested field list includes `urlkey`, which the CDX documentation identifies as important for correct resume-key behavior. The probe follows opaque resume keys, rejects repeated keys to avoid an infinite loop, and stops after a configurable 100-page safety cap. Per-match audit records now include pages fetched, page size, whether resume-key pagination was used, and whether the safety cap was reached. Reaching the cap is explicitly reported as potentially incomplete rather than treated as exhaustive.
 
 Regression tests cover multi-page continuation and safety-cap reporting. This improves capture-index completeness but does not change the evidence interpretation: archive capture time remains only an upper bound on public availability, and strict historical training eligibility remains zero. The official CDX server documentation describes resume-key pagination and the requirement to request a resumption key when a query exceeds its limit: https://github.com/internetarchive/wayback/blob/master/wayback-cdx-server/README.md
+
+
+## CDX pagination and bounded retrieval — 2026-12-21
+
+The Wayback probe now uses Internet Archive CDX resume-key pagination instead
+of silently stopping after one 100-capture response. Requests include the
+`urlkey` field, a 100-row page size and `showResumeKey=true`.
+The opaque resume key is passed to the next request until the service returns
+no continuation key or the configured 100-page safety cap is reached.
+
+The audit report records, per manifest row, the number of CDX pages fetched,
+page size, whether a resume key was used and whether the safety cap was
+reached. The aggregate report counts rows that hit the cap. A cap-hit row is
+explicitly potentially incomplete; it must not be represented as exhaustive.
+Repeated resume keys raise an error rather than allowing an infinite request
+loop. Malformed response headers are rejected, while a valid empty response
+is represented as zero pages and zero captures.
+
+Regression coverage now includes two-page continuation, the safety cap,
+repeated resume keys, malformed JSON response shape and empty-result
+semantics. The existing capture timestamp interpretation is unchanged:
+pagination increases retrieval coverage but does not establish first
+publication time or make any match training-eligible.
+
+The next required verification is the live GitHub Actions run on the current
+branch head. Until that run completes, the latest pagination edge-case tests
+are committed but not yet confirmed green.
