@@ -640,3 +640,15 @@ also passed on the duplicate-quarantine implementation. A preceding test
 failure exposed an incomplete test fixture (team identity columns were
 missing); the test fixture was corrected and the full suite passed. No
 production code defect remains from that test failure.
+
+
+## Nigeria / NPFL source discovery — 2026-12-21
+
+A targeted source search identified four leads, none yet cleared for ingestion:
+
+1. **GOAL API** advertises 2,423 NPFL fixtures/results across 2019–2027, including 2,107 finished matches, and a free tier requiring an API key. This is the strongest near-term coverage candidate. However, the public coverage page does not establish historical first-publication timestamps, the full free-tier field limits, or whether the licence permits retaining the response archive and using it to train a predictive product. Do not create an account, request credentials, or ingest until the terms and data-retention rights are reviewed.
+2. **FootyStats NPFL** lists seasons from 2014/15 through 2026/27 and CSV/API data. The page marks the NPFL downloads as Premium, so it is not a free source acquisition. No subscription or paid API call is authorized.
+3. **obalimwe/NPFL-ETL** is a public GitHub repository containing 2024/25 NPFL CSV files and notebooks. Its README describes a manually assembled dataset from web sources, but the repository has no visible licence file. Public visibility is not a reuse licence; exclude it from ingestion pending explicit rights clarification and provenance review.
+4. **Made In Africa Sport (MIAS)** publicly describes a proprietary database of more than 8,000 historical NPFL matches. This may be a valuable future source, but no open download or reusable data licence is established. Treat as a permission/licensing lead only; do not scrape or acquire.
+
+The current Football Charts archive therefore remains unsuitable as the Nigeria/NPFL historical source. The NPFL gap is recorded explicitly rather than filled with unlicensed or unverifiable data. No paid service or new account has been activated.
