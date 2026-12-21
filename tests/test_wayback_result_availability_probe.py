@@ -173,23 +173,53 @@ def test_review_queue_exports_only_pending_candidates_and_no_candidate_rows(tmp_
     assert rows[1]["availability_bound_at_utc"] == ""
 
 
-def test_cdx_capture_limit_is_reported_as_possible_truncation(tmp_path, monkeypatch):
-    manifest = tmp_path / "manifest.csv"
-    manifest.write_text(
-        "match_id,kickoff_utc,home_team,away_team,score,official_result_url\n"
-        "m1,2025-05-11T12:15:00Z,Barcelona,Real Madrid,4-3,https://example.org/m1\n",
-        encoding="utf-8",
-    )
-    captures = [
-        {"timestamp": f"202505{11 + i // 24:02d}{i % 24:02d}0000", "original": "https://example.org/m1",
-         "digest": f"digest-{i}", "length": "100"}
-        for i in range(MODULE.CDX_CAPTURE_LIMIT)
+def test_cdx_query_follows_resume_key_pages(monkeypatch):
+    import json
+    from urllib.parse import parse_qs, urlparse
+
+    responses = [
+        [["urlkey", "timestamp", "original", "mimetype", "statuscode", "digest", "length"],
+         ["example)/", "20250511130000", "https://example.org/m1", "text/html", "200", "d1", "100"],
+         [], ["opaque-resume-token"]],
+        [["urlkey", "timestamp", "original", "mimetype", "statuscode", "digest", "length"],
+         ["example)/", "20250511140000", "https://example.org/m1", "text/html", "200", "d2", "110"]],
     ]
-    monkeypatch.setattr(MODULE, "query_cdx", lambda url, kickoff: captures)
-    monkeypatch.setattr(MODULE, "fetch_bytes", lambda url: b"<html>no matching result</html>")
-    report = MODULE.audit_manifest(manifest, tmp_path / "out", delay_seconds=0)
-    record = report["records"][0]
-    assert record["capture_limit_reached"] is True
-    assert record["capture_limit"] == 100
-    assert report["records_at_cdx_capture_limit"] == 1
-    assert "may be truncated" in report["cdx_limit_semantics"]
+    requested = []
+
+    def fake_fetch(url, **kwargs):
+        requested.append(parse_qs(urlparse(url).query))
+        return json.dumps(responses.pop(0)).encode()
+
+    monkeypatch.setattr(MODULE, "fetch_bytes", fake_fetch)
+    rows = MODULE.query_cdx("https://example.org/m1", "2025-05-11T12:15:00Z")
+    captures = [row for row in rows if not row.get("_cdx_metadata")]
+    meta = next(row for row in rows if row.get("_cdx_metadata"))
+    assert [row["digest"] for row in captures] == ["d1", "d2"]
+    assert meta["pages_fetched"] == "2"
+    assert meta["resume_key_used"] == "true"
+    assert requested[1]["resumeKey"] == ["opaque-resume-token"]
+    assert requested[0]["fl"] == ["urlkey,timestamp,original,mimetype,statuscode,digest,length"]
+
+
+def test_cdx_query_flags_safety_cap(monkeypatch):
+    import json
+    from urllib.parse import parse_qs, urlparse
+
+    header = ["urlkey", "timestamp", "original", "mimetype", "statuscode", "digest", "length"]
+    calls = []
+
+    def fake_fetch(url, **kwargs):
+        query = parse_qs(urlparse(url).query)
+        calls.append(query)
+        return json.dumps([header, ["example)/", "20250511130000", "https://example.org/m1",
+                                   "text/html", "200", "d", "100"], [],
+                           [f"resume-{len(calls)}"]]).encode()
+
+    monkeypatch.setattr(MODULE, "CDX_MAX_PAGES", 2)
+    monkeypatch.setattr(MODULE, "fetch_bytes", fake_fetch)
+    rows = MODULE.query_cdx("https://example.org/m1", "2025-05-11T12:15:00Z")
+    meta = next(row for row in rows if row.get("_cdx_metadata"))
+    assert len(calls) == 2
+    assert meta["pages_fetched"] == "2"
+    assert meta["page_limit_reached"] == "true"
+    assert meta["resume_key_used"] == "true"
