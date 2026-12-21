@@ -590,3 +590,33 @@ prediction, probability calibration or value signal. It also demonstrates
 why a competition allowlist is required: high row counts include lower-tier
 and youth competitions, not just major senior first divisions. Strict
 point-in-time training eligibility remains **zero**.
+
+
+## Competition coverage profile — 2026-12-21
+
+The pinned archive now has a repeatable competition-level profile, generated as
+part of the acquisition workflow and preserved alongside the CSV and integrity
+report. The initial profile of the 76,991-row release reported:
+
+- 92 competition codes across 42 countries.
+- 76,986 timezone-aware kickoff timestamps (99.9935%).
+- 76,991 internally consistent full-time score labels in the profile audit.
+- 39,156 Over 2.5 outcomes, a raw descriptive rate of 50.8579%.
+- 76,906 valid half-time scores and 76,849 complete goal-time sequences.
+
+These are archive-wide descriptive counts, not forecast performance or model
+evidence. The Over 2.5 rate is a mixed-competition aggregate and must not be
+used as a calibrated prior for any specific league without season-aware
+validation. The first competition breakdown shows the archive has 1,140
+Premier League matches over three seasons, but the release contains no Nigeria
+competition. Egypt (781 rows), Morocco (728) and Algeria (720) are present,
+which gives partial North African coverage but not NPFL coverage.
+
+A data-quality correction now quarantines **all rows** for any duplicated
+fixture key from competition profiles, rather than keeping an arbitrary first
+copy. This matters because the validator identified two duplicated fixture
+keys (one conflicting score key). The updated profile reports raw source rows,
+duplicate keys quarantined and rows excluded separately. Rows missing a
+complete fixture key remain in descriptive coverage but are explicitly counted;
+they cannot be safely deduplicated by that key. The profile still reports
+strict point-in-time training eligibility as zero.
