@@ -415,3 +415,31 @@ potential result-bearing captures. Continue with a broader, carefully curated
 sample only after adding manual archived-page review and preserving enough
 source content for an auditable reviewer to confirm fixture identity and
 score. Strict chronological training eligibility remains zero.
+
+
+## Local-context parser and official URL coverage check — 2026-12-21
+
+The archived-page matcher is now parser 1.3.0. It strips script/style blocks,
+then requires the expected home team, away team and score to occur within a
+single bounded text window. It records a short context snippet with each
+candidate so a reviewer can inspect why the heuristic matched, without
+preserving full third-party page bodies. Regression tests reject pages where
+the names and score are scattered far apart.
+
+A separate test-driven hardening pass added bounded retries for transient
+network errors, per-row CDX query error recording, explicit validation of
+point-in-time evidence mappings, and a parseable full-time-score requirement
+for human-verified result evidence.
+
+The official Premier League match-centre URLs were checked as an alternative
+to the official match-report URLs. The match-centre URLs returned no CDX
+captures in the pilot window, so the manifest was restored to the official
+report URLs that had previously yielded archived captures. This is a measured
+coverage choice, not a claim that report URLs are intrinsically better sources.
+
+The new parser 1.3.0 run against the restored report-URL manifest is in progress
+at time of this update. Its outcome supersedes the broad parser 1.2.0 heuristic
+counts for any subsequent evidence decision. The older parser 1.2.0 output is
+retained only as exploratory coverage information. No automated match has
+been upgraded to human-verified evidence, and strict training eligibility
+remains zero.
