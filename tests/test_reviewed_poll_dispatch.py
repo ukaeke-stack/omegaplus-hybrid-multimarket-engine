@@ -16,8 +16,8 @@ class FakePoller:
     def __init__(self):
         self.calls = []
 
-    def poll_fixture(self, fixture_id, *, canonical_fixture_id=None):
-        self.calls.append((fixture_id, canonical_fixture_id))
+    def poll_fixture(self, fixture_id, *, canonical_fixture_id=None, provenance=None):
+        self.calls.append((fixture_id, canonical_fixture_id, provenance))
         return {"fixture": fixture_id, "canonical": canonical_fixture_id}
 
 
@@ -53,7 +53,7 @@ def test_enabled_dispatch_requires_exact_approved_binding(tmp_path):
         enabled=True, registry=registry, poller=poller,
     )
     assert [item.status for item in outcomes] == ["polled", "unreviewed_or_revoked"]
-    assert poller.calls == [("123", "match-abc")]
+    assert poller.calls == [("123", "match-abc", {})]
 
 
 def test_revocation_blocks_later_dispatch(tmp_path):
