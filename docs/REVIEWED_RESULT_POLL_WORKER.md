@@ -74,3 +74,14 @@ skipped; this integration does not automatically approve bindings.
 
 This stage has not been enabled against a live provider account as part of this
 change. It remains disabled unless an operator explicitly sets the flag.
+
+
+### Discovery-to-poll provenance linkage
+
+Each snapshot candidate now carries its immutable discovery snapshot ID, source
+fixture-observation ID, and observation fingerprint into the reviewed dispatcher.
+For every actual HTTP attempt, the result-poll ledger stores these values in its
+provenance JSON alongside the adapter and transport identifiers. This makes a
+poll auditable back to the exact fixture observation that admitted it to the
+candidate batch. It does not establish when a final result first became public
+and must not be treated as publication-time evidence.
