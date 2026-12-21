@@ -182,3 +182,23 @@ Next gates:
 4. Keep exact-publication time and feature-availability time separate. Only
    introduce conservative, defensible cutoff rules after a documented policy
    review and chronological tests.
+
+## First official-page archive pilot — initiated 2026-12-21
+
+A one-match pilot manifest is now committed at
+`data/availability_evidence/wayback_pilot_manifest.csv`. It uses the official
+LALIGA match page for FC Barcelona 4–3 Real Madrid, 11 May 2025, with the
+published 14:15 CEST kickoff converted to 12:15 UTC. This page is a controlled
+test case, not a representative sample of leagues or seasons.
+
+Remote workflow:
+- `.github/workflows/wayback-result-availability-pilot.yml`
+- Runs the probe unit tests, queries Internet Archive CDX, fetches candidate
+  archived official-page HTML, and preserves the JSON audit report.
+- Run ID at time of writing: `50767951743` (queued; outcome not yet known).
+
+A positive result will be only a candidate for manual review. It will not
+automatically establish exact publication time, feature availability, or
+training eligibility. The manifest should be expanded only after the captured
+page's fixture identity, final score, capture timestamp and page content are
+manually checked.
