@@ -67,15 +67,28 @@ def compile_review_queue(queue_path: Path, output_path: Path) -> dict:
             continue
         if row["evidence_class"] != "ARCHIVE_CAPTURE_UPPER_BOUND":
             raise ValueError(f"Verified row {line_number} has unsupported evidence_class")
-        if not row["snapshot_url"].startswith("https://web.archive.org/web/"):
-            raise ValueError(f"Verified row {line_number} has invalid Wayback snapshot URL")
+        official_url = urlparse(row["official_result_url"])
+        if official_url.scheme != "https" or not official_url.netloc or official_url.username or official_url.password:
+            raise ValueError(f"Verified row {line_number} has an invalid official result URL")
         if not row["cdx_digest"].strip() or not row["result_context"].strip():
             raise ValueError(f"Verified row {line_number} is missing CDX digest or reviewed result context")
+        try:
+            content_bytes = int(row["content_bytes"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Verified row {line_number} has invalid content_bytes") from exc
+        if content_bytes <= 0:
+            raise ValueError(f"Verified row {line_number} content_bytes must be positive")
         retrieved_at = aware_utc(row["retrieved_at_utc"], "retrieved_at_utc")
         capture_at = aware_utc(row["availability_bound_at_utc"], "availability_bound_at_utc")
+        kickoff_at = aware_utc(row["kickoff_utc"], "kickoff_utc")
         capture_token = capture_at.strftime("%Y%m%d%H%M%S")
         if capture_token != row["capture_timestamp"]:
             raise ValueError(f"Verified row {line_number} capture timestamp does not match its UTC bound")
+        if capture_at < kickoff_at:
+            raise ValueError(f"Verified row {line_number} archive capture predates kickoff")
+        expected_snapshot = "https://web.archive.org/web/" + capture_token + "id_/" + row["official_result_url"]
+        if row["snapshot_url"] != expected_snapshot:
+            raise ValueError(f"Verified row {line_number} snapshot URL does not match its source and capture")
         evidence = AvailabilityEvidence(
             evidence_id=f"wayback:{match_id}:{capture_token}",
             match_id=match_id,
