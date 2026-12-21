@@ -11,12 +11,13 @@ import csv
 import hashlib
 import html
 import json
+import math
 import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
 
 CDX_ENDPOINT = "https://web.archive.org/cdx/search/cdx"
@@ -183,18 +184,47 @@ def find_result_context(
 def page_contains_result(page: bytes, home_team: str, away_team: str, score: str) -> bool:
     return find_result_context(page, home_team, away_team, score) is not None
 
+def load_manifest_rows(manifest: Path) -> list[dict[str, str]]:
+    """Validate the complete manifest before making any archive requests."""
+    required = ("match_id", "kickoff_utc", "home_team", "away_team", "score", "official_result_url")
+    with manifest.open(newline="", encoding="utf-8-sig") as stream:
+        reader = csv.DictReader(stream)
+        if reader.fieldnames is None or len(reader.fieldnames) != len(set(reader.fieldnames)):
+            raise ValueError("Manifest must have a unique, non-empty CSV header")
+        missing_columns = [field for field in required if field not in reader.fieldnames]
+        if missing_columns:
+            raise ValueError(f"Manifest missing required columns: {missing_columns}")
+        rows = list(reader)
+    if not rows:
+        raise ValueError("Manifest contains no match rows")
+    seen_ids: set[str] = set()
+    validated = []
+    for line_number, row in enumerate(rows, start=2):
+        missing = [field for field in required if not (row.get(field) or "").strip()]
+        if missing:
+            raise ValueError(f"Manifest row {line_number} missing required values: {missing}")
+        match_id = row["match_id"].strip()
+        if match_id in seen_ids:
+            raise ValueError(f"Manifest row {line_number} duplicates match_id {match_id!r}")
+        seen_ids.add(match_id)
+        parse_aware_utc(row["kickoff_utc"].strip())
+        if re.fullmatch(r"\\d+\\s*[-:]\\s*\\d+", row["score"].strip()) is None:
+            raise ValueError(f"Manifest row {line_number} has invalid full-time score")
+        parsed_url = urlparse(row["official_result_url"].strip())
+        if parsed_url.scheme != "https" or not parsed_url.netloc or parsed_url.username or parsed_url.password:
+            raise ValueError(f"Manifest row {line_number} requires an absolute HTTPS result URL")
+        validated.append({key: value.strip() if isinstance(value, str) else value for key, value in row.items()})
+    return validated
+
+
 def audit_manifest(manifest: Path, output_dir: Path, delay_seconds: float = 0.25) -> dict:
-    if delay_seconds < 0:
-        raise ValueError("delay_seconds cannot be negative")
+    if isinstance(delay_seconds, bool) or not isinstance(delay_seconds, (int, float)) or not math.isfinite(delay_seconds) or delay_seconds < 0:
+        raise ValueError("delay_seconds must be a finite non-negative number")
+    rows = load_manifest_rows(manifest)
     output_dir.mkdir(parents=True, exist_ok=True)
     records = []
-    with manifest.open(newline="", encoding="utf-8-sig") as stream:
-        for row in csv.DictReader(stream):
-            required = ("match_id", "kickoff_utc", "home_team", "away_team", "score", "official_result_url")
-            missing = [field for field in required if not (row.get(field) or "").strip()]
-            if missing:
-                raise ValueError(f"Manifest row missing {missing}: {row}")
-            kickoff = parse_aware_utc(row["kickoff_utc"])
+    for row in rows:
+        kickoff = parse_aware_utc(row["kickoff_utc"])
             cdx_error = None
             cdx_meta = {}
             try:
@@ -327,10 +357,11 @@ def audit_manifest(manifest: Path, output_dir: Path, delay_seconds: float = 0.25
         writer = csv.DictWriter(stream, fieldnames=queue_fields)
         writer.writeheader()
         for item in records:
-            candidates = [
-                capture for capture in item["capture_audit"]
-                if capture.get("matches_expected_teams_and_score")
-            ]
+            candidates = sorted(
+                (capture for capture in item["capture_audit"]
+                 if capture.get("matches_expected_teams_and_score")),
+                key=lambda capture: capture.get("capture_timestamp", ""),
+            )
             selected = candidates[0] if candidates else None
             writer.writerow({
                 "match_id": item["match_id"],
