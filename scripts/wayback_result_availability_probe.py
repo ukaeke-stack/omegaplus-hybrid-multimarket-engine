@@ -89,26 +89,26 @@ def find_result_context(
     score_pattern = re.escape(compact_score).replace(r"\-", r"\s*[-:]\s*").replace(
         r"\:", r"\s*[-:]\s*"
     )
-    score_match = re.search(score_pattern, visible_text)
-    if not home or not away or score_match is None:
+    if not home or not away:
         return None
     home_positions = [match.start() for match in re.finditer(re.escape(home), visible_text)]
     away_positions = [match.start() for match in re.finditer(re.escape(away), visible_text)]
-    score_position = score_match.start()
-    candidates = [
-        (min(home_pos, away_pos, score_position), max(
-            home_pos + len(home), away_pos + len(away), score_match.end()
-        ))
-        for home_pos in home_positions for away_pos in away_positions
-        if max(home_pos + len(home), away_pos + len(away), score_match.end())
-        - min(home_pos, away_pos, score_position) <= max_span
-    ]
+    score_matches = list(re.finditer(score_pattern, visible_text))
+    candidates = []
+    for home_pos in home_positions:
+        for away_pos in away_positions:
+            for score_match in score_matches:
+                left = min(home_pos, away_pos, score_match.start())
+                right = max(
+                    home_pos + len(home), away_pos + len(away), score_match.end()
+                )
+                if right - left <= max_span:
+                    candidates.append((left, right))
     if not candidates:
         return None
     left, right = min(candidates, key=lambda span: span[1] - span[0])
     snippet = visible_text[max(0, left - 100):min(len(visible_text), right + 100)]
     return snippet[:400]
-
 
 def page_contains_result(page: bytes, home_team: str, away_team: str, score: str) -> bool:
     return find_result_context(page, home_team, away_team, score) is not None
