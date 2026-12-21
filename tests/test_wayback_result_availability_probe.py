@@ -96,10 +96,10 @@ def test_cdx_network_failure_is_recorded_without_losing_audit_report(tmp_path, m
         encoding="utf-8",
     )
 
-    def fail_query(*args, **kwargs):
+    def fail_fetch(*args, **kwargs):
         raise urllib.error.URLError("temporary archive timeout")
 
-    monkeypatch.setattr(MODULE, "query_cdx", fail_query)
+    monkeypatch.setattr(MODULE, "fetch_bytes", fail_fetch)
     report = MODULE.audit_manifest(manifest, tmp_path / "report", delay_seconds=0)
     assert report["cdx_query_errors"] == 1
     assert report["captures_returned"] == 0
