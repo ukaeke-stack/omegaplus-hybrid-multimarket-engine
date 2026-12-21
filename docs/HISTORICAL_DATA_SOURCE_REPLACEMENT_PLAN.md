@@ -760,3 +760,21 @@ instead of being partially accepted as capture evidence. Tests cover oversized
 responses, invalid size limits, missing columns, non-string fields and invalid
 timestamps. These are retrieval-integrity safeguards only; they do not change
 the meaning of archive timestamps or strict training eligibility.
+
+
+## Evidence manifest preflight validation — parser 1.8.0
+
+The Wayback probe now validates the entire CSV manifest before making any
+archive requests. It requires the complete unique header, at least one data
+row, non-empty required fields, unique match IDs, timezone-aware kickoff
+timestamps, syntactically valid full-time scores, and absolute HTTPS result
+URLs without embedded credentials. Invalid or duplicate rows fail before
+network access, preventing a partially executed audit from silently omitting
+bad manifest entries. Delay values must be finite and non-negative.
+
+The review-queue export explicitly selects the earliest matching capture by
+capture timestamp. Automated candidates remain pending; missing candidates
+remain no_candidate. Neither state constitutes human verification or training
+eligibility. Regression tests cover malformed headers, duplicate IDs, invalid
+scores, insecure URLs, timezone omissions, empty manifests and invalid delay
+values.
