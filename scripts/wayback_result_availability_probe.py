@@ -21,7 +21,7 @@ from urllib.request import Request, urlopen
 
 CDX_ENDPOINT = "https://web.archive.org/cdx/search/cdx"
 USER_AGENT = "OMEGAPLUS-Research/1.1 (public archival evidence audit)"
-PARSER_VERSION = "1.6.0"
+PARSER_VERSION = "1.6.1"
 CDX_CAPTURE_PAGE_SIZE = 100
 CDX_MAX_PAGES = 100
 
