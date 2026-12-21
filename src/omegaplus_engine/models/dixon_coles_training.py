@@ -97,7 +97,13 @@ def fit_dixon_coles_rho(
     ineligible rows are rejected rather than silently dropped.
     """
     cutoff = _utc(fit_cutoff_utc, "fit_cutoff_utc")
-    if isinstance(tolerance, bool) or not math.isfinite(float(tolerance)) or float(tolerance) <= 0:
+    if isinstance(tolerance, bool):
+        raise ValueError("tolerance must be finite and positive")
+    try:
+        tolerance_value = float(tolerance)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("tolerance must be finite and positive") from exc
+    if not math.isfinite(tolerance_value) or tolerance_value <= 0:
         raise ValueError("tolerance must be finite and positive")
     if isinstance(max_iterations, bool) or not isinstance(max_iterations, int) or max_iterations < 1:
         raise ValueError("max_iterations must be a positive integer")
@@ -115,6 +121,8 @@ def fit_dixon_coles_rho(
         seen.add(row.match_id)
         kickoff = _utc(row.kickoff_utc, f"examples[{index}].kickoff_utc")
         available = _utc(row.result_available_at_utc, f"examples[{index}].result_available_at_utc")
+        if available < kickoff:
+            raise ValueError(f"example {row.match_id} result availability cannot precede kickoff")
         if kickoff >= cutoff or available >= cutoff:
             raise ValueError(f"example {row.match_id} is not strictly available before fit cutoff")
         for name, goals in (("home_goals", row.home_goals), ("away_goals", row.away_goals)):
@@ -131,6 +139,13 @@ def fit_dixon_coles_rho(
         ))
 
     training = tuple(normalized)
+    low_score_rows = sum(
+        (row.home_goals, row.away_goals) in {(0, 0), (0, 1), (1, 0), (1, 1)}
+        for row in training
+    )
+    if low_score_rows == 0:
+        raise ValueError("rho is not identifiable without low-score observations")
+
     lower = max(
         max(-1.0 / row.home_expected_goals, -1.0 / row.away_expected_goals)
         for row in training
@@ -154,7 +169,7 @@ def fit_dixon_coles_rho(
     f1, f2 = _objective(training, x1), _objective(training, x2)
     iterations = 0
     for iterations in range(1, max_iterations + 1):
-        if right - left <= float(tolerance):
+        if right - left <= tolerance_value:
             break
         if f1 < f2:
             left, x1, f1 = x1, x2, f2
@@ -164,6 +179,9 @@ def fit_dixon_coles_rho(
             right, x2, f2 = x2, x1, f1
             x1 = right - ratio * (right - left)
             f1 = _objective(training, x1)
+
+    if right - left > tolerance_value:
+        raise ArithmeticError("rho optimizer did not converge within max_iterations")
 
     rho = (left + right) / 2.0
     score = _objective(training, rho)
