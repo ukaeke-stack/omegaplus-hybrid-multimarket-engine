@@ -14,6 +14,7 @@ from omegaplus_engine.data.api_football import (
 from omegaplus_engine.data.fixture_store import CanonicalFixtureStore
 from omegaplus_engine.data.fixture_candidate_registry import FixtureCandidateRegistry
 from omegaplus_engine.data.fixture_discovery import propose_fixture_observations
+from omegaplus_engine.data.api_football_result_poller import PROVIDER_ID
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -77,7 +78,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             report["candidate_proposals"] = proposed
             report["pending_review_count"] = len(
-                candidates.pending(provider_id="api-football")
+                candidates.pending(provider_id=PROVIDER_ID)
             )
     except (ApiFootballError, OSError, ValueError) as exc:
         print(f"API-Football fixture import failed: {exc}", file=sys.stderr)
