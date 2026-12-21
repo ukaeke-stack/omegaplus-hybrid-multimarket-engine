@@ -265,3 +265,25 @@ def test_cdx_query_reports_empty_result_without_claiming_truncation(monkeypatch)
     assert meta["pages_fetched"] == "0"
     assert meta["page_limit_reached"] == "false"
     assert meta["resume_key_used"] == "false"
+
+
+def test_cdx_query_rejects_malformed_capture_row(monkeypatch):
+    import json
+    import pytest
+
+    header = ["urlkey", "timestamp", "original"]
+    payload = [header, ["key", "20250511130000"]]
+    monkeypatch.setattr(MODULE, "fetch_bytes", lambda *args, **kwargs: json.dumps(payload).encode())
+    with pytest.raises(ValueError, match="field count mismatch"):
+        MODULE.query_cdx("https://example.org/m1", "2025-05-11T12:15:00Z")
+
+
+def test_cdx_query_rejects_multiple_resume_keys_in_one_page(monkeypatch):
+    import json
+    import pytest
+
+    header = ["urlkey", "timestamp"]
+    payload = [header, [], ["resume-a"], ["resume-b"]]
+    monkeypatch.setattr(MODULE, "fetch_bytes", lambda *args, **kwargs: json.dumps(payload).encode())
+    with pytest.raises(ValueError, match="multiple resume keys"):
+        MODULE.query_cdx("https://example.org/m1", "2025-05-11T12:15:00Z")
