@@ -855,3 +855,15 @@ inside 12–1 or 2–10. These checks reduce false-positive candidate generation
 they do not establish fixture identity by themselves, and human review remains
 mandatory. Regression tests cover both false-positive classes and punctuation
 around valid team/score tokens. Strict training eligibility remains zero.
+
+
+## Senior-team identity guard — 2026-12-21
+
+Parser version **1.10.0** adds explicit squad-qualifier exclusion after
+whole-token matching. A team token followed by common qualifiers such as
+Women, U17/U18/U19/U21/U23, Reserves, Academy, Youth, II or B no longer
+qualifies as the requested senior side. Word boundaries alone cannot make
+this distinction: "Arsenal" is a whole word in "Arsenal Women", but the
+fixture identity is different. Tests cover qualifiers on either side of a
+score. This remains a conservative text heuristic; manual review is still
+required and strict training eligibility remains zero.
