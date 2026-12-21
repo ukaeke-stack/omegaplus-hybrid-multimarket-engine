@@ -79,15 +79,15 @@ def find_result_context(
 ) -> str | None:
     """Return a short visible-text window containing both teams and the score."""
     decoded = page.decode("utf-8", errors="replace")
-    decoded = re.sub(r"<(script|style)\\b[^>]*>.*?</\\1\\s*>", " ", decoded,
+    decoded = re.sub(r"<(script|style)\b[^>]*>.*?</\1\s*>", " ", decoded,
                      flags=re.IGNORECASE | re.DOTALL)
     visible_text = re.sub(r"<[^>]+>", " ", decoded)
     visible_text = _normalise_text(visible_text)
     home = _normalise_text(home_team)
     away = _normalise_text(away_team)
-    compact_score = re.sub(r"\\s+", "", score).casefold()
-    score_pattern = re.escape(compact_score).replace(r"\\-", r"\\s*[-:]\\s*").replace(
-        r"\\:", r"\\s*[-:]\\s*"
+    compact_score = re.sub(r"\s+", "", score).casefold()
+    score_pattern = re.escape(compact_score).replace(r"\-", r"\s*[-:]\s*").replace(
+        r"\:", r"\s*[-:]\s*"
     )
     score_match = re.search(score_pattern, visible_text)
     if not home or not away or score_match is None:
