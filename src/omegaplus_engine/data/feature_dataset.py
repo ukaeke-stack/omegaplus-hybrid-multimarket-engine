@@ -66,6 +66,8 @@ def build_v2_feature_dataset(
     strict_mode = availability_evidence is not None or training_cutoff_utc is not None
     if strict_mode and (availability_evidence is None or training_cutoff_utc is None):
         raise ValueError("availability_evidence and training_cutoff_utc must be supplied together")
+    if strict_mode and not isinstance(availability_evidence, Mapping):
+        raise ValueError("availability_evidence must be a mapping of match IDs to evidence records")
     if strict_mode and (
         not isinstance(training_cutoff_utc, datetime)
         or training_cutoff_utc.tzinfo is None
