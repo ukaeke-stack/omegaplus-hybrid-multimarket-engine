@@ -121,3 +121,44 @@ def test_revoked_binding_is_not_selected_on_next_run(tmp_path):
     second = worker.run_once()
     assert second.status == "no_approved_bindings"
     assert calls == [("123", "canonical-123")]
+
+
+def test_worker_persists_rotation_across_process_restart(tmp_path):
+    clock, calls = Clock(), []
+    registry = FixtureBindingRegistry(tmp_path / "bindings.sqlite")
+    approve(registry, "123", "canonical-123")
+    approve(registry, "456", "canonical-456")
+    first_worker = make_worker(tmp_path, clock, calls)
+    first = first_worker.run_once()
+    clock.advance(60)
+    restarted_worker = make_worker(tmp_path, clock, calls)
+    second = restarted_worker.run_once()
+    assert first.provider_fixture_id != second.provider_fixture_id
+    assert len(calls) == 2
+
+
+def test_worker_does_not_finish_or_report_success_after_lease_loss(tmp_path):
+    clock, calls = Clock(), []
+    registry = FixtureBindingRegistry(tmp_path / "bindings.sqlite")
+    approve(registry, "123", "canonical-123")
+
+    class SlowPoller(FakePoller):
+        def poll_fixture(self, provider_fixture_id, *, canonical_fixture_id=None):
+            self.calls.append((provider_fixture_id, canonical_fixture_id))
+            clock.advance(121)
+            return SimpleNamespace(result_state="completed", attempts=1)
+
+    worker = ProspectiveResultPollWorker(
+        binding_database=tmp_path / "bindings.sqlite",
+        ledger_database=tmp_path / "polls.sqlite",
+        scheduler_database=tmp_path / "scheduler.sqlite",
+        interval_seconds=60,
+        lease_seconds=120,
+        enabled=True,
+        clock=clock,
+        poller_factory=lambda ledger: SlowPoller(ledger, calls),
+    )
+    result = worker.run_once()
+    assert result.status == "lease_lost_after_poll"
+    assert result.error_code == "lease_lost_after_poll"
+    assert calls == [("123", "canonical-123")]
