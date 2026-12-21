@@ -215,3 +215,13 @@ def test_point_in_time_builder_rejects_non_datetime_training_cutoff():
             availability_evidence={},
             training_cutoff_utc="2025-08-05T00:00:00Z",
         )
+
+
+
+def test_point_in_time_builder_rejects_non_mapping_evidence_container():
+    with pytest.raises(ValueError, match="must be a mapping"):
+        build_v2_feature_dataset(
+            [match("m1", 1, "A", "B", 1, 0)],
+            availability_evidence=[],
+            training_cutoff_utc=datetime(2025, 8, 5, tzinfo=timezone.utc),
+        )
