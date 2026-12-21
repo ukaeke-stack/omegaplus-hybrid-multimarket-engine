@@ -134,8 +134,8 @@ class ResultPollLedger:
         if result_state == "poll_error":
             if not error_code:
                 raise ValueError("failed polls require an error_code")
-            if http_status is None and (raw_payload is not None or response_received_at_utc is not None):
-                raise ValueError("transport failures cannot claim a response receipt or payload")
+            if http_status is None and raw_payload is not None:
+                raise ValueError("attempts without an HTTP status cannot claim a response payload")
             if http_status is not None and response_received_at_utc is None:
                 raise ValueError("HTTP failures require a response receipt timestamp")
         elif error_code is not None or http_status is None or not 200 <= http_status < 300 or not raw_payload:
@@ -267,11 +267,11 @@ def execute_result_poll(
         ledger.append(
             provider_id=provider_id, provider_fixture_id=provider_fixture_id,
             canonical_fixture_id=canonical_fixture_id,
-            request_started_at_utc=started, response_received_at_utc=None,
-            ledger_recorded_at_utc=recorded, source_endpoint=source_endpoint,
+            request_started_at_utc=started, response_received_at_utc=received,
+            append_started_at_utc=recorded, source_endpoint=source_endpoint,
             http_status=None, raw_payload=None, result_state="poll_error",
             provenance=provenance, error_code="invalid_transport_response",
-            idempotency_key=idempotency_key,
+            idempotency_key=idempotency_key, transport_elapsed_seconds=elapsed,
         )
         raise TypeError("transport must return ResultPollResponse")
     if isinstance(response.http_status, bool) or not isinstance(response.http_status, int) or not 100 <= response.http_status <= 599 or not isinstance(response.raw_payload, bytes):
@@ -290,7 +290,7 @@ def execute_result_poll(
             provider_id=provider_id, provider_fixture_id=provider_fixture_id,
             canonical_fixture_id=canonical_fixture_id,
             request_started_at_utc=started, response_received_at_utc=received,
-            ledger_recorded_at_utc=recorded, source_endpoint=source_endpoint,
+            append_started_at_utc=recorded, source_endpoint=source_endpoint,
             http_status=response.http_status, raw_payload=response.raw_payload,
             result_state="poll_error", provenance=provenance,
             error_code=f"http_status_{response.http_status}",
@@ -310,7 +310,7 @@ def execute_result_poll(
         provider_id=provider_id, provider_fixture_id=provider_fixture_id,
         canonical_fixture_id=canonical_fixture_id,
         request_started_at_utc=started, response_received_at_utc=received,
-        ledger_recorded_at_utc=recorded, source_endpoint=source_endpoint,
+        append_started_at_utc=recorded, source_endpoint=source_endpoint,
         http_status=response.http_status, raw_payload=response.raw_payload,
         result_state=recognized_state, provenance=poll_provenance,
         idempotency_key=idempotency_key, transport_elapsed_seconds=elapsed,
