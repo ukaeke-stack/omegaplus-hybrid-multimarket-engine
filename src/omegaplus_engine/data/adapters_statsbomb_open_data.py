@@ -82,7 +82,7 @@ def load_statsbomb_open_data(competitions_path, matches_root, *, timezone_by_com
             except (KeyError, TypeError, ValueError) as exc:
                 raise ValueError(f"match {mid}: invalid match_date") from exc
             home, away = m.get("home_team") or {}, m.get("away_team") or {}
-            hn, an = home.get("name"), away.get("name")
+            hn, an = home.get("name") or home.get("home_team_name"), away.get("name") or away.get("away_team_name")
             if not hn or not an:
                 raise ValueError(f"match {mid}: missing team names")
             hg, ag = m.get("home_score"), m.get("away_score")
