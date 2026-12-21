@@ -323,3 +323,30 @@ with their official Premier League match-report articles, which explicitly
 contain the final score and team identities. This tests whether report pages
 have better archive coverage than the match-centre URLs. It remains a
 coverage experiment, not a claim that publication timestamps are available.
+
+
+## Point-in-time evidence contract hardening — 2026-12-21
+
+The typed `AvailabilityEvidence` contract now has a strict human-review rule:
+a verified result assertion must retain the observed home team, away team and
+score, in addition to its source URL, capture/publication semantics, retrieval
+time, content SHA-256, parser version and reviewer metadata. This prevents a
+review flag from being applied to a content hash with no recorded fixture-level
+identity check.
+
+Evidence records now serialize and deserialize with an exact field contract
+and timezone-aware ISO-8601 timestamps. Round-trip tests verify that the
+evidence class and availability-bound semantics survive persistence. A
+deserialized naive timestamp is rejected. Feature-snapshot evidence continues
+to require a feature snapshot SHA-256.
+
+Point-in-time feature-dataset tests now use explicit observed fixture identity
+and score values in their verified evidence fixtures. The feature builder's
+existing rule remains unchanged: a result used as historical form must have
+reviewed evidence proving it was available no later than the target kickoff;
+the target label itself must have evidence by the training cutoff. A provider
+processing timestamp alone remains insufficient.
+
+This is a data-contract and test improvement, not a claim that historical
+evidence has been acquired. The live pilot's negative result remains
+inconclusive, and strict chronological training eligibility remains zero.
