@@ -11,7 +11,8 @@ from datetime import datetime
 from typing import Mapping, Sequence
 
 from omegaplus_engine.data.schema_v2 import CanonicalMatchV2, to_feature_match_record
-from omegaplus_engine.data.availability_evidence import AvailabilityEvidence\nfrom omegaplus_engine.data.feature_snapshot import (
+from omegaplus_engine.data.availability_evidence import AvailabilityEvidence
+from omegaplus_engine.data.feature_snapshot import (
     FeatureValueSnapshot, build_feature_value_snapshot,
 )
 from omegaplus_engine.data.team_mapping import TeamMapping
