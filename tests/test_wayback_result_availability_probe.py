@@ -141,9 +141,9 @@ def test_review_queue_exports_only_pending_candidates_and_no_candidate_rows(tmp_
 
     manifest = tmp_path / "manifest.csv"
     manifest.write_text(
-        "match_id,kickoff_utc,home_team,away_team,score,official_result_url\\n"
-        "m1,2025-05-11T12:15:00Z,Barcelona,Real Madrid,4-3,https://example.org/m1\\n"
-        "m2,2025-05-12T12:15:00Z,Arsenal,Chelsea,2-0,https://example.org/m2\\n",
+        "match_id,kickoff_utc,home_team,away_team,score,official_result_url\n"
+        "m1,2025-05-11T12:15:00Z,Barcelona,Real Madrid,4-3,https://example.org/m1\n"
+        "m2,2025-05-12T12:15:00Z,Arsenal,Chelsea,2-0,https://example.org/m2\n",
         encoding="utf-8",
     )
     captures = {
