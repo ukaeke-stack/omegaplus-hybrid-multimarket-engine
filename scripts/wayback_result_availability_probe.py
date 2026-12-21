@@ -24,17 +24,26 @@ USER_AGENT = "OMEGAPLUS-Research/1.1 (public archival evidence audit)"
 PARSER_VERSION = "1.6.1"
 CDX_CAPTURE_PAGE_SIZE = 100
 CDX_MAX_PAGES = 100
+MAX_RESPONSE_BYTES = 20 * 1024 * 1024
 
 
-def fetch_bytes(url: str, timeout: int = 20, attempts: int = 3) -> bytes:
-    """Fetch with bounded retries for transient network and server failures."""
-    if attempts < 1:
+def fetch_bytes(
+    url: str, timeout: int = 20, attempts: int = 3,
+    max_bytes: int = MAX_RESPONSE_BYTES,
+) -> bytes:
+    """Fetch with bounded retries and a hard response-size ceiling."""
+    if isinstance(attempts, bool) or not isinstance(attempts, int) or attempts < 1:
         raise ValueError("attempts must be at least one")
+    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes < 1:
+        raise ValueError("max_bytes must be a positive integer")
     request = Request(url, headers={"User-Agent": USER_AGENT})
     for attempt in range(attempts):
         try:
             with urlopen(request, timeout=timeout) as response:
-                return response.read()
+                body = response.read(max_bytes + 1)
+                if len(body) > max_bytes:
+                    raise ValueError(f"response exceeds maximum size of {max_bytes} bytes")
+                return body
         except HTTPError as exc:
             if exc.code not in {408, 425, 429, 500, 502, 503, 504} or attempt + 1 == attempts:
                 raise
@@ -79,11 +88,16 @@ def query_cdx(page_url: str, kickoff_utc: str) -> list[dict[str, str]]:
         if not payload:
             break
         header = payload[0]
+        required_fields = {
+            "urlkey", "timestamp", "original", "mimetype",
+            "statuscode", "digest", "length",
+        }
         if (
             not isinstance(header, list)
             or not header
-            or "timestamp" not in header
+            or not all(isinstance(field, str) and field for field in header)
             or len(header) != len(set(header))
+            or not required_fields.issubset(header)
         ):
             raise ValueError("Unexpected CDX JSON response header")
         next_key = None
@@ -99,7 +113,14 @@ def query_cdx(page_url: str, kickoff_utc: str) -> list[dict[str, str]]:
                 continue
             if len(item) != len(header):
                 raise ValueError("Unexpected CDX JSON response row: field count mismatch")
-            all_rows.append(dict(zip(header, item)))
+            if not all(isinstance(value, str) for value in item):
+                raise ValueError("Unexpected CDX JSON response row: fields must be strings")
+            row = dict(zip(header, item))
+            if not re.fullmatch(r"\d{14}", row.get("timestamp", "")):
+                raise ValueError("Unexpected CDX JSON response row: invalid capture timestamp")
+            if not row.get("original"):
+                raise ValueError("Unexpected CDX JSON response row: missing original URL")
+            all_rows.append(row)
         pages += 1
         if not next_key:
             break
