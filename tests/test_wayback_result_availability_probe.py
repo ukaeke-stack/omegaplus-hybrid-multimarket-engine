@@ -81,18 +81,14 @@ class WaybackEvidenceProbeTests(unittest.TestCase):
             self.assertEqual(report["strict_training_eligible_rows"], 0)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 
 def test_cdx_network_failure_is_recorded_without_losing_audit_report(tmp_path, monkeypatch):
     import urllib.error
 
     manifest = tmp_path / "manifest.csv"
     manifest.write_text(
-        "match_id,kickoff_utc,home_team,away_team,score,official_result_url\\n"
-        "m1,2025-05-11T12:15:00Z,Barcelona,Real Madrid,4-3,https://example.org/match\\n",
+        "match_id,kickoff_utc,home_team,away_team,score,official_result_url\n"
+        "m1,2025-05-11T12:15:00Z,Barcelona,Real Madrid,4-3,https://example.org/match\n",
         encoding="utf-8",
     )
 
@@ -133,3 +129,7 @@ def test_result_context_returns_a_bounded_review_snippet():
     assert "arsenal" in snippet
     assert "chelsea" in snippet
     assert "2 - 1" in snippet
+
+
+if __name__ == "__main__":
+    unittest.main()
