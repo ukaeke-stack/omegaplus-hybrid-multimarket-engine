@@ -449,8 +449,13 @@ def test_manifest_requires_unique_header_names(tmp_path):
         MODULE.load_manifest_rows(manifest)
 
 
-def test_result_matcher_rejects_team_name_substrings():
-    page = b"<html><body>Arsenal2 2 - 1 Chelsea</body></html>"
+@pytest.mark.parametrize("page", [
+    b"<html><body>Arsenal Women 2 - 1 Chelsea</body></html>",
+    b"<html><body>Arsenal 2 - 1 Chelsea U21</body></html>",
+    b"<html><body>Arsenal B 2 - 1 Chelsea</body></html>",
+    b"<html><body>Arsenal 2 - 1 Chelsea Reserves</body></html>",
+])
+def test_result_matcher_rejects_squad_qualifier_mismatch(page):
     assert not MODULE.page_contains_result(page, "Arsenal", "Chelsea", "2-1")
 
 
