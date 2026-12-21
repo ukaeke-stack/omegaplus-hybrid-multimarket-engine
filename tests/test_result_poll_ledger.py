@@ -327,3 +327,42 @@ def test_identical_payload_from_distinct_polls_remains_distinct(tmp_path):
     second = append(ledger, state="completed", minute=1)
     assert first != second
     assert len(ledger.attempts("provider-a", "fixture-a")) == 2
+
+
+def test_concurrent_replay_of_same_logical_attempt_is_idempotent(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    kwargs = dict(
+        provider_id="provider-a", provider_fixture_id="fixture-a",
+        canonical_fixture_id=None, request_started_at_utc=BASE,
+        response_received_at_utc=BASE + timedelta(seconds=2),
+        append_started_at_utc=BASE + timedelta(seconds=3),
+        source_endpoint=ENDPOINT, http_status=200, raw_payload=b"completed",
+        result_state="completed", provenance=PROVENANCE,
+        idempotency_key="concurrent-logical-attempt-1",
+    )
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        ids = list(pool.map(lambda _: ledger.append(**kwargs), range(16)))
+    assert len(set(ids)) == 1
+    assert len(ledger.attempts("provider-a", "fixture-a")) == 1
+
+
+def test_concurrent_distinct_polls_are_all_preserved(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    def write(minute):
+        at = BASE + timedelta(minutes=minute)
+        return ledger.append(
+            provider_id="provider-a", provider_fixture_id="fixture-a",
+            canonical_fixture_id=None, request_started_at_utc=at,
+            response_received_at_utc=at + timedelta(seconds=2),
+            append_started_at_utc=at + timedelta(seconds=3),
+            source_endpoint=ENDPOINT, http_status=200, raw_payload=b"same-body",
+            result_state="completed", provenance=PROVENANCE,
+        )
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        ids = list(pool.map(write, range(16)))
+    assert len(set(ids)) == 16
+    assert len(ledger.attempts("provider-a", "fixture-a")) == 16
