@@ -83,3 +83,35 @@ class WaybackEvidenceProbeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+def test_cdx_network_failure_is_recorded_without_losing_audit_report(tmp_path, monkeypatch):
+    import urllib.error
+
+    manifest = tmp_path / "manifest.csv"
+    manifest.write_text(
+        "match_id,kickoff_utc,home_team,away_team,score,official_result_url\\n"
+        "m1,2025-05-11T12:15:00Z,Barcelona,Real Madrid,4-3,https://example.org/match\\n",
+        encoding="utf-8",
+    )
+
+    def fail_query(*args, **kwargs):
+        raise urllib.error.URLError("temporary archive timeout")
+
+    monkeypatch.setattr(MODULE, "query_cdx", fail_query)
+    report = MODULE.audit_manifest(manifest, tmp_path / "report", delay_seconds=0)
+    assert report["cdx_query_errors"] == 1
+    assert report["captures_returned"] == 0
+    assert report["strict_training_eligible_rows"] == 0
+    saved = tmp_path / "report" / "wayback_result_availability_audit.json"
+    assert saved.exists()
+    record = __import__("json").loads(saved.read_text())["records"][0]
+    assert "temporary archive timeout" in record["cdx_query_error"]
+
+
+def test_fetch_bytes_rejects_zero_retry_attempts():
+    import pytest
+
+    with pytest.raises(ValueError, match="at least one"):
+        MODULE.fetch_bytes("https://example.org", attempts=0)
