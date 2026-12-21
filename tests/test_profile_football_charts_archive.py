@@ -47,3 +47,23 @@ def test_profile_rejects_missing_required_columns(tmp_path):
 def test_profile_rejects_missing_file(tmp_path):
     with pytest.raises(FileNotFoundError):
         MODULE.profile_archive(tmp_path / "missing.csv")
+
+
+
+def test_profile_quarantines_all_rows_for_duplicate_fixture_keys(tmp_path):
+    source = tmp_path / "duplicates.csv"
+    source.write_text(
+        HEADER
+        + "eng1,Premier League,England,2024-2025,2025-01-01,2025-01-01T15:00:00Z,2,1,3,2:1,1:0,12,80,\\n"
+        + "eng1,Premier League,England,2024-2025,2025-01-01,2025-01-01T15:00:00Z,1,1,2,1:1,0:0,,\\n"
+        + "esp1,La Liga,Spain,2024-2025,2025-01-02,2025-01-02T20:00:00Z,0,0,0,0:0,0:0,,\\n",
+        encoding="utf-8",
+    )
+    report = MODULE.profile_archive(source)
+    totals = report["totals"]
+    assert totals["source_rows"] == 3
+    assert totals["duplicate_fixture_keys_quarantined"] == 1
+    assert totals["duplicate_rows_quarantined"] == 2
+    assert totals["rows"] == 1
+    assert totals["score_valid"] == 1
+    assert totals["over_2_5"] == 0
