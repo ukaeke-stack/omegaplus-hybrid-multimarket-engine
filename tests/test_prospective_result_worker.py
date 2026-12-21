@@ -267,3 +267,33 @@ def test_integrity_response_quarantines_provider_feed(tmp_path):
     assert state["quarantine_reason"] == "fixture_identity_mismatch"
     assert worker.polling.events(PROVIDER_ID)[-1]["event_type"] == "quarantined"
     assert calls == [("123", "canonical-123")]
+
+
+def test_transient_transport_error_does_not_quarantine_provider(tmp_path):
+    clock, calls = Clock(), []
+    registry = FixtureBindingRegistry(tmp_path / "bindings.sqlite")
+    approve(registry, "123", "canonical-123")
+
+    class TransientFailurePoller(FakePoller):
+        def poll_fixture(self, provider_fixture_id, *, canonical_fixture_id=None):
+            self.calls.append((provider_fixture_id, canonical_fixture_id))
+            return SimpleNamespace(
+                result_state="poll_error", attempts=1, error_code="transport_TimeoutError"
+            )
+
+    worker = ProspectiveResultPollWorker(
+        binding_database=tmp_path / "bindings.sqlite",
+        ledger_database=tmp_path / "polls.sqlite",
+        scheduler_database=tmp_path / "scheduler.sqlite",
+        interval_seconds=60,
+        lease_seconds=120,
+        enabled=True,
+        clock=clock,
+        poller_factory=lambda ledger: TransientFailurePoller(ledger, calls),
+    )
+    result = worker.run_once()
+    assert result.status == "poll_failed"
+    state = worker.polling.health(PROVIDER_ID)
+    assert state["quarantined_at"] is None
+    assert state["consecutive_failures"] == 1
+    assert calls == [("123", "canonical-123")]
