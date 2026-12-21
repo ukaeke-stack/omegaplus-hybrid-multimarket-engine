@@ -533,3 +533,60 @@ coverage aggregation and Over 2.5 prevalence arithmetic. The archive workflow
 has been updated to execute it and include the JSON profile in the retained
 artifact; the updated workflow run must pass before this integration is
 considered verified.
+
+
+## Parser 1.4.0 expanded pilot — completed 2026-12-21
+
+Workflow `50778398722` completed successfully on the six-unique-fixture,
+seven-URL manifest. Artifact `17427677929` contains the JSON audit and CSV
+manual-review queue. Results:
+- 10 Wayback captures returned and examined.
+- 3 pages contained a bounded local text context matching the expected teams
+  and score.
+- 0 CDX query errors.
+- 3 archived-page fetch errors (timeouts during later captures); these are
+  infrastructure gaps, not negative evidence.
+- 4 URL rows had no positive candidate; absence is not proof of non-availability.
+- Strict training-eligible rows: **0**.
+
+The three pending candidates are:
+- Brighton & Hove Albion–Arsenal, 1–1: Premier League report page; earliest
+  matching capture 2025-07-12 23:24:50 UTC.
+- Manchester City–Brentford, 2–1: Premier League report page; matching capture
+  2025-07-23 08:39:26 UTC.
+- Real Madrid–Celta, 3–2: official LALIGA match page; matching capture
+  2026-02-07 13:26:41 UTC.
+
+The alternate Brighton Premier League match-centre URL returned no captures,
+while the report URL returned five. The LALIGA Real Madrid–Leganés page returned
+two captures but no positive text match. This suggests page-type and archive
+coverage vary materially even within the same competition. The automated
+context snippets are useful review aids, not a substitute for inspecting the
+archived page. All three rows remain `pending`; reviewer identity and review
+time are blank. No evidence record was promoted to verified.
+
+The CSV review queue contains one earliest candidate per URL row, with source
+URL, archived snapshot URL, capture time, CDX digest, content SHA-256, byte
+count, parser version and bounded context. The full JSON preserves every
+capture and its fetch outcome. This makes the sample reproducible and keeps
+network failures distinct from no-capture and no-match outcomes.
+
+## Coverage profiler verification — completed 2026-12-21
+
+The updated archive workflow completed successfully as run `50779008650`,
+artifact `17427513379`. The artifact includes the original 76,991-row CSV,
+the checksum/quality audit and a syntactically valid
+`football_charts_coverage_profile.json`. The profile confirms:
+- 76,991 score-consistent rows; 76,986 timezone-aware kickoff timestamps.
+- 39,156 Over 2.5 labels (50.8579% descriptive base rate).
+- 92 competitions across 42 countries.
+- 76,906 valid half-time scores and 76,849 complete goal-timing rows under
+  the profiler's explicit completeness rule.
+- Only Algeria, Egypt and Morocco appear among the African country entries;
+  no Nigeria NPFL competition is present.
+
+The profile is descriptive coverage intelligence, not a trained model,
+prediction, probability calibration or value signal. It also demonstrates
+why a competition allowlist is required: high row counts include lower-tier
+and youth competitions, not just major senior first divisions. Strict
+point-in-time training eligibility remains **zero**.
