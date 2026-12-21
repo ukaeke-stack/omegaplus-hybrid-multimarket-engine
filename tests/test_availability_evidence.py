@@ -23,7 +23,7 @@ def base(**changes):
         parser_version="1.1.0",
         archive_capture_at_utc=datetime(2025, 5, 11, 20, tzinfo=UTC),
         review_status="verified",
-        reviewed_at_utc=datetime(2025, 5, 12, 10, tzinfo=UTC),
+        reviewed_at_utc=datetime(2025, 5, 12, 13, tzinfo=UTC),
         reviewer_id="reviewer-1",
     )
     values.update(changes)
@@ -99,3 +99,8 @@ def test_feature_snapshot_evidence_requires_snapshot_digest():
 def test_https_source_url_is_required():
     with pytest.raises(ValueError, match="HTTPS"):
         base(source_url="http://example.org/match/1")
+
+
+def test_review_timestamp_cannot_precede_evidence_retrieval():
+    with pytest.raises(ValueError, match="cannot be before evidence retrieval"):
+        base(reviewed_at_utc=datetime(2025, 5, 12, 11, tzinfo=UTC))
