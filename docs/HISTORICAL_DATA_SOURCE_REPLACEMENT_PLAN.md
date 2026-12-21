@@ -1,0 +1,130 @@
+# Historical data source replacement and acquisition plan
+
+**Decision date:** 2026-12-21  
+**Status:** candidate selected for controlled acquisition; binary import and row-level validation not yet completed.  
+**Scope:** historical match outcomes, kickoff chronology and independently evidenced result availability.
+
+## Executive decision
+
+Do not keep treating the existing WFD-derived table as the only historical source. Introduce a second, independently sourced historical match archive as a separately versioned source, while retaining the existing WFD material for cross-checking where source rights and provenance permit.
+
+The strongest immediately verifiable open candidate found in this research is:
+
+- **Damir Devetak, Football Match Results and Goal Timing, 92 Leagues (2023–2026), Zenodo DOI 10.5281/zenodo.23348754, version 2026.10.**
+- Reported scope: 76,991 completed matches, 92 leagues, 42 countries, from 2023-02-17 through 2026-07-05.
+- The published schema includes `kickoff_utc`, home/away teams, half-time/full-time results, scores and goal times.
+- The record reports CC BY 4.0, source provenance in `DATA_DICTIONARY.md`, and a version 2026.10 correction adding UTC kickoff instants after an earlier version had local-time/date ambiguity.
+- It is a good candidate for a **kickoff-timestamped labels archive**, not yet a point-in-time feature archive.
+
+Canonical record: https://doi.org/10.5281/zenodo.23348754
+
+## Important scientific boundary
+
+This source does **not** publish per-match first-publication or result-availability timestamps. A kickoff timestamp is not a result-publication timestamp. The data release date, file modification time, API retrieval time, and current provider processing time are also not proof of when an individual result first became available.
+
+Therefore:
+- The new source can replace date-only WFD rows for tasks that require a verified kickoff instant, after the file, checksum, schema, coverage and source provenance are independently validated.
+- It cannot by itself make the strict historical training set eligible when features depend on previous match results whose availability before each forecast cutoff is unknown.
+- It must not be used to claim that the zero-eligible-record blocker is solved.
+- Do not manufacture availability timestamps by adding a fixed number of minutes to kickoff or by using today's API response timestamps.
+
+## Candidate assessment
+
+| Candidate | What it contributes | Limitations / decision |
+|---|---|---|
+| Football Charts / Zenodo 2026.10 | 76,991 results; 92 leagues; 42 countries; explicit UTC kickoff field; half-time/full-time scores and goal times; CC BY 4.0 | **Primary candidate for acquisition and row-level audit.** No per-match result-availability timestamps and no odds in the cited release. |
+| World Football Database open subset, Zenodo DOI 10.5281/zenodo.24420784 | 114,654 results across 57 competitions, 1888–89 to 2025–26; row-level upstream source and licence; CC BY 4.0; upstream CC0-only release policy | Useful independent result/identity cross-check. Its documented schema has ISO date but does not establish exact kickoff instants or per-match result-availability times. |
+| Sportmonks historical API | Historical completed fixtures across 2,200+ leagues; fixture kickoff and detailed results/events; `last_processed_at` field documented | Commercial provider. `last_processed_at` is not first-publication time. No paid subscription or licence acceptance without user approval. Evaluate only after coverage and written data-training/retention rights are confirmed. |
+| API-Football | Fixture UTC timestamp, stable fixture IDs, results and match events; broad historical coverage | Current API response/status does not establish historical first result availability. Do not infer availability from update frequency. Requires plan and reuse-rights review before acquisition. |
+| football-data.co.uk | Long historical results, odds and match statistics, with kickoff time available for later seasons | Its current data page explicitly limits free data to private individual use and excludes commercial/data-training products using automated bots, scrapers or AI. **Do not ingest for this engine** without written permission and an appropriate licence. |
+| Internet Archive Wayback CDX + official competition/club result pages | Capture timestamps for archived pages, potentially proving that a score was visible no later than a given capture | Coverage is uneven and a capture timestamp is an observation bound, not the exact publication time. Use only as conservative evidence; preserve the archived body, URL, digest and capture metadata. |
+
+## Replacement/acquisition workflow
+
+### A. Acquire the open kickoff-and-label archive
+
+1. Resolve DOI 10.5281/zenodo.23348754 to its canonical Zenodo record and enumerate the exact file names, sizes, checksums, version and licence metadata.
+2. Download only from the canonical Zenodo record. Do not substitute an unverified mirror.
+3. Store the original bytes in immutable raw-source storage. Record retrieval timestamp, canonical URL, DOI, version, file checksum (SHA-256), declared licence, author citation and file metadata.
+4. Parse into a new source-specific staging table; do not overwrite or merge into the existing WFD table.
+5. Validate schema, row count against the published manifest, date range, UTC offset/format, duplicate fixtures, null kickoff values, impossible scores, goal-time consistency, competition coverage and team identity collisions.
+6. Compare overlapping matches with the existing WFD dataset and official match records. Preserve disagreements as conflicts; never silently choose one source.
+7. Produce a reproducible data-quality report and source-to-canonical mapping table.
+8. Promote only the verified fields into the canonical match store, with per-field provenance and a source version reference.
+
+### B. Build a separate result-availability evidence archive
+
+Use lawful official sources (competition, federation or club match-centre/report pages) and public web-archive captures where accessible.
+
+For each target match, capture:
+- canonical match identity and source URL;
+- original page bytes or archived response, with SHA-256;
+- source publication timestamp if the page explicitly exposes a trustworthy timestamp;
+- Wayback/CDX capture timestamp and original URL, if used;
+- the exact score/result evidence found in the captured page;
+- retrieval timestamp and parser version;
+- evidence class and uncertainty.
+
+Evidence classes:
+- `EXPLICIT_PUBLISHED_AT`: source exposes an attributable publication timestamp.
+- `ARCHIVE_CAPTURE_UPPER_BOUND`: archived page demonstrably contains the result at capture time. The capture time is a conservative no-earlier-than observation bound, not exact publication time.
+- `PROVIDER_PROCESSED_AT_ONLY`: provider processing timestamp; never treated as first publication.
+- `UNKNOWN`: no defensible time evidence.
+
+For a forecast cutoff, a previous result may be used only if the evidence proves it was available no later than that cutoff. An archive capture after the cutoff makes that result unavailable for the backtest, even if it may have been published earlier. A capture before cutoff that visibly contains the result is usable as a conservative observation bound, subject to page integrity and provenance checks.
+
+### C. Expand coverage only with rights-cleared sources
+
+Evaluate provider contracts and coverage without incurring spend:
+- Request written confirmation that historical fixture/result data may be used for internal model training, retained in immutable raw storage, transformed into derived features, and used in commercial software if that is a future product requirement.
+- Request field-level coverage by competition and season, exact semantics for kickoff, result correction history, and any publication/first-seen timestamps.
+- Require a sample export and schema before integration.
+- Do not accept a trial that prohibits automated/model training or long-term retention.
+- Do not buy a plan, accept a new legal agreement, or expose API credentials without explicit user approval.
+
+## Data model requirements
+
+Keep these times distinct; do not overload one timestamp column:
+
+- `scheduled_kickoff_utc`: scheduled kickoff instant as reported by a source.
+- `actual_kickoff_utc`: actual kickoff instant, only if independently evidenced.
+- `result_event_time_utc`: time the match reached the relevant settlement state, if evidenced.
+- `source_published_at_utc`: source-declared publication time, if evidenced.
+- `first_observed_at_utc`: earliest time this system itself captured the result.
+- `archive_capture_at_utc`: external archive capture timestamp, when applicable.
+- `retrieved_at_utc`: when the collector retrieved the payload.
+- `source_updated_at_utc`: provider's update/processing time, if supplied.
+
+Every timestamp needs source, precision, semantics, evidence reference and confidence. Do not treat a date-only field as midnight UTC.
+
+## Training policy after acquisition
+
+- The new archive may support kickoff-ordered target/label analyses once verified.
+- It may support features derived solely from fixtures and other pre-match facts with defensible point-in-time provenance.
+- Any historical feature derived from a previous match result must have a defensible availability bound before the forecast cutoff.
+- Keep the strict training eligibility count at zero until the required feature lineage exists. Publish separate counts for kickoff-valid labels, result-evidence coverage, feature-complete rows and strict training-eligible rows.
+- Use time-based walk-forward evaluation and a final untouched chronological test period only after the dataset audit passes.
+- No model promotion based solely on a larger row count.
+
+## Immediate implementation sequence
+
+1. Acquire and validate the Football Charts 2026.10 release in a separate source-specific artifact; record checksum and row-level quality metrics.
+2. Build the cross-source match identity and conflict report against WFD.
+3. Pilot result-availability evidence reconstruction on a bounded sample of high-coverage top-flight matches using official pages and archived captures.
+4. Measure eligible sample yield by competition and season before scaling archival retrieval.
+5. If yield is inadequate, pursue a rights-cleared commercial provider quote/sample; no purchase without approval.
+6. Only then update the strict WFD/chronological training audit with observed counts.
+
+## Research references
+
+- Football Charts / Devetak, 2026.10, Zenodo: https://doi.org/10.5281/zenodo.23348754
+- World Football Database open subset, Zenodo: https://doi.org/10.5281/zenodo.24420784
+- Sportmonks historical results database: https://www.sportmonks.com/football-results-database/
+- Sportmonks fixture glossary (includes `last_processed_at`): https://www.sportmonks.com/glossary/fixtures/
+- API-Football fixture documentation: https://www.api-football.com/documentation_v3
+- football-data.co.uk data-use restrictions: https://www.football-data.co.uk/data
+- Internet Archive Wayback CDX API: https://github.com/internetarchive/wayback/blob/master/wayback-cdx-server/README.md
+
+## Current state
+
+This document records a source decision and a safe acquisition plan. The Zenodo archive has been identified from its public catalogue metadata, but the canonical binary has **not** been downloaded, hashed, parsed or imported in this repository. No row counts from an actual downloaded file, no validation results and no increased training eligibility are claimed here.
