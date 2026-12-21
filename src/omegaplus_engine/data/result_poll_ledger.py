@@ -317,7 +317,7 @@ def execute_result_poll(
             http_status=None, raw_payload=None, result_state="poll_error",
             provenance=provenance, error_code="invalid_transport_response",
             idempotency_key=idempotency_key, transport_elapsed_seconds=elapsed,
-            clock_domain_id=clock_domain_id, monotonic_received=received_mono,
+            clock_domain_id=clock_domain_id, monotonic_received=(received_mono if clock_domain_id is not None else None),
         )
         raise TypeError("transport must return ResultPollResponse")
     if isinstance(response.http_status, bool) or not isinstance(response.http_status, int) or not 100 <= response.http_status <= 599 or not isinstance(response.raw_payload, bytes):
