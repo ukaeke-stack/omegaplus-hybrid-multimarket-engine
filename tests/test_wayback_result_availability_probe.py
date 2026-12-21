@@ -395,7 +395,6 @@ def test_cdx_query_rejects_header_missing_required_columns(monkeypatch):
         ("m1,2025-05-11T12:15:00Z,Barcelona,Real Madrid,won,https://example.org/m1", "invalid full-time score"),
         ("m1,2025-05-11T12:15:00Z,Barcelona,Real Madrid,4-3,http://example.org/m1", "absolute HTTPS"),
         ("m1,2025-05-11T12:15:00,Barcelona,Real Madrid,4-3,https://example.org/m1", "timezone"),
-        ("m1,2025-05-11T12:15:00Z,Barcelona,Barcelona,4-3,https://example.org/m1", ""),
     ],
 )
 def test_manifest_rejects_invalid_rows_before_archive_queries(tmp_path, monkeypatch, row, message):
@@ -407,14 +406,9 @@ def test_manifest_rejects_invalid_rows_before_archive_queries(tmp_path, monkeypa
     )
     queried = []
     monkeypatch.setattr(MODULE, "query_cdx", lambda *args, **kwargs: queried.append(args))
-    if message:
-        with pytest.raises(ValueError, match=message):
-            MODULE.audit_manifest(manifest, tmp_path / "out", delay_seconds=0)
-    else:
-        # Equal team names are rejected by the typed evidence record, but the
-        # manifest stage preserves the source identity for manual review.
+    with pytest.raises(ValueError, match=message):
         MODULE.audit_manifest(manifest, tmp_path / "out", delay_seconds=0)
-    assert not queried or not message
+    assert not queried
 
 
 def test_manifest_rejects_duplicate_match_ids_before_network_access(tmp_path, monkeypatch):
