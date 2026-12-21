@@ -96,9 +96,15 @@ def build_v2_feature_dataset(
     for source, target, home_name, away_name in normalized:
         if strict_mode:
             label_evidence = availability_evidence.get(source.match_id)
+            label_bound = (
+                label_evidence.availability_bound_at_utc
+                if label_evidence is not None else None
+            )
             if (
                 label_evidence is None
                 or label_evidence.match_id != source.match_id
+                or label_bound is None
+                or label_bound < target.kickoff_utc
                 or not label_evidence.is_usable_by(training_cutoff_utc)
             ):
                 availability_excluded_targets += 1
@@ -109,9 +115,15 @@ def build_v2_feature_dataset(
                 continue
             if strict_mode:
                 history_evidence = availability_evidence.get(historical_source.match_id)
+                history_bound = (
+                    history_evidence.availability_bound_at_utc
+                    if history_evidence is not None else None
+                )
                 if (
                     history_evidence is None
                     or history_evidence.match_id != historical_source.match_id
+                    or history_bound is None
+                    or history_bound < historical.kickoff_utc
                     or not history_evidence.is_usable_by(target.kickoff_utc)
                 ):
                     availability_excluded_history_observations += 1
