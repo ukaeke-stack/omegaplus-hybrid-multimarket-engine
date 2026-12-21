@@ -241,6 +241,15 @@ def test_cdx_query_rejects_unexpected_json_header(monkeypatch):
     import pytest
 
     monkeypatch.setattr(MODULE, "fetch_bytes", lambda *args, **kwargs: b'{"unexpected": "object"}')
+    with pytest.raises(ValueError, match="expected a list"):
+        MODULE.query_cdx("https://example.org/m1", "2025-05-11T12:15:00Z")
+
+
+def test_cdx_query_rejects_unexpected_json_header_shape(monkeypatch):
+    import json
+    import pytest
+
+    monkeypatch.setattr(MODULE, "fetch_bytes", lambda *args, **kwargs: json.dumps([{"bad": "header"}]).encode())
     with pytest.raises(ValueError, match="Unexpected CDX JSON response header"):
         MODULE.query_cdx("https://example.org/m1", "2025-05-11T12:15:00Z")
 
