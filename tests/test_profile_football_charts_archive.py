@@ -11,8 +11,8 @@ SPEC.loader.exec_module(MODULE)
 
 
 HEADER = (
-    "league,league_name,country,season,match_date,kickoff_utc,home_goals,"
-    "away_goals,total_goals,ft_result,ht_result,all_goal_times\n"
+    "league,league_name,country,season,match_date,kickoff_utc,home_team,away_team,"
+    "home_goals,away_goals,total_goals,ft_result,ht_result,all_goal_times\n"
 )
 
 
@@ -20,8 +20,8 @@ def test_profile_reports_competition_coverage_and_over25_descriptive_rate(tmp_pa
     source = tmp_path / "archive.csv"
     source.write_text(
         HEADER
-        + "eng1,Premier League,England,2024-2025,2025-01-01,2025-01-01T15:00:00Z,2,1,3,2:1,1:0,12,80,\n"
-        + "eng1,Premier League,England,2024-2025,2025-01-02,,0,0,0,0:0,0:0,,\n",
+        + "eng1,Premier League,England,2024-2025,2025-01-01,2025-01-01T15:00:00Z,Arsenal,Chelsea,2,1,3,2:1,1:0,\n"
+        + "eng1,Premier League,England,2024-2025,2025-01-02,,Liverpool,Everton,0,0,0,0:0,0:0,\n",
         encoding="utf-8",
     )
     report = MODULE.profile_archive(source)
@@ -49,14 +49,13 @@ def test_profile_rejects_missing_file(tmp_path):
         MODULE.profile_archive(tmp_path / "missing.csv")
 
 
-
 def test_profile_quarantines_all_rows_for_duplicate_fixture_keys(tmp_path):
     source = tmp_path / "duplicates.csv"
     source.write_text(
         HEADER
-        + "eng1,Premier League,England,2024-2025,2025-01-01,2025-01-01T15:00:00Z,2,1,3,2:1,1:0,12,80,\n"
-        + "eng1,Premier League,England,2024-2025,2025-01-01,2025-01-01T15:00:00Z,1,1,2,1:1,0:0,,\n"
-        + "esp1,La Liga,Spain,2024-2025,2025-01-02,2025-01-02T20:00:00Z,0,0,0,0:0,0:0,,\n",
+        + "eng1,Premier League,England,2024-2025,2025-01-01,2025-01-01T15:00:00Z,Arsenal,Chelsea,2,1,3,2:1,1:0,\n"
+        + "eng1,Premier League,England,2024-2025,2025-01-01,2025-01-01T15:00:00Z,Arsenal,Chelsea,1,1,2,1:1,0:0,\n"
+        + "esp1,La Liga,Spain,2024-2025,2025-01-02,2025-01-02T20:00:00Z,Real Madrid,Getafe,0,0,0,0:0,0:0,\n",
         encoding="utf-8",
     )
     report = MODULE.profile_archive(source)
