@@ -83,8 +83,10 @@ class AvailabilityEvidence:
         if self.review_status not in {"pending", "verified", "rejected"}:
             raise ValueError("review_status must be pending, verified, or rejected")
         parsed_url = urlparse(self.source_url)
-        if parsed_url.scheme != "https" or not parsed_url.netloc:
+        if parsed_url.scheme != "https" or not parsed_url.netloc or not parsed_url.hostname:
             raise ValueError("source_url must be an absolute HTTPS URL")
+        if parsed_url.username is not None or parsed_url.password is not None:
+            raise ValueError("source_url must not contain embedded credentials")
         if not isinstance(self.content_sha256, str) or not _SHA256.fullmatch(self.content_sha256):
             raise ValueError("content_sha256 must be a lowercase SHA-256 hex digest")
 
