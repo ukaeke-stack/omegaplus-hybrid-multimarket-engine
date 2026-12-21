@@ -360,5 +360,5 @@ def execute_result_poll(
         http_status=response.http_status, raw_payload=response.raw_payload,
         result_state=recognized_state, provenance=poll_provenance,
         idempotency_key=idempotency_key, transport_elapsed_seconds=elapsed,
-        clock_domain_id=clock_domain_id, monotonic_received=received_mono,
+        clock_domain_id=clock_domain_id, monotonic_received=(received_mono if clock_domain_id is not None else None),
     )
