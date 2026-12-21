@@ -487,3 +487,13 @@ and independently verify the exact fixture identity, score and page context.
 Only after a reviewer has completed that step may those records be added to
 the typed evidence ledger. Expand the sample across competitions only after
 the manual-review process proves reliable.
+
+
+## Seven-row official-page coverage expansion — 2026-12-21
+
+The manifest now adds three independently grounded URL/fixture checks:
+- Brighton & Hove Albion–Arsenal, 1–1, official Premier League match-centre URL, alongside the existing Premier League match-report URL. This deliberately compares archive coverage of two official page types for the same fixture.
+- Real Madrid–Celta, 3–2, official LALIGA match-centre page (4 May 2025, 12:00 UTC as displayed on the English match page).
+- Real Madrid–CD Leganés, 3–2, official LALIGA match-centre page (29 March 2025, 20:00 UTC as displayed on the English match page).
+
+The current manifest has seven URL rows across the Premier League and LALIGA. The official page content independently identifies the teams, final score and match date/time. The new URLs are being tested for Wayback capture coverage; no capture result is assumed until the workflow finishes. The manifest is a source-coverage experiment, not a training dataset. Repeated fixture identity across two official URLs is intentional and must be deduplicated at fixture level when calculating evidence coverage.
