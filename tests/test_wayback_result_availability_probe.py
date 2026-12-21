@@ -1,25 +1,84 @@
+import csv
 import importlib.util
+import json
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / "scripts" / "wayback_result_availability_probe.py"
 SPEC = importlib.util.spec_from_file_location("wayback_result_availability_probe", MODULE_PATH)
 MODULE = importlib.util.module_from_spec(SPEC)
 assert SPEC and SPEC.loader
 SPEC.loader.exec_module(MODULE)
-page_contains_result = MODULE.page_contains_result
 
 
 class WaybackEvidenceProbeTests(unittest.TestCase):
     def test_result_page_requires_both_teams_and_score(self):
         page = b"<html><body>Arsenal 2 - 1 Chelsea</body></html>"
-        self.assertTrue(page_contains_result(page, "Arsenal", "Chelsea", "2-1"))
-        self.assertFalse(page_contains_result(page, "Arsenal", "Liverpool", "2-1"))
-        self.assertFalse(page_contains_result(page, "Arsenal", "Chelsea", "3-1"))
+        self.assertTrue(MODULE.page_contains_result(page, "Arsenal", "Chelsea", "2-1"))
+        self.assertFalse(MODULE.page_contains_result(page, "Arsenal", "Liverpool", "2-1"))
+        self.assertFalse(MODULE.page_contains_result(page, "Arsenal", "Chelsea", "3-1"))
 
-    def test_result_page_decodes_html_entities(self):
+    def test_result_page_decodes_html_entities_and_casefolds(self):
         page = b"<html><body>ARSENAL 2 &#45; 1 CHELSEA</body></html>"
-        self.assertTrue(page_contains_result(page, "Arsenal", "Chelsea", "2-1"))
+        self.assertTrue(MODULE.page_contains_result(page, "Arsenal", "Chelsea", "2-1"))
+
+    def test_kickoff_requires_timezone(self):
+        with self.assertRaises(ValueError):
+            MODULE.parse_aware_utc("2025-05-11T12:15:00")
+
+    def test_manifest_retains_nonmatching_capture_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = root / "manifest.csv"
+            manifest.write_text(
+                "match_id,kickoff_utc,home_team,away_team,score,official_result_url\n"
+                "m1,2025-05-11T12:15:00Z,Barcelona,Real Madrid,4-3,https://example.org/match\n",
+                encoding="utf-8",
+            )
+            captures = [{
+                "timestamp": "20250511150000", "original": "https://example.org/match",
+                "digest": "abc123", "length": "500", "statuscode": "200", "mimetype": "text/html",
+            }]
+            with patch.object(MODULE, "query_cdx", return_value=captures), patch.object(
+                MODULE, "fetch_bytes", return_value=b"<html>Barcelona Real Madrid 0-0</html>"
+            ):
+                report = MODULE.audit_manifest(manifest, root / "out", delay_seconds=0)
+            item = report["records"][0]
+            self.assertFalse(item["evidence_found"])
+            self.assertEqual(item["capture_count"], 1)
+            self.assertEqual(item["capture_audit"][0]["cdx_digest"], "abc123")
+            saved = json.loads((root / "out" / "wayback_result_availability_audit.json").read_text())
+            self.assertEqual(saved["strict_training_eligible_rows"], 0)
+
+    def test_manifest_selects_earliest_matching_capture_and_preserves_all(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = root / "manifest.csv"
+            manifest.write_text(
+                "match_id,kickoff_utc,home_team,away_team,score,official_result_url\n"
+                "m1,2025-05-11T12:15:00Z,Barcelona,Real Madrid,4-3,https://example.org/match\n",
+                encoding="utf-8",
+            )
+            captures = [
+                {"timestamp": "20250511130000", "original": "https://example.org/match", "digest": "first", "length": "100"},
+                {"timestamp": "20250511140000", "original": "https://example.org/match", "digest": "second", "length": "120"},
+            ]
+            bodies = [
+                b"<html>Barcelona Real Madrid 4-3</html>",
+                b"<html>Barcelona Real Madrid 4-3</html>",
+            ]
+            with patch.object(MODULE, "query_cdx", return_value=captures), patch.object(
+                MODULE, "fetch_bytes", side_effect=bodies
+            ):
+                report = MODULE.audit_manifest(manifest, root / "out", delay_seconds=0)
+            item = report["records"][0]
+            self.assertTrue(item["evidence_found"])
+            self.assertEqual(item["matching_capture_count"], 2)
+            self.assertEqual(item["earliest_observed_capture_utc"], "2025-05-11T13:00:00+00:00")
+            self.assertEqual(len(item["capture_audit"]), 2)
+            self.assertEqual(report["strict_training_eligible_rows"], 0)
 
 
 if __name__ == "__main__":
