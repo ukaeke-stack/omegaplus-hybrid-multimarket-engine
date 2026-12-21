@@ -5,6 +5,7 @@ import pytest
 from omegaplus_engine.data.fixture_candidate_registry import FixtureCandidateRegistry
 from omegaplus_engine.data.fixture_discovery import propose_fixture_observations
 from omegaplus_engine.data.api_football_result_poller import PROVIDER_ID
+from omegaplus_engine.data.fixture_binding_registry import FixtureBindingRegistry
 
 
 NOW = datetime(2026, 12, 21, 8, tzinfo=timezone.utc)
@@ -76,3 +77,45 @@ def test_naive_review_timestamp_rejected(tmp_path):
             rationale="Not enough evidence",
             reviewed_at=datetime(2026, 12, 21, 8),
         )
+
+
+
+def test_candidate_proposal_never_authorizes_result_polling(tmp_path):
+    candidates = FixtureCandidateRegistry(tmp_path / "candidates.sqlite")
+    bindings = FixtureBindingRegistry(tmp_path / "bindings.sqlite")
+    propose_fixture_observations([observation()], candidates)
+    assert candidates.pending(provider_id=PROVIDER_ID)
+    assert bindings.approved_binding(
+        provider_id=PROVIDER_ID,
+        provider_fixture_id="123",
+    ) is None
+
+
+def test_candidate_proposal_and_review_records_are_append_only(tmp_path):
+    candidates = FixtureCandidateRegistry(tmp_path / "candidates.sqlite")
+    propose_fixture_observations([observation()], candidates)
+    item = candidates.pending(provider_id=PROVIDER_ID)[0]
+    with candidates._connect() as db:
+        with pytest.raises(Exception, match="append-only"):
+            db.execute(
+                "UPDATE fixture_candidate_proposals SET home_team='Changed' WHERE proposal_id=?",
+                (item.proposal_id,),
+            )
+        with pytest.raises(Exception, match="append-only"):
+            db.execute(
+                "DELETE FROM fixture_candidate_proposals WHERE proposal_id=?",
+                (item.proposal_id,),
+            )
+    candidates.review(
+        proposal_id=item.proposal_id,
+        decision="dismissed",
+        reviewer="reviewer",
+        rationale="Duplicate fixture identity",
+        reviewed_at=NOW,
+    )
+    with candidates._connect() as db:
+        with pytest.raises(Exception, match="append-only"):
+            db.execute(
+                "DELETE FROM fixture_candidate_reviews WHERE proposal_id=?",
+                (item.proposal_id,),
+            )
