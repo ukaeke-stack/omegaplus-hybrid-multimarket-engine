@@ -103,3 +103,41 @@ def test_invalid_clock_metadata_fails_closed(tmp_path, clock_metadata):
         linux_monotonic_clock_domain_id(
             boot_id_path=boot_file, clock_info=lambda name: clock_metadata
         )
+
+
+def test_clock_domain_adapter_can_be_injected_into_result_poll_wrapper(tmp_path):
+    from datetime import datetime, timedelta, timezone
+
+    from omegaplus_engine.data.result_poll_ledger import (
+        ResultPollLedger,
+        ResultPollResponse,
+        execute_result_poll,
+    )
+
+    boot_file = tmp_path / "boot_id"
+    boot_file.write_text(BOOT_A, encoding="ascii")
+    domain_id = linux_monotonic_clock_domain_id(
+        boot_id_path=boot_file, clock_info=lambda name: info()
+    )
+    base = datetime(2026, 12, 21, 8, 0, tzinfo=timezone.utc)
+    times = iter([base, base + timedelta(seconds=2), base + timedelta(seconds=3)])
+    monotonic = iter([100.0, 102.0])
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+
+    execute_result_poll(
+        ledger,
+        provider_id="offline-test-provider",
+        provider_fixture_id="fixture-boot-domain",
+        canonical_fixture_id=None,
+        source_endpoint="https://example.test/results",
+        transport=lambda: ResultPollResponse(200, b'{"status":"completed"}', "completed"),
+        clock=lambda: next(times),
+        monotonic_clock=lambda: next(monotonic),
+        clock_domain_id=domain_id,
+        provenance={"test": "offline"},
+    )
+
+    row = ledger.attempts("offline-test-provider", "fixture-boot-domain")[0]
+    assert row["clock_domain_id"] == domain_id
+    assert row["monotonic_received"] == 102.0
+    assert row["transport_elapsed_seconds"] == 2.0
