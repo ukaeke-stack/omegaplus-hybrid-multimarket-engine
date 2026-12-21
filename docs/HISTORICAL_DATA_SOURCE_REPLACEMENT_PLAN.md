@@ -727,3 +727,8 @@ publication time or make any match training-eligible.
 The next required verification is the live GitHub Actions run on the current
 branch head. Until that run completes, the latest pagination edge-case tests
 are committed but not yet confirmed green.
+
+
+## CDX malformed-response hardening — 2026-12-21
+
+Parser version 1.6.1 validates the decoded JSON container type before checking for an empty result. This prevents JSON `null`, `false`, numeric zero and an empty string from being misclassified as a legitimate zero-capture CDX response. Only an actual empty JSON list represents an empty result page. Regression tests cover all four falsy non-list values. This is parser-integrity hardening only; it does not change archive evidence semantics or strict training eligibility (still zero).
