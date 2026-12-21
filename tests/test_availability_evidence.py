@@ -104,6 +104,11 @@ def test_https_source_url_is_required():
         base(source_url="http://example.org/match/1")
 
 
+def test_source_url_rejects_embedded_credentials():
+    with pytest.raises(ValueError, match="embedded credentials"):
+        base(source_url="https://collector:secret@example.org/match/1")
+
+
 def test_review_timestamp_cannot_precede_evidence_retrieval():
     with pytest.raises(ValueError, match="cannot be before evidence retrieval"):
         base(reviewed_at_utc=datetime(2025, 5, 12, 11, tzinfo=UTC))
