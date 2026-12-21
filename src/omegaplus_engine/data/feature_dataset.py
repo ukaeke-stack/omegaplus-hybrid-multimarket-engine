@@ -134,7 +134,7 @@ def build_v2_feature_dataset(
                 label_evidence is None
                 or label_evidence.match_id != source.match_id
                 or label_bound is None
-                or label_bound < target.kickoff_utc
+                or label_bound <= target.kickoff_utc
                 or not label_evidence.is_usable_by(training_cutoff_utc)
                 or not _verified_result_matches_record(label_evidence, source)
             ):
@@ -154,7 +154,7 @@ def build_v2_feature_dataset(
                     history_evidence is None
                     or history_evidence.match_id != historical_source.match_id
                     or history_bound is None
-                    or history_bound < historical.kickoff_utc
+                    or history_bound <= historical.kickoff_utc
                     or not history_evidence.is_usable_by(target.kickoff_utc)
                     or not _verified_result_matches_record(history_evidence, historical_source)
                 ):
