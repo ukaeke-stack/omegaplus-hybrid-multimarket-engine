@@ -7,7 +7,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import json
 import os
+import signal
+import threading
+import time
 from pathlib import Path
 import sqlite3
 from typing import Callable
@@ -236,7 +240,14 @@ def main() -> int:
         lease_seconds=int(os.getenv("OMEGAPLUS_PROSPECTIVE_RESULTS_LEASE_SECONDS", "180")),
         enabled=enabled,
     )
-    while True:
+    stop = threading.Event()
+
+    def request_stop(signum, frame):
+        stop.set()
+
+    signal.signal(signal.SIGTERM, request_stop)
+    signal.signal(signal.SIGINT, request_stop)
+    while not stop.is_set():
         result = worker.run_once()
         print(json.dumps({
             "service": "omegaplus-prospective-result-worker",
@@ -246,7 +257,7 @@ def main() -> int:
             "attempts": result.attempts,
             "error_code": result.error_code,
         }, sort_keys=True), flush=True)
-        time.sleep(interval)
+        stop.wait(interval)
 
 
 if __name__ == "__main__":
