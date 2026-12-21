@@ -37,3 +37,40 @@ The worker does not enable itself, provision credentials, run provider
 discovery, train models, authorize forecasts, deploy models, or place wagers.
 The first observed completed result remains an upper bound on availability,
 not a publication timestamp.
+
+
+## Supervisor integration
+
+The data-acquisition supervisor now has an additional opt-in stage controlled by
+`OMEGAPLUS_REVIEWED_RESULT_POLLING_ENABLED` (default: `false`). When enabled,
+each cycle performs the following sequence:
+
+1. Fetches fixtures for the current calendar date in the configured
+   `OMEGAPLUS_STATISTICS_TIMEZONE` (default `Africa/Lagos`).
+2. Appends fixture observations and an ingestion-run summary to the canonical
+   fixture store.
+3. Writes an immutable discovery snapshot from fresh, exact API-Football IDs.
+4. Supplies only that snapshot's candidates to the lease-fenced worker.
+5. The worker dispatches only candidates with a latest approved exact binding.
+
+The observation retrieval time is evidence of when this collector saw fixture
+metadata. It is not a result-publication timestamp and does not make a record
+eligible for point-in-time training.
+
+When enabled, `APIFOOTBALL_KEY` must be configured. The following paths default
+to persistent files under `/data` and can be overridden:
+
+- `OMEGAPLUS_FIXTURE_DB`: `/data/omegaplus-fixtures.sqlite`
+- `OMEGAPLUS_FIXTURE_DISCOVERY_DB`: `/data/omegaplus-discovery.sqlite`
+- `OMEGAPLUS_RESULT_POLL_LEDGER_DB`: `/data/omegaplus-result-polls.sqlite`
+- `OMEGAPLUS_FIXTURE_BINDINGS_DB`: `/data/omegaplus-fixture-bindings.sqlite`
+- `OMEGAPLUS_REVIEWED_POLL_SCHEDULER_DB`: `/data/omegaplus-reviewed-poll-scheduler.sqlite`
+
+Cadence and lease controls are `OMEGAPLUS_REVIEWED_POLL_INTERVAL_SECONDS`
+(default 300), `OMEGAPLUS_REVIEWED_POLL_LEASE_SECONDS` (default 120), and
+`OMEGAPLUS_REVIEWED_POLL_HEARTBEAT_SECONDS` (default 20). The supervisor
+reports only bounded status and error-class fields. Unreviewed fixtures are
+skipped; this integration does not automatically approve bindings.
+
+This stage has not been enabled against a live provider account as part of this
+change. It remains disabled unless an operator explicitly sets the flag.
