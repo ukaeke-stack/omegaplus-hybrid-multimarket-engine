@@ -181,7 +181,7 @@ def test_cdx_capture_limit_is_reported_as_possible_truncation(tmp_path, monkeypa
         encoding="utf-8",
     )
     captures = [
-        {"timestamp": f"2025051113{i:02d}00", "original": "https://example.org/m1",
+        {"timestamp": f"202505{11 + i // 24:02d}{i % 24:02d}0000", "original": "https://example.org/m1",
          "digest": f"digest-{i}", "length": "100"}
         for i in range(MODULE.CDX_CAPTURE_LIMIT)
     ]
