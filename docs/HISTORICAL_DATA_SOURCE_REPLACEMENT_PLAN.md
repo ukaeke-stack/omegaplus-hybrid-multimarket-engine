@@ -43,8 +43,8 @@ Therefore:
 
 ### A. Acquire the open kickoff-and-label archive
 
-1. Resolve DOI 10.5281/zenodo.23348754 to its canonical Zenodo record and enumerate the exact file names, sizes, checksums, version and licence metadata.
-2. Download only from the canonical Zenodo record. Do not substitute an unverified mirror.
+1. Canonical record inspected: DOI 10.5281/zenodo.23348754; version 2026.10; exact file `football_charts_matches.csv`; published size 9.8 MB; published MD5 `0b0a72c2c316e6b7a3f522d2e3fb258f`; licence CC BY 4.0.
+2. Download only from the canonical Zenodo record. Do not substitute an unverified mirror. The first direct download attempt failed because the execution environment could not resolve Zenodo; retry only from a network-enabled authorized runner.
 3. Store the original bytes in immutable raw-source storage. Record retrieval timestamp, canonical URL, DOI, version, file checksum (SHA-256), declared licence, author citation and file metadata.
 4. Parse into a new source-specific staging table; do not overwrite or merge into the existing WFD table.
 5. Validate schema, row count against the published manifest, date range, UTC offset/format, duplicate fixtures, null kickoff values, impossible scores, goal-time consistency, competition coverage and team identity collisions.
