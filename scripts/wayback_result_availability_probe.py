@@ -21,7 +21,8 @@ from urllib.request import Request, urlopen
 
 CDX_ENDPOINT = "https://web.archive.org/cdx/search/cdx"
 USER_AGENT = "OMEGAPLUS-Research/1.1 (public archival evidence audit)"
-PARSER_VERSION = "1.4.0"
+PARSER_VERSION = "1.5.0"
+CDX_CAPTURE_LIMIT = 100
 
 
 def fetch_bytes(url: str, timeout: int = 20, attempts: int = 3) -> bytes:
@@ -181,6 +182,8 @@ def audit_manifest(manifest: Path, output_dir: Path, delay_seconds: float = 0.25
                 "away_team": row["away_team"],
                 "expected_score": row["score"],
                 "capture_count": len(captures),
+                "capture_limit": CDX_CAPTURE_LIMIT,
+                "capture_limit_reached": len(captures) >= CDX_CAPTURE_LIMIT,
                 "captures_examined": len(capture_audits),
                 "cdx_query_error": cdx_error,
                 "matching_capture_count": len(matching_evidence),
@@ -216,6 +219,8 @@ def audit_manifest(manifest: Path, output_dir: Path, delay_seconds: float = 0.25
         "manifest_rows": len(records),
         "captures_returned": sum(item["capture_count"] for item in records),
         "captures_examined": sum(item["captures_examined"] for item in records),
+        "records_at_cdx_capture_limit": sum(item["capture_limit_reached"] for item in records),
+        "cdx_limit_semantics": "A row reaching the 100-capture CDX limit may be truncated; returned captures are not claimed to be exhaustive.",
         "matching_capture_pages": sum(item["evidence_found"] for item in records),
         "cdx_query_errors": sum(item["cdx_query_error"] is not None for item in records),
         "fetch_errors": sum(
