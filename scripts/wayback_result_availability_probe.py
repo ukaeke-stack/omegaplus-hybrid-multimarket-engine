@@ -232,6 +232,49 @@ def audit_manifest(manifest: Path, output_dir: Path, delay_seconds: float = 0.25
     (output_dir / "wayback_result_availability_audit.json").write_text(
         json.dumps(report, indent=2) + "\n", encoding="utf-8"
     )
+    queue_fields = (
+        "match_id", "kickoff_utc", "home_team", "away_team", "expected_score",
+        "official_result_url", "evidence_class", "availability_bound_at_utc",
+        "snapshot_url", "capture_timestamp", "cdx_digest", "content_sha256",
+        "content_bytes", "result_context", "parser_version", "review_status",
+        "reviewer_id", "reviewed_at_utc", "review_note",
+    )
+    with (output_dir / "availability_evidence_review_queue.csv").open(
+        "w", newline="", encoding="utf-8"
+    ) as stream:
+        writer = csv.DictWriter(stream, fieldnames=queue_fields)
+        writer.writeheader()
+        for item in records:
+            candidates = [
+                capture for capture in item["capture_audit"]
+                if capture.get("matches_expected_teams_and_score")
+            ]
+            selected = candidates[0] if candidates else None
+            writer.writerow({
+                "match_id": item["match_id"],
+                "kickoff_utc": item["kickoff_utc"],
+                "home_team": item["home_team"],
+                "away_team": item["away_team"],
+                "expected_score": item["expected_score"],
+                "official_result_url": item["official_result_url"],
+                "evidence_class": "ARCHIVE_CAPTURE_UPPER_BOUND" if selected else "",
+                "availability_bound_at_utc": selected.get("capture_at_utc", "") if selected else "",
+                "snapshot_url": selected.get("snapshot_url", "") if selected else "",
+                "capture_timestamp": selected.get("capture_timestamp", "") if selected else "",
+                "cdx_digest": selected.get("cdx_digest", "") if selected else "",
+                "content_sha256": selected.get("content_sha256", "") if selected else "",
+                "content_bytes": selected.get("content_bytes", "") if selected else "",
+                "result_context": selected.get("result_context", "") if selected else "",
+                "parser_version": PARSER_VERSION,
+                "review_status": "pending" if selected else "no_candidate",
+                "reviewer_id": "",
+                "reviewed_at_utc": "",
+                "review_note": (
+                    "Automated candidate only; manually inspect archived page and fixture identity."
+                    if selected else
+                    "No verified capture; absence is not proof of non-availability."
+                ),
+            })
     return report
 
 
