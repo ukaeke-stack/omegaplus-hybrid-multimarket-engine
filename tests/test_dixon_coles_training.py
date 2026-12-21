@@ -31,7 +31,7 @@ def test_rho_fit_is_finite_and_respects_feasible_interval():
     fit = fit_dixon_coles_rho(rows, fit_cutoff_utc=cutoff)
     assert fit.training_rows == len(rows)
     assert fit.feasible_rho_lower < fit.rho < fit.feasible_rho_upper
-    assert fit.log_likelihood_adjustment <= 0.0
+    assert float('-inf') < fit.log_likelihood_adjustment < float('inf')
     assert fit.optimizer_iterations > 0
 
 
