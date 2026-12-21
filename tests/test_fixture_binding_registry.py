@@ -111,3 +111,21 @@ def test_duplicate_decision_id_is_rejected(tmp_path):
     record(registry, decision_id="decision-1")
     with pytest.raises(sqlite3.IntegrityError):
         record(registry, decision_id="decision-1")
+
+
+def test_approved_bindings_returns_only_latest_approved_exact_ids(tmp_path):
+    registry = FixtureBindingRegistry(tmp_path / "bindings.sqlite")
+    record(registry, decision="approved", canonical="canonical-1")
+    registry.record_decision(
+        provider_id="api-football-results-poll", provider_fixture_id="456",
+        canonical_fixture_id="canonical-456", decision="rejected",
+        reviewer="reviewer", provenance="manual_review", rationale="Mismatch",
+        decided_at=NOW,
+    )
+    registry.record_decision(
+        provider_id="api-football-results-poll", provider_fixture_id="123",
+        canonical_fixture_id="canonical-1", decision="revoked",
+        reviewer="reviewer", provenance="manual_recheck", rationale="Revoked",
+        decided_at=datetime(2026, 12, 21, 11, 0, tzinfo=timezone.utc),
+    )
+    assert registry.approved_bindings(provider_id="api-football-results-poll") == ()
