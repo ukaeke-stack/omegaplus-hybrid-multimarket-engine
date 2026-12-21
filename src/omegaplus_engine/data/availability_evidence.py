@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
-import hashlib
 import re
 from typing import Literal
 from urllib.parse import urlparse
@@ -127,8 +126,8 @@ class AvailabilityEvidence:
         if self.review_status == "verified":
             if reviewed is None or not self.reviewer_id or not self.reviewer_id.strip():
                 raise ValueError("verified evidence requires reviewed_at_utc and reviewer_id")
-            if reviewed > retrieved:
-                raise ValueError("reviewed_at_utc cannot be after evidence retrieval")
+            if reviewed < retrieved:
+                raise ValueError("reviewed_at_utc cannot be before evidence retrieval")
         elif reviewed is not None or self.reviewer_id is not None:
             raise ValueError("review metadata is only allowed for verified evidence")
 
