@@ -119,3 +119,22 @@ def test_candidate_proposal_and_review_records_are_append_only(tmp_path):
                 "DELETE FROM fixture_candidate_reviews WHERE proposal_id=?",
                 (item.proposal_id,),
             )
+
+
+def test_verified_candidate_still_requires_separate_canonical_binding(tmp_path):
+    candidates = FixtureCandidateRegistry(tmp_path / "candidates.sqlite")
+    bindings = FixtureBindingRegistry(tmp_path / "bindings.sqlite")
+    propose_fixture_observations([observation()], candidates)
+    item = candidates.pending(provider_id=PROVIDER_ID)[0]
+    candidates.review(
+        proposal_id=item.proposal_id,
+        decision="verified",
+        reviewer="reviewer",
+        rationale="Provider fixture metadata independently checked",
+        reviewed_at=NOW,
+    )
+    assert candidates.pending(provider_id=PROVIDER_ID) == ()
+    assert bindings.approved_binding(
+        provider_id=PROVIDER_ID,
+        provider_fixture_id="123",
+    ) is None
