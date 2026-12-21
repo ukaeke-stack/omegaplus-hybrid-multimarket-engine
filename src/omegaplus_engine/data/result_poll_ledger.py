@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Callable, Mapping
 
 
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 _STATES = {"not_settled", "completed", "corrected", "postponed", "abandoned", "unknown"}
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS result_poll_attempts (
@@ -41,6 +41,8 @@ CREATE TABLE IF NOT EXISTS result_poll_attempts (
     provenance_json TEXT NOT NULL,
     collection_kind TEXT NOT NULL CHECK(collection_kind IN ('prospective', 'historical_backfill')),
     error_code TEXT,
+    clock_domain_id TEXT,
+    monotonic_received REAL,
     UNIQUE(provider_id, provider_fixture_id, poll_id)
 );
 CREATE INDEX IF NOT EXISTS idx_result_poll_fixture_time
@@ -83,6 +85,8 @@ class ResultAvailabilityInterval:
     first_completed_at_utc: str | None
     interval_seconds: float | None
     first_completed_is_upper_bound: bool = True
+    status: str = "insufficient_evidence"
+    reason: str | None = None
 
 
 class ResultPollLedger:
@@ -92,6 +96,20 @@ class ResultPollLedger:
         self.database = str(database)
         with self._connect() as db:
             db.executescript(_SCHEMA)
+            columns = {row[1] for row in db.execute("PRAGMA table_info(result_poll_attempts)")}
+            # Explicit additive v1 -> v2 migration. Legacy rows remain NULL.
+            if "clock_domain_id" not in columns:
+                db.execute("ALTER TABLE result_poll_attempts ADD COLUMN clock_domain_id TEXT")
+            if "monotonic_received" not in columns:
+                db.execute("ALTER TABLE result_poll_attempts ADD COLUMN monotonic_received REAL")
+            db.execute("CREATE TABLE IF NOT EXISTS result_poll_schema_meta (schema_version INTEGER NOT NULL)")
+            meta = db.execute("SELECT schema_version FROM result_poll_schema_meta LIMIT 1").fetchone()
+            if meta is None:
+                db.execute("INSERT INTO result_poll_schema_meta(schema_version) VALUES (?)", (_SCHEMA_VERSION,))
+            elif meta[0] > _SCHEMA_VERSION:
+                raise RuntimeError("result poll ledger schema is newer than this application")
+            else:
+                db.execute("UPDATE result_poll_schema_meta SET schema_version=?", (_SCHEMA_VERSION,))
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.database, timeout=10)
@@ -108,6 +126,8 @@ class ResultPollLedger:
         error_code: str | None = None, poll_id: str | None = None,
         idempotency_key: str | None = None,
         transport_elapsed_seconds: float | None = None,
+        clock_domain_id: str | None = None,
+        monotonic_received: float | None = None,
     ) -> str:
         for value, field in ((provider_id, "provider_id"),
                              (provider_fixture_id, "provider_fixture_id")):
@@ -122,6 +142,12 @@ class ResultPollLedger:
         recorded = _utc(append_started_at_utc, "append_started_at_utc")
         if transport_elapsed_seconds is not None and (isinstance(transport_elapsed_seconds, bool) or not isinstance(transport_elapsed_seconds, (int, float)) or not math.isfinite(transport_elapsed_seconds) or transport_elapsed_seconds < 0):
             raise ValueError("transport_elapsed_seconds must be a non-negative number")
+        if clock_domain_id is not None and (not isinstance(clock_domain_id, str) or not clock_domain_id.strip()):
+            raise ValueError("clock_domain_id must be a non-empty stable identifier")
+        if monotonic_received is not None and (isinstance(monotonic_received, bool) or not isinstance(monotonic_received, (int, float)) or not math.isfinite(monotonic_received)):
+            raise ValueError("monotonic_received must be a finite monotonic sample")
+        if (clock_domain_id is None) != (monotonic_received is None):
+            raise ValueError("clock_domain_id and monotonic_received must be supplied together")
         if result_state not in _STATES and result_state != "poll_error":
             raise ValueError("unsupported result_state")
         if collection_kind not in {"prospective", "historical_backfill"}:
@@ -150,7 +176,7 @@ class ResultPollLedger:
         digest = hashlib.sha256(payload).hexdigest() if payload is not None else None
         if idempotency_key is not None and (not isinstance(idempotency_key, str) or not idempotency_key.strip()):
             raise ValueError("idempotency_key must be a non-empty stable string")
-        fingerprint_material = json.dumps({"provider_id":provider_id,"provider_fixture_id":provider_fixture_id,"canonical_fixture_id":canonical_fixture_id,"request_started_at_utc":started,"response_received_at_utc":received,"source_endpoint":source_endpoint,"http_status":http_status,"raw_payload_sha256":digest,"result_state":result_state,"collection_kind":collection_kind,"error_code":error_code}, sort_keys=True, separators=(",", ":"))
+        fingerprint_material = json.dumps({"provider_id":provider_id,"provider_fixture_id":provider_fixture_id,"canonical_fixture_id":canonical_fixture_id,"request_started_at_utc":started,"response_received_at_utc":received,"source_endpoint":source_endpoint,"http_status":http_status,"raw_payload_sha256":digest,"result_state":result_state,"collection_kind":collection_kind,"error_code":error_code,"clock_domain_id":clock_domain_id,"monotonic_received":monotonic_received}, sort_keys=True, separators=(",", ":"))
         fingerprint = hashlib.sha256(fingerprint_material.encode()).hexdigest()
         identifier = poll_id or str(uuid.uuid4())
         try:
@@ -171,42 +197,43 @@ class ResultPollLedger:
                     canonical_fixture_id, request_started_at_utc,
                     response_received_at_utc, append_started_at_utc, transport_elapsed_seconds,
                     source_endpoint, http_status, raw_payload_sha256, raw_payload,
-                    result_state, provenance_json, collection_kind, error_code
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    result_state, provenance_json, collection_kind, error_code,
+                    clock_domain_id, monotonic_received
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (identifier, idempotency_key, fingerprint, _SCHEMA_VERSION, provider_id, provider_fixture_id,
                  canonical_fixture_id, started, received, recorded, transport_elapsed_seconds, source_endpoint,
                  http_status, digest, sqlite3.Binary(payload) if payload is not None else None,
                  result_state, json.dumps(dict(provenance), sort_keys=True, separators=(",", ":")),
-                 collection_kind, error_code),
+                 collection_kind, error_code, clock_domain_id, monotonic_received),
             )
         return identifier
 
     def availability_interval(
         self, provider_id: str, provider_fixture_id: str
     ) -> ResultAvailabilityInterval:
-        """Return the observed not-settled/completed bracket, never publication time."""
+        """Return an availability bracket only when durable monotonic evidence proves order."""
+        from .result_poll_ordering import TimedResultObservation, derive_ordered_availability
+
         with self._connect() as db:
             rows = db.execute(
-                """SELECT response_received_at_utc, result_state
+                """SELECT response_received_at_utc, result_state, clock_domain_id, monotonic_received
                    FROM result_poll_attempts
                    WHERE provider_id=? AND provider_fixture_id=?
-                     AND collection_kind='prospective'
-                   ORDER BY response_received_at_utc, append_started_at_utc, poll_id""",
+                     AND collection_kind='prospective'""",
                 (provider_id, provider_fixture_id),
             ).fetchall()
-        last_unsettled = None
-        first_completed = None
-        for row in rows:
-            if row["result_state"] == "not_settled" and first_completed is None:
-                last_unsettled = row["response_received_at_utc"]
-            elif row["result_state"] == "completed" and first_completed is None:
-                first_completed = row["response_received_at_utc"]
-        seconds = None
-        if last_unsettled and first_completed:
-            before = datetime.fromisoformat(last_unsettled)
-            after = datetime.fromisoformat(first_completed)
-            seconds = max(0.0, (after - before).total_seconds())
-        return ResultAvailabilityInterval(last_unsettled, first_completed, seconds)
+        observations = [
+            TimedResultObservation(row["result_state"], row["response_received_at_utc"],
+                                   row["clock_domain_id"], row["monotonic_received"])
+            for row in rows
+        ]
+        result = derive_ordered_availability(observations)
+        return ResultAvailabilityInterval(
+            last_not_settled_at_utc=result.last_not_settled_at_utc,
+            first_completed_at_utc=result.first_completed_at_utc,
+            interval_seconds=result.interval_seconds,
+            status=result.status, reason=result.reason,
+        )
 
     def attempts(self, provider_id: str, provider_fixture_id: str) -> tuple[dict, ...]:
         with self._connect() as db:
@@ -227,6 +254,7 @@ def execute_result_poll(
     provenance: Mapping[str, str],
     idempotency_key: str | None = None,
     monotonic_clock: Callable[[], float] = time.monotonic,
+    clock_domain_id: str | None = None,
 ) -> str:
     """Measure request start/receipt immediately around transport invocation.
 
@@ -255,13 +283,31 @@ def execute_result_poll(
         )
         raise
     received_mono = monotonic_clock()
+    received = clock()
+    recorded = clock()
     if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in (started_mono, received_mono)):
+        ledger.append(
+            provider_id=provider_id, provider_fixture_id=provider_fixture_id,
+            canonical_fixture_id=canonical_fixture_id,
+            request_started_at_utc=started, response_received_at_utc=received,
+            append_started_at_utc=recorded, source_endpoint=source_endpoint,
+            http_status=None, raw_payload=None, result_state="poll_error",
+            provenance=provenance, error_code="invalid_monotonic_clock_sample",
+            idempotency_key=idempotency_key,
+        )
         raise ValueError("monotonic clock must return finite numeric values")
     elapsed = received_mono - started_mono
     if elapsed < 0:
+        ledger.append(
+            provider_id=provider_id, provider_fixture_id=provider_fixture_id,
+            canonical_fixture_id=canonical_fixture_id,
+            request_started_at_utc=started, response_received_at_utc=received,
+            append_started_at_utc=recorded, source_endpoint=source_endpoint,
+            http_status=None, raw_payload=None, result_state="poll_error",
+            provenance=provenance, error_code="monotonic_clock_moved_backwards",
+            idempotency_key=idempotency_key,
+        )
         raise ValueError("monotonic clock moved backwards")
-    received = clock()
-    recorded = clock()
     if not isinstance(response, ResultPollResponse):
         ledger.append(
             provider_id=provider_id, provider_fixture_id=provider_fixture_id,
@@ -271,6 +317,7 @@ def execute_result_poll(
             http_status=None, raw_payload=None, result_state="poll_error",
             provenance=provenance, error_code="invalid_transport_response",
             idempotency_key=idempotency_key, transport_elapsed_seconds=elapsed,
+            clock_domain_id=clock_domain_id, monotonic_received=(received_mono if clock_domain_id is not None else None),
         )
         raise TypeError("transport must return ResultPollResponse")
     if isinstance(response.http_status, bool) or not isinstance(response.http_status, int) or not 100 <= response.http_status <= 599 or not isinstance(response.raw_payload, bytes):
@@ -313,4 +360,22 @@ def execute_result_poll(
         http_status=response.http_status, raw_payload=response.raw_payload,
         result_state=recognized_state, provenance=poll_provenance,
         idempotency_key=idempotency_key, transport_elapsed_seconds=elapsed,
+        clock_domain_id=clock_domain_id, monotonic_received=(received_mono if clock_domain_id is not None else None),
     )
+
+
+def execute_linux_result_poll(
+    ledger: ResultPollLedger, **kwargs
+) -> str:
+    """Execute a poll using the host's verified Linux monotonic clock domain.
+
+    Identity is resolved before transport invocation. If the host boot identity
+    cannot be established, no provider request is made. This is an offline-safe
+    integration entry point; enabling any collector remains a separate gate.
+    """
+    from .clock_domain import linux_monotonic_clock_domain_id
+
+    if "clock_domain_id" in kwargs:
+        raise TypeError("clock_domain_id is managed by execute_linux_result_poll")
+    domain_id = linux_monotonic_clock_domain_id()
+    return execute_result_poll(ledger, clock_domain_id=domain_id, **kwargs)

@@ -36,6 +36,8 @@ def append(ledger, *, state, minute, poll_id=None, collection_kind="prospective"
         provenance=PROVENANCE,
         poll_id=poll_id,
         collection_kind=collection_kind,
+        clock_domain_id="boot-a:monotonic",
+        monotonic_received=float(minute * 60 + 2),
     )
 
 
@@ -309,7 +311,7 @@ def test_wall_clock_rollback_does_not_override_monotonic_transport_elapsed(tmp_p
     assert row["response_received_at_utc"] == earlier.isoformat()
 
 
-def test_monotonic_clock_rollback_is_rejected(tmp_path):
+def test_monotonic_clock_rollback_is_rejected_and_attempt_is_preserved(tmp_path):
     ledger = ResultPollLedger(tmp_path / "polls.sqlite")
     with pytest.raises(ValueError, match="monotonic clock moved backwards"):
         execute_result_poll(
@@ -319,6 +321,29 @@ def test_monotonic_clock_rollback_is_rejected(tmp_path):
             clock=clock_sequence(BASE, BASE + timedelta(seconds=1), BASE + timedelta(seconds=2)),
             provenance=PROVENANCE, monotonic_clock=clock_sequence(10.0, 9.0),
         )
+    row = ledger.attempts("provider-a", "fixture-a")[0]
+    assert row["result_state"] == "poll_error"
+    assert row["error_code"] == "monotonic_clock_moved_backwards"
+    assert row["response_received_at_utc"] == (BASE + timedelta(seconds=1)).isoformat()
+    assert row["raw_payload"] is None
+
+
+@pytest.mark.parametrize("samples", [(float("nan"), 2.0), (1.0, float("inf")), (True, 2.0)])
+def test_invalid_monotonic_sample_preserves_completed_transport_attempt(tmp_path, samples):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    with pytest.raises(ValueError, match="monotonic clock"):
+        execute_result_poll(
+            ledger, provider_id="provider-a", provider_fixture_id="fixture-a",
+            canonical_fixture_id=None, source_endpoint=ENDPOINT,
+            transport=lambda: ResultPollResponse(200, b'{"status":"completed"}', "completed"),
+            clock=clock_sequence(BASE, BASE + timedelta(seconds=1), BASE + timedelta(seconds=2)),
+            provenance=PROVENANCE, monotonic_clock=clock_sequence(*samples),
+        )
+    row = ledger.attempts("provider-a", "fixture-a")[0]
+    assert row["result_state"] == "poll_error"
+    assert row["error_code"] == "invalid_monotonic_clock_sample"
+    assert row["response_received_at_utc"] == (BASE + timedelta(seconds=1)).isoformat()
+    assert row["raw_payload"] is None
 
 
 def test_identical_payload_from_distinct_polls_remains_distinct(tmp_path):
@@ -366,3 +391,71 @@ def test_concurrent_distinct_polls_are_all_preserved(tmp_path):
         ids = list(pool.map(write, range(16)))
     assert len(set(ids)) == 16
     assert len(ledger.attempts("provider-a", "fixture-a")) == 16
+
+
+
+def test_v1_ledger_migrates_additive_clock_fields_without_inventing_legacy_values(tmp_path):
+    path = tmp_path / "legacy-v1.sqlite"
+    with sqlite3.connect(path) as db:
+        db.executescript("""
+            CREATE TABLE result_poll_attempts (
+                poll_id TEXT PRIMARY KEY, idempotency_key TEXT UNIQUE,
+                attempt_fingerprint TEXT, schema_version INTEGER NOT NULL,
+                provider_id TEXT NOT NULL, provider_fixture_id TEXT NOT NULL,
+                canonical_fixture_id TEXT, request_started_at_utc TEXT NOT NULL,
+                response_received_at_utc TEXT, append_started_at_utc TEXT NOT NULL,
+                transport_elapsed_seconds REAL, source_endpoint TEXT NOT NULL,
+                http_status INTEGER, raw_payload_sha256 TEXT, raw_payload BLOB,
+                result_state TEXT NOT NULL, provenance_json TEXT NOT NULL,
+                collection_kind TEXT NOT NULL, error_code TEXT,
+                UNIQUE(provider_id, provider_fixture_id, poll_id)
+            );
+            INSERT INTO result_poll_attempts VALUES (
+                '2e4b8b35-5d30-4ad7-9a44-9bbfbc9c36b2', NULL, NULL, 1,
+                'provider-a', 'fixture-legacy', NULL,
+                '2026-12-20T08:00:00+00:00', '2026-12-20T08:00:02+00:00',
+                '2026-12-20T08:00:03+00:00', 2.0, 'https://example.test/results',
+                200, 'abc', X'7B7D', 'completed', '{}', 'prospective', NULL
+            );
+        """)
+    ledger = ResultPollLedger(path)
+    row = ledger.attempts("provider-a", "fixture-legacy")[0]
+    assert row["clock_domain_id"] is None
+    assert row["monotonic_received"] is None
+    with sqlite3.connect(path) as db:
+        version = db.execute("SELECT schema_version FROM result_poll_schema_meta").fetchone()[0]
+    assert version == 2
+
+
+def test_execute_result_poll_persists_clock_domain_and_monotonic_receipt(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    execute_result_poll(
+        ledger, provider_id="provider-a", provider_fixture_id="fixture-clock",
+        canonical_fixture_id=None, source_endpoint=ENDPOINT,
+        transport=lambda: ResultPollResponse(200, b'{"status":"completed"}', "completed"),
+        clock=clock_sequence(BASE, BASE + timedelta(seconds=2), BASE + timedelta(seconds=3)),
+        provenance=PROVENANCE, monotonic_clock=clock_sequence(100.0, 102.0),
+        clock_domain_id="host-boot-123:monotonic-v1",
+    )
+    row = ledger.attempts("provider-a", "fixture-clock")[0]
+    assert row["clock_domain_id"] == "host-boot-123:monotonic-v1"
+    assert row["monotonic_received"] == 102.0
+    assert row["transport_elapsed_seconds"] == 2.0
+
+
+def test_legacy_or_cross_domain_observations_are_ambiguous_not_utc_sorted(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    append(ledger, state="not_settled", minute=0)
+    ledger.append(
+        provider_id="provider-a", provider_fixture_id="fixture-a",
+        canonical_fixture_id=None, request_started_at_utc=BASE + timedelta(minutes=1),
+        response_received_at_utc=BASE + timedelta(minutes=1, seconds=2),
+        append_started_at_utc=BASE + timedelta(minutes=1, seconds=3),
+        source_endpoint=ENDPOINT, http_status=200, raw_payload=b"completed",
+        result_state="completed", provenance=PROVENANCE,
+        clock_domain_id="boot-b:monotonic", monotonic_received=62.0,
+    )
+    result = ledger.availability_interval("provider-a", "fixture-a")
+    assert result.status == "ambiguous"
+    assert result.last_not_settled_at_utc is None
+    assert result.first_completed_at_utc is None
