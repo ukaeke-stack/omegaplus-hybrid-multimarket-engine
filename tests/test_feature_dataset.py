@@ -173,3 +173,24 @@ def test_point_in_time_builder_requires_timezone_aware_training_cutoff():
             availability_evidence={},
             training_cutoff_utc=datetime(2025, 8, 5),
         )
+
+
+def test_point_in_time_builder_rejects_result_evidence_predating_its_match_kickoff():
+    rows = [
+        match("m1", 1, "A", "B", 1, 0),
+        match("m2", 2, "A", "C", 2, 1),
+    ]
+    evidence_by_id = {
+        "m1": evidence("m1", 1, 14),  # before the 15:00 kickoff
+        "m2": evidence("m2", 2, 18),
+    }
+    dataset = build_v2_feature_dataset(
+        rows,
+        availability_evidence=evidence_by_id,
+        training_cutoff_utc=datetime(2025, 8, 5, tzinfo=timezone.utc),
+    )
+    assert [item.match_id for item in dataset.examples] == ["m2"]
+    assert dataset.availability_excluded_targets == 1
+    m2 = dataset.examples[0]
+    assert m2.features["home_team"]["overall"]["matches"] == 0
+    assert dataset.availability_excluded_history_observations == 1
