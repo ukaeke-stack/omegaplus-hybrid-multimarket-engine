@@ -142,6 +142,7 @@ class ApiFootballFixtureResultPoller:
         append_started: datetime, elapsed: int | None,
         status: int | None, body: bytes | None, state: str,
         error_code: str | None, headers: Mapping[str, str], poll_id: str,
+        provenance: Mapping[str, str] | None = None,
     ) -> None:
         self.ledger.append(
             provider_id=self.provider_id,
@@ -154,7 +155,11 @@ class ApiFootballFixtureResultPoller:
             http_status=status,
             raw_payload=body,
             result_state=state,
-            provenance={"adapter": "api-football-fixture-poller-v1", "transport": "urllib"},
+            provenance={
+                "adapter": "api-football-fixture-poller-v1",
+                "transport": "urllib",
+                **dict(provenance or {}),
+            },
             error_code=error_code,
             poll_id=poll_id,
             transport_elapsed_ns=elapsed,
@@ -164,6 +169,7 @@ class ApiFootballFixtureResultPoller:
 
     def poll_fixture(
         self, provider_fixture_id: str, *, canonical_fixture_id: str | None = None,
+        provenance: Mapping[str, str] | None = None,
     ) -> FixturePollResult:
         if not isinstance(provider_fixture_id, str) or not provider_fixture_id.isdigit():
             raise ValueError("provider_fixture_id must be a positive numeric provider ID")
@@ -171,6 +177,11 @@ class ApiFootballFixtureResultPoller:
             raise ValueError("provider_fixture_id must be positive")
         if canonical_fixture_id is not None and not canonical_fixture_id.strip():
             raise ValueError("canonical_fixture_id must be non-empty when supplied")
+        if provenance is not None and (
+            not isinstance(provenance, Mapping)
+            or any(not isinstance(k, str) or not isinstance(v, str) for k, v in provenance.items())
+        ):
+            raise ValueError("provenance must be a string-to-string mapping")
 
         query = urlencode({"id": provider_fixture_id})
         endpoint = f"{self.base_url}/fixtures?{query}"
