@@ -123,7 +123,7 @@ def test_approved_bindings_returns_only_latest_approved_exact_ids(tmp_path):
         decided_at=NOW,
     )
     registry.record_decision(
-        provider_id="api-football-results-poll", provider_fixture_id="123",
+        provider_id="api-football-results-poll", provider_fixture_id="12345",
         canonical_fixture_id="canonical-1", decision="revoked",
         reviewer="reviewer", provenance="manual_recheck", rationale="Revoked",
         decided_at=datetime(2026, 12, 21, 11, 0, tzinfo=timezone.utc),
