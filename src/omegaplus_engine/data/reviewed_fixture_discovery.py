@@ -33,7 +33,7 @@ def _utc(value: datetime, field: str) -> datetime:
 class FixtureDiscoverySnapshot:
     snapshot_id: str
     source_id: str
-    retrieved_at_utc: datetime
+    captured_at_utc: datetime
     content_sha256: str
     candidates: tuple[DiscoveredProviderFixture, ...]
     observation_ids: tuple[int, ...]
@@ -51,7 +51,7 @@ class FixtureDiscoverySnapshotStore:
                 CREATE TABLE IF NOT EXISTS fixture_discovery_snapshots (
                     snapshot_id TEXT PRIMARY KEY,
                     source_id TEXT NOT NULL,
-                    retrieved_at_utc TEXT NOT NULL,
+                    captured_at_utc TEXT NOT NULL,
                     candidate_count INTEGER NOT NULL CHECK(candidate_count >= 0),
                     content_sha256 TEXT NOT NULL
                 );
@@ -87,11 +87,11 @@ class FixtureDiscoverySnapshotStore:
         db.execute("PRAGMA synchronous=FULL")
         return db
 
-    def append(self, *, source_id: str, retrieved_at_utc: datetime,
+    def append(self, *, source_id: str, captured_at_utc: datetime,
                items: list[dict]) -> FixtureDiscoverySnapshot:
         if source_id != SOURCE_ID:
             raise ValueError("discovery source is not allowlisted")
-        stamp = _utc(retrieved_at_utc, "retrieved_at_utc")
+        stamp = _utc(captured_at_utc, "captured_at_utc")
         normalized = []
         seen = set()
         for item in items:
@@ -189,4 +189,4 @@ def snapshot_recent_fixtures(*, fixture_store, snapshot_store: FixtureDiscoveryS
             "observation_id": row["observation_id"],
             "fingerprint": row["fingerprint"],
         })
-    return snapshot_store.append(source_id=SOURCE_ID, retrieved_at_utc=current, items=items)
+    return snapshot_store.append(source_id=SOURCE_ID, captured_at_utc=current, items=items)
