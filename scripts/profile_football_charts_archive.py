@@ -189,7 +189,7 @@ def main() -> int:
     parser.add_argument("--report", type=Path, default=Path("football_charts_coverage_profile.json"))
     args = parser.parse_args()
     report = profile_archive(args.csv_path)
-    args.report.write_text(json.dumps(report, indent=2) + "\\n", encoding="utf-8")
+    args.report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report["totals"], indent=2))
     return 0
 
