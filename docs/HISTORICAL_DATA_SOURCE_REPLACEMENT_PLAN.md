@@ -814,3 +814,11 @@ and displayed local kickoff; UTC conversions account for the applicable CET
 offset on both dates. Archive capture yield for the expanded manifest is not
 yet known and will be measured by the next pilot run. These fixtures are not
 training-eligible merely because their official pages are verified today.
+
+
+The review compiler also binds the human-approved record to its underlying
+archive evidence: it rejects snapshot URLs that do not match the official
+source URL and capture token, captures predating kickoff, invalid or nonpositive
+content lengths, and official URLs containing credentials. This prevents a
+reviewed CSV row from changing its source or archive object while retaining a
+previously generated evidence hash.
