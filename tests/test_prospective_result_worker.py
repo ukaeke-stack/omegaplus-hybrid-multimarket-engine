@@ -208,3 +208,30 @@ def test_two_workers_cannot_poll_same_provider_concurrently(tmp_path):
     assert not thread.is_alive()
     assert first_result[0].status == "polled"
     assert len(calls) == 1
+
+
+def test_malformed_provider_response_is_not_reported_as_success(tmp_path):
+    clock, calls = Clock(), []
+    registry = FixtureBindingRegistry(tmp_path / "bindings.sqlite")
+    approve(registry, "123", "canonical-123")
+
+    class MalformedResponsePoller(FakePoller):
+        def poll_fixture(self, provider_fixture_id, *, canonical_fixture_id=None):
+            self.calls.append((provider_fixture_id, canonical_fixture_id))
+            return SimpleNamespace(result_state="poll_error", attempts=1)
+
+    worker = ProspectiveResultPollWorker(
+        binding_database=tmp_path / "bindings.sqlite",
+        ledger_database=tmp_path / "polls.sqlite",
+        scheduler_database=tmp_path / "scheduler.sqlite",
+        interval_seconds=60,
+        lease_seconds=120,
+        enabled=True,
+        clock=clock,
+        poller_factory=lambda ledger: MalformedResponsePoller(ledger, calls),
+    )
+    result = worker.run_once()
+    assert result.status == "poll_failed"
+    assert result.error_code == "prospective_result_poll_error"
+    assert result.attempts == 1
+    assert calls == [("123", "canonical-123")]
