@@ -22,7 +22,7 @@ from urllib.request import Request, urlopen
 
 CDX_ENDPOINT = "https://web.archive.org/cdx/search/cdx"
 USER_AGENT = "OMEGAPLUS-Research/1.1 (public archival evidence audit)"
-PARSER_VERSION = "1.9.0"
+PARSER_VERSION = "1.10.0"
 CDX_CAPTURE_PAGE_SIZE = 100
 CDX_MAX_PAGES = 100
 MAX_RESPONSE_BYTES = 20 * 1024 * 1024
@@ -162,10 +162,15 @@ def find_result_context(
     )
     if not home or not away:
         return None
-    # Require whole-token team names. Without boundaries, "Arsenal" could
-    # match "Arsenal Women" and create a false fixture identity.
-    home_pattern = r"(?<![\w])" + re.escape(home) + r"(?![\w])"
-    away_pattern = r"(?<![\w])" + re.escape(away) + r"(?![\w])"
+    # Require whole-token team names and reject common squad qualifiers.
+    # "Arsenal" is a whole token in "Arsenal Women", but that is a different fixture.
+    squad_qualifier = r"(?:women(?:'s)?|ladies|girls|u(?:17|18|19|21|23)|reserves?|academy|youth|ii|b)\b"
+    home_pattern = (
+        r"(?<![\w])" + re.escape(home) + r"(?![\w])(?!\s+" + squad_qualifier + r")"
+    )
+    away_pattern = (
+        r"(?<![\w])" + re.escape(away) + r"(?![\w])(?!\s+" + squad_qualifier + r")"
+    )
     home_positions = [match.start() for match in re.finditer(home_pattern, visible_text)]
     away_positions = [match.start() for match in re.finditer(away_pattern, visible_text)]
     # Scores must be complete numeric tokens; a 2-1 target must not match
