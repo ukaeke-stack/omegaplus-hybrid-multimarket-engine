@@ -1,7 +1,7 @@
 # Historical data source replacement and acquisition plan
 
 **Decision date:** 2026-12-21  
-**Status:** candidate selected for controlled acquisition; binary import and row-level validation not yet completed.  
+**Status:** kickoff-and-label archive acquired and audited remotely; result-availability evidence pilot executed; strict point-in-time training eligibility remains zero.  
 **Scope:** historical match outcomes, kickoff chronology and independently evidenced result availability.
 
 ## Executive decision
@@ -163,14 +163,14 @@ queries Internet Archive CDX for captures of official match-result pages after
 kickoff, fetches the archived HTML, and heuristically checks whether the page contains
 both team names and the expected score. These are automated candidates only;
 manual inspection is required to rule out navigation/footer false positives.
-It records the CDX timestamp, archived URL, CDX digest and SHA-256 of the captured content.
+It records each returned CDX capture, archived URL, CDX digest, fetch outcome and SHA-256 of fetched content. It preserves nonmatching captures so the absence of a positive match can be audited.
 
 The probe deliberately labels a verified capture time as an **upper bound**:
 it proves that the result content was visible no later than that capture, not
 when it was first published. No capture is not evidence that a result was
 unavailable. The probe does not independently certify feature availability.
 It requires a curated CSV manifest of official result-page URLs and expected
-scores; it has not yet been run against a real match manifest. No historical
+scores; it has been run against a one-match official LALIGA manifest; the first run returned one archived capture but did not verify the expected teams and score. No historical
 training eligibility is claimed from this pilot.
 
 Next gates:
@@ -183,7 +183,7 @@ Next gates:
    introduce conservative, defensible cutoff rules after a documented policy
    review and chronological tests.
 
-## First official-page archive pilot — initiated 2026-12-21
+## First official-page archive pilot — completed 2026-12-21
 
 A one-match pilot manifest is now committed at
 `data/availability_evidence/wayback_pilot_manifest.csv`. It uses the official
@@ -195,10 +195,49 @@ Remote workflow:
 - `.github/workflows/wayback-result-availability-pilot.yml`
 - Runs the probe unit tests, queries Internet Archive CDX, fetches candidate
   archived official-page HTML, and preserves the JSON audit report.
-- Run ID at time of writing: `50767951743` (queued; outcome not yet known).
+- Run ID: `50767951743` (completed successfully); artifact ID `17424140431`.
+- The one-match probe returned one CDX capture. The archived HTML did not contain the expected Barcelona 4–3 Real Madrid evidence under the current text-extraction heuristic. This is **no verified evidence**, not evidence that the result was unavailable.
 
 A positive result will be only a candidate for manual review. It will not
 automatically establish exact publication time, feature availability, or
 training eligibility. The manifest should be expanded only after the captured
 page's fixture identity, final score, capture timestamp and page content are
 manually checked.
+
+
+## Pilot interpretation and probe hardening — 2026-12-21
+
+The first run completed successfully at the workflow level (unit tests and network
+probe both exited successfully), but the evidence outcome was negative:
+- Manifest rows: 1.
+- CDX captures returned: 1.
+- Archived pages verifying both expected teams and the 4–3 score: 0.
+- Strict training-eligible rows: 0.
+
+The captured artifact contains no verified score evidence. It does not include
+the archived page body because the current pilot stores hashes and metadata
+only. The CDX capture timestamp and digest must be inspected through a separately
+retrieved Wayback snapshot before any manual evidence classification. A zero
+match is not evidence of non-availability; the official page may render its
+score dynamically, the snapshot may omit the relevant content, or the
+text-matching heuristic may be too narrow.
+
+The probe has been hardened in parser version 1.1.0:
+- Rejects kickoff timestamps without an explicit timezone.
+- Preserves metadata for every returned CDX capture, including fetch errors,
+  non-matches, archived URL, capture timestamp, digest, byte length and
+  content SHA-256.
+- Examines all returned captures and identifies the earliest matching capture
+  rather than stopping after the first match.
+- Reports returned, examined and matching capture counts separately.
+- Retains strict training eligibility at zero.
+
+Regression tests now cover timezone enforcement, entity/case normalization,
+nonmatching capture preservation, multiple captures and earliest-match
+selection. The pilot workflow must be rerun against this parser version before
+its output is used for any further inference.
+
+The next data work is not to train a model. It is to build a manually grounded,
+multi-competition manifest and determine whether archived official pages
+contain reliably parseable result evidence. A separate point-in-time feature
+availability archive is still required.
