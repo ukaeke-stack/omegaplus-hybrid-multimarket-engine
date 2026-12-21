@@ -6,7 +6,7 @@ supply an identity-provider integration and a managed transactional store.
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import sqlite3
 from uuid import uuid4
 
@@ -17,6 +17,16 @@ from omegaplus_engine.admin.authz import Permission, Principal, Role, allowed
 from omegaplus_engine.admin.store import AdminAuthorizationStore
 
 PrincipalResolver = Callable[[Request], Principal | None]
+StatusResolver = Callable[[str], list[dict[str, object]]]
+
+_PROVIDER_FIELDS = frozenset({
+    "provider_id", "name", "lifecycle", "decision", "health",
+    "last_success_at_utc", "last_error_code",
+})
+_COLLECTOR_FIELDS = frozenset({
+    "collector_id", "status", "last_started_at_utc", "last_completed_at_utc",
+    "next_run_at_utc", "records_new", "records_reused", "last_error_code",
+})
 
 
 class RoleAssignmentRequest(BaseModel):
@@ -31,10 +41,41 @@ def _envelope(data: object) -> dict:
     return {"data": data, "meta": {"request_id": str(uuid4()), "api_version": "v1"}}
 
 
+def _safe_status_rows(
+    resolver: StatusResolver | None, account_id: str, allowed_fields: frozenset[str]
+) -> list[dict[str, object]]:
+    if resolver is None:
+        raise HTTPException(status_code=503, detail="status_source_not_connected")
+    try:
+        rows = resolver(account_id)
+    except Exception:
+        raise HTTPException(status_code=503, detail="status_source_unavailable") from None
+    if not isinstance(rows, list) or len(rows) > 500:
+        raise HTTPException(status_code=502, detail="invalid_status_source_response")
+    safe_rows: list[dict[str, object]] = []
+    for row in rows:
+        if not isinstance(row, Mapping):
+            raise HTTPException(status_code=502, detail="invalid_status_source_response")
+        safe: dict[str, object] = {}
+        for key in allowed_fields:
+            if key not in row:
+                continue
+            value = row[key]
+            if value is not None and not isinstance(value, (str, int, float, bool)):
+                raise HTTPException(status_code=502, detail="invalid_status_source_response")
+            if isinstance(value, str) and len(value) > 500:
+                raise HTTPException(status_code=502, detail="invalid_status_source_response")
+            safe[key] = value
+        safe_rows.append(safe)
+    return safe_rows
+
+
 def create_app(
     *,
     store: AdminAuthorizationStore,
     principal_resolver: PrincipalResolver,
+    provider_status_resolver: StatusResolver | None = None,
+    collector_status_resolver: StatusResolver | None = None,
 ) -> FastAPI:
     """Build the admin API around injected, server-verified identity and storage."""
     if not callable(principal_resolver):
@@ -52,17 +93,12 @@ def create_app(
         try:
             principal = principal_resolver(request)
         except Exception:
-            # Identity-provider errors must never be interpreted as authentication.
             raise HTTPException(status_code=401, detail="authentication_required") from None
         if not isinstance(principal, Principal):
             raise HTTPException(status_code=401, detail="authentication_required")
         return principal
 
-    def require(
-        request: Request,
-        account_id: str,
-        permission: Permission,
-    ) -> Principal:
+    def require(request: Request, account_id: str, permission: Permission) -> Principal:
         actor = principal_for(request)
         if not allowed(actor, permission, account_id=account_id):
             raise HTTPException(status_code=403, detail="permission_denied")
@@ -70,7 +106,6 @@ def create_app(
 
     @app.get("/health")
     async def health() -> dict:
-        # Liveness only. It deliberately reveals no dependency or credential state.
         return {"status": "ok"}
 
     @app.get("/v1/admin/session")
@@ -80,8 +115,7 @@ def create_app(
     ) -> dict:
         actor = principal_for(request)
         permissions = [
-            permission.value
-            for permission in Permission
+            permission.value for permission in Permission
             if allowed(actor, permission, account_id=account_id)
         ]
         if not permissions:
@@ -120,18 +154,14 @@ def create_app(
         actor = require(request, account_id, Permission.ROLES_ASSIGN)
         try:
             event_id = store.assign_role(
-                actor,
-                target_subject_id=payload.subject_id,
-                account_id=account_id,
-                role=payload.role,
-                reason=payload.reason,
+                actor, target_subject_id=payload.subject_id, account_id=account_id,
+                role=payload.role, reason=payload.reason,
             )
         except PermissionError:
             raise HTTPException(status_code=403, detail="permission_denied") from None
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None
         except Exception as exc:
-            # Do not expose SQL or storage internals to the caller.
             if isinstance(exc, sqlite3.IntegrityError):
                 raise HTTPException(status_code=409, detail="assignment_conflict") from None
             raise
@@ -149,13 +179,10 @@ def create_app(
         try:
             parsed_role = Role(role)
             event_id = store.revoke_role(
-                actor,
-                target_subject_id=subject_id,
-                account_id=account_id,
-                role=parsed_role,
-                reason=reason,
+                actor, target_subject_id=subject_id, account_id=account_id,
+                role=parsed_role, reason=reason,
             )
-        except ValueError as exc:
+        except ValueError:
             raise HTTPException(status_code=422, detail="invalid_role_or_reason") from None
         except PermissionError:
             raise HTTPException(status_code=403, detail="permission_denied") from None
@@ -171,6 +198,24 @@ def create_app(
         actor = require(request, account_id, Permission.AUDIT_READ)
         events = store.list_audit_events(actor, account_id=account_id)
         return _envelope({"events": list(events)})
+
+    @app.get("/v1/admin/providers/status")
+    async def read_provider_status(
+        request: Request,
+        account_id: str = Header(alias="X-Account-ID", min_length=1, max_length=200),
+    ) -> dict:
+        require(request, account_id, Permission.PROVIDERS_READ)
+        rows = _safe_status_rows(provider_status_resolver, account_id, _PROVIDER_FIELDS)
+        return _envelope({"providers": rows, "connected": provider_status_resolver is not None})
+
+    @app.get("/v1/admin/collectors/status")
+    async def read_collector_status(
+        request: Request,
+        account_id: str = Header(alias="X-Account-ID", min_length=1, max_length=200),
+    ) -> dict:
+        require(request, account_id, Permission.COLLECTORS_READ)
+        rows = _safe_status_rows(collector_status_resolver, account_id, _COLLECTOR_FIELDS)
+        return _envelope({"collectors": rows, "connected": collector_status_resolver is not None})
 
     return app
 
