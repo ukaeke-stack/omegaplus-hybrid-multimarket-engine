@@ -371,3 +371,47 @@ The workflow is expected to rerun from the updated probe. A completed
 workflow with a recorded CDX query error is classified as **inconclusive
 infrastructure evidence**, not zero capture coverage and not proof of
 non-availability.
+
+
+## Expanded four-match archive sample — 2026-12-21
+
+The manifest now covers four senior top-flight fixtures: one LALIGA match and
+three Premier League matches from the 2024–25 season. The completed parser
+1.2.0 run (GitHub Actions run `50772623609`, artifact
+`17425516158`) returned:
+
+| Sample | CDX captures | Automated content matches | Interpretation |
+|---|---:|---:|---|
+| Barcelona 4–3 Real Madrid | 1 | 0 | Capture fetched; heuristic did not verify expected result. |
+| Bournemouth 0–2 Liverpool | 0 | 0 | No capture returned for the supplied official report URL. |
+| Brighton 1–1 Arsenal | 5 | 4 | Candidate captures contain both expected teams and score. |
+| Man City 2–1 Brentford | 1 | 1 | Candidate capture contains both expected teams and score. |
+ 
+Overall: 7 captures returned and fetched, 5 automated positive page matches,
+2 fixtures with no positive match, no CDX query errors and no archived-page
+fetch errors. The positive matches are **automated review candidates**, not
+human-verified evidence records. The capture timestamps are 12 July 2025 for
+the Brighton page and 23 July 2025 for the Man City page; both are months after
+their matches. These captures can only prove the result content was present no
+later than those capture instants. They cannot establish when it was first
+published and cannot be used as pre-match history for earlier fixtures.
+
+The official Premier League current match/report pages were independently
+cross-checked for fixture identity, kickoff and score:
+- Bournemouth 0–2 Liverpool, 1 February 2025, 15:00 UTC.
+- Brighton & Hove Albion 1–1 Arsenal, 4 January 2025, 17:30 UTC.
+- Manchester City 2–1 Brentford, 14 September 2024, 13:00 UTC.
+
+The source URLs in the manifest for these three Premier League fixtures are
+official league report pages. The Wayback artifact retains the returned CDX
+digest, capture timestamp, snapshot URL, content byte count and SHA-256 for
+each fetched capture. The archived bodies themselves were not retained in
+this artifact; therefore manual content inspection is still outstanding.
+No `AvailabilityEvidence(review_status="verified")` rows have been created
+from this automated pilot.
+
+**Conclusion:** archive coverage is uneven, but two of four cases yielded
+potential result-bearing captures. Continue with a broader, carefully curated
+sample only after adding manual archived-page review and preserving enough
+source content for an auditable reviewer to confirm fixture identity and
+score. Strict chronological training eligibility remains zero.
