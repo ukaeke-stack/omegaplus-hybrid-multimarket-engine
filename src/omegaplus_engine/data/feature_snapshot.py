@@ -36,6 +36,25 @@ def _required_text(value: object, field: str) -> str:
     return value.strip()
 
 
+_FORBIDDEN_FEATURE_KEYS = {
+    "target_over_2_5", "target", "label", "outcome", "result",
+    "score", "full_time_score", "ft_result", "home_goals",
+    "away_goals", "total_goals",
+}
+
+
+def _reject_outcome_fields(value: object, field: str) -> None:
+    """Reject outcome/label fields even when nested inside feature objects."""
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            if isinstance(key, str) and key.casefold() in _FORBIDDEN_FEATURE_KEYS:
+                raise ValueError(f"{field}.{key} contains a forbidden outcome or label field")
+            _reject_outcome_fields(item, f"{field}.{key}")
+    elif isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        for index, item in enumerate(value):
+            _reject_outcome_fields(item, f"{field}[{index}]")
+
+
 def _canonical_value(value: object, field: str) -> object:
     """Validate and detach JSON-compatible feature values recursively."""
     if value is None or isinstance(value, (str, bool, int)):
@@ -109,6 +128,7 @@ def build_feature_value_snapshot(
         seen_ids.add(match_id)
         if not isinstance(features, Mapping) or not features:
             raise ValueError(f"examples[{index}].features must be a non-empty mapping")
+        _reject_outcome_fields(features, f"examples[{index}].features")
         frozen_examples.append({
             "match_id": match_id,
             "kickoff_utc": kickoff,
@@ -207,6 +227,7 @@ def verify_feature_value_snapshot(
         _required_text(row["away_team"], f"examples[{index}].away_team")
         if not isinstance(row["features"], dict) or not row["features"]:
             raise ValueError(f"examples[{index}].features must be a non-empty object")
+        _reject_outcome_fields(row["features"], f"examples[{index}].features")
         _canonical_value(row["features"], f"examples[{index}].features")
         sort_keys.append((kickoff_text, match_id))
     if sort_keys != sorted(sort_keys):
