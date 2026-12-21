@@ -25,6 +25,9 @@ def base(**changes):
         review_status="verified",
         reviewed_at_utc=datetime(2025, 5, 12, 13, tzinfo=UTC),
         reviewer_id="reviewer-1",
+        observed_home_team="Barcelona",
+        observed_away_team="Real Madrid",
+        observed_score="4-3",
     )
     values.update(changes)
     return AvailabilityEvidence(**values)
@@ -104,3 +107,36 @@ def test_https_source_url_is_required():
 def test_review_timestamp_cannot_precede_evidence_retrieval():
     with pytest.raises(ValueError, match="cannot be before evidence retrieval"):
         base(reviewed_at_utc=datetime(2025, 5, 12, 11, tzinfo=UTC))
+
+
+
+def test_verified_result_requires_reviewed_fixture_identity_and_score():
+    with pytest.raises(ValueError, match="observed_home_team"):
+        base(observed_home_team=None)
+    with pytest.raises(ValueError, match="cannot be identical"):
+        base(observed_away_team="Barcelona")
+
+
+def test_evidence_round_trip_preserves_all_fields_and_timestamp_semantics():
+    original = base()
+    restored = AvailabilityEvidence.from_dict(original.to_dict())
+    assert restored == original
+    assert restored.availability_bound_at_utc == original.archive_capture_at_utc
+
+
+def test_evidence_deserializer_rejects_missing_or_unexpected_fields():
+    payload = base().to_dict()
+    del payload["source_url"]
+    with pytest.raises(ValueError, match="missing or unexpected"):
+        AvailabilityEvidence.from_dict(payload)
+    payload = base().to_dict()
+    payload["invented_timestamp"] = "2025-05-11T20:00:00+00:00"
+    with pytest.raises(ValueError, match="missing or unexpected"):
+        AvailabilityEvidence.from_dict(payload)
+
+
+def test_evidence_deserializer_rejects_naive_timestamp_strings():
+    payload = base().to_dict()
+    payload["archive_capture_at_utc"] = "2025-05-11T20:00:00"
+    with pytest.raises(ValueError, match="timezone-aware"):
+        AvailabilityEvidence.from_dict(payload)
