@@ -243,3 +243,41 @@ def test_point_in_time_builder_rejects_evidence_for_wrong_fixture_or_score():
     )
     assert dataset.examples == ()
     assert dataset.availability_excluded_targets == 2
+
+
+
+def test_point_in_time_builder_rejects_result_evidence_at_exact_kickoff():
+    rows = [
+        match("m1", 1, "A", "B", 1, 0),
+        match("m2", 2, "A", "C", 2, 1),
+    ]
+    evidence_by_id = {
+        # An archive capture at the scheduled kickoff cannot evidence a final result.
+        "m1": AvailabilityEvidence(
+            evidence_id="evidence-m1",
+            match_id="m1",
+            subject="result",
+            source_name="Official archived match page",
+            source_url="https://example.org/matches/m1",
+            evidence_class="ARCHIVE_CAPTURE_UPPER_BOUND",
+            retrieved_at_utc=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            archive_capture_at_utc=datetime(2025, 8, 1, 15, tzinfo=timezone.utc),
+            content_sha256="a" * 64,
+            parser_version="test-1",
+            review_status="verified",
+            reviewed_at_utc=datetime(2026, 1, 2, tzinfo=timezone.utc),
+            reviewer_id="human-reviewer",
+            observed_home_team="A",
+            observed_away_team="B",
+            observed_score="1-0",
+        ),
+        "m2": evidence("m2", 2, 18, home="A", away="C", score="2-1"),
+    }
+    dataset = build_v2_feature_dataset(
+        rows,
+        availability_evidence=evidence_by_id,
+        training_cutoff_utc=datetime(2025, 8, 5, tzinfo=timezone.utc),
+    )
+    assert [item.match_id for item in dataset.examples] == ["m2"]
+    assert dataset.availability_excluded_targets == 1
+    assert dataset.availability_excluded_history_observations == 1
