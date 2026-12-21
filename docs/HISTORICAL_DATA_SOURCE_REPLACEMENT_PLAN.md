@@ -620,3 +620,23 @@ duplicate keys quarantined and rows excluded separately. Rows missing a
 complete fixture key remain in descriptive coverage but are explicitly counted;
 they cannot be safely deduplicated by that key. The profile still reports
 strict point-in-time training eligibility as zero.
+
+
+### Duplicate-quarantined profile rerun
+
+The first duplicate-aware profile run completed successfully in workflow
+`50779890475` (artifact `17428067929`). It quarantined both duplicated
+fixture keys in full: 4 rows removed from descriptive rates, leaving 76,987
+profile rows from 76,991 source rows. The remaining 76,987 rows contain
+76,982 valid timezone-aware kickoffs; five rows lack a complete fixture key
+and remain unkeyed, not deduplicated. The clean descriptive Over 2.5 rate is
+39,155 / 76,987 = 50.8592%. All 76,987 retained full-time score labels pass
+the profile's internal score consistency checks. This still does not imply
+independent label verification or point-in-time eligibility.
+
+Python CI passed 689 tests on the corrected test/schema commit
+`c980f25d2bc809d33b5c423ea7249b319e9be837`. The acquisition/profile workflow
+also passed on the duplicate-quarantine implementation. A preceding test
+failure exposed an incomplete test fixture (team identity columns were
+missing); the test fixture was corrected and the full suite passed. No
+production code defect remains from that test failure.
