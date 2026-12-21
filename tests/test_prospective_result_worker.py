@@ -162,3 +162,49 @@ def test_worker_does_not_finish_or_report_success_after_lease_loss(tmp_path):
     assert result.status == "lease_lost_after_poll"
     assert result.error_code == "lease_lost_after_poll"
     assert calls == [("123", "canonical-123")]
+
+
+def test_two_workers_cannot_poll_same_provider_concurrently(tmp_path):
+    from threading import Event, Thread
+
+    clock, calls = Clock(), []
+    registry = FixtureBindingRegistry(tmp_path / "bindings.sqlite")
+    approve(registry, "123", "canonical-123")
+    entered_poll = Event()
+    release_poll = Event()
+
+    class BlockingPoller(FakePoller):
+        def poll_fixture(self, provider_fixture_id, *, canonical_fixture_id=None):
+            self.calls.append((provider_fixture_id, canonical_fixture_id))
+            entered_poll.set()
+            assert release_poll.wait(timeout=5)
+            return SimpleNamespace(result_state="completed", attempts=1)
+
+    def build_worker():
+        return ProspectiveResultPollWorker(
+            binding_database=tmp_path / "bindings.sqlite",
+            ledger_database=tmp_path / "polls.sqlite",
+            scheduler_database=tmp_path / "scheduler.sqlite",
+            interval_seconds=60,
+            lease_seconds=120,
+            enabled=True,
+            clock=clock,
+            poller_factory=lambda ledger: BlockingPoller(ledger, calls),
+        )
+
+    first_worker, second_worker = build_worker(), build_worker()
+    first_result = []
+    thread = Thread(target=lambda: first_result.append(first_worker.run_once()))
+    thread.start()
+    try:
+        assert entered_poll.wait(timeout=5)
+        second_result = second_worker.run_once()
+        assert second_result.status == "not_due_or_lease_held"
+        assert calls == [("123", "canonical-123")]
+    finally:
+        release_poll.set()
+        thread.join(timeout=5)
+
+    assert not thread.is_alive()
+    assert first_result[0].status == "polled"
+    assert len(calls) == 1
