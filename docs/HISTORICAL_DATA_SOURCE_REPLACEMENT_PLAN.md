@@ -743,3 +743,20 @@ rejected before network access. This protects the evidence audit from turning
 transient retrieval failures into apparent negative results. Fetch failures
 remain explicitly unknown; they are not evidence that a result page lacked
 the score. These tests do not alter the point-in-time evidence gate.
+
+
+## Archive response-size and CDX schema hardening — 2026-12-21
+
+The Wayback retrieval helper now reads at most 20 MiB plus one sentinel byte
+per response and rejects oversized bodies instead of buffering unbounded
+archive responses. The byte ceiling is configurable for tests and callers;
+invalid limits are rejected before network access. Retry handling remains
+bounded and does not retry permanent HTTP errors.
+
+CDX parsing now requires the documented capture columns, unique non-empty
+string header names, string-valued capture rows, 14-digit capture timestamps,
+and a non-empty original URL. Malformed response structures fail explicitly
+instead of being partially accepted as capture evidence. Tests cover oversized
+responses, invalid size limits, missing columns, non-string fields and invalid
+timestamps. These are retrieval-integrity safeguards only; they do not change
+the meaning of archive timestamps or strict training eligibility.
