@@ -7,5 +7,14 @@
     "documentation_url": "https://huggingface.co/datasets/mattcrawford/world-football-match-results",
     "notes": "Candidate historical baseline only. Dataset v1.0.0, DOI 10.5281/zenodo.24420784. Preserve CC BY 4.0 attribution and row-level upstream_source, upstream_source_url, upstream_licence. Do not enable until date precision and row-level provenance are supported by the importer and the downloaded release checksum is verified.",
     "enabled": false
+  },
+  {
+    "source_id": "sportmonks_historical_candidate",
+    "provider_name": "Sportmonks Football API",
+    "source_type": "licensed_feed",
+    "terms_url": "https://www.sportmonks.com/terms-and-conditions/",
+    "documentation_url": "https://www.sportmonks.com/football-api/",
+    "notes": "Evaluation candidate only. Historical coverage and rights must be confirmed for selected competitions/seasons. Public docs reviewed do not establish immutable per-fixture first-publication timestamps for final scores. Keep disabled until written commercial ML-training/storage rights and timestamp semantics are approved.",
+    "enabled": false
   }
 ]
