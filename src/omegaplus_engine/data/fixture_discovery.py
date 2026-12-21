@@ -44,7 +44,11 @@ def propose_fixture_observations(
         fixture_id = row["fixture_id"]
         source = row["source"]
         status = row["status"]
-        if source != "api-football" or not isinstance(fixture_id, str) or not fixture_id.startswith("api-football:"):
+        if (
+            source != "api-football"
+            or not isinstance(fixture_id, str)
+            or not fixture_id.startswith("api-football:")
+        ):
             skipped += 1
             continue
         if status not in SCHEDULED_STATUSES:
@@ -54,7 +58,9 @@ def propose_fixture_observations(
         if not provider_fixture_id.isdigit() or int(provider_fixture_id) <= 0:
             skipped += 1
             continue
-        retrieved = datetime.fromisoformat(str(row["retrieved_at_utc"]).replace("Z","+00:00"))
+        retrieved = datetime.fromisoformat(
+            str(row["retrieved_at_utc"]).replace("Z", "+00:00")
+        )
         if retrieved.tzinfo is None or retrieved.utcoffset() is None:
             raise ValueError("observation retrieval timestamp must include a timezone")
         if threshold is not None and retrieved.astimezone(timezone.utc).isoformat() < threshold:
