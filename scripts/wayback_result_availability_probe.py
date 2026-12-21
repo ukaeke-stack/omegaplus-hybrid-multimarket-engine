@@ -15,18 +15,32 @@ import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 CDX_ENDPOINT = "https://web.archive.org/cdx/search/cdx"
 USER_AGENT = "OMEGAPLUS-Research/1.1 (public archival evidence audit)"
-PARSER_VERSION = "1.1.0"
+PARSER_VERSION = "1.2.0"
 
 
-def fetch_bytes(url: str, timeout: int = 30) -> bytes:
+def fetch_bytes(url: str, timeout: int = 20, attempts: int = 3) -> bytes:
+    """Fetch with bounded retries for transient network and server failures."""
+    if attempts < 1:
+        raise ValueError("attempts must be at least one")
     request = Request(url, headers={"User-Agent": USER_AGENT})
-    with urlopen(request, timeout=timeout) as response:
-        return response.read()
+    for attempt in range(attempts):
+        try:
+            with urlopen(request, timeout=timeout) as response:
+                return response.read()
+        except HTTPError as exc:
+            if exc.code not in {408, 425, 429, 500, 502, 503, 504} or attempt + 1 == attempts:
+                raise
+        except (URLError, TimeoutError, OSError):
+            if attempt + 1 == attempts:
+                raise
+        time.sleep(0.5 * (2 ** attempt))
+    raise RuntimeError("network retry loop exhausted unexpectedly")
 
 
 def parse_aware_utc(value: str) -> datetime:
@@ -85,10 +99,15 @@ def audit_manifest(manifest: Path, output_dir: Path, delay_seconds: float = 0.25
             if missing:
                 raise ValueError(f"Manifest row missing {missing}: {row}")
             kickoff = parse_aware_utc(row["kickoff_utc"])
-            captures = sorted(
-                query_cdx(row["official_result_url"], row["kickoff_utc"]),
-                key=lambda item: item.get("timestamp", ""),
-            )
+            cdx_error = None
+            try:
+                captures = sorted(
+                    query_cdx(row["official_result_url"], row["kickoff_utc"]),
+                    key=lambda item: item.get("timestamp", ""),
+                )
+            except Exception as exc:
+                captures = []
+                cdx_error = f"{type(exc).__name__}: {exc}"
             capture_audits = []
             matching_evidence = []
             for capture in captures:
@@ -136,6 +155,7 @@ def audit_manifest(manifest: Path, output_dir: Path, delay_seconds: float = 0.25
                 "expected_score": row["score"],
                 "capture_count": len(captures),
                 "captures_examined": len(capture_audits),
+                "cdx_query_error": cdx_error,
                 "matching_capture_count": len(matching_evidence),
                 "evidence_found": bool(earliest),
                 "capture_audit": capture_audits,
@@ -170,6 +190,7 @@ def audit_manifest(manifest: Path, output_dir: Path, delay_seconds: float = 0.25
         "captures_returned": sum(item["capture_count"] for item in records),
         "captures_examined": sum(item["captures_examined"] for item in records),
         "matching_capture_pages": sum(item["evidence_found"] for item in records),
+        "cdx_query_errors": sum(item["cdx_query_error"] is not None for item in records),
         "fetch_errors": sum(
             capture["fetch_status"] == "fetch_error"
             for item in records for capture in item["capture_audit"]
