@@ -112,6 +112,7 @@ def main() -> int:
             if all(key):
                 if key in seen_keys:
                     duplicate_keys.add(key)
+                    counts["duplicate_fixture_rows_after_first"] += 1
                 else:
                     seen_keys.add(key)
 
@@ -181,7 +182,8 @@ def main() -> int:
         "conflicting_duplicate_fixture_key_count": len(conflicting_duplicate_keys),
         "label_archive_candidate_rows_before_availability_gate": max(
             0, counts["rows"] - counts["kickoff_missing"] - counts["kickoff_invalid"]
-            - counts["kickoff_timezone_missing"] - counts["score_invalid"]
+            - counts["kickoff_timezone_missing"] - counts["duplicate_fixture_rows_after_first"]
+            - counts["score_invalid"]
             - counts["score_total_mismatch"] - counts["result_code_mismatch"]
             - counts["ft_result_mismatch"]
         ),
