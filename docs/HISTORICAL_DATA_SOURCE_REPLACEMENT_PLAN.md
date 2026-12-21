@@ -867,3 +867,10 @@ this distinction: "Arsenal" is a whole word in "Arsenal Women", but the
 fixture identity is different. Tests cover qualifiers on either side of a
 score. This remains a conservative text heuristic; manual review is still
 required and strict training eligibility remains zero.
+
+
+## Parser 1.9.0 archive probe outcome — 2026-12-21
+
+The completed nine-fixture run (50873388852, artifact 17469975951) returned 13 CDX captures and examined all 13. Seven archived pages matched the requested team tokens and score, across four fixture rows: Brighton–Arsenal (4 matching captures), Manchester City–Brentford (1), Real Madrid–Celta (1), and Real Madrid–Leganés (1). Two Atlético–Barcelona archive fetches failed; these remain unknown, not negative evidence. The other five fixture rows had no verified candidate. There were no CDX query errors and no pagination-cap hits. All four candidates remain pending human review. The capture timestamps are months after the matches and are only upper bounds, not result-publication timestamps. Strict training eligibility remains **zero**.
+
+The parser 1.10.0 follow-up adds squad-qualifier exclusions because whole-word boundaries alone still accept a token such as Arsenal within Arsenal Women. This additional heuristic reduces senior/women's/reserve/youth fixture cross-matches but does not replace manual verification.
