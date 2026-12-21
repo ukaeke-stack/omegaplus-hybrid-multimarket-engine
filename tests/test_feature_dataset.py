@@ -2,7 +2,8 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from omegaplus_engine.data.availability_evidence import AvailabilityEvidence\nfrom omegaplus_engine.data.feature_dataset import build_v2_feature_dataset, snapshot_feature_dataset
+from omegaplus_engine.data.availability_evidence import AvailabilityEvidence
+from omegaplus_engine.data.feature_dataset import build_v2_feature_dataset, snapshot_feature_dataset
 from omegaplus_engine.data.schema_v2 import CanonicalMatchV2
 from omegaplus_engine.data.team_mapping import TeamMapping
 
