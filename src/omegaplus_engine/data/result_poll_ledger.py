@@ -122,7 +122,6 @@ class ResultPollLedger:
         recorded = _utc(append_started_at_utc, "append_started_at_utc")
         if transport_elapsed_seconds is not None and (isinstance(transport_elapsed_seconds, bool) or not isinstance(transport_elapsed_seconds, (int, float)) or not math.isfinite(transport_elapsed_seconds) or transport_elapsed_seconds < 0):
             raise ValueError("transport_elapsed_seconds must be a non-negative number")
-        if response_received_at_utc is not None:
         if result_state not in _STATES and result_state != "poll_error":
             raise ValueError("unsupported result_state")
         if collection_kind not in {"prospective", "historical_backfill"}:
