@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -61,4 +62,47 @@ def test_rho_fit_rejects_duplicate_match_ids():
         fit_dixon_coles_rho(
             rows,
             fit_cutoff_utc=datetime(2024, 1, 1, tzinfo=timezone.utc),
+        )
+
+
+
+def test_rho_fit_rejects_result_availability_before_kickoff():
+    rows = _examples()
+    rows[0] = replace(
+        rows[0],
+        result_available_at_utc=rows[0].kickoff_utc - timedelta(seconds=1),
+    )
+    with pytest.raises(ValueError, match="cannot precede kickoff"):
+        fit_dixon_coles_rho(
+            rows,
+            fit_cutoff_utc=datetime(2024, 1, 1, tzinfo=timezone.utc),
+        )
+
+
+def test_rho_fit_rejects_unidentifiable_sample_without_low_scores():
+    rows = [replace(row, home_goals=2, away_goals=1) for row in _examples()]
+    with pytest.raises(ValueError, match="not identifiable"):
+        fit_dixon_coles_rho(
+            rows,
+            fit_cutoff_utc=datetime(2024, 1, 1, tzinfo=timezone.utc),
+        )
+
+
+@pytest.mark.parametrize("tolerance", [None, "not-a-number", float("inf"), 0, -1])
+def test_rho_fit_rejects_invalid_tolerance(tolerance):
+    with pytest.raises(ValueError, match="tolerance"):
+        fit_dixon_coles_rho(
+            _examples(),
+            fit_cutoff_utc=datetime(2024, 1, 1, tzinfo=timezone.utc),
+            tolerance=tolerance,
+        )
+
+
+def test_rho_fit_fails_closed_when_optimizer_does_not_converge():
+    with pytest.raises(ArithmeticError, match="did not converge"):
+        fit_dixon_coles_rho(
+            _examples(),
+            fit_cutoff_utc=datetime(2024, 1, 1, tzinfo=timezone.utc),
+            tolerance=1e-15,
+            max_iterations=1,
         )
