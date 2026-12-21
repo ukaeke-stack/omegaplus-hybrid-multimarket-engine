@@ -113,6 +113,9 @@ def evidence(match_id, capture_day, capture_hour):
         review_status="verified",
         reviewed_at_utc=datetime(2026, 1, 2, tzinfo=timezone.utc),
         reviewer_id="human-reviewer",
+        observed_home_team="Home FC",
+        observed_away_team="Away FC",
+        observed_score="2-0",
     )
 
 
