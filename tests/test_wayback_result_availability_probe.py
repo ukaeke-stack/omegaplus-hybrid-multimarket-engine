@@ -287,3 +287,13 @@ def test_cdx_query_rejects_multiple_resume_keys_in_one_page(monkeypatch):
     monkeypatch.setattr(MODULE, "fetch_bytes", lambda *args, **kwargs: json.dumps(payload).encode())
     with pytest.raises(ValueError, match="multiple resume keys"):
         MODULE.query_cdx("https://example.org/m1", "2025-05-11T12:15:00Z")
+
+
+@pytest.mark.parametrize("payload", [None, False, 0, ""])
+def test_cdx_query_rejects_falsy_non_list_json_responses(monkeypatch, payload):
+    import json
+    import pytest
+
+    monkeypatch.setattr(MODULE, "fetch_bytes", lambda *args, **kwargs: json.dumps(payload).encode())
+    with pytest.raises(ValueError, match="expected a list"):
+        MODULE.query_cdx("https://example.org/m1", "2025-05-11T12:15:00Z")
