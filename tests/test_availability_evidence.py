@@ -1,0 +1,101 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from omegaplus_engine.data.availability_evidence import AvailabilityEvidence
+
+UTC = timezone.utc
+RETRIEVED = datetime(2025, 5, 12, 12, tzinfo=UTC)
+CONTENT_HASH = "a" * 64
+FEATURE_HASH = "b" * 64
+
+
+def base(**changes):
+    values = dict(
+        evidence_id="ev-1",
+        match_id="match-1",
+        subject="result",
+        source_name="Official competition page",
+        source_url="https://example.org/match/1",
+        evidence_class="ARCHIVE_CAPTURE_UPPER_BOUND",
+        retrieved_at_utc=RETRIEVED,
+        content_sha256=CONTENT_HASH,
+        parser_version="1.1.0",
+        archive_capture_at_utc=datetime(2025, 5, 11, 20, tzinfo=UTC),
+        review_status="verified",
+        reviewed_at_utc=datetime(2025, 5, 12, 10, tzinfo=UTC),
+        reviewer_id="reviewer-1",
+    )
+    values.update(changes)
+    return AvailabilityEvidence(**values)
+
+
+def test_archive_capture_is_an_upper_bound_not_publication_time():
+    evidence = base()
+    assert evidence.availability_bound_at_utc == datetime(2025, 5, 11, 20, tzinfo=UTC)
+    assert evidence.is_usable_by(datetime(2025, 5, 11, 21, tzinfo=UTC))
+    assert not evidence.is_usable_by(datetime(2025, 5, 11, 19, tzinfo=UTC))
+
+
+def test_pending_or_rejected_evidence_is_not_usable():
+    assert not base(review_status="pending", reviewed_at_utc=None, reviewer_id=None).is_usable_by(RETRIEVED)
+    assert not base(review_status="rejected", reviewed_at_utc=None, reviewer_id=None).is_usable_by(RETRIEVED)
+
+
+def test_explicit_publication_timestamp_can_prove_availability():
+    evidence = base(
+        evidence_class="EXPLICIT_PUBLISHED_AT",
+        archive_capture_at_utc=None,
+        source_published_at_utc=datetime(2025, 5, 11, 18, tzinfo=UTC),
+    )
+    assert evidence.is_usable_by(datetime(2025, 5, 11, 18, tzinfo=UTC))
+
+
+def test_provider_processing_time_never_counts_as_publication_evidence():
+    evidence = base(
+        evidence_class="PROVIDER_PROCESSED_AT_ONLY",
+        archive_capture_at_utc=None,
+        provider_processed_at_utc=datetime(2025, 5, 11, 18, tzinfo=UTC),
+    )
+    assert evidence.availability_bound_at_utc is None
+    assert not evidence.is_usable_by(RETRIEVED)
+
+
+def test_unknown_evidence_never_counts_as_available():
+    evidence = base(
+        evidence_class="UNKNOWN",
+        archive_capture_at_utc=None,
+        review_status="pending",
+        reviewed_at_utc=None,
+        reviewer_id=None,
+    )
+    assert not evidence.is_usable_by(RETRIEVED)
+
+
+def test_naive_timestamps_are_rejected():
+    with pytest.raises(ValueError, match="timezone-aware"):
+        base(archive_capture_at_utc=datetime(2025, 5, 11, 20))
+
+
+def test_capture_cannot_be_after_retrieval():
+    with pytest.raises(ValueError, match="cannot be after retrieval"):
+        base(archive_capture_at_utc=RETRIEVED + timedelta(seconds=1))
+
+
+def test_archive_evidence_requires_content_hash_and_human_review_metadata():
+    with pytest.raises(ValueError, match="content_sha256"):
+        base(content_sha256="bad")
+    with pytest.raises(ValueError, match="requires reviewed_at_utc"):
+        base(reviewed_at_utc=None)
+
+
+def test_feature_snapshot_evidence_requires_snapshot_digest():
+    with pytest.raises(ValueError, match="requires feature_snapshot_sha256"):
+        base(subject="feature_snapshot")
+    evidence = base(subject="feature_snapshot", feature_snapshot_sha256=FEATURE_HASH)
+    assert evidence.subject == "feature_snapshot"
+
+
+def test_https_source_url_is_required():
+    with pytest.raises(ValueError, match="HTTPS"):
+        base(source_url="http://example.org/match/1")
