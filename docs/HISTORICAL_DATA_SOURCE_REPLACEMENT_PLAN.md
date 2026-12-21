@@ -497,3 +497,39 @@ The manifest now adds three independently grounded URL/fixture checks:
 - Real Madrid–CD Leganés, 3–2, official LALIGA match-centre page (29 March 2025, 20:00 UTC as displayed on the English match page).
 
 The current manifest has seven URL rows across the Premier League and LALIGA. The official page content independently identifies the teams, final score and match date/time. The new URLs are being tested for Wayback capture coverage; no capture result is assumed until the workflow finishes. The manifest is a source-coverage experiment, not a training dataset. Repeated fixture identity across two official URLs is intentional and must be deduplicated at fixture level when calculating evidence coverage.
+
+
+## Competition coverage and market-label profile — 2026-12-21
+
+A reproducible standard-library profiler, `scripts/profile_football_charts_archive.py`,
+now generates country- and competition-level coverage, kickoff coverage,
+score-validity, season/date ranges, half-time completeness and descriptive
+Over 2.5 label rates. The archive acquisition workflow runs this profiler and
+preserves `football_charts_coverage_profile.json` alongside the original CSV
+and checksum/quality report.
+
+Independent local inspection of the acquired 2026.10 artifact produced these
+summary figures:
+- 76,991 matches across 92 competitions and 42 countries.
+- 76,986 timezone-aware kickoff values (99.9935%).
+- All 76,991 rows pass the full-time score/goal-total consistency check used
+  for the profile.
+- 39,156 matches have at least three total goals; descriptive overall Over 2.5
+  base rate: 50.8579%.
+- The three African country entries in this archive are Algeria (720 matches),
+  Egypt (781) and Morocco (728). No Nigeria NPFL competition appears in this
+  release.
+
+This reveals important coverage constraints: the source is broad but not
+uniform. It includes many lower divisions and youth/reserve competitions as
+well as major first divisions. Competition inclusion must therefore be
+filtered by an explicit competition registry before model fitting. The global
+Over 2.5 rate is only a historical label prevalence reference; it is not a
+forecast, calibration result, edge estimate or evidence of profitability.
+
+The profiler's output is descriptive and explicitly preserves strict
+training eligibility at zero. Its unit tests cover required-column validation,
+coverage aggregation and Over 2.5 prevalence arithmetic. The archive workflow
+has been updated to execute it and include the JSON profile in the retained
+artifact; the updated workflow run must pass before this integration is
+considered verified.
