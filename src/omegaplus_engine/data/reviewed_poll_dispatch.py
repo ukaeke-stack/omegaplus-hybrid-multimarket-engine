@@ -7,7 +7,7 @@ provider fixture must have an exact, current approved binding.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterable, Protocol
+from typing import Iterable, Mapping, Protocol
 
 from .api_football_result_poller import (
     PROVIDER_ID,
