@@ -208,7 +208,7 @@ def load_manifest_rows(manifest: Path) -> list[dict[str, str]]:
             raise ValueError(f"Manifest row {line_number} duplicates match_id {match_id!r}")
         seen_ids.add(match_id)
         parse_aware_utc(row["kickoff_utc"].strip())
-        if re.fullmatch(r"\\d+\\s*[-:]\\s*\\d+", row["score"].strip()) is None:
+        if re.fullmatch(r"\d+\s*[-:]\s*\d+", row["score"].strip()) is None:
             raise ValueError(f"Manifest row {line_number} has invalid full-time score")
         parsed_url = urlparse(row["official_result_url"].strip())
         if parsed_url.scheme != "https" or not parsed_url.netloc or parsed_url.username or parsed_url.password:
