@@ -255,13 +255,31 @@ def execute_result_poll(
         )
         raise
     received_mono = monotonic_clock()
+    received = clock()
+    recorded = clock()
     if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in (started_mono, received_mono)):
+        ledger.append(
+            provider_id=provider_id, provider_fixture_id=provider_fixture_id,
+            canonical_fixture_id=canonical_fixture_id,
+            request_started_at_utc=started, response_received_at_utc=received,
+            append_started_at_utc=recorded, source_endpoint=source_endpoint,
+            http_status=None, raw_payload=None, result_state="poll_error",
+            provenance=provenance, error_code="invalid_monotonic_clock_sample",
+            idempotency_key=idempotency_key,
+        )
         raise ValueError("monotonic clock must return finite numeric values")
     elapsed = received_mono - started_mono
     if elapsed < 0:
+        ledger.append(
+            provider_id=provider_id, provider_fixture_id=provider_fixture_id,
+            canonical_fixture_id=canonical_fixture_id,
+            request_started_at_utc=started, response_received_at_utc=received,
+            append_started_at_utc=recorded, source_endpoint=source_endpoint,
+            http_status=None, raw_payload=None, result_state="poll_error",
+            provenance=provenance, error_code="monotonic_clock_moved_backwards",
+            idempotency_key=idempotency_key,
+        )
         raise ValueError("monotonic clock moved backwards")
-    received = clock()
-    recorded = clock()
     if not isinstance(response, ResultPollResponse):
         ledger.append(
             provider_id=provider_id, provider_fixture_id=provider_fixture_id,
