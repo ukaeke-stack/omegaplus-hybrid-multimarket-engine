@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import sqlite3
 
 from omegaplus_engine.data.authorization_provenance_database import audit_database
 
@@ -21,7 +22,7 @@ def main() -> int:
     for path in args.database:
         try:
             result = audit_database(path)
-        except (OSError, ValueError) as exc:
+        except (OSError, sqlite3.Error, ValueError) as exc:
             result = {"database": path.name, "status": "error", "error": str(exc)}
         results.append(result)
         failed = failed or result["status"] != "clean"
