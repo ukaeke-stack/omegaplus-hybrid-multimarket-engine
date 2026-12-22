@@ -300,3 +300,11 @@ No paid services were activated, no new licence agreement was accepted, no uncon
 - The first DST test attempt exposed an invalid test fixture whose retrieval timestamp preceded its capture. The fixture chronology was corrected; no production code change was needed.
 - These tests verify timestamp semantics only; they do not turn archive captures into first-publication timestamps or relax historical training eligibility.
 - Exact-head GitHub CI verification is pending.
+
+## Point-in-time dataset independent availability oracle — 2026-12-22 continuation
+
+- Added `tests/test_feature_dataset_availability_oracle.py`, a deterministic 25-fixture differential regression with varied archive-capture dates and hours.
+- The expected target set is calculated independently from each evidence bound and the training cutoff. The expected historical feature count is independently calculated from whether each prior result was observable by each target kickoff; the test also verifies excluded-history accounting.
+- This exercises both sides of the temporal contract: a result may be eligible as a training label at the later training cutoff while remaining unavailable as a feature for an earlier target.
+- The focused oracle test passed, the complete repository suite passed locally, and `git diff --check` passed. Ruff is not installed in the isolated remote environment; no Ruff result is claimed.
+- The test-only change is committed as `5862e8bfcd94a6393bbfa1af214a7c24f0ff3e91`. Exact-head CI is pending. It does not add training-eligible source data or change the strict data-readiness status.
