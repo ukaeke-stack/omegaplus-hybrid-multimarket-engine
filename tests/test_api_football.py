@@ -1,10 +1,11 @@
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import json
 from urllib.error import HTTPError
 from io import BytesIO
 
 import pytest
 
+from omegaplus_engine.data.provider_authorization import ProviderAuthorization
 from omegaplus_engine.data.api_football import (
     ApiFootballClient,
     ApiFootballError,
@@ -98,7 +99,18 @@ def test_import_persists_completed_and_skips_live():
 
     store = CanonicalMatchStore()
     try:
-        counts = import_completed_fixtures(Client(), store, "2026-12-18", retrieved_at_utc=NOW)
+        counts = import_completed_fixtures(
+            Client(), store, "2026-12-18", retrieved_at_utc=NOW,
+            authorization=ProviderAuthorization(
+                source_name="api-football", approval_reference="test-approval",
+                rights_review_reference="test-review", terms_version="test-terms",
+                effective_from_utc=NOW - timedelta(days=1),
+                effective_until_utc=NOW + timedelta(days=365),
+                approved_competitions=frozenset({"*"}),
+                permitted_purposes=frozenset({"collection", "retention"}),
+                reviewer_id="test-reviewer", reviewed_at_utc=NOW - timedelta(days=2),
+            ),
+        )
         assert counts == {
             "provider_fixtures_received": 2,
             "completed_results_persisted_or_reused": 1,
