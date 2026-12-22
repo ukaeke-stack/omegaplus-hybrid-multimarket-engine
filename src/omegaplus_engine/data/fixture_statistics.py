@@ -6,7 +6,7 @@ or cards. Provider coverage and licensing must be established separately.
 """
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -17,6 +17,7 @@ import sqlite3
 import threading
 
 from omegaplus_engine.data.api_football import ApiFootballClient
+from omegaplus_engine.data.provider_authorization import ProviderAuthorization
 
 
 _METRIC_CODES = {
@@ -300,8 +301,10 @@ def import_fixture_statistics(
     retrieved_at_utc: datetime | None = None,
     max_fixtures: int = 50,
     include_halves: bool = False,
+    authorization: ProviderAuthorization | None = None,
+    competition_by_fixture: Mapping[int, str] | None = None,
 ) -> dict[str, int]:
-    """Import a bounded explicit fixture-ID batch; never scans or guesses IDs."""
+    """Import a bounded fixture batch only within reviewed provider rights."""
     if not isinstance(fixture_ids, Sequence) or isinstance(fixture_ids, (str, bytes, bytearray)):
         raise ValueError("fixture_ids must be a sequence")
     if not fixture_ids:
@@ -325,13 +328,35 @@ def import_fixture_statistics(
         raise ValueError("fixture_ids must be unique")
     if not isinstance(include_halves, bool):
         raise ValueError("include_halves must be a boolean")
+    if not isinstance(authorization, ProviderAuthorization):
+        raise PermissionError("provider rights authorization is required")
+    if not isinstance(competition_by_fixture, Mapping):
+        raise PermissionError("competition mapping is required for provider rights checks")
+    checked_at = datetime.now(timezone.utc)
+    for fixture_id in fixture_ids:
+        competition = competition_by_fixture.get(fixture_id)
+        if not isinstance(competition, str) or not competition.strip():
+            raise PermissionError(f"fixture {fixture_id} has no competition rights scope")
+        authorization.authorize(
+            source_name="api-football", competition=competition.strip(),
+            purpose="collection", at_utc=checked_at,
+        )
+        authorization.authorize(
+            source_name="api-football", competition=competition.strip(),
+            purpose="retention", at_utc=checked_at,
+        )
     inserted = reused = without_stats = partial = requests = 0
     for fixture_id in fixture_ids:
         response = client.fetch_fixture_statistics(fixture_id, include_halves=include_halves)
         requests += 1
+        fetched_at = datetime.now(timezone.utc)
+        authorization.authorize(
+            source_name="api-football", competition=competition_by_fixture[fixture_id].strip(),
+            purpose="retention", at_utc=fetched_at,
+        )
         records = fixture_statistics_to_records(
             fixture_id, response,
-            retrieved_at_utc=retrieved_at_utc or datetime.now(timezone.utc),
+            retrieved_at_utc=retrieved_at_utc or fetched_at,
         )
         if not records:
             without_stats += 1
