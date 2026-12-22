@@ -89,7 +89,8 @@ class CanonicalMatchStore:
                 reviewer_id TEXT,
                 reviewed_at_utc TEXT,
                 authorization_fingerprint TEXT,
-                inserted_at_utc TEXT NOT NULL DEFAULT
+                approved_competitions_json TEXT,
+                permitted_purposes_json TEXT TEXT NOT NULL DEFAULT
                     (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
             );
             CREATE INDEX IF NOT EXISTS idx_match_observations_match_source
@@ -102,7 +103,7 @@ class CanonicalMatchStore:
                 BEGIN SELECT RAISE(ABORT, 'match observations are append-only'); END;
         """)
         columns = {row[1] for row in self._connection.execute("PRAGMA table_info(match_observations)").fetchall()}
-        for name in ("approval_reference", "rights_review_reference", "authorization_valid_from_utc", "authorization_valid_until_utc", "terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint"):
+        for name in ("approval_reference", "rights_review_reference", "authorization_valid_from_utc", "authorization_valid_until_utc", "terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint", "approved_competitions_json", "permitted_purposes_json"):
             if name not in columns:
                 self._connection.execute("ALTER TABLE match_observations ADD COLUMN " + name + " TEXT")
 
@@ -130,6 +131,8 @@ class CanonicalMatchStore:
                 "reviewer_id": authorization.reviewer_id,
                 "reviewed_at_utc": _utc_iso(authorization.reviewed_at_utc, "reviewed_at_utc"),
                 "authorization_fingerprint": authorization.authorization_fingerprint,
+                "approved_competitions_json": json.dumps(sorted(authorization.approved_competitions), separators=(",", ":")),
+                "permitted_purposes_json": json.dumps(sorted(authorization.permitted_purposes), separators=(",", ":")),
             })
         fingerprint = _fingerprint(payload)
         values = (
@@ -142,6 +145,7 @@ class CanonicalMatchStore:
             payload.get("authorization_valid_until_utc"),
             payload.get("terms_version"), payload.get("reviewer_id"),
             payload.get("reviewed_at_utc"), payload.get("authorization_fingerprint"),
+            payload.get("approved_competitions_json"), payload.get("permitted_purposes_json"),
         )
         with self._lock:
             self._connection.execute("BEGIN IMMEDIATE")
@@ -164,8 +168,9 @@ class CanonicalMatchStore:
                         home_goals, away_goals, source, retrieved_at_utc,
                         observation_fingerprint, approval_reference, rights_review_reference,
                         authorization_valid_from_utc, authorization_valid_until_utc,
-                        terms_version, reviewer_id, reviewed_at_utc, authorization_fingerprint
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        terms_version, reviewer_id, reviewed_at_utc, authorization_fingerprint,
+                        approved_competitions_json, permitted_purposes_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     values,
                 )
                 observation_id = cursor.lastrowid
@@ -189,7 +194,8 @@ class CanonicalMatchStore:
                           observation_fingerprint, inserted_at_utc, approval_reference,
                           rights_review_reference, authorization_valid_from_utc,
                           authorization_valid_until_utc, terms_version, reviewer_id,
-                          reviewed_at_utc, authorization_fingerprint
+                          reviewed_at_utc, authorization_fingerprint,
+                          approved_competitions_json, permitted_purposes_json
                    FROM match_observations
                    WHERE match_id = ?
                    ORDER BY retrieved_at_utc, observation_id""",
