@@ -191,3 +191,30 @@ def test_external_anchor_destination_cannot_overwrite_ledger_database(tmp_path):
     with pytest.raises(ValueError, match="must not overwrite the ledger database"):
         export_observation_ledger_anchor(database, database)
     assert verify_observation_ledger_checkpoints(database)["status"] == "clean"
+
+
+def test_external_anchor_verification_rejects_malformed_digest_and_boolean_count(tmp_path):
+    import json
+    from omegaplus_engine.data.observation_ledger_checkpoints import (
+        export_observation_ledger_anchor,
+        verify_external_observation_ledger_anchor,
+    )
+
+    database = tmp_path / "ledger.sqlite"
+    ledger = ObservationLedger(database)
+    _append(ledger)
+    create_observation_ledger_checkpoint(database, created_at_utc=T0)
+    manifest_path = tmp_path / "anchor.json"
+    export_observation_ledger_anchor(database, manifest_path)
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    manifest["row_count"] = True
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(ValueError, match="row_count must be a non-negative integer"):
+        verify_external_observation_ledger_anchor(database, manifest_path)
+
+    manifest["row_count"] = 1
+    manifest["checkpoint_sha256"] = "z" * 64
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(ValueError, match="checkpoint_sha256 must be lowercase SHA-256"):
+        verify_external_observation_ledger_anchor(database, manifest_path)
