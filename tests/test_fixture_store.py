@@ -303,6 +303,8 @@ def test_authorized_fixture_observation_persists_rights_provenance():
         assert row["reviewer_id"] == "test-reviewer"
         assert row["reviewed_at_utc"] == (NOW - timedelta(days=2)).isoformat().replace("+00:00", "Z")
         assert row["authorization_fingerprint"] == rights_authorization().authorization_fingerprint
+        assert row["approved_competitions_json"] == '["*"]'
+        assert row["permitted_purposes_json"] == '["collection","retention"]'
     finally:
         store.close()
 
@@ -353,7 +355,7 @@ def test_legacy_fixture_database_migration_preserves_null_rights_provenance(tmp_
     try:
         row = store.observations_for_fixture("legacy-fixture")[0]
         assert row["status"] == "NS"
-        for field in ("terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint"):
+        for field in ("terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint", "approved_competitions_json", "permitted_purposes_json"):
             assert row[field] is None
     finally:
         store.close()
