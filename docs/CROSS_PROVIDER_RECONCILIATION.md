@@ -16,7 +16,9 @@ into a canonical or training dataset.
   tolerance types fail closed.
 - Provider and competition mapping scopes must be either null (global scope) or
   non-empty strings. Other types and blank strings are rejected consistently
-  during both alias registration and resolution.
+  during both alias registration and resolution. Alias keys must also contain at
+  least one ASCII letter or digit after punctuation/case normalization; inputs
+  such as `!!!` are rejected instead of collapsing to a shared empty key.
 - The default kickoff tolerance is 15 minutes; negative tolerances are rejected.
 
 ## Matching contract
