@@ -259,7 +259,7 @@ def test_statistics_import_rejects_backwards_fetch_clock_before_persistence():
     authorization = ProviderAuthorization(
         source_name="api-football", approval_reference="test-approval",
         rights_review_reference="test-review", terms_version="test-terms",
-        effective_from_utc=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        effective_from_utc=datetime(2026, 12, 1, tzinfo=timezone.utc),
         effective_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
         approved_competitions=frozenset({"Example League"}),
         permitted_purposes=frozenset({"collection", "retention"}),
