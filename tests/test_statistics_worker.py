@@ -11,7 +11,7 @@ from omegaplus_engine.data.provider_authorization import ProviderAuthorization
 START = datetime(2026, 12, 19, 12, tzinfo=timezone.utc)
 
 
-def test_authorization(*, competitions=frozenset({"Example League"}), purposes=frozenset({"collection", "retention"})):
+def make_test_authorization(*, competitions=frozenset({"Example League"}), purposes=frozenset({"collection", "retention"})):
     return ProviderAuthorization(
         source_name="api-football-statistics",
         approval_reference="synthetic-test-approval",
@@ -104,7 +104,7 @@ def make_worker(tmp_path, client, clock, *, interval=1):
         clock=clock,
         heartbeat_interval_seconds=10,
         enabled=True,
-        authorization=test_authorization(),
+        authorization=make_test_authorization(),
     )
     return worker, stats_db, scheduler_db
 
@@ -253,7 +253,7 @@ def test_worker_refuses_provider_call_when_competition_is_not_authorized(tmp_pat
         client_factory=lambda: client,
         clock=clock,
         enabled=True,
-        authorization=test_authorization(competitions=frozenset({"Different League"})),
+        authorization=make_test_authorization(competitions=frozenset({"Different League"})),
     )
 
     result = worker.run_once()
@@ -302,7 +302,7 @@ def test_worker_requires_retention_permission_before_provider_call(tmp_path):
         client_factory=lambda: client,
         clock=clock,
         enabled=True,
-        authorization=test_authorization(purposes=frozenset({"collection"})),
+        authorization=make_test_authorization(purposes=frozenset({"collection"})),
     )
 
     result = worker.run_once()
@@ -317,7 +317,7 @@ def test_worker_rechecks_collection_rights_at_network_boundary(tmp_path):
     client = FakeClient(statistics_response())
     match_db = tmp_path / "matches.sqlite"
     seed_completed_match(match_db)
-    authorization = test_authorization()
+    authorization = make_test_authorization()
     authorization = ProviderAuthorization(
         source_name=authorization.source_name,
         approval_reference=authorization.approval_reference,
