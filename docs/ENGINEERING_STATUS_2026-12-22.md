@@ -142,3 +142,21 @@ No paid services were activated, no new licence agreement was accepted, no uncon
 
 
 - Live-source cross-check: Football Charts' current league directory returns 99 entries (98 leagues plus UCL) and only three African league entries—Algeria, Egypt and Morocco. It does not currently list NPFL. Its no-key API allowance is limited and the free key is personal-use only; public apps/bots/channels require a commercial plan, so no API key was registered and no live API integration was made.
+
+
+## OpenFootball Nigeria source discovery — 2026-12-22 continuation
+
+- Identified OpenFootball's `africa/nigeria/` archive as a materially better NPFL candidate than unlicensed community ETL or bulk collection from official NPFL pages.
+- The repository explicitly dedicates its schema, data and scripts to CC0 1.0. Its README lists Nigeria's Premier Football League. This is a much clearer reuse basis, while not automatically clearing every third-party upstream source; RSSSF attribution/source terms still require review.
+- Pinned inspection to upstream commit `527fc5426e4d0d1156b5d485bc567b827656ba3d` (2026-12-12). Directory contains NPFL season files spanning 2003–2025/26 with gaps, plus selected NNL seasons. A recent commit removed duplicate 2004 fixtures, confirming that row-level duplicate/conflict checks are essential.
+- Directly inspected 2025/26 and 2024/25 files. The former declares 20 teams/380 matches and has date/team/score but no kickoff clock in inspected rows; the latter has some local clock values but uses shorthand dates. Neither provides first result-publication timestamps, and no clock timezone may be inferred.
+- Added `docs/OPENFOOTBALL_NIGERIA_ARCHIVE_EVALUATION_2026-12-22.md` with source/rights assessment, pinned provenance, parser risks, bounded four-season pilot and explicit go/no-go decisions.
+- Next: implement a pinned raw acquisition and source-specific Football.TXT parser/profiler with tests, preserving raw tokens, unknown timezones, source commit/blob SHA and SHA-256. Reconcile all conflicts against RSSSF/independent records before any canonical promotion.
+- No dataset was acquired into the engine, no NPFL data was ingested into canonical tables, and no model training was enabled by this evaluation.
+- Strict chronological training eligibility remains **zero**.
+
+## Exact-head CI refresh
+
+- Refreshed the live PR and workflow queue before this continuation. PR #765 remains open, draft, unmerged and undeployed.
+- On the then-current head `ba7e1476bce5a30548206f194c250283852f2967`, Python CI run `51018277380` completed successfully and MODEL-12 runs `51018277348` and `51018273301` also completed successfully. This confirms the prior documentation head's checks are no longer queued.
+- The new source-evaluation document is committed separately; its own exact-head CI must complete before claiming the new head is green.
