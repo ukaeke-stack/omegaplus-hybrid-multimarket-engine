@@ -606,11 +606,11 @@ def test_indexed_reconciliation_quarantines_large_dense_candidate_component():
         left, right, kickoff_tolerance=timedelta(minutes=1)
     )
     assert result.matched == ()
-    assert result.ambiguous_left_ids == tuple(
+    assert result.ambiguous_left_ids == tuple(sorted(
         f"dense-left-{index}" for index in range(count)
-    )
-    assert result.ambiguous_right_ids == tuple(
+    ))
+    assert result.ambiguous_right_ids == tuple(sorted(
         f"dense-right-{index}" for index in range(count)
-    )
+    ))
     assert result.unmatched_left_ids == ()
     assert result.unmatched_right_ids == ()
