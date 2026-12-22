@@ -101,9 +101,9 @@ def create_observation_ledger_checkpoint(
         raise ValueError("created_at_utc must be a timezone-aware datetime")
     created = timestamp.astimezone(timezone.utc).isoformat()
     with _connect(database) as connection:
+        connection.executescript(_CHECKPOINT_SCHEMA)
         connection.execute("BEGIN IMMEDIATE")
         try:
-            connection.executescript(_CHECKPOINT_SCHEMA)
             if connection.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='provider_observations'"
             ).fetchone() is None:
