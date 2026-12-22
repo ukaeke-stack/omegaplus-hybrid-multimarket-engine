@@ -987,3 +987,54 @@ The new checks are still limited to persistence and input safety. They do not
 establish a provider's data rights, make a provider trustworthy, fetch data,
 or increase the strict historical training sample. The strict eligibility
 count remains **zero**.
+
+
+
+## Football API and GOAL API rights/schema screening — 2026-12-22
+
+Two additional candidates were screened against their current public result
+schemas and terms. Neither is enabled or ingested.
+
+### footballapi.org
+
+The documented results endpoint provides stable match IDs, UTC kickoff,
+settled status, full-time/half-time scores, event and match statistics, and
+historical results back to 2015/16 for the competitions in its collection.
+The published result object does not expose a per-match first-published,
+first-observed, or result-availability timestamp. The API's result settlement
+as a match ends is a service description, not a timestamped evidence record.
+The complimentary key is limited to the current Premier League season and 50
+calls/day; broad historical coverage requires membership.
+
+Its terms (last updated 21 October 2026) allow use in one's own work and apps,
+but prohibit bulk redistribution, rebuilding its collection from bulk
+downloads, and using the data to build a competing product. Given OMEGAPLUS's
+prediction-engine scope and the absence of explicit written permission for
+bulk model-training/retention, this source is **not cleared for ingestion**.
+No account, key, membership or data was acquired.
+
+References:
+- https://footballapi.org/documentation/results
+- https://footballapi.org/documentation
+- https://footballapi.org/terms
+
+### GOAL API
+
+GOAL API advertises broad football coverage and a free plan, but its November
+2026 terms state that it does not grant rights in underlying sports data,
+that third-party league/federation/club rights may apply, and that use for
+betting platforms may require additional rights-holder licences. It also
+prohibits raw-data redistribution and products competing with the service.
+These terms do not establish that OMEGAPLUS can retain provider data for
+historical model training or use it in a betting-oriented prediction product.
+It remains a **conditional candidate only**, requiring written confirmation
+of model-training, retention and commercial prediction-product rights, plus
+competition-specific rights clearance. No account, key, trial or paid access
+was activated.
+
+Reference: https://goal-api.com/terms
+
+Neither candidate supplies a demonstrated first-publication timestamp in the
+publicly documented results schema. Even if rights were later cleared, any
+provider retrieval would establish our own first-observed upper bound only;
+it would not backfill historical first-publication times.
