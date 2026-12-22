@@ -169,6 +169,8 @@ class FixtureStatisticsStore:
                 reviewer_id TEXT,
                 reviewed_at_utc TEXT,
                 authorization_fingerprint TEXT,
+                approved_competitions_json TEXT,
+                permitted_purposes_json TEXT,
                 fingerprint TEXT NOT NULL UNIQUE
             );
             CREATE INDEX IF NOT EXISTS idx_fixture_stats_fixture
@@ -183,7 +185,7 @@ class FixtureStatisticsStore:
         # Existing local databases predate authorization provenance. Add nullable
         # columns without rewriting historical observations or implying approval.
         columns = {row[1] for row in self._db.execute("PRAGMA table_info(fixture_statistics_observations)").fetchall()}
-        for name in ("competition", "approval_reference", "rights_review_reference", "authorization_valid_from_utc", "authorization_valid_until_utc", "terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint"):
+        for name in ("competition", "approval_reference", "rights_review_reference", "authorization_valid_from_utc", "authorization_valid_until_utc", "terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint", "approved_competitions_json", "permitted_purposes_json"):
             if name not in columns:
                 self._db.execute("ALTER TABLE fixture_statistics_observations ADD COLUMN " + name + " TEXT")
 
@@ -207,6 +209,8 @@ class FixtureStatisticsStore:
                 "reviewer_id": authorization.reviewer_id,
                 "reviewed_at_utc": authorization.reviewed_at_utc.isoformat().replace("+00:00", "Z"),
                 "authorization_fingerprint": authorization.authorization_fingerprint,
+                "approved_competitions_json": json.dumps(sorted(authorization.approved_competitions), separators=(",", ":")),
+                "permitted_purposes_json": json.dumps(sorted(authorization.permitted_purposes), separators=(",", ":")),
             }
         if not all(
             isinstance(value, str) and value.strip()
@@ -268,8 +272,9 @@ class FixtureStatisticsStore:
                      numeric_value,source,retrieved_at_utc,competition,approval_reference,
                      rights_review_reference,authorization_valid_from_utc,
                      authorization_valid_until_utc,terms_version,reviewer_id,
-                     reviewed_at_utc,authorization_fingerprint,fingerprint)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                     reviewed_at_utc,authorization_fingerprint,approved_competitions_json,
+                     permitted_purposes_json,fingerprint)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (
                         payload["fixture_id"], payload["team_id"], payload["team_name"],
                         payload["metric_code"], payload["provider_label"],
@@ -281,6 +286,7 @@ class FixtureStatisticsStore:
                         payload["authorization_valid_until_utc"],
                         payload.get("terms_version"), payload.get("reviewer_id"),
                         payload.get("reviewed_at_utc"), payload.get("authorization_fingerprint"),
+                        payload.get("approved_competitions_json"), payload.get("permitted_purposes_json"),
                         fingerprint,
                     ),
                 )
