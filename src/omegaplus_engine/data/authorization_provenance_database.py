@@ -52,6 +52,10 @@ def audit_database(path: Path) -> dict[str, Any]:
         elif (
             any(stores[name]["status"] != "clean" for name in audited_tables)
             or checkpoint_audit["status"] in {"tampered", "checkpoint_stale"}
+            or (
+                checkpoint_audit["status"] == "no_checkpoints"
+                and checkpoint_audit.get("rows_verified", 0) > 0
+            )
         ):
             status = "review_required"
         else:
