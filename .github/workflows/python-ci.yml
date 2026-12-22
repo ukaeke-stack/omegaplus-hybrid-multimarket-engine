@@ -2,7 +2,7 @@ name: Python CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, architecture/next-gen-rebuild]
   pull_request:
 
 permissions:
