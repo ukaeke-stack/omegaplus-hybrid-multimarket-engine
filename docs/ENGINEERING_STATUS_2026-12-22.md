@@ -60,10 +60,14 @@ These controls are necessary but not sufficient to establish a production traini
 
 ## CI findings and remediation
 
-- Python CI passed on commit `f806dfc0f50c73d495b7c1e74c95f9281edd1082`, workflow run 50995845264: **862 passed in 3.17 seconds**.
-- Three intermediate CI attempts failed on the same test setup defect: a provider authorization fixture declared an effective date earlier than its review date, violating the new authorization invariant. The fixture chronology was corrected in follow-up commits; the later full-suite run passed.
-- The dedicated WFD chronological readiness workflow was skipped on this branch because its configured branch condition does not include `architecture/next-gen-rebuild`. This skip is not a successful data-readiness audit.
-- The latest successful full-suite run validates Python tests at that commit only. It does not validate model calibration, market value, or production readiness.
+- Latest Python CI for code commit `08b157c32ec9a5eec2055b17e727783504d997a6`, run 51002698679: **908 passed in 5.92 seconds**.
+- The integrated provenance/checkpoint audit commit `713c9afdfa8259f349ffa0c61298c871d878b7fc`, run 51002661672: **908 passed in 3.36 seconds**.
+- MODEL-12 chronological readiness workflow now executes on `architecture/next-gen-rebuild`; latest run 51002724206 completed successfully on documentation head `42bc69a4e0dc18b0a296e77d68ca20d546eec6a8`.
+- The latest readiness artifact examined on run 51002655569 reports 114,465 date-only records, 48 competitions, 341 competition-season groups, 9,408 ambiguous match-date groups, zero strict eligible records, and one conflicting duplicate fixture-identity group.
+- The conflict is in Italian Serie B on 2017-01-21: source rows `wfd-v1.0.0-r103844-e0395bcf85e2dbd1` and `wfd-v1.0.0-r103850-745f71010c2fe5dd` carry distinct scorelines (0–2 and 2–3). Both remain quarantined pending independent fixture-identity reconciliation.
+- Workflow success means the audit completed; it does not mean the historical dataset is training-ready. The report explicitly states that kickoff timestamps and result-publication timestamps are missing for all 114,465 rows, and that forecasting, predictive-accuracy claims and production use are not authorized.
+- A prior intermediate commit failed after incomplete-provenance validation was first introduced. The correction and subsequent regression tests passed; the failing intermediate commit is not the current PR head.
+- These tests do not validate calibration, market value, predictive accuracy, or production readiness.
 
 ## Component disposition
 
