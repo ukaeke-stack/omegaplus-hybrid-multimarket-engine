@@ -97,6 +97,9 @@ def create_observation_ledger_checkpoint(
     database: str | Path, *, created_at_utc: datetime | None = None
 ) -> dict[str, Any]:
     """Append a checkpoint for all current ledger rows in one transaction."""
+    database_path = Path(database)
+    if not database_path.is_file():
+        raise FileNotFoundError(f"observation ledger database does not exist: {database_path}")
     timestamp = created_at_utc or datetime.now(timezone.utc)
     if not isinstance(timestamp, datetime) or timestamp.tzinfo is None or timestamp.utcoffset() is None:
         raise ValueError("created_at_utc must be a timezone-aware datetime")
@@ -240,5 +243,8 @@ def _verify_connection(connection: sqlite3.Connection) -> dict[str, Any]:
 
 def verify_observation_ledger_checkpoints(database: str | Path) -> dict[str, Any]:
     """Verify ledger rows and every stored checkpoint, including checkpoint links."""
-    with closing(_connect(database)) as connection:
+    database_path = Path(database)
+    if not database_path.is_file():
+        raise FileNotFoundError(f"observation ledger database does not exist: {database_path}")
+    with closing(_connect(database_path)) as connection:
         return _verify_connection(connection)
