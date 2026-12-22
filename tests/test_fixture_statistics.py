@@ -432,3 +432,34 @@ def test_statistics_batch_rolls_back_both_teams_when_second_team_is_invalid():
         assert store.observation_count() == 0
     finally:
         store.close()
+
+def test_legacy_statistics_database_migration_preserves_null_rights_provenance(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "legacy-statistics.sqlite"
+    db = sqlite3.connect(path)
+    db.execute("""CREATE TABLE fixture_statistics_observations (
+        observation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        fixture_id TEXT NOT NULL, team_id INTEGER NOT NULL, team_name TEXT NOT NULL,
+        metric_code TEXT, provider_label TEXT NOT NULL, raw_value_json TEXT NOT NULL,
+        numeric_value INTEGER, source TEXT NOT NULL, retrieved_at_utc TEXT NOT NULL,
+        competition TEXT, approval_reference TEXT, rights_review_reference TEXT,
+        authorization_valid_from_utc TEXT, authorization_valid_until_utc TEXT,
+        fingerprint TEXT NOT NULL UNIQUE
+    )""")
+    db.execute("""INSERT INTO fixture_statistics_observations
+        (fixture_id,team_id,team_name,metric_code,provider_label,raw_value_json,
+         numeric_value,source,retrieved_at_utc,fingerprint)
+        VALUES ('legacy-fixture',10,'A','corners','Corner Kicks','3',3,
+                'api-football','2026-12-01T11:00:00Z','legacy-fingerprint')""")
+    db.commit()
+    db.close()
+
+    store = FixtureStatisticsStore(path)
+    try:
+        row = store.observations_for_fixture("legacy-fixture")[0]
+        assert row["numeric_value"] == 3
+        for field in ("terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint"):
+            assert row[field] is None
+    finally:
+        store.close()
