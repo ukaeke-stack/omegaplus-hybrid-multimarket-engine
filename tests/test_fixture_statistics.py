@@ -240,6 +240,20 @@ def test_import_is_bounded_and_reports_missing_or_partial_coverage():
         assert {row["approval_reference"] for row in persisted} == {"test-approval"}
         assert {row["rights_review_reference"] for row in persisted} == {"test-review"}
         assert {row["competition"] for row in persisted} == {"Example League"}
+        assert {row["terms_version"] for row in persisted} == {"test-terms"}
+        assert {row["reviewer_id"] for row in persisted} == {"test-reviewer"}
+        assert {row["reviewed_at_utc"] for row in persisted} == {"2025-12-31T00:00:00Z"}
+        expected_auth = ProviderAuthorization(
+            source_name="api-football", approval_reference="test-approval",
+            rights_review_reference="test-review", terms_version="test-terms",
+            effective_from_utc=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            effective_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
+            approved_competitions=frozenset({"Example League"}),
+            permitted_purposes=frozenset({"collection", "retention"}),
+            reviewer_id="test-reviewer",
+            reviewed_at_utc=datetime(2025, 12, 31, tzinfo=timezone.utc),
+        )
+        assert {row["authorization_fingerprint"] for row in persisted} == {expected_auth.authorization_fingerprint}
     finally:
         store.close()
 
