@@ -158,3 +158,36 @@ def test_authorized_observation_rejects_out_of_scope_competition():
         assert store.observation_count() == 0
     finally:
         store.close()
+
+def test_legacy_database_migration_preserves_observations_without_inventing_rights(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "legacy-matches.sqlite"
+    db = sqlite3.connect(path)
+    db.execute("""CREATE TABLE match_observations (
+        observation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        match_id TEXT NOT NULL, kickoff_utc TEXT NOT NULL, competition TEXT NOT NULL,
+        home_team TEXT NOT NULL, away_team TEXT NOT NULL,
+        home_goals INTEGER NOT NULL, away_goals INTEGER NOT NULL,
+        source TEXT NOT NULL, retrieved_at_utc TEXT NOT NULL,
+        observation_fingerprint TEXT NOT NULL UNIQUE,
+        approval_reference TEXT, rights_review_reference TEXT,
+        authorization_valid_from_utc TEXT, authorization_valid_until_utc TEXT,
+        inserted_at_utc TEXT NOT NULL DEFAULT '2026-12-01T00:00:00Z'
+    )""")
+    db.execute("""INSERT INTO match_observations
+        (match_id,kickoff_utc,competition,home_team,away_team,home_goals,away_goals,
+         source,retrieved_at_utc,observation_fingerprint)
+        VALUES ('legacy-1','2026-12-01T10:00:00Z','League','A','B',1,0,
+                'api-football','2026-12-01T11:00:00Z','legacy-fingerprint')""")
+    db.commit()
+    db.close()
+
+    store = CanonicalMatchStore(path)
+    try:
+        row = store.observations_for_match("legacy-1")[0]
+        assert row["home_goals"] == 1
+        for field in ("terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint"):
+            assert row[field] is None
+    finally:
+        store.close()
