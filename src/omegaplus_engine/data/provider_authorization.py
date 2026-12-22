@@ -7,6 +7,7 @@ identify the actual written permission and its permitted use scopes.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -68,10 +69,34 @@ class ProviderAuthorization:
             raise ValueError("approved_competitions must be a non-empty frozenset")
         if any(not isinstance(item, str) or not item.strip() for item in self.approved_competitions):
             raise ValueError("approved_competitions must contain non-empty strings")
+        competitions = frozenset(item.strip() for item in self.approved_competitions)
+        if len(competitions) != len(self.approved_competitions):
+            raise ValueError("approved_competitions contains duplicate normalized scopes")
+        object.__setattr__(self, "approved_competitions", competitions)
         if not isinstance(self.permitted_purposes, frozenset) or not self.permitted_purposes:
             raise ValueError("permitted_purposes must be a non-empty frozenset")
+        if any(not isinstance(item, str) for item in self.permitted_purposes):
+            raise ValueError("permitted_purposes must contain strings")
         if not self.permitted_purposes <= _PURPOSES:
             raise ValueError("permitted_purposes contains an unsupported purpose")
+
+    @property
+    def authorization_fingerprint(self) -> str:
+        """Stable digest of the complete reviewed authorization record."""
+        canonical = {
+            "source_name": self.source_name,
+            "approval_reference": self.approval_reference,
+            "rights_review_reference": self.rights_review_reference,
+            "terms_version": self.terms_version,
+            "effective_from_utc": self.effective_from_utc.isoformat(),
+            "effective_until_utc": self.effective_until_utc.isoformat(),
+            "approved_competitions": sorted(self.approved_competitions),
+            "permitted_purposes": sorted(self.permitted_purposes),
+            "reviewer_id": self.reviewer_id,
+            "reviewed_at_utc": self.reviewed_at_utc.isoformat(),
+        }
+        encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        return "sha256:" + hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
     def authorize(
         self, *, source_name: str, competition: str,
@@ -79,8 +104,13 @@ class ProviderAuthorization:
     ) -> None:
         """Raise PermissionError unless this exact source/use is in scope."""
         at = _aware_utc(at_utc, "at_utc")
-        if source_name != self.source_name:
+        if not isinstance(source_name, str) or not source_name.strip():
+            raise PermissionError("provider source name must be non-empty")
+        if not isinstance(competition, str) or not competition.strip():
+            raise PermissionError("competition scope must be non-empty")
+        if source_name.strip() != self.source_name:
             raise PermissionError("authorization source does not match provider")
+        competition = competition.strip()
         if competition not in self.approved_competitions and "*" not in self.approved_competitions:
             raise PermissionError("competition is outside the approved rights scope")
         if purpose not in _PURPOSES or purpose not in self.permitted_purposes:
