@@ -18,6 +18,11 @@ def match(mid, days_ago, home, away, hg, ag, *, available_days_ago=None):
     )
 
 
+def availability(rows):
+    # Synthetic test evidence: independently supplied result-availability times.
+    return {row.match_id: row.kickoff_utc + timedelta(hours=2) for row in rows}
+
+
 def history():
     return [
         match("1", 10, "A", "B", 3, 1),
@@ -33,14 +38,16 @@ def test_fit_excludes_cutoff_future_and_late_available_results():
         match("future", -1, "A", "B", 9, 9),
         match("late-result", 5, "A", "B", 8, 8, available_days_ago=-1),
     ]
-    model = fit_decayed_goal_rate_model(rows, fit_cutoff_utc=CUTOFF, half_life_days=60)
+    evidence = availability(rows)
+    evidence["late-result"] = CUTOFF + timedelta(hours=1)
+    model = fit_decayed_goal_rate_model(rows, fit_cutoff_utc=CUTOFF, half_life_days=60, result_available_at_utc_by_match_id=evidence)
     assert model.training_rows == 5
     assert model.fit_cutoff_utc == CUTOFF
 
 
 def test_half_life_changes_weighted_rates_and_produces_valid_market_probability():
-    short = fit_decayed_goal_rate_model(history(), fit_cutoff_utc=CUTOFF, half_life_days=15)
-    long = fit_decayed_goal_rate_model(history(), fit_cutoff_utc=CUTOFF, half_life_days=180)
+    short = fit_decayed_goal_rate_model(history(), fit_cutoff_utc=CUTOFF, half_life_days=15, result_available_at_utc_by_match_id=availability(history()))
+    long = fit_decayed_goal_rate_model(history(), fit_cutoff_utc=CUTOFF, half_life_days=180, result_available_at_utc_by_match_id=availability(history()))
     assert short.global_home_rate != pytest.approx(long.global_home_rate)
     prediction = long.predict(home_team="A", away_team="B", competition="League")
     assert 0 <= prediction["over_2_5_probability"] <= 1
@@ -58,6 +65,7 @@ def test_candidate_runner_executes_poisson_and_dixon_coles_families():
         )
         result = run_strategy_candidate(
             candidate, history(), fit_cutoff_utc=CUTOFF,
+            result_available_at_utc_by_match_id=availability(history()),
             home_team="A", away_team="B", competition="League",
         )
         assert result["candidate_id"] == candidate.candidate_id
@@ -74,6 +82,7 @@ def test_candidate_runner_rejects_unimplemented_blend_family():
     with pytest.raises(ValueError, match="not yet executable"):
         run_strategy_candidate(
             candidate, history(), fit_cutoff_utc=CUTOFF,
+            result_available_at_utc_by_match_id=availability(history()),
             home_team="A", away_team="B", competition="League",
         )
 
@@ -81,7 +90,7 @@ def test_candidate_runner_rejects_unimplemented_blend_family():
 @pytest.mark.parametrize("half_life", [0, -1, float("nan"), float("inf")])
 def test_invalid_half_life_is_rejected(half_life):
     with pytest.raises(ValueError, match="half_life_days"):
-        fit_decayed_goal_rate_model(history(), fit_cutoff_utc=CUTOFF, half_life_days=half_life)
+        fit_decayed_goal_rate_model(history(), fit_cutoff_utc=CUTOFF, half_life_days=half_life, result_available_at_utc_by_match_id=availability(history()))
 
 
 def test_candidate_runner_rejects_market_mismatch():
@@ -93,5 +102,44 @@ def test_candidate_runner_rejects_market_mismatch():
     with pytest.raises(ValueError, match="only the over_2_5 market contract"):
         run_strategy_candidate(
             candidate, history(), fit_cutoff_utc=CUTOFF,
+            result_available_at_utc_by_match_id=availability(history()),
             home_team="A", away_team="B", competition="League",
+        )
+
+
+def test_ingestion_retrieval_timestamp_is_not_result_availability_evidence():
+    rows = history()
+    # Without a separately supplied evidence timestamp, none of these rows may train.
+    with pytest.raises(ValueError, match="no results were available"):
+        fit_decayed_goal_rate_model(
+            rows, fit_cutoff_utc=CUTOFF, half_life_days=60,
+            result_available_at_utc_by_match_id={},
+        )
+
+
+def test_result_availability_evidence_must_be_timezone_aware_and_after_kickoff():
+    rows = history()
+    evidence = availability(rows)
+    evidence["1"] = datetime(2025, 8, 1)
+    with pytest.raises(ValueError, match="timezone-aware"):
+        fit_decayed_goal_rate_model(
+            rows, fit_cutoff_utc=CUTOFF, half_life_days=60,
+            result_available_at_utc_by_match_id=evidence,
+        )
+    evidence["1"] = rows[0].kickoff_utc - timedelta(seconds=1)
+    with pytest.raises(ValueError, match="cannot precede fixture kickoff"):
+        fit_decayed_goal_rate_model(
+            rows, fit_cutoff_utc=CUTOFF, half_life_days=60,
+            result_available_at_utc_by_match_id=evidence,
+        )
+
+
+def test_result_availability_evidence_rejects_unknown_match_ids():
+    rows = history()
+    evidence = availability(rows)
+    evidence["not-in-history"] = CUTOFF - timedelta(days=2)
+    with pytest.raises(ValueError, match="unknown match IDs"):
+        fit_decayed_goal_rate_model(
+            rows, fit_cutoff_utc=CUTOFF, half_life_days=60,
+            result_available_at_utc_by_match_id=evidence,
         )
