@@ -900,3 +900,39 @@ and verify that matching terms inside executable JavaScript do not qualify.
 The live nine-fixture probe has not yet completed on parser 1.11.0. Structured
 data matches remain automated candidates only and require manual review; the
 change does not relax evidence semantics or the strict training gate.
+
+
+## Additional API source clearance — 2026-12-22
+
+Two further documented APIs were assessed as possible historical or prospective
+data inputs:
+
+- **football-data.org v4** exposes match kickoff, status, score and
+  `lastUpdated`. Its own example shows a match whose `lastUpdated` is months
+  after kickoff. That field is a later resource-update timestamp, not proof of
+  the first moment the result became available. It may support fixture/result
+  cross-checking, but cannot independently establish historical point-in-time
+  result availability. See
+  https://docs.football-data.org/general/v4/match.html and
+  https://www.football-data.org/documentation/api.
+- **Football Soccer API** documents a free key with 50 requests/day and a
+  latest-results endpoint that returns settled matches, plus a global
+  `meta.data_as_of` freshness timestamp. Its archive rebuilds nightly; this is
+  not a per-match first-publication timestamp. More importantly, its terms
+  permit use in one's own apps but prohibit bulk database rebuilding and
+  building a competing product. OMEGAPLUS ingestion is therefore not approved
+  under the published terms without written permission. No account, key or
+  data was acquired. See
+  https://footballsoccerapi.com/documentation/results-latest,
+  https://footballsoccerapi.com/documentation/historical-data,
+  https://footballsoccerapi.com/documentation/rate-limits and
+  https://footballsoccerapi.com/terms.
+
+Neither source is promoted to strict historical training evidence. The
+prospective capture design should instead record our own UTC request and
+response timestamps, raw response bytes and SHA-256, provider identity,
+request correlation ID, status/headers, parser version, fixture identity and
+first-observed result state. The first successful observation proves only
+that the result was available no later than our observation time; it must
+remain an upper bound and must not be represented as the exact upstream
+publication time.
