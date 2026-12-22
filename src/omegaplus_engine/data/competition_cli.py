@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import json
 import sys
 
 from omegaplus_engine.data.api_football import ApiFootballClient, ApiFootballError
 from omegaplus_engine.data.competition_catalog import (audit_historical_season_coverage, coverage_report, discover_competitions)
+from omegaplus_engine.data.provider_authorization import load_provider_authorization
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -14,6 +16,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="omegaplus-api-football-competitions",
         description="Discover provider-listed competitions; does not assert plan entitlement.",
     )
+    parser.add_argument("--authorization-file", required=True, help="Human-reviewed provider rights authorization JSON file")
     parser.add_argument("--country", help="Optional provider country filter, e.g. Nigeria")
     parser.add_argument("--season", type=int, help="Optional season year, e.g. 2025")
     parser.add_argument("--max-pages", type=int, default=100)
@@ -22,6 +25,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--target-name-term", action="append", default=[], help="Competition-name substring; repeat for alternatives")
     args = parser.parse_args(argv)
     try:
+        authorization = load_provider_authorization(
+            args.authorization_file, expected_source_name="api-football"
+        )
+        authorization.authorize(
+            source_name="api-football", competition="*", purpose="collection",
+            at_utc=datetime.now(timezone.utc),
+        )
         client = ApiFootballClient()
         competitions = discover_competitions(
             client, country=args.country, season=args.season, max_pages=args.max_pages
