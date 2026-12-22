@@ -2,8 +2,8 @@ from datetime import datetime, timedelta, timezone
 from dataclasses import replace
 
 from omegaplus_engine.data.observation_ledger import ObservationLedger
+from omegaplus_engine.data.provider_authorization import ProviderAuthorization
 from omegaplus_engine.markets.capture import (
-    CaptureAuthorization,
     ProviderMarketSnapshot,
     ProviderObservationBatch,
     ProviderObservationRecord,
@@ -20,12 +20,17 @@ def test_stale_snapshot_is_quarantined_before_any_evidence_is_persisted(tmp_path
     ledger = ObservationLedger(tmp_path / "observations.sqlite")
     polling = ProviderPollingRegistry(tmp_path / "polling.sqlite")
     discovery = MarketDiscoveryRegistry(tmp_path / "markets.sqlite")
-    authorization = CaptureAuthorization(
-        "approved-feed",
-        "approval:wp57",
-        "rights-review:wp57",
-        now - timedelta(minutes=5),
-        now + timedelta(hours=1),
+    authorization = ProviderAuthorization(
+        source_name="approved-feed",
+        approval_reference="approval:wp57",
+        rights_review_reference="rights-review:wp57",
+        terms_version="synthetic-test-terms",
+        effective_from_utc=now - timedelta(minutes=5),
+        effective_until_utc=now + timedelta(hours=1),
+        approved_competitions=frozenset({"Example League"}),
+        permitted_purposes=frozenset({"collection", "retention"}),
+        reviewer_id="test-reviewer",
+        reviewed_at_utc=now - timedelta(minutes=6),
     )
     raw = b'{"markets":[{"id":"market-1","observed_at":"stale"}]}'
 
@@ -61,7 +66,7 @@ def test_stale_snapshot_is_quarantined_before_any_evidence_is_persisted(tmp_path
                     source_endpoint="https://feed.example.test/markets",
                     observed_at_utc=now,
                     raw_payload=raw,
-                    records=(ProviderObservationRecord("market-1"),),
+                    records=(ProviderObservationRecord("market-1", competition="Example League"),),
                     collector_version="wp57-test",
                     response_status=200,
                     response_headers={"content-type": "application/json"},
