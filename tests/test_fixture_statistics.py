@@ -217,7 +217,7 @@ def test_import_is_bounded_and_reports_missing_or_partial_coverage():
     store = FixtureStatisticsStore()
     try:
         result = import_fixture_statistics(
-            client, store, [1, 2, 3], retrieved_at_utc=NOW, include_halves=True,
+            client, store, [1, 2, 3], clock=lambda: NOW, include_halves=True,
             authorization=ProviderAuthorization(
                 source_name="api-football", approval_reference="test-approval",
                 rights_review_reference="test-review", terms_version="test-terms",
@@ -240,6 +240,40 @@ def test_import_is_bounded_and_reports_missing_or_partial_coverage():
         assert {row["approval_reference"] for row in persisted} == {"test-approval"}
         assert {row["rights_review_reference"] for row in persisted} == {"test-review"}
         assert {row["competition"] for row in persisted} == {"Example League"}
+    finally:
+        store.close()
+
+
+
+def test_statistics_import_rejects_backwards_fetch_clock_before_persistence():
+    class Client:
+        def fetch_fixture_statistics(self, fixture_id, *, include_halves=False):
+            return provider_rows()
+
+    values = iter([
+        datetime(2026, 12, 18, 20, tzinfo=timezone.utc),
+        datetime(2026, 12, 18, 20, tzinfo=timezone.utc),
+        datetime(2026, 12, 18, 19, 59, tzinfo=timezone.utc),
+    ])
+    store = FixtureStatisticsStore()
+    authorization = ProviderAuthorization(
+        source_name="api-football", approval_reference="test-approval",
+        rights_review_reference="test-review", terms_version="test-terms",
+        effective_from_utc=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        effective_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
+        approved_competitions=frozenset({"Example League"}),
+        permitted_purposes=frozenset({"collection", "retention"}),
+        reviewer_id="test-reviewer",
+        reviewed_at_utc=datetime(2026, 12, 17, tzinfo=timezone.utc),
+    )
+    try:
+        with pytest.raises(ValueError, match="fetch clock cannot move backwards"):
+            import_fixture_statistics(
+                Client(), store, [77], authorization=authorization,
+                competition_by_fixture={77: "Example League"},
+                clock=lambda: next(values),
+            )
+        assert store.observation_count() == 0
     finally:
         store.close()
 
