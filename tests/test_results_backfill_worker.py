@@ -117,6 +117,7 @@ def test_results_worker_imports_one_page_and_advances_durable_cursor(tmp_path):
     persisted = store.observations_for_match("api-football:101")[0]
     assert persisted["approval_reference"] == "synthetic-test-approval"
     assert persisted["rights_review_reference"] == "synthetic-test-review"
+    assert persisted["retrieved_at_utc"] == START.isoformat().replace("+00:00", "Z")
     store.close()
     assert len(worker.cursor.events()) == 2
 
