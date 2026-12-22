@@ -217,3 +217,47 @@ def test_all_observations_exposes_complete_authorization_provenance():
         assert row["authorization_fingerprint"] == authorization.authorization_fingerprint
     finally:
         store.close()
+
+
+def test_legacy_migration_preserves_idempotent_fingerprint_reuse(tmp_path):
+    import sqlite3
+    from omegaplus_engine.data.match_store import _fingerprint, _payload
+
+    path = tmp_path / "legacy-idempotent.sqlite"
+    original = record()
+    payload = _payload(original)
+    legacy_fingerprint = _fingerprint(payload)
+    db = sqlite3.connect(path)
+    db.execute("""CREATE TABLE match_observations (
+        observation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        match_id TEXT NOT NULL, kickoff_utc TEXT NOT NULL, competition TEXT NOT NULL,
+        home_team TEXT NOT NULL, away_team TEXT NOT NULL,
+        home_goals INTEGER NOT NULL, away_goals INTEGER NOT NULL,
+        source TEXT NOT NULL, retrieved_at_utc TEXT NOT NULL,
+        observation_fingerprint TEXT NOT NULL UNIQUE,
+        approval_reference TEXT, rights_review_reference TEXT,
+        authorization_valid_from_utc TEXT, authorization_valid_until_utc TEXT,
+        inserted_at_utc TEXT NOT NULL DEFAULT '2026-12-01T00:00:00Z'
+    )""")
+    db.execute("""INSERT INTO match_observations
+        (match_id,kickoff_utc,competition,home_team,away_team,home_goals,away_goals,
+         source,retrieved_at_utc,observation_fingerprint)
+        VALUES (?,?,?,?,?,?,?,?,?,?)""", (
+        payload["match_id"], payload["kickoff_utc"], payload["competition"],
+        payload["home_team"], payload["away_team"], payload["home_goals"],
+        payload["away_goals"], payload["source"], payload["retrieved_at_utc"],
+        legacy_fingerprint,
+    ))
+    db.commit()
+    db.close()
+
+    store = CanonicalMatchStore(path)
+    try:
+        result = store.record_observation(original)
+        assert result["status"] == "existing_observation_reused"
+        assert result["observation_fingerprint"] == legacy_fingerprint
+        assert store.observation_count() == 1
+        row = store.all_observations()[0]
+        assert row["authorization_fingerprint"] is None
+    finally:
+        store.close()
