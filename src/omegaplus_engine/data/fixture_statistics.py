@@ -271,6 +271,57 @@ class FixtureStatisticsStore:
                 reused += int(cur.rowcount == 0)
         return {"observations_new": inserted, "observations_reused": reused}
 
+    def record_team_statistics_batch(
+        self,
+        records: Sequence[TeamFixtureStatistics],
+        *,
+        authorization: ProviderAuthorization,
+        competition: str,
+        authorized_at_utc: datetime,
+    ) -> dict[str, int]:
+        """Persist one fixture's complete provider response atomically."""
+        if not isinstance(records, Sequence) or isinstance(records, (str, bytes, bytearray)) or not records:
+            raise ValueError("records must be a non-empty sequence")
+        if any(not isinstance(record, TeamFixtureStatistics) for record in records):
+            raise ValueError("records must contain TeamFixtureStatistics values")
+        if len({record.fixture_id for record in records}) != 1:
+            raise ValueError("a statistics batch must contain exactly one fixture")
+        if len({record.source for record in records}) != 1:
+            raise ValueError("a statistics batch must contain exactly one provider")
+        if len({record.retrieved_at_utc for record in records}) != 1:
+            raise ValueError("a statistics batch must share one retrieval timestamp")
+        if not isinstance(authorization, ProviderAuthorization):
+            raise PermissionError("provider rights authorization is required")
+        if not isinstance(competition, str) or not competition.strip():
+            raise PermissionError("competition is required for statistics persistence")
+        authorized_at = _aware_utc(authorized_at_utc, "authorized_at_utc")
+        source = records[0].source
+        authorization.authorize(
+            source_name=source, competition=competition.strip(),
+            purpose="collection", at_utc=authorized_at,
+        )
+        authorization.authorize(
+            source_name=source, competition=competition.strip(),
+            purpose="retention", at_utc=authorized_at,
+        )
+        inserted = reused = 0
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                for record in records:
+                    counts = self.record_team_statistics(
+                        record, authorization=authorization,
+                        competition=competition.strip(),
+                        authorized_at_utc=authorized_at,
+                    )
+                    inserted += counts["observations_new"]
+                    reused += counts["observations_reused"]
+                self._db.execute("COMMIT")
+            except Exception:
+                self._db.execute("ROLLBACK")
+                raise
+        return {"observations_new": inserted, "observations_reused": reused}
+
     def observations_for_fixture(self, fixture_id: str) -> list[dict[str, object]]:
         with self._lock:
             rows = self._db.execute(
@@ -395,14 +446,13 @@ def import_fixture_statistics(
             continue
         if len(records) != 2:
             partial += 1
-        for record in records:
-            counts = store.record_team_statistics(
-                record, authorization=authorization,
-                competition=competition_by_fixture[fixture_id].strip(),
-                authorized_at_utc=fetched_at,
-            )
-            inserted += counts["observations_new"]
-            reused += counts["observations_reused"]
+        counts = store.record_team_statistics_batch(
+            records, authorization=authorization,
+            competition=competition_by_fixture[fixture_id].strip(),
+            authorized_at_utc=fetched_at,
+        )
+        inserted += counts["observations_new"]
+        reused += counts["observations_reused"]
     return {
         "fixtures_requested": len(fixture_ids),
         "provider_requests": requests,
