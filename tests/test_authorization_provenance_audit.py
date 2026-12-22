@@ -227,17 +227,14 @@ def test_database_audit_requires_checkpoint_refresh_after_new_ledger_rows(tmp_pa
     path = tmp_path / "stale-checkpoint.sqlite"
     ledger = ObservationLedger(path)
     observed_at = datetime(2026, 12, 22, 8, 0, tzinfo=timezone.utc)
-    for record_id in ("fixture-1", "fixture-2"):
-        if record_id == "fixture-2":
-            break
-        ledger.append_observation(
-            source_name="legacy-demo",
-            source_record_id=record_id,
-            observed_at_utc=observed_at,
-            collector_version="1.0.0",
-            source_endpoint="https://api.example.test/fixtures/1",
-            raw_payload=b'{"status":"scheduled"}',
-        )
+    ledger.append_observation(
+        source_name="legacy-demo",
+        source_record_id="fixture-1",
+        observed_at_utc=observed_at,
+        collector_version="1.0.0",
+        source_endpoint="https://api.example.test/fixtures/1",
+        raw_payload=b'{"status":"scheduled"}',
+    )
     create_observation_ledger_checkpoint(path, created_at_utc=observed_at)
 
     ledger.append_observation(
