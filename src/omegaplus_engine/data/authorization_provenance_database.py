@@ -51,7 +51,7 @@ def audit_database(path: Path) -> dict[str, Any]:
             status = "no_supported_observation_tables"
         elif (
             any(stores[name]["status"] != "clean" for name in audited_tables)
-            or checkpoint_audit["status"] == "tampered"
+            or checkpoint_audit["status"] in {"tampered", "checkpoint_stale"}
         ):
             status = "review_required"
         else:
