@@ -365,3 +365,57 @@ def test_retrieval_before_kickoff_across_dst_fold_is_rejected():
     )
     with pytest.raises(ValueError, match="cannot precede kickoff_utc"):
         reconcile_provider_records([bad], [match("b-dst-retrieval", "b", kickoff=second_0130)])
+
+@pytest.mark.parametrize(
+    ("offset_seconds", "expected_match"),
+    [
+        (899, True),
+        (900, True),
+        (901, False),
+        (-899, True),
+        (-900, True),
+        (-901, False),
+    ],
+)
+def test_indexed_kickoff_window_preserves_exact_tolerance_boundary(
+    offset_seconds, expected_match
+):
+    result = reconcile_provider_records(
+        [match("a-window", "a")],
+        [match(
+            "b-window", "b",
+            kickoff=BASE + timedelta(seconds=offset_seconds),
+        )],
+        kickoff_tolerance=timedelta(minutes=15),
+    )
+    assert bool(result.matched) is expected_match
+
+
+def test_indexed_kickoff_window_does_not_cross_fixture_identity_groups():
+    left = match("a-one", "a", home="Club One", away="Club Two")
+    wrong_identity = match(
+        "b-wrong", "b", home="Club Three", away="Club Four"
+    )
+    right = match("b-right", "b", home="Club One", away="Club Two")
+    result = reconcile_provider_records([left], [wrong_identity, right])
+    assert [(pair.left.match_id, pair.right.match_id) for pair in result.matched] == [
+        ("a-one", "b-right")
+    ]
+    assert result.unmatched_right_ids == ("b-wrong",)
+
+
+def test_indexed_kickoff_window_retains_all_edges_in_dense_ambiguous_cluster():
+    left = [
+        match(f"a-{index}", "a", kickoff=BASE + timedelta(seconds=index))
+        for index in range(4)
+    ]
+    right = [
+        match(f"b-{index}", "b", kickoff=BASE + timedelta(seconds=index))
+        for index in range(4)
+    ]
+    result = reconcile_provider_records(
+        left, right, kickoff_tolerance=timedelta(seconds=10)
+    )
+    assert result.matched == ()
+    assert result.ambiguous_left_ids == tuple(f"a-{i}" for i in range(4))
+    assert result.ambiguous_right_ids == tuple(f"b-{i}" for i in range(4))
