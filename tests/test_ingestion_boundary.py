@@ -78,6 +78,7 @@ def test_boundary_quarantines_bad_timestamp_but_retains_raw_evidence():
         raw_body=b'{"status":"final"}',
         published_timestamp="2026-12-18T11:59:00",
         require_publication=True,
+        authorization=authorization(), competition="test-league", purpose="collection",
     )
     assert result.evidence.raw_body == b'{"status":"final"}'
     assert result.chronology.quarantine_reason is QuarantineReason.INVALID_PROVIDER_TIMESTAMP
