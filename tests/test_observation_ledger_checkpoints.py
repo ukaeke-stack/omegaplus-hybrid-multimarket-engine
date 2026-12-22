@@ -1,0 +1,105 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import sqlite3
+
+import pytest
+
+from omegaplus_engine.data.observation_ledger import ObservationLedger
+from omegaplus_engine.data.observation_ledger_checkpoints import (
+    create_observation_ledger_checkpoint,
+    verify_observation_ledger_checkpoints,
+)
+
+
+T0 = datetime(2026, 12, 22, 8, 0, tzinfo=timezone.utc)
+ENDPOINT = "https://api.example.test/v1/matches/42"
+
+
+def _append(ledger, *, record_id="match-42", payload=b'{"status":"scheduled"}', observed=T0):
+    return ledger.append_observation(
+        source_name="demo-provider",
+        source_record_id=record_id,
+        observed_at_utc=observed,
+        collector_version="1.0.0",
+        source_endpoint=ENDPOINT,
+        raw_payload=payload,
+        response_status=200,
+    )
+
+
+def test_checkpoint_verifies_and_tracks_later_uncheckpointed_rows(tmp_path):
+    database = tmp_path / "ledger.sqlite"
+    ledger = ObservationLedger(database)
+    _append(ledger)
+    first = create_observation_ledger_checkpoint(database, created_at_utc=T0)
+    assert first["status"] == "checkpoint_created"
+    assert first["row_count"] == 1
+    assert verify_observation_ledger_checkpoints(database)["status"] == "clean"
+
+    _append(
+        ledger,
+        record_id="match-43",
+        payload=b'{"status":"scheduled","id":43}',
+        observed=T0 + timedelta(minutes=1),
+    )
+    interim = verify_observation_ledger_checkpoints(database)
+    assert interim["status"] == "clean"
+    assert interim["uncheckpointed_rows"] == 1
+
+    second = create_observation_ledger_checkpoint(
+        database, created_at_utc=T0 + timedelta(minutes=2)
+    )
+    assert second["checkpoint_id"] == 2
+    final = verify_observation_ledger_checkpoints(database)
+    assert final["status"] == "clean"
+    assert final["checkpoints_verified"] == 2
+    assert final["rows_verified"] == 2
+    assert final["uncheckpointed_rows"] == 0
+
+
+def test_checkpoint_detects_row_tampering_after_sql_triggers_are_bypassed(tmp_path):
+    database = tmp_path / "ledger.sqlite"
+    ledger = ObservationLedger(database)
+    _append(ledger)
+    create_observation_ledger_checkpoint(database, created_at_utc=T0)
+
+    with sqlite3.connect(database) as connection:
+        connection.execute("DROP TRIGGER provider_observations_no_update")
+        connection.execute(
+            "UPDATE provider_observations SET result_state='finished' WHERE observation_id=1"
+        )
+
+    report = verify_observation_ledger_checkpoints(database)
+    assert report["status"] == "tampered"
+    assert report["findings"][0]["reason"] == "ledger_chain_digest_mismatch"
+
+
+def test_checkpoint_records_are_append_only_under_normal_sql_access(tmp_path):
+    database = tmp_path / "ledger.sqlite"
+    ledger = ObservationLedger(database)
+    _append(ledger)
+    create_observation_ledger_checkpoint(database, created_at_utc=T0)
+
+    with sqlite3.connect(database) as connection:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            connection.execute(
+                "UPDATE provider_observation_checkpoints SET row_count=2"
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            connection.execute("DELETE FROM provider_observation_checkpoints")
+
+
+def test_checkpoint_refuses_empty_or_unchanged_ledger(tmp_path):
+    database = tmp_path / "ledger.sqlite"
+    ObservationLedger(database)
+    with pytest.raises(ValueError, match="empty observation ledger"):
+        create_observation_ledger_checkpoint(database, created_at_utc=T0)
+
+    ledger = ObservationLedger(database)
+    _append(ledger)
+    create_observation_ledger_checkpoint(database, created_at_utc=T0)
+    with pytest.raises(ValueError, match="no new observations"):
+        create_observation_ledger_checkpoint(
+            database, created_at_utc=T0 + timedelta(minutes=1)
+        )
