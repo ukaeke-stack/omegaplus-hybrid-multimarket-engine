@@ -299,6 +299,10 @@ def test_authorized_fixture_observation_persists_rights_provenance():
         assert row["approval_reference"] == "test-approval"
         assert row["rights_review_reference"] == "test-review"
         assert row["authorization_valid_from_utc"] == (NOW - timedelta(days=1)).isoformat().replace("+00:00", "Z")
+        assert row["terms_version"] == "test-terms"
+        assert row["reviewer_id"] == "test-reviewer"
+        assert row["reviewed_at_utc"] == (NOW - timedelta(days=2)).isoformat().replace("+00:00", "Z")
+        assert row["authorization_fingerprint"] == rights_authorization().authorization_fingerprint
     finally:
         store.close()
 
