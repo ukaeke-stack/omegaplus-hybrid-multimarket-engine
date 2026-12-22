@@ -44,7 +44,7 @@ def test_checkpoint_verifies_and_tracks_later_uncheckpointed_rows(tmp_path):
         observed=T0 + timedelta(minutes=1),
     )
     interim = verify_observation_ledger_checkpoints(database)
-    assert interim["status"] == "clean"
+    assert interim["status"] == "checkpoint_stale"
     assert interim["uncheckpointed_rows"] == 1
 
     second = create_observation_ledger_checkpoint(
