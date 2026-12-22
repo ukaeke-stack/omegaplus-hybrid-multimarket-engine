@@ -78,9 +78,15 @@ def _validate_batch(records: tuple[MatchRecord, ...], label: str) -> str | None:
 
 
 def _epoch_microseconds(value: datetime) -> int:
-    """Convert an aware datetime to an exact UTC microsecond sort key."""
-    delta = value.astimezone(timezone.utc) - datetime(1970, 1, 1, tzinfo=timezone.utc)
-    return ((delta.days * 86_400 + delta.seconds) * 1_000_000) + delta.microseconds
+    """Convert an aware datetime to an exact, overflow-safe UTC sort key."""
+    utc_value = value.astimezone(timezone.utc)
+    whole_seconds = (
+        utc_value.toordinal() * 86_400
+        + utc_value.hour * 3_600
+        + utc_value.minute * 60
+        + utc_value.second
+    )
+    return whole_seconds * 1_000_000 + utc_value.microsecond
 
 
 def reconcile_provider_records(
