@@ -4,9 +4,22 @@ import pytest
 
 from omegaplus_engine.data.fixture_store import CanonicalFixtureStore, FixtureRecord
 from omegaplus_engine.data.api_football import fixture_to_record
+from omegaplus_engine.data.provider_authorization import ProviderAuthorization
 
 
 NOW = datetime(2026, 12, 18, 10, tzinfo=timezone.utc)
+
+
+def rights_authorization():
+    return ProviderAuthorization(
+        source_name="api-football", approval_reference="test-approval",
+        rights_review_reference="test-review", terms_version="test-terms",
+        effective_from_utc=NOW - timedelta(days=1),
+        effective_until_utc=NOW + timedelta(days=365),
+        approved_competitions=frozenset({"*"}),
+        permitted_purposes=frozenset({"collection", "retention"}),
+        reviewer_id="test-reviewer", reviewed_at_utc=NOW - timedelta(days=2),
+    )
 
 
 def payload(status="NS"):
@@ -177,10 +190,12 @@ def test_ingestion_ledger_records_duplicate_counts_and_allowlisted_quota():
     store = CanonicalFixtureStore()
     try:
         first = import_fixture_observations(
-            Client(), store, "2026-12-18", retrieved_at_utc=NOW
+            Client(), store, "2026-12-18", retrieved_at_utc=NOW,
+            authorization=rights_authorization(),
         )
         second = import_fixture_observations(
-            Client(), store, "2026-12-18", retrieved_at_utc=NOW
+            Client(), store, "2026-12-18", retrieved_at_utc=NOW,
+            authorization=rights_authorization(),
         )
         assert first["fixture_observations_new"] == 1
         assert first["fixture_observations_reused"] == 0
