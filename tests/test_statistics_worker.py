@@ -259,7 +259,7 @@ def test_worker_refuses_provider_call_when_competition_is_not_authorized(tmp_pat
     result = worker.run_once()
 
     assert result.status == "failed"
-    assert result.error_code == "provider_permission_denied"
+    assert result.error_code == "PermissionError"
     assert client.calls == []
     store = FixtureStatisticsStore(tmp_path / "statistics.sqlite")
     assert store.observation_count() == 0
@@ -285,4 +285,28 @@ def test_worker_refuses_collection_without_real_authorization_object(tmp_path):
     result = worker.run_once()
 
     assert result.status == "rights_authorization_required"
+    assert client.calls == []
+
+
+def test_worker_requires_retention_permission_before_provider_call(tmp_path):
+    clock = Clock()
+    client = FakeClient(statistics_response())
+    match_db = tmp_path / "matches.sqlite"
+    seed_completed_match(match_db)
+    worker = StatisticsBackfillWorker(
+        match_database=match_db,
+        statistics_database=tmp_path / "statistics.sqlite",
+        scheduler_database=tmp_path / "scheduler.sqlite",
+        interval_seconds=1,
+        lease_seconds=60,
+        client_factory=lambda: client,
+        clock=clock,
+        enabled=True,
+        authorization=test_authorization(purposes=frozenset({"collection"})),
+    )
+
+    result = worker.run_once()
+
+    assert result.status == "failed"
+    assert result.error_code == "PermissionError"
     assert client.calls == []
