@@ -156,3 +156,28 @@ def test_capture_rejects_unapproved_competition_without_ledger_write(tmp_path):
             authorized_providers=frozenset({"approved-feed"}), captured_at_utc=now,
         )
     assert ledger.observations_as_of(now) == []
+
+
+def test_capture_batch_rejects_malformed_record_and_http_status_types():
+    import pytest
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    with pytest.raises(ValueError, match="source_record_id"):
+        ProviderObservationRecord(42, competition="NPFL")
+    with pytest.raises(ValueError, match="competition"):
+        ProviderObservationRecord("market-1", competition=" ")
+
+    with pytest.raises(ValueError, match="response_status"):
+        ProviderObservationBatch(
+            provider_id="approved-feed", source_endpoint="https://feed.example.test/markets",
+            observed_at_utc=now, raw_payload=b'{"markets":[]}',
+            records=(ProviderObservationRecord("market-1", competition="NPFL"),),
+            collector_version="capture-test", response_status=True,
+            response_headers={"content-type": "application/json"},
+        )
+    with pytest.raises(TypeError, match="ProviderObservationRecord"):
+        ProviderObservationBatch(
+            provider_id="approved-feed", source_endpoint="https://feed.example.test/markets",
+            observed_at_utc=now, raw_payload=b'{"markets":[]}',
+            records=("market-1",), collector_version="capture-test",
+            response_status=200, response_headers={"content-type": "application/json"},
+        )
