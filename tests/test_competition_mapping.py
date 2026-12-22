@@ -49,3 +49,16 @@ def test_punctuation_only_competition_names_are_rejected(name):
         mapping.add(name, "Canonical League")
     with pytest.raises(ValueError, match="letter or digit"):
         mapping.resolve(name)
+
+def test_provider_scope_matching_is_case_and_outer_whitespace_insensitive():
+    mapping = CompetitionMapping()
+    mapping.add("Premier League", "English Premier League", provider=" Feed-A ")
+    assert mapping.resolve("Premier League", provider="feed-a") == "English Premier League"
+
+
+def test_provider_scoped_alias_falls_back_to_global_alias_for_other_provider():
+    mapping = CompetitionMapping()
+    mapping.add("Premier League", "Global Premier League")
+    mapping.add("Premier League", "Provider Premier League", provider="feed-a")
+    assert mapping.resolve("Premier League", provider="feed-a") == "Provider Premier League"
+    assert mapping.resolve("Premier League", provider="feed-b") == "Global Premier League"
