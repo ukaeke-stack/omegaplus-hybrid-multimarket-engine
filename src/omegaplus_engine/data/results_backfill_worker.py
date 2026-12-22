@@ -261,6 +261,16 @@ class ResultsBackfillWorker:
 
     def _heartbeat_fetch(self, client: ApiFootballClient, requested_date: str, page: int, token: str):
         """Renew the provider lease while a potentially slow page request is in flight."""
+        # Recheck broad endpoint rights at the last possible point before I/O.
+        request_at = _utc(self.clock())
+        self.authorization.authorize(
+            source_name=PROVIDER_ID, competition="*",
+            purpose="collection", at_utc=request_at,
+        )
+        self.authorization.authorize(
+            source_name=PROVIDER_ID, competition="*",
+            purpose="retention", at_utc=request_at,
+        )
         stop = threading.Event()
         failures: list[BaseException] = []
 
