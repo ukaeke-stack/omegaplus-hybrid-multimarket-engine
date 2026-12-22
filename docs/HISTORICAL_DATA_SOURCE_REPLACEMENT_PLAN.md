@@ -1159,3 +1159,19 @@ values and backwards movement across authorization, request and response
 observations. A regression test verifies a backwards fetch clock produces no
 statistics writes. The CLI's authorization file remains a rights assertion
 that requires genuine human review; synthetic test fixtures are not approval.
+
+## Autonomous worker fetch-clock monotonicity — 2026-12-22
+
+The results and statistics backfill workers now retain the exact UTC
+authorization/request timestamp from immediately before provider I/O and compare
+it with the post-response fetch timestamp. If the injected/system clock moves
+backwards during the request, the worker rejects the response before parsing
+or persistence. The regression tests simulate the clock moving backwards
+inside the provider call and assert that neither the canonical results store
+nor the statistics store receives observations.
+
+This supplements the one-shot importer checks. It does not alter heartbeat
+lease timestamps, which remain operational scheduling data rather than source
+observation timestamps. The controls prove internal chronology only; they do
+not establish when a provider first published a result or grant any provider
+rights. Strict historical training eligibility remains **zero**.
