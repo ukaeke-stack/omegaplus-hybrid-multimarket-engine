@@ -553,3 +553,64 @@ def test_reconciliation_accepts_one_shot_iterables_without_reusing_them():
     assert [(pair.left.match_id, pair.right.match_id) for pair in result.matched] == [
         ("generator-left", "generator-right")
     ]
+
+
+
+def test_indexed_reconciliation_scales_across_many_isolated_kickoff_windows():
+    # A larger sparse fixture batch exercises many independent bisect windows.
+    # Every left record has exactly one counterpart despite shuffled right input.
+    count = 240
+    left = [
+        match(
+            f"scale-left-{index}", "provider-left",
+            kickoff=BASE + timedelta(hours=index * 2),
+        )
+        for index in range(count)
+    ]
+    right = [
+        match(
+            f"scale-right-{index}", "provider-right",
+            kickoff=BASE + timedelta(hours=index * 2, seconds=(-1 if index % 2 else 1)),
+        )
+        for index in reversed(range(count))
+    ]
+    result = reconcile_provider_records(
+        left, right, kickoff_tolerance=timedelta(seconds=2)
+    )
+    assert len(result.matched) == count
+    assert not result.ambiguous_left_ids
+    assert not result.ambiguous_right_ids
+    assert not result.unmatched_left_ids
+    assert not result.unmatched_right_ids
+    assert {
+        (pair.left.match_id, pair.right.match_id) for pair in result.matched
+    } == {
+        (f"scale-left-{index}", f"scale-right-{index}")
+        for index in range(count)
+    }
+
+
+def test_indexed_reconciliation_quarantines_large_dense_candidate_component():
+    count = 48
+    left = [
+        match(f"dense-left-{index}", "provider-left",
+              kickoff=BASE + timedelta(seconds=index))
+        for index in range(count)
+    ]
+    right = [
+        match(f"dense-right-{index}", "provider-right",
+              kickoff=BASE + timedelta(seconds=index))
+        for index in range(count)
+    ]
+    result = reconcile_provider_records(
+        left, right, kickoff_tolerance=timedelta(minutes=1)
+    )
+    assert result.matched == ()
+    assert result.ambiguous_left_ids == tuple(
+        f"dense-left-{index}" for index in range(count)
+    )
+    assert result.ambiguous_right_ids == tuple(
+        f"dense-right-{index}" for index in range(count)
+    )
+    assert result.unmatched_left_ids == ()
+    assert result.unmatched_right_ids == ()
