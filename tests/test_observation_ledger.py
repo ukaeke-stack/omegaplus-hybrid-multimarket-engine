@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import hashlib
+import json
 import sqlite3
 
 import pytest
@@ -45,7 +46,9 @@ def test_preserves_exact_payload_digest_and_only_safe_headers(tmp_path):
     assert row["observation_id"] == observation_id
     assert bytes(row["raw_payload"]) == raw
     assert row["payload_sha256"] == hashlib.sha256(raw).hexdigest()
-    assert row["response_headers_json"] == '{"content-type":"application/json","etag":"\"v1\""}'
+    assert json.loads(row["response_headers_json"]) == {
+        "content-type": "application/json", "etag": '"v1"'
+    }
     assert "secret" not in row["response_headers_json"]
 
 
