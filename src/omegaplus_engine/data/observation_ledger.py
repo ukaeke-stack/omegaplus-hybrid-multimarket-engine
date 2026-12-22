@@ -240,6 +240,35 @@ class ObservationLedger:
                 if not isinstance(parsed_scope, list) or not parsed_scope or parsed_scope != sorted(set(parsed_scope)) or any(not isinstance(item, str) or not item.strip() for item in parsed_scope):
                     raise ValueError(f"{field} must be a non-empty sorted unique string array")
 
+        # Any rights metadata must be complete and cryptographically self-consistent.
+        # Partial provenance is not a weaker authorization state; it is an invalid record.
+        provenance = {
+            "source": source_name,
+            "approval_reference": approval_reference,
+            "rights_review_reference": rights_review_reference,
+            "authorization_valid_from_utc": valid_from,
+            "authorization_valid_until_utc": valid_until,
+            "terms_version": terms_version,
+            "reviewer_id": reviewer_id,
+            "reviewed_at_utc": reviewed_at_utc,
+            "authorization_fingerprint": authorization_fingerprint,
+            "approved_competitions_json": approved_competitions_json,
+            "permitted_purposes_json": permitted_purposes_json,
+        }
+        supplied_provenance = any(
+            value is not None for key, value in provenance.items() if key != "source"
+        )
+        if supplied_provenance:
+            missing = [key for key, value in provenance.items() if key != "source" and value is None]
+            if missing:
+                raise ValueError(
+                    "authorization provenance must be complete; missing: " + ", ".join(missing)
+                )
+            from .authorization_provenance_audit import reconstruct_authorization_fingerprint
+            expected_fingerprint = reconstruct_authorization_fingerprint(provenance)
+            if authorization_fingerprint != expected_fingerprint:
+                raise ValueError("authorization fingerprint does not match supplied provenance")
+
         connection_context = nullcontext(_connection) if _connection is not None else self._connect()
         with connection_context as connection:
             connection.execute(
