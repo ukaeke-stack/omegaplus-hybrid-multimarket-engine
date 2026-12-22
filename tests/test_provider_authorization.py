@@ -1,0 +1,116 @@
+from datetime import datetime, timezone, timedelta
+
+import pytest
+
+from omegaplus_engine.data.provider_authorization import ProviderAuthorization
+
+
+UTC = timezone.utc
+START = datetime(2026, 1, 1, tzinfo=UTC)
+END = datetime(2027, 1, 1, tzinfo=UTC)
+
+
+def authorization(**overrides):
+    values = {
+        "source_name": "ExampleProvider",
+        "approval_reference": "LEGAL-APPROVAL-42",
+        "rights_review_reference": "RIGHTS-REVIEW-19",
+        "terms_version": "2026-10",
+        "effective_from_utc": START,
+        "effective_until_utc": END,
+        "approved_competitions": frozenset({"ENG-PREMIER-LEAGUE"}),
+        "permitted_purposes": frozenset({"collection", "retention", "model_training"}),
+        "reviewer_id": "reviewer-1",
+        "reviewed_at_utc": START - timedelta(days=1),
+    }
+    values.update(overrides)
+    return ProviderAuthorization(**values)
+
+
+def test_authorizes_exact_source_competition_purpose_and_time():
+    authorization().authorize(
+        source_name="ExampleProvider",
+        competition="ENG-PREMIER-LEAGUE",
+        purpose="model_training",
+        at_utc=START,
+    )
+
+
+@pytest.mark.parametrize("field,value", [
+    ("source_name", "OtherProvider"),
+    ("competition", "NPFL"),
+    ("purpose", "product_display"),
+])
+def test_rejects_scope_mismatch(field, value):
+    args = {
+        "source_name": "ExampleProvider",
+        "competition": "ENG-PREMIER-LEAGUE",
+        "purpose": "collection",
+        "at_utc": START,
+    }
+    args[field] = value
+    with pytest.raises(PermissionError):
+        authorization().authorize(**args)
+
+
+@pytest.mark.parametrize("at", [
+    START - timedelta(microseconds=1),
+    END,
+])
+def test_rejects_outside_effective_window(at):
+    with pytest.raises(PermissionError):
+        authorization().authorize(
+            source_name="ExampleProvider",
+            competition="ENG-PREMIER-LEAGUE",
+            purpose="collection",
+            at_utc=at,
+        )
+
+
+@pytest.mark.parametrize("field", [
+    "source_name", "approval_reference", "rights_review_reference",
+    "terms_version", "reviewer_id",
+])
+def test_rejects_missing_review_provenance(field):
+    with pytest.raises(ValueError):
+        authorization(**{field: " "})
+
+
+def test_rejects_naive_authorization_timestamps():
+    with pytest.raises(ValueError):
+        authorization(effective_from_utc=datetime(2026, 1, 1))
+
+
+def test_rejects_invalid_effective_window():
+    with pytest.raises(ValueError):
+        authorization(effective_until_utc=START)
+
+
+def test_rejects_review_after_effective_start():
+    with pytest.raises(ValueError):
+        authorization(reviewed_at_utc=START + timedelta(seconds=1))
+
+
+def test_rejects_empty_competition_scope():
+    with pytest.raises(ValueError):
+        authorization(approved_competitions=frozenset())
+
+
+def test_rejects_empty_purpose_scope():
+    with pytest.raises(ValueError):
+        authorization(permitted_purposes=frozenset())
+
+
+def test_rejects_unknown_purpose_at_construction():
+    with pytest.raises(ValueError):
+        authorization(permitted_purposes=frozenset({"collection", "everything"}))
+
+
+def test_rejects_naive_authorization_check_time():
+    with pytest.raises(ValueError):
+        authorization().authorize(
+            source_name="ExampleProvider",
+            competition="ENG-PREMIER-LEAGUE",
+            purpose="collection",
+            at_utc=datetime(2026, 6, 1),
+        )
