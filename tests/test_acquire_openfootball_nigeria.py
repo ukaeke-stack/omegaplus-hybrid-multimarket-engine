@@ -157,3 +157,73 @@ def test_fetch_source_rejects_cross_host_redirect(monkeypatch):
         assert "redirected outside" in str(exc)
     else:
         raise AssertionError("cross-host redirect must be rejected")
+
+
+def test_fetch_source_rejects_same_host_redirect_to_different_path(monkeypatch):
+    class FakeResponse:
+        headers = {"Content-Length": "4"}
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def getcode(self):
+            return 200
+        def geturl(self):
+            return ("https://raw.githubusercontent.com/openfootball/world/"
+                    "527fc5426e4d0d1156b5d485bc567b827656ba3d/africa/nigeria/other.txt")
+        def read(self, size):
+            return b"data"
+
+    monkeypatch.setattr(MODULE.urllib.request, "urlopen", lambda *a, **k: FakeResponse())
+    url = ("https://raw.githubusercontent.com/openfootball/world/"
+           "527fc5426e4d0d1156b5d485bc567b827656ba3d/africa/nigeria/source.txt")
+    try:
+        MODULE.fetch_source(url)
+    except ValueError as exc:
+        assert "exact pinned URL" in str(exc)
+    else:
+        raise AssertionError("same-host path redirect must be rejected")
+
+
+def test_fetch_source_rejects_html_and_oversized_content_length(monkeypatch):
+    class Headers(dict):
+        def get_content_type(self):
+            return self.get("Content-Type", "text/plain")
+
+    class FakeResponse:
+        def __init__(self, headers):
+            self.headers = Headers(headers)
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def getcode(self):
+            return 200
+        def geturl(self):
+            return ("https://raw.githubusercontent.com/openfootball/world/"
+                    "527fc5426e4d0d1156b5d485bc567b827656ba3d/africa/nigeria/source.txt")
+        def read(self, size):
+            return b"data"
+
+    url = ("https://raw.githubusercontent.com/openfootball/world/"
+           "527fc5426e4d0d1156b5d485bc567b827656ba3d/africa/nigeria/source.txt")
+    monkeypatch.setattr(MODULE.urllib.request, "urlopen",
+                        lambda *a, **k: FakeResponse({"Content-Type": "text/html"}))
+    try:
+        MODULE.fetch_source(url)
+    except ValueError as exc:
+        assert "content type" in str(exc)
+    else:
+        raise AssertionError("HTML response must be rejected")
+
+    monkeypatch.setattr(MODULE.urllib.request, "urlopen",
+                        lambda *a, **k: FakeResponse({
+                            "Content-Type": "text/plain",
+                            "Content-Length": str(MODULE.MAX_SOURCE_BYTES + 1),
+                        }))
+    try:
+        MODULE.fetch_source(url)
+    except ValueError as exc:
+        assert "Content-Length" in str(exc)
+    else:
+        raise AssertionError("oversized declared source must be rejected")
