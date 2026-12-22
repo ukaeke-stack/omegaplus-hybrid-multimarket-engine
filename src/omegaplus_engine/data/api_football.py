@@ -18,6 +18,7 @@ from urllib.request import Request, urlopen
 
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.data.match_store import CanonicalMatchStore
+from omegaplus_engine.data.provider_authorization import ProviderAuthorization
 
 DEFAULT_BASE_URL = "https://v3.football.api-sports.io"
 COMPLETED_STATUSES = frozenset({"FT", "AET", "PEN"})
@@ -322,17 +323,39 @@ def import_completed_fixtures(
     retrieved_at_utc: datetime | None = None,
     run_ledger=None,
     timezone_name: str = "Africa/Lagos",
+    authorization: ProviderAuthorization | None = None,
 ) -> dict[str, object]:
-    """Fetch completed results for an explicit timezone and optionally append an ingestion-run summary."""
+    """Fetch completed results only under explicit provider collection/retention rights."""
     if not isinstance(timezone_name, str) or not timezone_name.strip():
         raise ValueError("timezone_name must be a non-empty IANA timezone name")
+    if not isinstance(authorization, ProviderAuthorization):
+        raise PermissionError("provider rights authorization is required")
     started = datetime.now(timezone.utc)
+    authorization.authorize(
+        source_name="api-football", competition="*", purpose="collection", at_utc=started
+    )
     fixtures = client.fetch_completed_fixtures(date, timezone_name=timezone_name)
-    imported = skipped = new_count = reused_count = 0
+    fetched_at = datetime.now(timezone.utc)
+    prepared = []
     for fixture in fixtures:
-        record = completed_fixture_to_match_record(
-            fixture, retrieved_at_utc=retrieved_at_utc
+        record = completed_fixture_to_match_record(fixture, retrieved_at_utc=retrieved_at_utc)
+        if not isinstance(fixture.get("league"), dict):
+            raise ApiFootballError("API-Football fixture has no competition metadata.")
+        competition = fixture["league"].get("name")
+        if not isinstance(competition, str) or not competition.strip():
+            raise ApiFootballError("API-Football fixture has no valid competition name.")
+        authorization.authorize(
+            source_name="api-football", competition=competition.strip(),
+            purpose="collection", at_utc=fetched_at,
         )
+        if record is not None:
+            authorization.authorize(
+                source_name="api-football", competition=competition.strip(),
+                purpose="retention", at_utc=fetched_at,
+            )
+        prepared.append(record)
+    imported = skipped = new_count = reused_count = 0
+    for record in prepared:
         if record is None:
             skipped += 1
             continue
@@ -450,15 +473,32 @@ def import_fixture_observations(
     *,
     timezone_name: str = "Africa/Lagos",
     retrieved_at_utc: datetime | None = None,
+    authorization: ProviderAuthorization | None = None,
 ) -> dict[str, int]:
-    """Persist every fixture status for a Nigeria-local calendar date."""
+    """Persist fixture observations only under explicit provider rights."""
+    if not isinstance(authorization, ProviderAuthorization):
+        raise PermissionError("provider rights authorization is required")
     started = datetime.now(timezone.utc)
+    authorization.authorize(
+        source_name="api-football", competition="*", purpose="collection", at_utc=started
+    )
     fixtures = client.fetch_fixtures(date, timezone_name=timezone_name)
-    new_count = reused_count = 0
+    fetched_at = datetime.now(timezone.utc)
+    prepared = []
     for fixture in fixtures:
-        result = store.record_observation(
-            fixture_to_record(fixture, retrieved_at_utc=retrieved_at_utc)
+        record = fixture_to_record(fixture, retrieved_at_utc=retrieved_at_utc)
+        authorization.authorize(
+            source_name="api-football", competition=record.competition,
+            purpose="collection", at_utc=fetched_at,
         )
+        authorization.authorize(
+            source_name="api-football", competition=record.competition,
+            purpose="retention", at_utc=fetched_at,
+        )
+        prepared.append(record)
+    new_count = reused_count = 0
+    for record in prepared:
+        result = store.record_observation(record)
         if result.get("status") == "observation_recorded":
             new_count += 1
         elif result.get("status") == "existing_observation_reused":
