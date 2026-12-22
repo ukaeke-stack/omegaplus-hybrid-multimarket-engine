@@ -22,7 +22,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Import scheduled/live fixture observations for a local calendar date.",
     )
     parser.add_argument("--date", required=True, help="Fixture date in YYYY-MM-DD format")
-    parser.add_argument("--authorization-file", required=True, help="Human-reviewed provider rights authorization JSON file")
+    parser.add_argument("--authorization-file", help="Human-reviewed provider rights authorization JSON file")
     parser.add_argument(
         "--timezone",
         default="Africa/Lagos",
@@ -40,6 +40,8 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     store = None
     try:
+        if not args.authorization_file:
+            raise ValueError("authorization-file is required for provider collection")
         authorization = load_provider_authorization(
             args.authorization_file, expected_source_name="api-football"
         )
