@@ -258,7 +258,7 @@ def build_report(
         for (competition, season), counts in sorted(season_counts.items())
     ]
     return {
-        "analysis_schema": "model-12-wfd-data-readiness-v1",
+        "analysis_schema": "model-12-wfd-data-readiness-v2",
         "source": {
             "canonical_snapshot_sha256": actual_digest,
             "source_archive_sha256": archive_digest,
@@ -273,6 +273,7 @@ def build_report(
             "required_valid_score_and_fixture_identity": True,
             "required_complete_https_source_attribution": True,
             "duplicate_match_ids_or_fixture_identities_excluded": True,
+            "cross_season_same_date_team_collisions_excluded_pending_review": True,
             "retrieved_at_utc_is_not_a_substitute_for_result_publication_time": True,
             "criteria_note": (
                 "Publication availability must be independently evidenced. "
