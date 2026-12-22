@@ -54,3 +54,44 @@ def test_optional_season_is_preserved_when_supplied():
 def test_missing_optional_season_remains_unknown():
     match = parse_match_rows([row()])[0]
     assert match.season is None
+
+def test_csv_ingestion_records_reconcile_across_provider_ids_and_timezone_offsets():
+    from datetime import timedelta
+    from omegaplus_engine.data.reconciliation import reconcile_provider_records
+
+    left = parse_match_rows([row(
+        match_id="csv-provider-a",
+        kickoff_utc="2025-08-01T15:00:00Z",
+        retrieved_at_utc="2025-08-02T00:00:00Z",
+        season="2025-26",
+    )])
+    right = parse_match_rows([row(
+        match_id="csv-provider-b",
+        source="provider-b",
+        kickoff_utc="2025-08-01T16:00:00+01:00",
+        retrieved_at_utc="2025-08-02T01:00:00+01:00",
+        season="2025/26",
+    )])
+
+    result = reconcile_provider_records(
+        left, right, kickoff_tolerance=timedelta(0)
+    )
+    assert len(result.matched) == 1
+    assert result.matched[0].left.match_id == "csv-provider-a"
+    assert result.matched[0].right.match_id == "csv-provider-b"
+    assert result.matched[0].kickoff_delta_seconds == 0
+
+
+def test_csv_ingestion_preserves_unknown_season_and_does_not_guess_it():
+    from omegaplus_engine.data.reconciliation import reconcile_provider_records
+
+    unknown = parse_match_rows([row(match_id="csv-unknown-season")])
+    known = parse_match_rows([row(
+        match_id="csv-known-season",
+        source="provider-b",
+        season="2025-26",
+    )])
+    result = reconcile_provider_records(unknown, known)
+    assert result.matched == ()
+    assert result.unmatched_left_ids == ("csv-unknown-season",)
+    assert result.unmatched_right_ids == ("csv-known-season",)
