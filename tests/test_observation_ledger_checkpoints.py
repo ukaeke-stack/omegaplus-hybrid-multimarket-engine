@@ -133,3 +133,46 @@ def test_checkpoint_creation_refuses_to_anchor_already_tampered_ledger(tmp_path)
         create_observation_ledger_checkpoint(
             database, created_at_utc=T0 + timedelta(minutes=1)
         )
+
+
+
+def test_external_anchor_round_trip_detects_database_checkpoint_rewrite(tmp_path):
+    from omegaplus_engine.data.observation_ledger_checkpoints import (
+        export_observation_ledger_anchor,
+        verify_external_observation_ledger_anchor,
+    )
+
+    database = tmp_path / "ledger.sqlite"
+    manifest = tmp_path / "anchors" / "checkpoint.json"
+    ledger = ObservationLedger(database)
+    _append(ledger)
+    create_observation_ledger_checkpoint(database, created_at_utc=T0)
+
+    exported = export_observation_ledger_anchor(database, manifest)
+    assert exported["status"] == "anchor_exported"
+    assert verify_external_observation_ledger_anchor(database, manifest)["status"] == "clean"
+
+    with sqlite3.connect(database) as connection:
+        connection.execute("DROP TRIGGER provider_observation_checkpoints_no_update")
+        connection.execute(
+            "UPDATE provider_observation_checkpoints SET checkpoint_sha256=? "
+            "WHERE checkpoint_id=1",
+            ("0" * 64,),
+        )
+    report = verify_external_observation_ledger_anchor(database, manifest)
+    assert report["status"] == "tampered"
+
+
+def test_external_anchor_export_refuses_stale_ledger(tmp_path):
+    from omegaplus_engine.data.observation_ledger_checkpoints import (
+        export_observation_ledger_anchor,
+    )
+
+    database = tmp_path / "ledger.sqlite"
+    ledger = ObservationLedger(database)
+    _append(ledger)
+    create_observation_ledger_checkpoint(database, created_at_utc=T0)
+    _append(ledger, record_id="match-43", observed=T0 + timedelta(minutes=1))
+
+    with pytest.raises(ValueError, match="requires a clean ledger"):
+        export_observation_ledger_anchor(database, tmp_path / "anchor.json")
