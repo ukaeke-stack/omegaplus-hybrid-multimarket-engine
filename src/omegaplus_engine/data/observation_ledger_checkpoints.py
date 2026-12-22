@@ -235,11 +235,17 @@ def _verify_connection(connection: sqlite3.Connection) -> dict[str, Any]:
 
     verified = len(checkpoints) - len(findings)
     last_checkpoint_count = int(checkpoints[-1]["row_count"])
+    uncheckpointed_rows = max(0, len(rows) - last_checkpoint_count)
+    status = (
+        "tampered" if findings
+        else "checkpoint_stale" if uncheckpointed_rows
+        else "clean"
+    )
     return {
-        "status": "tampered" if findings else "clean",
+        "status": status,
         "checkpoints_verified": verified,
         "rows_verified": int(checkpoints[verified - 1]["row_count"]) if verified else 0,
-        "uncheckpointed_rows": max(0, len(rows) - last_checkpoint_count),
+        "uncheckpointed_rows": uncheckpointed_rows,
         "findings": findings,
         "external_anchor_required_for_database_rewrite_resistance": True,
     }
