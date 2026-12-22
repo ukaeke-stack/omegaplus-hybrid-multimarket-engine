@@ -264,11 +264,11 @@ class ResultsBackfillWorker:
         # Recheck broad endpoint rights at the last possible point before I/O.
         request_at = _utc(self.clock())
         self.authorization.authorize(
-            source_name=PROVIDER_ID, competition="*",
+            source_name="api-football", competition="*",
             purpose="collection", at_utc=request_at,
         )
         self.authorization.authorize(
-            source_name=PROVIDER_ID, competition="*",
+            source_name="api-football", competition="*",
             purpose="retention", at_utc=request_at,
         )
         stop = threading.Event()
@@ -316,11 +316,11 @@ class ResultsBackfillWorker:
             # The provider endpoint is date-wide and cannot filter by competition.
             # Require explicit wildcard approval before requesting any page.
             self.authorization.authorize(
-                source_name=PROVIDER_ID, competition="*",
+                source_name="api-football", competition="*",
                 purpose="collection", at_utc=now,
             )
             self.authorization.authorize(
-                source_name=PROVIDER_ID, competition="*",
+                source_name="api-football", competition="*",
                 purpose="retention", at_utc=now,
             )
         except PermissionError:
@@ -364,11 +364,11 @@ class ResultsBackfillWorker:
                 if not isinstance(competition, str) or not competition.strip():
                     raise PermissionError("fixture competition missing; result persistence refused")
                 self.authorization.authorize(
-                    source_name=PROVIDER_ID, competition=competition.strip(),
+                    source_name="api-football", competition=competition.strip(),
                     purpose="collection", at_utc=fetched_at,
                 )
                 self.authorization.authorize(
-                    source_name=PROVIDER_ID, competition=competition.strip(),
+                    source_name="api-football", competition=competition.strip(),
                     purpose="retention", at_utc=fetched_at,
                 )
             if not self.polling.owns_active_lease(
@@ -487,7 +487,7 @@ class ResultsBackfillWorker:
 def main() -> int:
     authorization_path = os.getenv("OMEGAPLUS_RESULTS_AUTHORIZATION_FILE")
     authorization = (
-        load_provider_authorization(authorization_path, expected_source_name=PROVIDER_ID)
+        load_provider_authorization(authorization_path, expected_source_name="api-football")
         if authorization_path else None
     )
     start_date = os.getenv("OMEGAPLUS_RESULTS_BACKFILL_START_DATE", "").strip()
