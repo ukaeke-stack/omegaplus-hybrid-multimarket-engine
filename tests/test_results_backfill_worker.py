@@ -11,7 +11,7 @@ from omegaplus_engine.data.provider_authorization import ProviderAuthorization
 START = datetime(2026, 12, 19, 12, tzinfo=timezone.utc)
 
 
-def test_authorization(*, competitions=frozenset({"*"}), purposes=frozenset({"collection", "retention"})):
+def make_test_authorization(*, competitions=frozenset({"*"}), purposes=frozenset({"collection", "retention"})):
     return ProviderAuthorization(
         source_name="api-football-results-backfill",
         approval_reference="synthetic-test-approval",
@@ -81,7 +81,7 @@ def make_worker(
         clock=clock,
         heartbeat_interval_seconds=heartbeat_interval_seconds,
         enabled=enabled,
-        authorization=test_authorization(),
+        authorization=make_test_authorization(),
     )
     return worker, match_db, scheduler_db
 
@@ -162,7 +162,7 @@ def test_results_worker_rejects_changed_durable_start_date(tmp_path):
         client_factory=lambda: client,
         clock=clock,
         enabled=True,
-        authorization=test_authorization(),
+        authorization=make_test_authorization(),
     )
     with pytest.raises(ValueError, match="differs from durable cursor"):
         changed.run_once()
@@ -253,7 +253,7 @@ def test_results_worker_requires_explicit_provider_wide_scope_before_request(tmp
     clock = Clock()
     client = FakeClient({("2026-12-19", 1): ([fixture(201)], 1)})
     worker, match_db, _ = make_worker(tmp_path, client, clock)
-    worker.authorization = test_authorization(competitions=frozenset({"Example League"}))
+    worker.authorization = make_test_authorization(competitions=frozenset({"Example League"}))
 
     result = worker.run_once()
 
@@ -268,7 +268,7 @@ def test_results_worker_wildcard_authorization_still_checks_fixture_retention_sc
     clock = Clock()
     client = FakeClient({("2026-12-19", 1): ([fixture(202)], 1)})
     worker, match_db, _ = make_worker(tmp_path, client, clock)
-    worker.authorization = test_authorization(purposes=frozenset({"collection"}))
+    worker.authorization = make_test_authorization(purposes=frozenset({"collection"}))
 
     result = worker.run_once()
 
@@ -298,7 +298,7 @@ def test_results_worker_rejects_page_with_missing_competition_before_any_write(t
 def test_results_worker_rechecks_rights_at_network_boundary(tmp_path):
     clock = Clock()
     client = FakeClient({("2026-12-19", 1): ([fixture(107)], 1)})
-    authorization = test_authorization()
+    authorization = make_test_authorization()
     authorization = ProviderAuthorization(
         source_name=authorization.source_name,
         approval_reference=authorization.approval_reference,
