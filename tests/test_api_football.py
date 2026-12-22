@@ -334,6 +334,9 @@ def test_results_import_records_immutable_run_and_quality_report():
         assert result["quality_report"]["status"] == "clean"
         assert result["ingestion_run"]["timezone_name"] == "Africa/Lagos"
         assert result["quality_report"]["observation_count"] == 1
+        observation = store.observations_for_match("api-football:987")[0]
+        assert observation["approval_reference"] == "test-approval"
+        assert observation["rights_review_reference"] == "test-review"
         assert result["ingestion_run"]["report"]["quality_scope"] == "all_persisted_observations"
         rows = ledger.recent()
         assert len(rows) == 1
