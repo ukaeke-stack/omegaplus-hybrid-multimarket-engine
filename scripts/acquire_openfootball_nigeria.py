@@ -77,12 +77,12 @@ def validate_manifest(data: object) -> dict:
                 not path.startswith("africa/nigeria/") or
                 parsed.suffix != ".txt"):
             raise ValueError("source path is outside the Nigeria text archive")
+        if season in seasons or path in paths:
+            raise ValueError("duplicate season or source path in manifest")
         if parsed.name != f"{season}_ng1.txt":
             raise ValueError("source filename does not match its declared season")
         if not isinstance(blob, str) or not GIT_BLOB_RE.fullmatch(blob):
             raise ValueError("git_blob_sha1 must be a full lowercase SHA-1")
-        if season in seasons or path in paths:
-            raise ValueError("duplicate season or source path in manifest")
         seasons.add(season)
         paths.add(path)
     return data
