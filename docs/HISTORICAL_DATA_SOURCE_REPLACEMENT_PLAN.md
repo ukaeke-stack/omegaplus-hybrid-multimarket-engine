@@ -1102,3 +1102,15 @@ Rights checks have now been moved below the one-shot CLI layer into the shared i
 The shared boundaries now fail closed for the three identified one-shot import functions as well as the two autonomous backfill workers. This is still not a claim that every API-Football network call in the repository is licensed: direct low-level `ApiFootballClient` usage can still be called by code outside these guarded import paths, and production authorization records have not been supplied. Test records are synthetic only. A full call-site audit and CI run are still required. Strict historical training eligibility remains zero.
 
 Autonomous worker entrypoints can load a reviewed JSON authorization record from `OMEGAPLUS_RESULTS_AUTHORIZATION_FILE` (results backfill) and `OMEGAPLUS_STATISTICS_AUTHORIZATION_FILE` (statistics backfill). Their expected source identities remain distinct (`api-football-results-backfill` and `api-football-statistics`). If the file is absent, the workers receive no authorization and remain fail-closed. A file reference must not be treated as permission unless it points to a genuine, reviewed approval covering the exact provider and use.
+
+## Consolidated rights enforcement update (2026-12-22)
+
+This section supersedes earlier statements in this document that described the one-shot CLIs as outstanding migration targets.
+
+- One-shot results, fixture-observation and statistics import CLIs now require a local authorization JSON file for collection. The competition catalogue CLI also requires explicit provider-wide collection authorization.
+- The shared import functions enforce rights independently of the CLI. Results and fixture imports validate the complete response before persistence; statistics import requires an explicit fixture-to-competition mapping and validates the full batch before requests.
+- Both autonomous workers revalidate rights immediately before network I/O. The results worker requires explicit provider-wide scope because the endpoint returns mixed competitions. The statistics worker validates the selected fixture's competition.
+- Scheduled market evidence capture has been migrated from its older CaptureAuthorization record to the shared ProviderAuthorization contract. Every captured observation now carries an explicit competition, and the ledger's new append_authorized_observations_batch checks collection and retention for every record before atomically persisting the batch with approval/review references and authorization validity bounds.
+- Capture's previous direct call to the low-level unguarded batch append method has been removed. The legacy low-level ledger methods remain available to internal callers and tests; therefore this is not yet a repository-wide guarantee that all raw ledger writes are authorized.
+
+The latest changes are still subject to full CI verification. The authorization loader checks file shape and scope only; it cannot prove that a referenced permission is authentic or legally sufficient. No genuine provider authorization has been supplied. Strict historical training eligibility remains zero.
