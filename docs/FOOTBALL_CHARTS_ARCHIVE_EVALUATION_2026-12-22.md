@@ -66,3 +66,10 @@ Next steps:
 3. Continue independent result-availability evidence acquisition and manual review.
 4. Seek a separate NPFL data agreement or a genuinely reusable, licensed NPFL source.
 5. Do not loosen the strict eligibility gate.
+
+
+## Live Football Charts coverage cross-check
+
+A separate live `list_leagues` call on 22 December 2026 returned 99 entries (98 leagues plus the UEFA Champions League cup). Filtering by African country returned exactly three current league entries: Algeria Ligue 1 (`algir1`), Egypt Premier League (`egypt`) and Morocco Botola Pro (`morocco`). No Nigeria/NPFL, South Africa, Ghana or Tunisia entry was returned.
+
+The live API tools are documented as 50 calls/day without a key; a free key raises the limit but is explicitly for personal use. Public apps, bots and channels require the provider's Commercial plan. The project has not registered a key or integrated the API. This source's open Zenodo CSV is separately licensed CC BY 4.0; do not conflate that open-file licence with the live API's access terms.
