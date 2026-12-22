@@ -62,3 +62,24 @@ def test_punctuation_only_team_names_are_rejected(name):
         mapping.add(name, "Canonical Club")
     with pytest.raises(ValueError, match="letter or digit"):
         mapping.resolve(name)
+
+def test_scope_matching_is_case_and_outer_whitespace_insensitive():
+    mapping = TeamMapping()
+    mapping.add("United", "Provider United", provider=" Provider-A ", competition=" Premier Cup ")
+    assert mapping.resolve(
+        "United", provider="provider-a", competition="premier cup"
+    ) == "Provider United"
+
+
+def test_provider_only_and_competition_only_equal_specificity_conflict():
+    mapping = TeamMapping()
+    mapping.add("City", "Provider City", provider="feed-a")
+    mapping.add("City", "Cup City", competition="national-cup")
+    with pytest.raises(ValueError, match="ambiguous team alias"):
+        mapping.resolve("City", provider="feed-a", competition="national-cup")
+
+
+def test_unrelated_provider_does_not_receive_provider_scoped_alias():
+    mapping = TeamMapping()
+    mapping.add("United", "Provider United", provider="feed-a")
+    assert mapping.resolve("United", provider="feed-b") == "United"
