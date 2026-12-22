@@ -419,3 +419,18 @@ def test_indexed_kickoff_window_retains_all_edges_in_dense_ambiguous_cluster():
     assert result.matched == ()
     assert result.ambiguous_left_ids == tuple(f"a-{i}" for i in range(4))
     assert result.ambiguous_right_ids == tuple(f"b-{i}" for i in range(4))
+
+def test_indexed_kickoff_sort_key_handles_datetime_max_without_overflow():
+    extreme = datetime(9999, 12, 31, 23, 59, tzinfo=timezone.utc)
+    left = MatchRecord(
+        "a-extreme", extreme, "Ligue 1", "Paris SG", "Lyon",
+        2, 1, "a", extreme,
+    )
+    right = MatchRecord(
+        "b-extreme", extreme, "Ligue 1", "Paris SG", "Lyon",
+        2, 1, "b", extreme,
+    )
+    result = reconcile_provider_records([left], [right], kickoff_tolerance=timedelta(0))
+    assert [(pair.left.match_id, pair.right.match_id) for pair in result.matched] == [
+        ("a-extreme", "b-extreme")
+    ]
