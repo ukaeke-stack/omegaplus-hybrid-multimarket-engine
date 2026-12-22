@@ -186,7 +186,9 @@ class CanonicalMatchStore:
             rows = self._connection.execute(
                 """SELECT match_id, kickoff_utc, competition, home_team, away_team,
                           home_goals, away_goals, source, retrieved_at_utc,
-                          observation_fingerprint, inserted_at_utc
+                          observation_fingerprint, inserted_at_utc, approval_reference,
+                          rights_review_reference, authorization_valid_from_utc,
+                          authorization_valid_until_utc
                    FROM match_observations
                    ORDER BY match_id, retrieved_at_utc, observation_id"""
             ).fetchall()
