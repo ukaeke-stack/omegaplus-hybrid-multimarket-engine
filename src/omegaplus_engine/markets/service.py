@@ -72,11 +72,17 @@ def run_discovery_cycle(
 
     discoveries = discover_markets(offers, policy=policy)
     registry.record(discoveries)
-    registry.enqueue_training(
-        tuple(market.contract_id for market in discoveries if market.eligible)
+    trainable = tuple(
+        market for market in discoveries
+        if market.eligible and market.offers
+        and all(
+            (offer.provider, offer.external_market_id) in training_authorized_offers
+            for offer in market.offers
+        )
     )
+    registry.enqueue_training(tuple(market.contract_id for market in trainable))
     if training_dispatch is not None:
-        by_id = {market.contract_id: market for market in discoveries}
+        by_id = {market.contract_id: market for market in trainable}
         for contract_id in registry.pending_training():
             market = by_id.get(contract_id)
             if market is None or not market.eligible:
@@ -235,6 +241,7 @@ def run_scheduled_discovery_cycle(
             purpose="live_capture", now_utc=current
         ))
     offers: list[ProviderMarketOffer] = []
+    training_authorized_offers: set[tuple[str, str]] = set()
     polled: list[str] = []
     skipped: list[str] = []
     failures: list[ProviderPollFailure] = []
@@ -324,6 +331,20 @@ def run_scheduled_discovery_cycle(
                     authorized_providers=policy.authorized_providers,
                     captured_at_utc=capture_instant,
                 )
+                # Collection/retention approval does not imply model-training
+                # rights. Track only source records explicitly covered by that
+                # separate purpose so downstream dispatch cannot inherit rights.
+                for record in captured_observation.records:
+                    try:
+                        authorization.authorize(
+                            source_name=provider_id,
+                            competition=record.competition,
+                            purpose="model_training",
+                            at_utc=capture_instant,
+                        )
+                    except PermissionError:
+                        continue
+                    training_authorized_offers.add((provider_id, record.source_record_id))
         except Exception as exc:
             decision = classify_provider_failure(exc)
             lease_still_owned = polling_registry.owns_active_lease(
