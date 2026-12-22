@@ -288,3 +288,51 @@ def test_retrieval_timestamp_comparison_uses_absolute_instant_across_offsets():
         [record], [match("b-same-instant", "b", kickoff=BASE)]
     )
     assert len(result.matched) == 1
+
+def test_overlapping_candidate_component_quarantines_entire_connected_component():
+    # A has two candidates; B has one candidate that is already contested by A.
+    # Neither record may escape quarantine through iteration order.
+    left = [
+        match("a-flexible", "a", kickoff=BASE),
+        match("a-constrained", "a", kickoff=BASE + timedelta(minutes=20)),
+    ]
+    right = [
+        match("b-shared", "b", kickoff=BASE + timedelta(minutes=10)),
+        match("b-alternate", "b", kickoff=BASE - timedelta(minutes=10)),
+    ]
+    result = reconcile_provider_records(left, right, kickoff_tolerance=timedelta(minutes=15))
+    assert result.matched == ()
+    assert result.ambiguous_left_ids == ("a-constrained", "a-flexible")
+    assert result.ambiguous_right_ids == ("b-alternate", "b-shared")
+    assert result.unmatched_left_ids == ()
+    assert result.unmatched_right_ids == ()
+
+
+def test_overlapping_candidate_component_is_stable_under_all_small_input_permutations():
+    from itertools import permutations
+
+    left = [
+        match("a-flexible", "a", kickoff=BASE),
+        match("a-constrained", "a", kickoff=BASE + timedelta(minutes=20)),
+    ]
+    right = [
+        match("b-shared", "b", kickoff=BASE + timedelta(minutes=10)),
+        match("b-alternate", "b", kickoff=BASE - timedelta(minutes=10)),
+    ]
+    expected = None
+    for left_order in permutations(left):
+        for right_order in permutations(right):
+            result = reconcile_provider_records(
+                left_order, right_order, kickoff_tolerance=timedelta(minutes=15)
+            )
+            observed = (
+                result.matched,
+                result.ambiguous_left_ids,
+                result.ambiguous_right_ids,
+                result.unmatched_left_ids,
+                result.unmatched_right_ids,
+            )
+            if expected is None:
+                expected = observed
+            else:
+                assert observed == expected
