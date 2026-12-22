@@ -207,3 +207,16 @@ No paid services were activated, no new licence agreement was accepted, no uncon
   - MODEL-12 run 51070626182: strict chronological audit, repository tests and report upload completed successfully.
 - Strict historical training eligibility remains **zero**. The completion marker establishes archive acquisition integrity only; it does not establish first-result-publication timestamps, kickoff timezone completeness, canonical-store eligibility or model-training readiness.
 - PR #765 remains draft, open, unmerged and undeployed.
+
+
+## Archive URL boundary and atomic replacement failure tests — 2026-12-22
+
+- Tightened the archive downloader URL allowlist. It now accepts only HTTPS raw.githubusercontent.com paths matching an immutable 40-character commit SHA and the exact Nigeria season-file naming pattern `YYYY-YY_ng1.txt`. Generic repository paths and arbitrary text files are rejected before network access; redirect validation still requires the exact original path.
+- Added regression coverage for non-season paths and atomic replacement failure. The latter simulates `os.replace` failure and verifies that the previous complete artifact remains intact and the temporary file is removed.
+- Updated Python CI to run on both `main` and `architecture/next-gen-rebuild`, rather than relying on pull-request events alone for the active engineering branch.
+- Verification:
+  - Python CI run 51071215972 on code/workflow head `f60fde2d0bcb049222d66c06cd648f9abd7963f8`: **942 passed in 3.25s**.
+  - OpenFootball Nigeria acquisition run 51071115024 on the preceding code head `b6948997cb5c0ea8c3c154d07a9d819703e337ac`: acquisition/parser tests and all four pinned-season downloads completed successfully. The only subsequent change before the Python CI head was the CI workflow branch trigger.
+  - MODEL-12 run 51071215940 on `f60fde2d0bcb049222d66c06cd648f9abd7963f8`: strict chronological audit, repository tests and report upload completed successfully.
+- The archive URL and atomic-failure tests are included in the 942-test Python CI run. Strict historical training eligibility remains **zero**; no canonical-store promotion or model training occurred.
+- PR #765 remains open, draft, unmerged and undeployed.
