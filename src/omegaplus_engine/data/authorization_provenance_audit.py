@@ -95,7 +95,7 @@ def audit_authorization_provenance(rows: Iterable[Mapping[str, object]]) -> dict
         if not isinstance(row, Mapping):
             raise ValueError("every observation must be a mapping")
         totals["rows_audited"] += 1
-        auth_values = [row.get(field) for field in _REQUIRED]
+        auth_values = [row.get(field) for field in _REQUIRED if field != "source"]
         if all(value is None for value in auth_values):
             totals["legacy_unscoped"] += 1
             continue
