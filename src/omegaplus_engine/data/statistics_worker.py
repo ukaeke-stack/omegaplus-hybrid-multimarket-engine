@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 
 from omegaplus_engine.data.api_football import ApiFootballClient, ApiFootballError
 from omegaplus_engine.data.provider_authorization import ProviderAuthorization
+from omegaplus_engine.data.provider_authorization import load_provider_authorization
 from omegaplus_engine.data.fixture_statistics import (
     FixtureStatisticsStore,
     fixture_statistics_to_records,
@@ -473,6 +474,11 @@ class StatisticsBackfillWorker:
 
 
 def main() -> int:
+    authorization_path = os.getenv("OMEGAPLUS_STATISTICS_AUTHORIZATION_FILE")
+    authorization = (
+        load_provider_authorization(authorization_path, expected_source_name=PROVIDER_ID)
+        if authorization_path else None
+    )
     worker = StatisticsBackfillWorker(
         match_database=os.getenv("OMEGAPLUS_MATCH_DB", "omegaplus-matches.sqlite"),
         statistics_database=os.getenv("OMEGAPLUS_STATISTICS_DB", "omegaplus-statistics.sqlite"),
@@ -484,6 +490,7 @@ def main() -> int:
         timezone_name=os.getenv("OMEGAPLUS_STATISTICS_TIMEZONE", DEFAULT_TIMEZONE),
         enabled=os.getenv("OMEGAPLUS_API_FOOTBALL_STATISTICS_ENABLED", "false").strip().lower()
         in {"1", "true", "yes"},
+        authorization=authorization,
     )
     worker.run_forever()
     return 0
