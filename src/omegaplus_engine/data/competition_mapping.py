@@ -26,8 +26,8 @@ class CompetitionMapping:
     def _provider(value: str | None) -> str | None:
         if value is None:
             return None
-        if not value.strip():
-            raise ValueError("provider scope cannot be empty")
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("provider scope must be a non-empty string")
         return value.strip().casefold()
 
     def add(
