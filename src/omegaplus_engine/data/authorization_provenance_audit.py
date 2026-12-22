@@ -119,9 +119,19 @@ def audit_authorization_provenance(rows: Iterable[Mapping[str, object]]) -> dict
         except (TypeError, ValueError) as exc:
             totals["invalid"] += 1
             findings.append({"row_index": index, "reason": str(exc)})
+    # Legacy rows are not corrupt merely because the old schema never stored
+    # rights metadata. They are nevertheless unverifiable: a read-only audit
+    # cannot distinguish a genuinely pre-provenance row from a newer row whose
+    # entire provenance block was removed. Never report that situation as clean.
+    status = (
+        "review_required"
+        if totals["invalid"] or totals["legacy_unscoped"]
+        else "clean"
+    )
     return {
-        "status": "clean" if totals["invalid"] == 0 else "review_required",
+        "status": status,
         **totals,
+        "legacy_provenance_unverifiable": totals["legacy_unscoped"] > 0,
         "findings": findings,
         "legal_rights_verified": False,
     }
