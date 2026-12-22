@@ -301,3 +301,25 @@ def test_authorized_fixture_observation_persists_rights_provenance():
         assert row["authorization_valid_from_utc"] == (NOW - timedelta(days=1)).isoformat().replace("+00:00", "Z")
     finally:
         store.close()
+
+
+def test_fixture_import_persists_authorization_provenance_end_to_end():
+    from omegaplus_engine.data.api_football import import_fixture_observations
+
+    class Client:
+        last_quota = {}
+
+        def fetch_fixtures(self, requested_date, *, timezone_name):
+            return [payload("NS")]
+
+    store = CanonicalFixtureStore()
+    try:
+        result = import_fixture_observations(
+            Client(), store, "2026-12-18", authorization=rights_authorization()
+        )
+        rows = store.observations_for_fixture("api-football:12345")
+        assert result["fixture_observations_new"] == 1
+        assert rows[0]["approval_reference"] == "test-approval"
+        assert rows[0]["rights_review_reference"] == "test-review"
+    finally:
+        store.close()
