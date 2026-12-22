@@ -294,3 +294,42 @@ def test_results_worker_rejects_page_with_missing_competition_before_any_write(t
     store = CanonicalMatchStore(match_db)
     assert store.observation_count() == 0
     store.close()
+
+
+def test_results_worker_rechecks_rights_at_network_boundary(tmp_path):
+    clock = Clock()
+    client = FakeClient({("2026-12-19", 1): ([fixture(107)], 1)})
+    authorization = test_authorization()
+    authorization = ProviderAuthorization(
+        source_name=authorization.source_name,
+        approval_reference=authorization.approval_reference,
+        rights_review_reference=authorization.rights_review_reference,
+        terms_version=authorization.terms_version,
+        effective_from_utc=authorization.effective_from_utc,
+        effective_until_utc=START + timedelta(seconds=2),
+        approved_competitions=authorization.approved_competitions,
+        permitted_purposes=authorization.permitted_purposes,
+        reviewer_id=authorization.reviewer_id,
+        reviewed_at_utc=authorization.reviewed_at_utc,
+    )
+
+    def expire_before_request():
+        clock.advance(3)
+        return client
+
+    worker = ResultsBackfillWorker(
+        match_database=tmp_path / "matches.sqlite",
+        scheduler_database=tmp_path / "scheduler.sqlite",
+        start_date="2026-12-19", interval_seconds=1, lease_seconds=60,
+        client_factory=expire_before_request, clock=clock,
+        heartbeat_interval_seconds=10, enabled=True, authorization=authorization,
+    )
+
+    result = worker.run_once()
+
+    assert result.status == "failed"
+    assert result.error_code == "provider_fetch_PermissionError"
+    assert client.calls == []
+    store = CanonicalMatchStore(tmp_path / "matches.sqlite")
+    assert store.observation_count() == 0
+    store.close()
