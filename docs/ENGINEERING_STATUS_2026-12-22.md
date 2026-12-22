@@ -56,7 +56,7 @@ These controls are necessary but not sufficient to establish a production traini
 - A deterministic hash-chain checkpoint module and CLI now detect post-checkpoint row mutation, missing/reordered rows, checkpoint-link changes and checkpoint-digest changes. Checkpoint records are append-only under normal SQL access.
 - CLI: `python scripts/observation_ledger_checkpoint.py --database PATH --create` creates a checkpoint; omit `--create` to verify.
 - Checkpoints stored in the same SQLite file detect ordinary database-level tampering, but cannot defend against a privileged actor rewriting both observations and all checkpoints. Export checkpoint digests to an independently controlled system for that stronger threat model.
-- Checkpoint integrity is now included in the authorization-provenance database audit. No provider collection has been enabled by this work.
+- Checkpoint integrity is now included in the authorization-provenance database audit. A populated ledger without an initial checkpoint, or with rows added since its last checkpoint, is reported as `review_required`; the checkpoint verifier distinguishes `checkpoint_stale` from `tampered`. Verification opens SQLite in read-only mode. No provider collection has been enabled by this work.
 
 ## CI findings and remediation
 
