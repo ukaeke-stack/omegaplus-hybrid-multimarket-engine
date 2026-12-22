@@ -49,7 +49,8 @@ def main(argv: list[str] | None = None) -> int:
         client = ApiFootballClient()
         store = CanonicalFixtureStore(args.database)
         ingestion = import_fixture_observations(
-            client, store, args.date, timezone_name=args.timezone
+            client, store, args.date, timezone_name=args.timezone,
+            authorization=authorization,
         )
         report = {
             "ingestion": ingestion,
