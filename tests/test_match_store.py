@@ -134,6 +134,8 @@ def test_authorized_observation_persists_provider_rights_provenance():
         assert row["reviewer_id"] == "reviewer-1"
         assert row["reviewed_at_utc"] == "2026-11-30T00:00:00Z"
         assert row["authorization_fingerprint"] == authorization.authorization_fingerprint
+        assert row["approved_competitions_json"] == '["Example League"]'
+        assert row["permitted_purposes_json"] == '["collection","retention"]'
     finally:
         store.close()
 
@@ -187,7 +189,7 @@ def test_legacy_database_migration_preserves_observations_without_inventing_righ
     try:
         row = store.observations_for_match("legacy-1")[0]
         assert row["home_goals"] == 1
-        for field in ("terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint"):
+        for field in ("terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint", "approved_competitions_json", "permitted_purposes_json"):
             assert row[field] is None
     finally:
         store.close()
