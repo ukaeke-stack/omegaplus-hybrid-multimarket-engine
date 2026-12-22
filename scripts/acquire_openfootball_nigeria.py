@@ -98,8 +98,11 @@ def fetch_source(url: str) -> bytes:
     if (parsed.scheme != "https" or parsed.hostname != "raw.githubusercontent.com"
             or parsed.username or parsed.password or parsed.port not in (None, 443)
             or parsed.query or parsed.fragment
-            or not parsed.path.startswith("/openfootball/world/")):
-        raise ValueError("source URL is outside the pinned raw GitHub host")
+            or not re.fullmatch(
+                r"/openfootball/world/[0-9a-f]{40}/africa/nigeria/\\d{4}-\\d{2}_ng1\\.txt",
+                parsed.path,
+            )):
+        raise ValueError("source URL is outside the pinned raw GitHub host and Nigeria season path")
     request = urllib.request.Request(
         url, headers={"User-Agent": "OMEGAPLUS-archive-audit/1.0"}
     )
