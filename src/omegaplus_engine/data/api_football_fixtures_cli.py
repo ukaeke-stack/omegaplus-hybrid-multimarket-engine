@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import json
 import os
 import sys
@@ -12,6 +13,7 @@ from omegaplus_engine.data.api_football import (
     import_fixture_observations,
 )
 from omegaplus_engine.data.fixture_store import CanonicalFixtureStore
+from omegaplus_engine.data.provider_authorization import load_provider_authorization
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -20,6 +22,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Import scheduled/live fixture observations for a local calendar date.",
     )
     parser.add_argument("--date", required=True, help="Fixture date in YYYY-MM-DD format")
+    parser.add_argument("--authorization-file", required=True, help="Human-reviewed provider rights authorization JSON file")
     parser.add_argument(
         "--timezone",
         default="Africa/Lagos",
@@ -37,6 +40,12 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     store = None
     try:
+        authorization = load_provider_authorization(
+            args.authorization_file, expected_source_name="api-football"
+        )
+        now = datetime.now(timezone.utc)
+        authorization.authorize(source_name="api-football", competition="*", purpose="collection", at_utc=now)
+        authorization.authorize(source_name="api-football", competition="*", purpose="retention", at_utc=now)
         client = ApiFootballClient()
         store = CanonicalFixtureStore(args.database)
         ingestion = import_fixture_observations(
