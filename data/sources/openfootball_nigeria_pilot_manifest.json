@@ -1,0 +1,13 @@
+{
+  "schema": "omegaplus-openfootball-nigeria-pilot-v1",
+  "source_repository": "openfootball/world",
+  "source_commit": "527fc5426e4d0d1156b5d485bc567b827656ba3d",
+  "license": "CC0-1.0",
+  "license_evidence": "https://github.com/openfootball/world/blob/527fc5426e4d0d1156b5d485bc567b827656ba3d/LICENSE.md",
+  "entries": [
+    {"season": "2007-08", "path": "africa/nigeria/2007-08_ng1.txt", "git_blob_sha1": "d1818c9492e4c6d535fc5f1c467b401e4b3f2d37"},
+    {"season": "2008-09", "path": "africa/nigeria/2008-09_ng1.txt", "git_blob_sha1": "d168bcc97306af8e8504f1b48669f90626246882"},
+    {"season": "2018-19", "path": "africa/nigeria/2018-19_ng1.txt", "git_blob_sha1": "d37eff7de8b9e15f4afa2796aca2cb1323afc377"},
+    {"season": "2022-23", "path": "africa/nigeria/2022-23_ng1.txt", "git_blob_sha1": "44836adc293c042fbcb0f82e787be575a3d25647"}
+  ]
+}
