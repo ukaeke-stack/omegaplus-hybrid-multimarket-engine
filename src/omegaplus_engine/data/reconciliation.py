@@ -1,16 +1,15 @@
-"""Conservative cross-provider fixture reconciliation.
-
-Only exact, reviewed team/competition identities and kickoff proximity are used.
-No fuzzy matching, score-based matching, or home/away reversal is permitted.
-"""
+"""Conservative cross-provider fixture reconciliation."""
 from __future__ import annotations
+
 import re
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Iterable
+
 from omegaplus_engine.data.competition_mapping import CompetitionMapping
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.data.team_mapping import TeamMapping
+
 
 @dataclass(frozen=True, slots=True)
 class FixturePair:
@@ -18,6 +17,7 @@ class FixturePair:
     right: MatchRecord
     kickoff_delta_seconds: float
     score_conflict: bool
+
 
 @dataclass(frozen=True, slots=True)
 class ReconciliationResult:
@@ -28,9 +28,40 @@ class ReconciliationResult:
     unmatched_right_ids: tuple[str, ...]
     score_conflict_pairs: tuple[FixturePair, ...]
 
+
 def _identity(value: str) -> str:
     """Normalize case and separators only; this is not fuzzy similarity."""
     return re.sub(r"[^a-z0-9]+", "", value.casefold())
+
+
+def _validate_batch(records: tuple[MatchRecord, ...], label: str) -> str | None:
+    """Fail closed on malformed records, mixed providers, or duplicate IDs."""
+    seen: set[str] = set()
+    source: str | None = None
+    for index, record in enumerate(records):
+        if not isinstance(record, MatchRecord):
+            raise ValueError(f"{label}[{index}] must be a MatchRecord")
+        for field in ("match_id", "source", "competition", "home_team", "away_team"):
+            value = getattr(record, field)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{label}[{index}].{field} must be a non-empty string")
+        if record.match_id in seen:
+            raise ValueError(f"{label} contains duplicate match_id {record.match_id!r}")
+        seen.add(record.match_id)
+        if source is None:
+            source = record.source.strip()
+        elif record.source.strip().casefold() != source.casefold():
+            raise ValueError(f"{label} must contain records from exactly one provider")
+        if (not isinstance(record.kickoff_utc, datetime)
+                or record.kickoff_utc.tzinfo is None
+                or record.kickoff_utc.utcoffset() is None):
+            raise ValueError(f"{label}[{index}].kickoff_utc must be timezone-aware")
+        for field in ("home_goals", "away_goals"):
+            value = getattr(record, field)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{label}[{index}].{field} must be a non-negative integer")
+    return source
+
 
 def reconcile_provider_records(
     left_records: Iterable[MatchRecord],
@@ -40,35 +71,48 @@ def reconcile_provider_records(
     competition_mapping: CompetitionMapping | None = None,
     kickoff_tolerance: timedelta = timedelta(minutes=15),
 ) -> ReconciliationResult:
-    """Pair only sole one-to-one candidates; retain all provider source IDs."""
+    """Pair sole one-to-one candidates; preserve source IDs and flag conflicts.
+
+    Each side must be a single-provider batch, and the providers must differ.
+    Ambiguous candidates are never paired and source records are never modified.
+    """
+    if not isinstance(kickoff_tolerance, timedelta):
+        raise ValueError("kickoff_tolerance must be a timedelta")
     if kickoff_tolerance < timedelta(0):
         raise ValueError("kickoff_tolerance cannot be negative")
+
     left, right = tuple(left_records), tuple(right_records)
-    mapping = team_mapping or TeamMapping()
-    competition_aliases = competition_mapping or CompetitionMapping()
+    left_source = _validate_batch(left, "left_records")
+    right_source = _validate_batch(right, "right_records")
+    if (left_source is not None and right_source is not None
+            and left_source.casefold() == right_source.casefold()):
+        raise ValueError("left_records and right_records must come from different providers")
+
+    mapping = team_mapping if team_mapping is not None else TeamMapping()
+    competitions = competition_mapping if competition_mapping is not None else CompetitionMapping()
 
     def key(record: MatchRecord) -> tuple[str, str, str]:
-        canonical_competition = competition_aliases.resolve(
-            record.competition, provider=record.source
-        )
-        competition = _identity(canonical_competition)
+        comp = competitions.resolve(record.competition, provider=record.source)
         home = mapping.resolve(record.home_team, provider=record.source, competition=record.competition)
         away = mapping.resolve(record.away_team, provider=record.source, competition=record.competition)
-        return competition, _identity(home), _identity(away)
+        return _identity(comp), _identity(home), _identity(away)
 
-    left_keys, right_keys = [key(r) for r in left], [key(r) for r in right]
+    left_keys = [key(record) for record in left]
+    right_keys = [key(record) for record in right]
     tolerance = kickoff_tolerance.total_seconds()
-    candidates = {i: [] for i in range(len(left))}
-    reverse = {j: [] for j in range(len(right))}
+    candidates: dict[int, list[int]] = {i: [] for i in range(len(left))}
+    reverse: dict[int, list[int]] = {j: [] for j in range(len(right))}
     for i, lrec in enumerate(left):
         for j, rrec in enumerate(right):
-            if left_keys[i] != right_keys[j]:
-                continue
-            if abs((lrec.kickoff_utc - rrec.kickoff_utc).total_seconds()) <= tolerance:
+            if left_keys[i] == right_keys[j] and abs(
+                (lrec.kickoff_utc - rrec.kickoff_utc).total_seconds()
+            ) <= tolerance:
                 candidates[i].append(j)
                 reverse[j].append(i)
 
-    matched, ambiguous_left, ambiguous_right = [], set(), set()
+    matched: list[FixturePair] = []
+    ambiguous_left: set[int] = set()
+    ambiguous_right: set[int] = set()
     for i, possible in candidates.items():
         if not possible:
             continue
@@ -89,15 +133,19 @@ def reconcile_provider_records(
             score_conflict=conflict,
         ))
 
-    matched_left = {p.left.match_id for p in matched}
-    matched_right = {p.right.match_id for p in matched}
+    matched_left = {pair.left.match_id for pair in matched}
+    matched_right = {pair.right.match_id for pair in matched}
     return ReconciliationResult(
         matched=tuple(matched),
         ambiguous_left_ids=tuple(sorted(left[i].match_id for i in ambiguous_left)),
         ambiguous_right_ids=tuple(sorted(right[j].match_id for j in ambiguous_right)),
-        unmatched_left_ids=tuple(sorted(r.match_id for i, r in enumerate(left)
-            if r.match_id not in matched_left and i not in ambiguous_left)),
-        unmatched_right_ids=tuple(sorted(r.match_id for j, r in enumerate(right)
-            if r.match_id not in matched_right and j not in ambiguous_right)),
-        score_conflict_pairs=tuple(p for p in matched if p.score_conflict),
+        unmatched_left_ids=tuple(sorted(
+            r.match_id for i, r in enumerate(left)
+            if r.match_id not in matched_left and i not in ambiguous_left
+        )),
+        unmatched_right_ids=tuple(sorted(
+            r.match_id for j, r in enumerate(right)
+            if r.match_id not in matched_right and j not in ambiguous_right
+        )),
+        score_conflict_pairs=tuple(pair for pair in matched if pair.score_conflict),
     )
