@@ -1,0 +1,42 @@
+name: OpenFootball Nigeria pinned archive pilot
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [architecture/next-gen-rebuild]
+    paths:
+      - "scripts/acquire_openfootball_nigeria.py"
+      - "scripts/parse_openfootball_txt.py"
+      - "tests/test_acquire_openfootball_nigeria.py"
+      - "tests/test_parse_openfootball_txt.py"
+      - "data/sources/openfootball_nigeria_pilot_manifest.json"
+      - ".github/workflows/openfootball-nigeria-archive-pilot.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  acquire-profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install test dependencies
+        run: python -m pip install -e ".[dev]"
+      - name: Test pinned acquisition and parser
+        run: pytest -q tests/test_acquire_openfootball_nigeria.py tests/test_parse_openfootball_txt.py
+      - name: Acquire immutable four-season Nigeria archive
+        run: |
+          python scripts/acquire_openfootball_nigeria.py \
+            data/sources/openfootball_nigeria_pilot_manifest.json \
+            --output-dir artifacts/openfootball_nigeria_pilot
+      - name: Preserve raw sources, parsed profiles and SHA-256 manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: openfootball-nigeria-pinned-pilot
+          path: artifacts/openfootball_nigeria_pilot/
+          if-no-files-found: error
+          retention-days: 30
