@@ -113,7 +113,9 @@ class ProviderAuthorization:
         competition = competition.strip()
         if competition not in self.approved_competitions and "*" not in self.approved_competitions:
             raise PermissionError("competition is outside the approved rights scope")
-        if purpose not in _PURPOSES or purpose not in self.permitted_purposes:
+        if not isinstance(purpose, str) or purpose not in _PURPOSES:
+            raise PermissionError("requested data use must be a supported purpose")
+        if purpose not in self.permitted_purposes:
             raise PermissionError("requested data use is outside the approved rights scope")
         if not self.effective_from_utc <= at < self.effective_until_utc:
             raise PermissionError("provider authorization is not effective at this time")
