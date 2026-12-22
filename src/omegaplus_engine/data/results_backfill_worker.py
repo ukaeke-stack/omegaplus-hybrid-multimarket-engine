@@ -354,6 +354,10 @@ class ResultsBackfillWorker:
                     raise PermissionError("fixture competition missing; result persistence refused")
                 self.authorization.authorize(
                     source_name=PROVIDER_ID, competition=competition.strip(),
+                    purpose="collection", at_utc=fetched_at,
+                )
+                self.authorization.authorize(
+                    source_name=PROVIDER_ID, competition=competition.strip(),
                     purpose="retention", at_utc=fetched_at,
                 )
             if not self.polling.owns_active_lease(
