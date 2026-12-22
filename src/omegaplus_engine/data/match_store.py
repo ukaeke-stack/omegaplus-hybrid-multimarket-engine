@@ -205,7 +205,8 @@ class CanonicalMatchStore:
                           home_goals, away_goals, source, retrieved_at_utc,
                           observation_fingerprint, inserted_at_utc, approval_reference,
                           rights_review_reference, authorization_valid_from_utc,
-                          authorization_valid_until_utc
+                          authorization_valid_until_utc, terms_version, reviewer_id,
+                          reviewed_at_utc, authorization_fingerprint
                    FROM match_observations
                    ORDER BY match_id, retrieved_at_utc, observation_id"""
             ).fetchall()
