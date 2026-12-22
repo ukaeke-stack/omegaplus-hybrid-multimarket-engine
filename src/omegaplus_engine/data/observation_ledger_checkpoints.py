@@ -179,7 +179,14 @@ def _verify_connection(connection: sqlite3.Connection) -> dict[str, Any]:
     if "provider_observations" not in tables:
         return {"status": "missing_ledger", "checkpoints_verified": 0, "rows_verified": 0}
     if "provider_observation_checkpoints" not in tables:
-        return {"status": "no_checkpoints", "checkpoints_verified": 0, "rows_verified": 0}
+        row_count = int(connection.execute(
+            "SELECT COUNT(*) FROM provider_observations"
+        ).fetchone()[0])
+        return {
+            "status": "no_checkpoints",
+            "checkpoints_verified": 0,
+            "rows_verified": row_count,
+        }
     checkpoints = connection.execute(
         "SELECT * FROM provider_observation_checkpoints ORDER BY checkpoint_id"
     ).fetchall()
