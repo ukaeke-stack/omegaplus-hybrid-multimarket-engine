@@ -268,7 +268,7 @@ class StatisticsBackfillWorker:
             purpose="collection", at_utc=request_at,
         )
         self.authorization.authorize(
-            source_name=PROVIDER_ID, competition=competition,
+            source_name="api-football", competition=competition,
             purpose="retention", at_utc=request_at,
         )
         stop = threading.Event()
@@ -363,7 +363,7 @@ class StatisticsBackfillWorker:
                         at_utc=now,
                     )
                     self.authorization.authorize(
-                        source_name=PROVIDER_ID,
+                        source_name="api-football",
                         competition=competition,
                         purpose="retention",
                         at_utc=now,
@@ -382,7 +382,7 @@ class StatisticsBackfillWorker:
             response = self._heartbeat_fetch(client, selected, token, competition)
             fetched_at = _utc(self.clock())
             self.authorization.authorize(
-                source_name=PROVIDER_ID,
+                source_name="api-football",
                 competition=competition,
                 purpose="retention",
                 at_utc=fetched_at,
@@ -490,7 +490,7 @@ class StatisticsBackfillWorker:
 def main() -> int:
     authorization_path = os.getenv("OMEGAPLUS_STATISTICS_AUTHORIZATION_FILE")
     authorization = (
-        load_provider_authorization(authorization_path, expected_source_name=PROVIDER_ID)
+        load_provider_authorization(authorization_path, expected_source_name="api-football")
         if authorization_path else None
     )
     worker = StatisticsBackfillWorker(
