@@ -17,6 +17,7 @@ from omegaplus_engine.data.api_football import (
     completed_fixture_to_match_record,
 )
 from omegaplus_engine.data.match_store import CanonicalMatchStore
+from omegaplus_engine.data.provider_authorization import ProviderAuthorization
 from omegaplus_engine.markets.polling import ProviderPollingRegistry
 from omegaplus_engine.markets.provider_sources import (
     FailureDisposition,
@@ -224,6 +225,7 @@ class ResultsBackfillWorker:
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
         heartbeat_interval_seconds: float = 20.0,
         enabled: bool = False,
+        authorization: ProviderAuthorization | None = None,
     ) -> None:
         if not isinstance(enabled, bool):
             raise ValueError("enabled must be a boolean")
@@ -250,6 +252,7 @@ class ResultsBackfillWorker:
         self.clock = clock
         self.heartbeat_interval_seconds = float(heartbeat_interval_seconds)
         self.enabled = enabled
+        self.authorization = authorization
         self.polling = ProviderPollingRegistry(
             self.scheduler_database, lease_seconds=lease_seconds
         )
@@ -295,7 +298,22 @@ class ResultsBackfillWorker:
     def run_once(self) -> ResultsBackfillResult:
         if not self.enabled:
             return ResultsBackfillResult("disabled_by_configuration")
+        if not isinstance(self.authorization, ProviderAuthorization):
+            return ResultsBackfillResult("rights_authorization_required")
         now = _utc(self.clock())
+        try:
+            # The provider endpoint is date-wide and cannot filter by competition.
+            # Require explicit wildcard approval before requesting any page.
+            self.authorization.authorize(
+                source_name=PROVIDER_ID, competition="*",
+                purpose="collection", at_utc=now,
+            )
+            self.authorization.authorize(
+                source_name=PROVIDER_ID, competition="*",
+                purpose="retention", at_utc=now,
+            )
+        except PermissionError:
+            return ResultsBackfillResult("rights_scope_denied")
         local_today = now.astimezone(ZoneInfo(self.timezone_name)).date()
         self.cursor.initialize(
             start_date=self.start_date, today=local_today, now=now
@@ -329,6 +347,15 @@ class ResultsBackfillWorker:
                 client, requested_date, page, token
             )
             fetched_at = _utc(self.clock())
+            for fixture in fixtures:
+                league = fixture.get("league") if isinstance(fixture, dict) else None
+                competition = league.get("name") if isinstance(league, dict) else None
+                if not isinstance(competition, str) or not competition.strip():
+                    raise PermissionError("fixture competition missing; result persistence refused")
+                self.authorization.authorize(
+                    source_name=PROVIDER_ID, competition=competition.strip(),
+                    purpose="retention", at_utc=fetched_at,
+                )
             if not self.polling.owns_active_lease(
                 PROVIDER_ID, lease_token=token, now=fetched_at
             ):
