@@ -50,7 +50,8 @@ def main(argv: list[str] | None = None) -> int:
         store = CanonicalMatchStore(args.database)
         ledger = ResultsIngestionRunLedger(args.database)
         report = import_completed_fixtures(
-            client, store, args.date, timezone_name=args.timezone, run_ledger=ledger
+            client, store, args.date, timezone_name=args.timezone, run_ledger=ledger,
+            authorization=authorization,
         )
     except (ApiFootballError, OSError, ValueError) as exc:
         print(f"API-Football import failed: {exc}", file=sys.stderr)
