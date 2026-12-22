@@ -64,8 +64,24 @@ def test_point_in_time_builder_matches_independent_deterministic_availability_or
             evidence[f"m{prior_day}"].availability_bound_at_utc <= target_cutoff
             for prior_day in range(1, target_day)
         )
-        assert example.features["home_team"]["overall"]["matches"] == min(
-            expected_history, 5
+        selected_days = [
+            prior_day for prior_day in range(1, target_day)
+            if evidence[f"m{prior_day}"].availability_bound_at_utc <= target_cutoff
+        ][-5:]
+        home_overall = example.features["home_team"]["overall"]
+        away_overall = example.features["away_team"]["overall"]
+        assert home_overall["matches"] == min(expected_history, 5)
+        assert home_overall["goals_for_per_match"] == (
+            sum(day % 4 for day in selected_days) / len(selected_days) if selected_days else None
+        )
+        assert home_overall["goals_against_per_match"] == (
+            sum((day + 1) % 3 for day in selected_days) / len(selected_days) if selected_days else None
+        )
+        assert away_overall["goals_for_per_match"] == (
+            sum((day + 1) % 3 for day in selected_days) / len(selected_days) if selected_days else None
+        )
+        assert away_overall["goals_against_per_match"] == (
+            sum(day % 4 for day in selected_days) / len(selected_days) if selected_days else None
         )
 
     expected_excluded_history = sum(
