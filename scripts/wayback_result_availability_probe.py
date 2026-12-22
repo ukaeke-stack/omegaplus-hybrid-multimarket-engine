@@ -22,7 +22,7 @@ from urllib.request import Request, urlopen
 
 CDX_ENDPOINT = "https://web.archive.org/cdx/search/cdx"
 USER_AGENT = "OMEGAPLUS-Research/1.1 (public archival evidence audit)"
-PARSER_VERSION = "1.10.0"
+PARSER_VERSION = "1.11.0"
 CDX_CAPTURE_PAGE_SIZE = 100
 CDX_MAX_PAGES = 100
 MAX_RESPONSE_BYTES = 20 * 1024 * 1024
@@ -150,9 +150,18 @@ def find_result_context(
 ) -> str | None:
     """Return a short visible-text window containing both teams and the score."""
     decoded = page.decode("utf-8", errors="replace")
+    # Some official match pages expose structured event/result data in JSON-LD
+    # rather than ordinary rendered text. Preserve only explicitly typed JSON
+    # data blocks; discard executable scripts and styles.
+    structured_data = re.findall(
+        r"<script\b(?=[^>]*\btype\s*=\s*[\"']application/(?:ld\+json|json)[\"'])"
+        r"[^>]*>(.*?)</script\s*>",
+        decoded,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
     decoded = re.sub(r"<(script|style)\b[^>]*>.*?</\1\s*>", " ", decoded,
                      flags=re.IGNORECASE | re.DOTALL)
-    visible_text = re.sub(r"<[^>]+>", " ", decoded)
+    visible_text = re.sub(r"<[^>]+>", " ", decoded + " " + " ".join(structured_data))
     visible_text = _normalise_text(visible_text)
     home = _normalise_text(home_team)
     away = _normalise_text(away_team)
