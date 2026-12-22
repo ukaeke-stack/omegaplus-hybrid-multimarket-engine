@@ -217,3 +217,39 @@ def test_database_audit_surfaces_observation_ledger_checkpoint_tampering(tmp_pat
     assert tampered["status"] == "review_required"
     assert tampered["observation_ledger_checkpoints"]["status"] == "tampered"
 
+def test_database_audit_requires_checkpoint_refresh_after_new_ledger_rows(tmp_path):
+    from omegaplus_engine.data.authorization_provenance_database import audit_database
+    from omegaplus_engine.data.observation_ledger import ObservationLedger
+    from omegaplus_engine.data.observation_ledger_checkpoints import (
+        create_observation_ledger_checkpoint,
+    )
+
+    path = tmp_path / "stale-checkpoint.sqlite"
+    ledger = ObservationLedger(path)
+    observed_at = datetime(2026, 12, 22, 8, 0, tzinfo=timezone.utc)
+    for record_id in ("fixture-1", "fixture-2"):
+        if record_id == "fixture-2":
+            break
+        ledger.append_observation(
+            source_name="legacy-demo",
+            source_record_id=record_id,
+            observed_at_utc=observed_at,
+            collector_version="1.0.0",
+            source_endpoint="https://api.example.test/fixtures/1",
+            raw_payload=b'{"status":"scheduled"}',
+        )
+    create_observation_ledger_checkpoint(path, created_at_utc=observed_at)
+
+    ledger.append_observation(
+        source_name="legacy-demo",
+        source_record_id="fixture-2",
+        observed_at_utc=observed_at.replace(minute=1),
+        collector_version="1.0.0",
+        source_endpoint="https://api.example.test/fixtures/2",
+        raw_payload=b'{"status":"scheduled","id":2}',
+    )
+    result = audit_database(path)
+    assert result["status"] == "review_required"
+    assert result["observation_ledger_checkpoints"]["status"] == "checkpoint_stale"
+    assert result["observation_ledger_checkpoints"]["uncheckpointed_rows"] == 1
+
