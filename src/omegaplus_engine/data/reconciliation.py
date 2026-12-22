@@ -60,6 +60,8 @@ def _validate_batch(records: tuple[MatchRecord, ...], label: str) -> str | None:
                 or record.retrieved_at_utc.tzinfo is None
                 or record.retrieved_at_utc.utcoffset() is None):
             raise ValueError(f"{label}[{index}].retrieved_at_utc must be timezone-aware")
+        if record.season is not None and (not isinstance(record.season, str) or not record.season.strip()):
+            raise ValueError(f"{label}[{index}].season must be a non-empty string when supplied")
         if record.retrieved_at_utc < record.kickoff_utc:
             raise ValueError(
                 f"{label}[{index}].retrieved_at_utc cannot precede kickoff_utc"
@@ -99,11 +101,14 @@ def reconcile_provider_records(
     mapping = team_mapping if team_mapping is not None else TeamMapping()
     competitions = competition_mapping if competition_mapping is not None else CompetitionMapping()
 
-    def key(record: MatchRecord) -> tuple[str, str, str]:
+    def key(record: MatchRecord) -> tuple[str, str, str, str]:
         comp = competitions.resolve(record.competition, provider=record.source)
         home = mapping.resolve(record.home_team, provider=record.source, competition=record.competition)
         away = mapping.resolve(record.away_team, provider=record.source, competition=record.competition)
-        return _identity(comp), _identity(home), _identity(away)
+        # Missing season is deliberately distinct from a known season: never
+        # infer a season from dates or provider labels during identity matching.
+        season = _identity(record.season) if record.season is not None else ""
+        return season, _identity(comp), _identity(home), _identity(away)
 
     left_keys = [key(record) for record in left]
     right_keys = [key(record) for record in right]
