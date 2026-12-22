@@ -12,6 +12,8 @@ import json
 from typing import Iterable, Mapping
 
 
+_PURPOSES = frozenset({"collection", "retention", "model_training", "product_display", "redistribution"})
+
 _REQUIRED = (
     "source", "approval_reference", "rights_review_reference",
     "authorization_valid_from_utc", "authorization_valid_until_utc",
@@ -43,10 +45,12 @@ def _scope_array(value: object, field: str) -> list[str]:
     if (
         not isinstance(parsed, list)
         or not parsed
-        or any(not isinstance(item, str) or not item.strip() for item in parsed)
+        or any(not isinstance(item, str) or not item.strip() or item != item.strip() for item in parsed)
         or parsed != sorted(set(parsed))
     ):
         raise ValueError(f"{field} must be a non-empty sorted unique string array")
+    if field == "permitted_purposes_json" and not set(parsed) <= _PURPOSES:
+        raise ValueError("permitted_purposes_json contains an unsupported purpose")
     return parsed
 
 
@@ -69,6 +73,13 @@ def reconstruct_authorization_fingerprint(row: Mapping[str, object]) -> str:
     start = _canonical_timestamp(row["authorization_valid_from_utc"], "authorization_valid_from_utc")
     end = _canonical_timestamp(row["authorization_valid_until_utc"], "authorization_valid_until_utc")
     reviewed = _canonical_timestamp(row["reviewed_at_utc"], "reviewed_at_utc")
+    start_dt = datetime.fromisoformat(start)
+    end_dt = datetime.fromisoformat(end)
+    reviewed_dt = datetime.fromisoformat(reviewed)
+    if end_dt <= start_dt:
+        raise ValueError("authorization validity interval is not increasing")
+    if reviewed_dt > start_dt:
+        raise ValueError("authorization review occurs after its effective start")
     canonical = {
         "source_name": row["source"],
         "approval_reference": row["approval_reference"],
