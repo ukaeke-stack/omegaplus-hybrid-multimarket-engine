@@ -145,34 +145,37 @@ def reconcile_provider_records(
         entries.sort()
         right_times[identity] = [instant for instant, _ in entries]
 
-    candidates: dict[int, list[int]] = {i: [] for i in range(len(left))}
-    reverse: dict[int, list[int]] = {j: [] for j in range(len(right))}
+    # Sparse adjacency maps avoid allocating an empty list for every input
+    # record. Iterate the sorted window by index rather than slicing it, which
+    # would allocate a temporary list proportional to the candidate count.
+    candidates: dict[int, list[int]] = {}
+    reverse: dict[int, list[int]] = {}
     for i, record in enumerate(left):
-        entries = right_by_key.get(left_keys[i], ())
+        identity = left_keys[i]
+        entries = right_by_key.get(identity)
         if not entries:
             continue
         instant = _epoch_microseconds(record.kickoff_utc)
-        times = right_times[left_keys[i]]
+        times = right_times[identity]
         start = bisect_left(times, instant - tolerance_microseconds)
         stop = bisect_right(times, instant + tolerance_microseconds)
-        possible = [right_index for _, right_index in entries[start:stop]]
-        candidates[i].extend(possible)
-        for j in possible:
-            reverse[j].append(i)
+        for position in range(start, stop):
+            j = entries[position][1]
+            candidates.setdefault(i, []).append(j)
+            reverse.setdefault(j, []).append(i)
 
     matched: list[FixturePair] = []
     ambiguous_left: set[int] = set()
     ambiguous_right: set[int] = set()
     for i, possible in candidates.items():
-        if not possible:
-            continue
         if len(possible) != 1:
             ambiguous_left.add(i)
             ambiguous_right.update(possible)
             continue
         j = possible[0]
-        if len(reverse[j]) != 1:
-            ambiguous_left.update(reverse[j])
+        competing_left = reverse[j]
+        if len(competing_left) != 1:
+            ambiguous_left.update(competing_left)
             ambiguous_right.add(j)
             continue
         lrec, rrec = left[i], right[j]
