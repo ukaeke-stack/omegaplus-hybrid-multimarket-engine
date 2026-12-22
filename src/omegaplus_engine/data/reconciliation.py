@@ -31,7 +31,10 @@ class ReconciliationResult:
 
 def _identity(value: str) -> str:
     """Normalize case and separators only; this is not fuzzy similarity."""
-    return re.sub(r"[^a-z0-9]+", "", value.casefold())
+    normalized = re.sub(r"[^a-z0-9]+", "", value.casefold())
+    if not normalized:
+        raise ValueError("fixture identity fields must contain at least one letter or digit")
+    return normalized
 
 
 def _validate_batch(records: tuple[MatchRecord, ...], label: str) -> str | None:
