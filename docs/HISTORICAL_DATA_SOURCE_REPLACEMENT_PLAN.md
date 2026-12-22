@@ -1038,3 +1038,41 @@ Neither candidate supplies a demonstrated first-publication timestamp in the
 publicly documented results schema. Even if rights were later cleared, any
 provider retrieval would establish our own first-observed upper bound only;
 it would not backfill historical first-publication times.
+
+
+## Provider rights enforcement at capture and persistence boundaries — 2026-12-22
+
+A reviewed authorization contract is now available in
+`provider_authorization.py`. It binds provider identity, approval and rights
+review references, terms version, reviewer, effective time window, competition
+scope, and explicit use purposes (collection, retention, model training,
+product display, redistribution). Authorization checks fail closed for source,
+competition, purpose, or time-window mismatches.
+
+The ingestion response boundary now requires this rights authorization in
+addition to the existing approved provider contract. It checks that the
+provider identity and approval reference match and that collection is
+authorized for the requested competition at the UTC retrieval time. A provider
+contract marked approved without a matching rights authorization is no longer
+sufficient to pass this boundary.
+
+The observation ledger now exposes `append_authorized_observation`, which
+independently checks both collection and retention permissions before
+persistence, then records the approval reference, rights-review reference and
+authorization validity bounds with the immutable observation. It deliberately
+does not infer model-training permission from permission to collect or retain.
+
+Regression tests cover missing authorization, mismatched approval references,
+out-of-scope competition and purpose, missing retention permission, and
+successful persistence with auditable authorization provenance.
+
+**Integration boundary:** the existing low-level `append_observation` method
+remains available for compatibility and controlled internal/test use. Existing
+workers and adapters must be migrated to the authorized wrapper before this
+can be claimed as a repository-wide enforcement guarantee. Provider contracts
+and rights authorizations must also be populated from actual reviewed
+documentation; synthetic test approvals are not real source clearance.
+
+The strict historical training eligibility count remains **zero**. These
+changes strengthen future collection controls but do not create retrospective
+availability evidence or authorize any previously screened provider.
