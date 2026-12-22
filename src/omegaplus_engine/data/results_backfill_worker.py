@@ -390,14 +390,14 @@ class ResultsBackfillWorker:
                     PROVIDER_ID, lease_token=token, now=_utc(self.clock())
                 )
                 record = completed_fixture_to_match_record(
-                    fixture, retrieved_at_utc=_utc(self.clock())
+                    fixture, retrieved_at_utc=fetched_at
                 )
                 if record is None:
                     skipped_count += 1
                     continue
                 persisted = match_store.record_observation(
                     record, authorization=self.authorization,
-                    authorized_at_utc=_utc(self.clock()),
+                    authorized_at_utc=fetched_at,
                 )
                 if persisted["status"] == "observation_recorded":
                     new_count += 1
