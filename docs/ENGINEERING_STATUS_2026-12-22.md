@@ -308,3 +308,14 @@ No paid services were activated, no new licence agreement was accepted, no uncon
 - This exercises both sides of the temporal contract: a result may be eligible as a training label at the later training cutoff while remaining unavailable as a feature for an earlier target.
 - The focused oracle test passed, the complete repository suite passed locally, and `git diff --check` passed. Ruff is not installed in the isolated remote environment; no Ruff result is claimed.
 - The test-only change is committed as `5862e8bfcd94a6393bbfa1af214a7c24f0ff3e91`. Exact-head CI is pending. It does not add training-eligible source data or change the strict data-readiness status.
+
+## Rolling point-in-time feature construction optimization — 2026-12-22 continuation
+
+- Replaced repeated full-history scans and repeated per-target feature sorting with chronological processing and bounded per-team/per-venue recent histories.
+- Strict mode stages each prior result by its reviewed availability bound, then admits it only when that bound is at or before the target kickoff. Staged results are inserted in kickoff order, not evidence-arrival order, preserving the exact recent-window semantics when evidence arrives out of chronological order.
+- Equal-kickoff fixtures remain excluded from each other's histories. Target-label eligibility remains separately gated by the training cutoff. Evidence timestamps, fixture identity, score checks and strict eligibility rules were not relaxed.
+- Added regression coverage comparing the optimized non-strict features against the original reference feature builder for unordered inputs, and extended the independent strict-mode oracle to check goal-rate values as well as history counts.
+- Local full suite: **1,024 passed**. git diff --check passed.
+- Synthetic 3,000-fixture benchmark (single run, same environment): optimized non-strict builder 0.0482s versus the previous reference construction 3.3272s, approximately **69× faster**. Strict evidence-gated build processed 3,000 fixtures in 0.0753s. These are local synthetic directional measurements, not production guarantees.
+- Ruff remains unavailable in the isolated environment. Exact-head GitHub CI must be checked independently.
+- Commits: 05f41096537fa4bf84bd3be10705072ee3668057, 390b46f282be1888311e0bd2e4f9295722f4b965, and 4ab2c93c16e34a5fd39010b9f2a06150227327ca.
