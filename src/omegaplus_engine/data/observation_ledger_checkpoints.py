@@ -265,3 +265,98 @@ def verify_observation_ledger_checkpoints(database: str | Path) -> dict[str, Any
         raise FileNotFoundError(f"observation ledger database does not exist: {database_path}")
     with closing(_connect(database_path, read_only=True)) as connection:
         return _verify_connection(connection)
+
+
+_EXTERNAL_MANIFEST_SCHEMA = "omegaplus-observation-ledger-anchor-v1"
+
+
+def export_observation_ledger_anchor(
+    database: str | Path, destination: str | Path
+) -> dict[str, Any]:
+    """Export the latest clean checkpoint as a portable external trust anchor."""
+    import os
+    import tempfile
+
+    database_path = Path(database)
+    destination_path = Path(destination)
+    report = verify_observation_ledger_checkpoints(database_path)
+    if report["status"] != "clean":
+        raise ValueError(
+            "external anchor export requires a clean ledger; "
+            f"current status is {report['status']}"
+        )
+    with closing(_connect(database_path, read_only=True)) as connection:
+        row = connection.execute(
+            "SELECT * FROM provider_observation_checkpoints "
+            "ORDER BY checkpoint_id DESC LIMIT 1"
+        ).fetchone()
+    if row is None:
+        raise ValueError("no checkpoint exists to export")
+    manifest = {
+        "schema": _EXTERNAL_MANIFEST_SCHEMA,
+        "checkpoint_id": int(row["checkpoint_id"]),
+        "created_at_utc": row["created_at_utc"],
+        "row_count": int(row["row_count"]),
+        "last_observation_id": int(row["last_observation_id"]),
+        "ledger_chain_sha256": row["ledger_chain_sha256"],
+        "previous_checkpoint_sha256": row["previous_checkpoint_sha256"],
+        "checkpoint_sha256": row["checkpoint_sha256"],
+    }
+    destination_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_name = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=destination_path.parent,
+            prefix=f".{destination_path.name}.", suffix=".tmp", delete=False,
+        ) as handle:
+            temporary_name = handle.name
+            json.dump(manifest, handle, sort_keys=True, indent=2, allow_nan=False)
+            handle.write("\\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary_name, destination_path)
+    finally:
+        if temporary_name is not None and os.path.exists(temporary_name):
+            os.unlink(temporary_name)
+    return {"status": "anchor_exported", "path": str(destination_path), **manifest}
+
+
+def verify_external_observation_ledger_anchor(
+    database: str | Path, manifest_path: str | Path
+) -> dict[str, Any]:
+    """Compare a portable external anchor with the latest internally verified checkpoint."""
+    manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict) or manifest.get("schema") != _EXTERNAL_MANIFEST_SCHEMA:
+        raise ValueError("unsupported external checkpoint manifest schema")
+    required = {
+        "checkpoint_id", "created_at_utc", "row_count", "last_observation_id",
+        "ledger_chain_sha256", "previous_checkpoint_sha256", "checkpoint_sha256",
+    }
+    if set(manifest) != required | {"schema"}:
+        raise ValueError("external checkpoint manifest has missing or unexpected fields")
+    report = verify_observation_ledger_checkpoints(database)
+    if report["status"] != "clean":
+        return {"status": report["status"], "ledger_report": report}
+    with closing(_connect(database, read_only=True)) as connection:
+        row = connection.execute(
+            "SELECT * FROM provider_observation_checkpoints "
+            "ORDER BY checkpoint_id DESC LIMIT 1"
+        ).fetchone()
+    if row is None:
+        return {"status": "no_checkpoints"}
+    current = {
+        "checkpoint_id": int(row["checkpoint_id"]),
+        "created_at_utc": row["created_at_utc"],
+        "row_count": int(row["row_count"]),
+        "last_observation_id": int(row["last_observation_id"]),
+        "ledger_chain_sha256": row["ledger_chain_sha256"],
+        "previous_checkpoint_sha256": row["previous_checkpoint_sha256"],
+        "checkpoint_sha256": row["checkpoint_sha256"],
+    }
+    matches = all(manifest[key] == value for key, value in current.items())
+    return {
+        "status": "clean" if matches else "external_anchor_mismatch",
+        "anchor_matches": matches,
+        "checkpoint_id": current["checkpoint_id"],
+        "checkpoint_sha256": current["checkpoint_sha256"],
+    }
