@@ -936,3 +936,19 @@ first-observed result state. The first successful observation proves only
 that the result was available no later than our observation time; it must
 remain an upper bound and must not be represented as the exact upstream
 publication time.
+
+
+## Prospective observation ledger hardening (2026-12-22)
+
+The existing `ObservationLedger` is the persistence boundary for future point-in-time provider observations. It stores exact response bytes, SHA-256, UTC retrieval time, provider/source record identity, response status, an allowlist of non-secret response headers, and optional approval/rights-review provenance. Its SQLite table is append-only and supports point-in-time reads.
+
+A security and validation pass tightened this boundary:
+- Reject non-string/blank source names, record IDs and collector versions with explicit validation errors.
+- Require a timezone-aware `datetime` for retrieval and kickoff fields rather than allowing incidental attribute/type errors.
+- Require an absolute HTTPS endpoint with a hostname and reject embedded URL credentials.
+- Validate the response-header container and ignore non-string header names; only explicitly allowlisted headers are retained.
+- Keep raw payload bytes unchanged and preserve the existing idempotency and atomic batch semantics.
+
+A new regression suite, `tests/test_observation_ledger.py`, covers exact-byte hashing, secret-header exclusion, identical retry idempotency, distinct payload retention, as-of queries, HTTPS/credential rejection, malformed inputs, atomic batch rollback, append-only triggers and complete authorization provenance. CI is running against these changes; no result is claimed until that run completes.
+
+This ledger is a capture primitive, not a provider adapter or proof of source rights. It does not initiate network requests, infer first publication time, or promote provider processing timestamps into result availability evidence. A provider must still pass terms/licence review and explicit approval before a collector is enabled.
