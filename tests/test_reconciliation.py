@@ -188,3 +188,10 @@ def test_known_season_does_not_match_missing_season():
     right = match("b-unknown", "b")
     result = reconcile_provider_records([left], [right])
     assert result.matched == ()
+
+
+def test_season_separator_variants_normalize_to_same_identity():
+    left = match("a-season", "a", season="2023-24")
+    right = match("b-season", "b", season="202324")
+    result = reconcile_provider_records([left], [right])
+    assert len(result.matched) == 1
