@@ -235,6 +235,12 @@ def test_authorized_append_checks_collection_and_retention_and_persists_provenan
     assert row["rights_review_reference"] == "rights-77"
     assert row["authorization_valid_from_utc"] == (T0 - timedelta(days=1)).isoformat()
     assert row["authorization_valid_until_utc"] == (T0 + timedelta(days=1)).isoformat()
+    assert row["terms_version"] == "2026-12"
+    assert row["reviewer_id"] == "reviewer-1"
+    assert row["reviewed_at_utc"] == (T0 - timedelta(days=2)).isoformat()
+    assert row["authorization_fingerprint"] == authorization.authorization_fingerprint
+    assert json.loads(row["approved_competitions_json"]) == ["league-1"]
+    assert json.loads(row["permitted_purposes_json"]) == ["collection", "retention"]
 
 
 def test_authorized_append_rejects_missing_retention_permission(tmp_path):
@@ -323,6 +329,11 @@ def test_authorized_batch_persists_only_scoped_records_with_provenance(tmp_path)
     assert len(stored) == 2
     assert {row["approval_reference"] for row in stored} == {"approval-42"}
     assert {row["rights_review_reference"] for row in stored} == {"review-42"}
+    assert {row["terms_version"] for row in stored} == {"terms-2026-12"}
+    assert {row["reviewer_id"] for row in stored} == {"reviewer-1"}
+    assert {row["authorization_fingerprint"] for row in stored} == {authorization.authorization_fingerprint}
+    assert {row["approved_competitions_json"] for row in stored} == {'["NPFL"]'}
+    assert {row["permitted_purposes_json"] for row in stored} == {'["collection","retention"]'}
 
 
 def test_authorized_batch_rejects_out_of_scope_record_without_partial_write(tmp_path):
@@ -356,3 +367,30 @@ def test_authorized_batch_rejects_out_of_scope_record_without_partial_write(tmp_
             authorization=authorization, observations=rows
         )
     assert ledger.observations_as_of(T0) == []
+
+
+def test_legacy_ledger_migration_adds_nullable_provenance_without_backfill(tmp_path):
+    path = tmp_path / "legacy-observations.sqlite"
+    with sqlite3.connect(path) as db:
+        db.execute("""CREATE TABLE provider_observations (
+            observation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source_name TEXT NOT NULL, source_record_id TEXT NOT NULL,
+            observed_at_utc TEXT NOT NULL, collector_version TEXT NOT NULL,
+            source_endpoint TEXT NOT NULL, provider_revision TEXT, result_state TEXT,
+            kickoff_at_utc TEXT, payload_sha256 TEXT NOT NULL, raw_payload BLOB NOT NULL,
+            UNIQUE (source_name, source_record_id, observed_at_utc, payload_sha256)
+        )""")
+        raw = b'{"legacy":true}'
+        db.execute("""INSERT INTO provider_observations
+            (source_name, source_record_id, observed_at_utc, collector_version,
+             source_endpoint, payload_sha256, raw_payload)
+            VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            ("old-provider", "old-match", T0.isoformat(), "0.1", ENDPOINT,
+             hashlib.sha256(raw).hexdigest(), raw))
+    ledger = ObservationLedger(path)
+    row = ledger.observations_as_of(T0)[0]
+    for field in ("terms_version", "reviewer_id", "reviewed_at_utc",
+                  "authorization_fingerprint", "approved_competitions_json",
+                  "permitted_purposes_json"):
+        assert row[field] is None
+    assert bytes(row["raw_payload"]) == raw
