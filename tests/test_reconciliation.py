@@ -434,3 +434,91 @@ def test_indexed_kickoff_sort_key_handles_datetime_max_without_overflow():
     assert [(pair.left.match_id, pair.right.match_id) for pair in result.matched] == [
         ("a-extreme", "b-extreme")
     ]
+
+def test_indexed_reconciliation_matches_brute_force_candidate_oracle():
+    import random
+
+    rng = random.Random(20261222)
+    groups = [
+        (f"Competition {i}", f"Home {i}", f"Away {i}", f"202{i}-2{i+1}")
+        for i in range(6)
+    ]
+
+    def make_batch(prefix, provider, count):
+        records = []
+        for index in range(count):
+            competition, home, away, season = rng.choice(groups)
+            absolute_kickoff = BASE + timedelta(minutes=rng.randrange(0, 240))
+            offset_minutes = rng.randrange(-12 * 60, 14 * 60 + 1, 30)
+            local_zone = timezone(timedelta(minutes=offset_minutes))
+            local_kickoff = absolute_kickoff.astimezone(local_zone)
+            records.append(match(
+                f"{prefix}-{index}", provider, home=home, away=away,
+                competition=competition, season=season,
+                kickoff=local_kickoff,
+            ))
+        return records
+
+    left = make_batch("oracle-left", "provider-left", 90)
+    right = make_batch("oracle-right", "provider-right", 105)
+    tolerance = timedelta(minutes=10)
+
+    def identity(record):
+        return (
+            record.season,
+            record.competition.casefold(),
+            record.home_team.casefold(),
+            record.away_team.casefold(),
+        )
+
+    # Independent O(n*m) oracle: deliberately simple, so it can detect
+    # candidate omissions introduced by the indexed implementation.
+    edges = {
+        i: [
+            j for j, right_record in enumerate(right)
+            if identity(left_record) == identity(right_record)
+            and abs(
+                (left_record.kickoff_utc.astimezone(timezone.utc)
+                 - right_record.kickoff_utc.astimezone(timezone.utc))
+            ) <= tolerance
+        ]
+        for i, left_record in enumerate(left)
+    }
+    reverse = {
+        j: [i for i, possible in edges.items() if j in possible]
+        for j in range(len(right))
+    }
+    expected_pairs = set()
+    expected_ambiguous_left = set()
+    expected_ambiguous_right = set()
+    for i, possible in edges.items():
+        if len(possible) > 1:
+            expected_ambiguous_left.add(left[i].match_id)
+            expected_ambiguous_right.update(right[j].match_id for j in possible)
+        elif len(possible) == 1:
+            j = possible[0]
+            if len(reverse[j]) > 1:
+                expected_ambiguous_left.update(left[k].match_id for k in reverse[j])
+                expected_ambiguous_right.add(right[j].match_id)
+            else:
+                expected_pairs.add((left[i].match_id, right[j].match_id))
+
+    result = reconcile_provider_records(
+        left, right, kickoff_tolerance=tolerance
+    )
+    observed_pairs = {
+        (pair.left.match_id, pair.right.match_id) for pair in result.matched
+    }
+    assert observed_pairs == expected_pairs
+    assert set(result.ambiguous_left_ids) == expected_ambiguous_left
+    assert set(result.ambiguous_right_ids) == expected_ambiguous_right
+
+    permuted = reconcile_provider_records(
+        list(reversed(left)), list(reversed(right)),
+        kickoff_tolerance=tolerance,
+    )
+    assert {
+        (pair.left.match_id, pair.right.match_id) for pair in permuted.matched
+    } == observed_pairs
+    assert permuted.ambiguous_left_ids == result.ambiguous_left_ids
+    assert permuted.ambiguous_right_ids == result.ambiguous_right_ids
