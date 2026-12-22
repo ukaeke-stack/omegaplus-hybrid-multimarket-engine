@@ -53,3 +53,12 @@ def test_non_string_or_blank_scope_values_fail_closed(scope, field):
         mapping.add("Alias", "Canonical", **{field: scope})
     with pytest.raises(ValueError, match=f"{field} scope"):
         mapping.resolve("Alias", **{field: scope})
+
+
+@pytest.mark.parametrize("name", ["!!!", "---", "..."])
+def test_punctuation_only_team_names_are_rejected(name):
+    mapping = TeamMapping()
+    with pytest.raises(ValueError, match="letter or digit"):
+        mapping.add(name, "Canonical Club")
+    with pytest.raises(ValueError, match="letter or digit"):
+        mapping.resolve(name)
