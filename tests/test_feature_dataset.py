@@ -312,3 +312,58 @@ def test_rolling_builder_matches_reference_features_for_unordered_inputs():
             window=3,
         )
         assert example.features == expected
+
+
+
+def test_point_in_time_history_includes_result_at_exact_target_kickoff_boundary():
+    rows = [
+        match("m1", 1, "A", "B", 2, 0),
+        match("m2", 2, "A", "C", 1, 1),
+    ]
+    # The first result becomes observable exactly at m2's kickoff. The
+    # availability bound is inclusive, while the historical kickoff remains
+    # strictly earlier than the target kickoff.
+    evidence_by_id = {
+        "m1": AvailabilityEvidence(
+            evidence_id="evidence-m1", match_id="m1", subject="result",
+            source_name="Reviewed result archive", source_url="https://example.org/m1",
+            evidence_class="ARCHIVE_CAPTURE_UPPER_BOUND",
+            retrieved_at_utc=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            archive_capture_at_utc=datetime(2025, 8, 2, 15, tzinfo=timezone.utc),
+            content_sha256="a" * 64, parser_version="test-1",
+            review_status="verified", reviewed_at_utc=datetime(2026, 1, 2, tzinfo=timezone.utc),
+            reviewer_id="reviewer", observed_home_team="A", observed_away_team="B",
+            observed_score="2-0",
+        ),
+        "m2": evidence("m2", 2, 18, home="A", away="C", score="1-1"),
+    }
+    dataset = build_v2_feature_dataset(
+        rows, availability_evidence=evidence_by_id,
+        training_cutoff_utc=datetime(2025, 8, 5, tzinfo=timezone.utc),
+    )
+    target = next(item for item in dataset.examples if item.match_id == "m2")
+    assert target.features["home_team"]["overall"]["matches"] == 1
+    assert target.features["home_team"]["overall"]["goals_for_per_match"] == 2
+    assert dataset.availability_excluded_history_observations == 0
+
+
+def test_point_in_time_history_does_not_admit_same_kickoff_fixture():
+    rows = [
+        match("same-a", 2, "A", "B", 2, 0),
+        match("same-b", 2, "A", "C", 1, 1),
+        match("later", 3, "A", "D", 0, 1),
+    ]
+    evidence_by_id = {
+        "same-a": evidence("same-a", 2, 18, home="A", away="B", score="2-0"),
+        "same-b": evidence("same-b", 2, 18, home="A", away="C", score="1-1"),
+        "later": evidence("later", 3, 18, home="A", away="D", score="0-1"),
+    }
+    dataset = build_v2_feature_dataset(
+        rows, availability_evidence=evidence_by_id,
+        training_cutoff_utc=datetime(2025, 8, 5, tzinfo=timezone.utc),
+    )
+    same_kickoff = [item for item in dataset.examples if item.kickoff_utc.day == 2]
+    assert len(same_kickoff) == 2
+    assert all(item.features["home_team"]["overall"]["matches"] == 0 for item in same_kickoff)
+    later = next(item for item in dataset.examples if item.match_id == "later")
+    assert later.features["home_team"]["overall"]["matches"] == 2
