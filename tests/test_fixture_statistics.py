@@ -264,7 +264,7 @@ def test_statistics_import_rejects_backwards_fetch_clock_before_persistence():
         approved_competitions=frozenset({"Example League"}),
         permitted_purposes=frozenset({"collection", "retention"}),
         reviewer_id="test-reviewer",
-        reviewed_at_utc=datetime(2026, 12, 17, tzinfo=timezone.utc),
+        reviewed_at_utc=datetime(2026, 11, 30, tzinfo=timezone.utc),
     )
     try:
         with pytest.raises(ValueError, match="fetch clock cannot move backwards"):
