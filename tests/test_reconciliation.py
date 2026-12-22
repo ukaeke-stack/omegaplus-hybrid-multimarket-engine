@@ -10,8 +10,9 @@ BASE = datetime(2024, 8, 10, 15, 0, tzinfo=timezone.utc)
 RETRIEVED = BASE + timedelta(days=1)
 
 
-def match(match_id, source, home="Paris SG", away="Lyon", kickoff=BASE, score=(2, 1), competition="Ligue 1"):
-    return MatchRecord(match_id, kickoff, competition, home, away, score[0], score[1], source, RETRIEVED)
+def match(match_id, source, home="Paris SG", away="Lyon", kickoff=BASE, score=(2, 1), competition="Ligue 1", season=None):
+    retrieved = max(RETRIEVED, kickoff + timedelta(seconds=1))
+    return MatchRecord(match_id, kickoff, competition, home, away, score[0], score[1], source, retrieved, season)
 
 
 def test_same_fixture_different_provider_ids_retained():
@@ -152,3 +153,38 @@ def test_retrieval_timestamp_equal_to_kickoff_is_accepted():
     )
     result = reconcile_provider_records([boundary], [match("b1", "b")])
     assert len(result.matched) == 1
+
+
+def test_many_to_many_candidates_are_all_quarantined():
+    left = [match("a1", "a"), match("a2", "a", kickoff=BASE + timedelta(minutes=1))]
+    right = [match("b1", "b"), match("b2", "b", kickoff=BASE + timedelta(minutes=1))]
+    result = reconcile_provider_records(left, right)
+    assert result.ambiguous_left_ids == ("a1", "a2")
+    assert result.ambiguous_right_ids == ("b1", "b2")
+    assert result.matched == ()
+    assert result.unmatched_left_ids == ()
+    assert result.unmatched_right_ids == ()
+
+
+def test_competition_alias_collision_is_rejected_before_matching():
+    from omegaplus_engine.data.competition_mapping import CompetitionMapping
+    mapping = CompetitionMapping()
+    mapping.add("Premier League", "EPL", provider="a")
+    with pytest.raises(ValueError, match="already maps"):
+        mapping.add("Premier League", "National League", provider="a")
+
+
+def test_same_teams_and_competition_in_different_seasons_do_not_merge():
+    left = match("a-2023", "a", season="2023-24")
+    right = match("b-2024", "b", season="2024-25")
+    result = reconcile_provider_records([left], [right])
+    assert result.matched == ()
+    assert result.unmatched_left_ids == ("a-2023",)
+    assert result.unmatched_right_ids == ("b-2024",)
+
+
+def test_known_season_does_not_match_missing_season():
+    left = match("a-2023", "a", season="2023-24")
+    right = match("b-unknown", "b")
+    result = reconcile_provider_records([left], [right])
+    assert result.matched == ()
