@@ -254,6 +254,8 @@ def test_import_is_bounded_and_reports_missing_or_partial_coverage():
             reviewed_at_utc=datetime(2025, 12, 31, tzinfo=timezone.utc),
         )
         assert {row["authorization_fingerprint"] for row in persisted} == {expected_auth.authorization_fingerprint}
+        assert {row["approved_competitions_json"] for row in persisted} == {'["Example League"]'}
+        assert {row["permitted_purposes_json"] for row in persisted} == {'["collection","retention"]'}
     finally:
         store.close()
 
@@ -459,7 +461,7 @@ def test_legacy_statistics_database_migration_preserves_null_rights_provenance(t
     try:
         row = store.observations_for_fixture("legacy-fixture")[0]
         assert row["numeric_value"] == 3
-        for field in ("terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint"):
+        for field in ("terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint", "approved_competitions_json", "permitted_purposes_json"):
             assert row[field] is None
     finally:
         store.close()
