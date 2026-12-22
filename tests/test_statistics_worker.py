@@ -310,3 +310,43 @@ def test_worker_requires_retention_permission_before_provider_call(tmp_path):
     assert result.status == "failed"
     assert result.error_code == "PermissionError"
     assert client.calls == []
+
+
+def test_worker_rechecks_collection_rights_at_network_boundary(tmp_path):
+    clock = Clock()
+    client = FakeClient(statistics_response())
+    match_db = tmp_path / "matches.sqlite"
+    seed_completed_match(match_db)
+    authorization = test_authorization()
+    authorization = ProviderAuthorization(
+        source_name=authorization.source_name,
+        approval_reference=authorization.approval_reference,
+        rights_review_reference=authorization.rights_review_reference,
+        terms_version=authorization.terms_version,
+        effective_from_utc=authorization.effective_from_utc,
+        effective_until_utc=START + timedelta(seconds=2),
+        approved_competitions=authorization.approved_competitions,
+        permitted_purposes=authorization.permitted_purposes,
+        reviewer_id=authorization.reviewer_id,
+        reviewed_at_utc=authorization.reviewed_at_utc,
+    )
+
+    def expire_authorization_before_request():
+        clock.advance(3)
+        return client
+
+    worker = StatisticsBackfillWorker(
+        match_database=match_db,
+        statistics_database=tmp_path / "statistics.sqlite",
+        scheduler_database=tmp_path / "scheduler.sqlite",
+        interval_seconds=1, lease_seconds=60,
+        client_factory=expire_authorization_before_request,
+        clock=clock, heartbeat_interval_seconds=10, enabled=True,
+        authorization=authorization,
+    )
+
+    result = worker.run_once()
+
+    assert result.status == "failed"
+    assert result.error_code == "PermissionError"
+    assert client.calls == []
