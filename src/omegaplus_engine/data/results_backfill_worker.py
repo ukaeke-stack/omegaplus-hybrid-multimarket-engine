@@ -18,6 +18,7 @@ from omegaplus_engine.data.api_football import (
 )
 from omegaplus_engine.data.match_store import CanonicalMatchStore
 from omegaplus_engine.data.provider_authorization import ProviderAuthorization
+from omegaplus_engine.data.provider_authorization import load_provider_authorization
 from omegaplus_engine.markets.polling import ProviderPollingRegistry
 from omegaplus_engine.markets.provider_sources import (
     FailureDisposition,
@@ -471,6 +472,11 @@ class ResultsBackfillWorker:
 
 
 def main() -> int:
+    authorization_path = os.getenv("OMEGAPLUS_RESULTS_AUTHORIZATION_FILE")
+    authorization = (
+        load_provider_authorization(authorization_path, expected_source_name=PROVIDER_ID)
+        if authorization_path else None
+    )
     start_date = os.getenv("OMEGAPLUS_RESULTS_BACKFILL_START_DATE", "").strip()
     enabled = (
         os.getenv("OMEGAPLUS_API_FOOTBALL_RESULTS_BACKFILL_ENABLED", "false")
@@ -492,6 +498,7 @@ def main() -> int:
         lease_seconds=int(os.getenv("OMEGAPLUS_RESULTS_BACKFILL_LEASE_SECONDS", str(DEFAULT_LEASE_SECONDS))),
         timezone_name=os.getenv("OMEGAPLUS_RESULTS_BACKFILL_TIMEZONE", DEFAULT_TIMEZONE),
         enabled=enabled,
+        authorization=authorization,
     )
     import time
     while True:
