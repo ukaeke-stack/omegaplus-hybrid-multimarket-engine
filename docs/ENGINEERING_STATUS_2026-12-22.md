@@ -194,3 +194,16 @@ No paid services were activated, no new licence agreement was accepted, no uncon
   - MODEL-12 artifact ID `17536684406`, SHA-256 `a2ec37df0ff3a4bae3cc18e30e081bb3ca020228addc6803d31e1ce860c41ed3`.
 - The earlier failed runs on `23e3f84` remain failed in GitHub history; they are not hidden or rewritten. The corrected head has separate successful runs.
 - Strict historical training eligibility remains **zero**. No canonical-store promotion, model training, merge or deployment occurred. PR #765 remains draft and unmerged.
+
+
+## Acquisition completion-marker integrity — 2026-12-22
+
+- Refreshing the four-season archive now removes any prior `summary.json` completion marker before the first source artifact is changed. A new summary is atomically written only after all season artifacts have been acquired, parsed and persisted.
+- This prevents a failed mid-refresh run from leaving a stale success summary that could be mistaken for a complete current generation. Partial raw/parsed files may remain for diagnosis, but without the summary they are explicitly incomplete.
+- Added a regression test that simulates a source outage after the first season, verifies that the old completion marker is absent, and confirms the already-written raw artifact remains available for diagnosis.
+- Exact code head `3e1fdf541fff7af3ab76a8681f99b247e56ae833` verification:
+  - Python CI run 51070638394: **940 passed in 3.78s**.
+  - OpenFootball Nigeria pinned archive pilot run 51070626170: successful; acquisition/parser tests and all four pinned-season downloads completed.
+  - MODEL-12 run 51070626182: strict chronological audit, repository tests and report upload completed successfully.
+- Strict historical training eligibility remains **zero**. The completion marker establishes archive acquisition integrity only; it does not establish first-result-publication timestamps, kickoff timezone completeness, canonical-store eligibility or model-training readiness.
+- PR #765 remains draft, open, unmerged and undeployed.
