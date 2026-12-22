@@ -4,6 +4,7 @@ import pytest
 
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.data.match_store import CanonicalMatchStore
+from omegaplus_engine.data.provider_authorization import ProviderAuthorization
 
 
 def record(**overrides):
@@ -106,3 +107,50 @@ def test_persistent_store_survives_reopen(tmp_path):
         assert second.observation_count() == 1
     finally:
         second.close()
+
+
+def test_authorized_observation_persists_provider_rights_provenance():
+    authorization = ProviderAuthorization(
+        source_name="api-football", approval_reference="approval-1",
+        rights_review_reference="review-1", terms_version="terms-v1",
+        effective_from_utc=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        effective_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
+        approved_competitions=frozenset({"Example League"}),
+        permitted_purposes=frozenset({"collection", "retention"}),
+        reviewer_id="reviewer-1", reviewed_at_utc=datetime(2026, 11, 30, tzinfo=timezone.utc),
+    )
+    store = CanonicalMatchStore()
+    try:
+        result = store.record_observation(
+            record(), authorization=authorization,
+            authorized_at_utc=datetime(2026, 12, 19, tzinfo=timezone.utc),
+        )
+        row = store.observations_for_match("provider-42")[0]
+        assert result["status"] == "observation_recorded"
+        assert row["approval_reference"] == "approval-1"
+        assert row["rights_review_reference"] == "review-1"
+        assert row["authorization_valid_from_utc"] == "2026-12-01T00:00:00Z"
+    finally:
+        store.close()
+
+
+def test_authorized_observation_rejects_out_of_scope_competition():
+    authorization = ProviderAuthorization(
+        source_name="api-football", approval_reference="approval-1",
+        rights_review_reference="review-1", terms_version="terms-v1",
+        effective_from_utc=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        effective_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
+        approved_competitions=frozenset({"Other League"}),
+        permitted_purposes=frozenset({"collection", "retention"}),
+        reviewer_id="reviewer-1", reviewed_at_utc=datetime(2026, 11, 30, tzinfo=timezone.utc),
+    )
+    store = CanonicalMatchStore()
+    try:
+        with pytest.raises(PermissionError, match="outside the approved rights scope"):
+            store.record_observation(
+                record(), authorization=authorization,
+                authorized_at_utc=datetime(2026, 12, 19, tzinfo=timezone.utc),
+            )
+        assert store.observation_count() == 0
+    finally:
+        store.close()
