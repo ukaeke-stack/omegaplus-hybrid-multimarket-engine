@@ -579,7 +579,7 @@ def test_completed_results_import_rejects_missing_competition_before_any_write()
 
     store = CanonicalMatchStore()
     try:
-        with pytest.raises(ApiFootballError, match="competition metadata"):
+        with pytest.raises(ApiFootballError, match="missing required fields"):
             import_completed_fixtures(
                 Client(), store, "2026-12-18", authorization=rights_authorization()
             )
