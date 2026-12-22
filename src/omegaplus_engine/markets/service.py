@@ -50,6 +50,7 @@ def run_discovery_cycle(
     *,
     policy: DiscoveryPolicy = DiscoveryPolicy(),
     training_dispatch: Callable[[DiscoveredMarket], None] | None = None,
+    provider_authorizations: dict[str, ProviderAuthorization] | None = None,
 ) -> tuple[DiscoveredMarket, ...]:
     """Poll allowlisted adapters, persist ranked contracts, dispatch eligible ones.
 
@@ -59,24 +60,58 @@ def run_discovery_cycle(
     Dispatch remains at-least-once and must be idempotent on contract_id.
     """
     offers: list[ProviderMarketOffer] = []
+    training_authorized_offers: set[tuple[str, str]] = set()
     for adapter in adapters:
         provider_id = getattr(adapter, "provider_id", None)
         if not isinstance(provider_id, str) or not provider_id.strip():
             raise ValueError("market adapter must declare a non-empty provider_id")
         if provider_id not in policy.authorized_providers:
             continue
+        authorization = (provider_authorizations or {}).get(provider_id)
+        if not isinstance(authorization, ProviderAuthorization) or authorization.source_name != provider_id:
+            continue
+        request_at = datetime.now(timezone.utc)
+        # This adapter exposes a mixed-competition feed; require explicit
+        # provider-wide collection scope before any network request.
+        authorization.authorize(
+            source_name=provider_id, competition="*", purpose="collection",
+            at_utc=request_at,
+        )
         provider_offers = tuple(adapter.fetch_market_offers())
         if any(offer.provider != provider_id for offer in provider_offers):
             raise ValueError("market adapter returned an offer for a different provider")
+        fetched_at = datetime.now(timezone.utc)
+        for offer in provider_offers:
+            if not isinstance(offer.competition, str) or not offer.competition.strip():
+                raise PermissionError("market offer has no competition rights scope")
+            authorization.authorize(
+                source_name=provider_id, competition=offer.competition,
+                purpose="collection", at_utc=fetched_at,
+            )
+            authorization.authorize(
+                source_name=provider_id, competition=offer.competition,
+                purpose="retention", at_utc=fetched_at,
+            )
+            authorization.authorize(
+                source_name=provider_id, competition=offer.competition,
+                purpose="model_training", at_utc=fetched_at,
+            )
+            training_authorized_offers.add((provider_id, offer.external_market_id))
         offers.extend(provider_offers)
 
     discoveries = discover_markets(offers, policy=policy)
     registry.record(discoveries)
-    registry.enqueue_training(
-        tuple(market.contract_id for market in discoveries if market.eligible)
+    trainable = tuple(
+        market for market in discoveries
+        if market.eligible and market.offers
+        and all(
+            (offer.provider, offer.external_market_id) in training_authorized_offers
+            for offer in market.offers
+        )
     )
+    registry.enqueue_training(tuple(market.contract_id for market in trainable))
     if training_dispatch is not None:
-        by_id = {market.contract_id: market for market in discoveries}
+        by_id = {market.contract_id: market for market in trainable}
         for contract_id in registry.pending_training():
             market = by_id.get(contract_id)
             if market is None or not market.eligible:
