@@ -103,3 +103,21 @@ def test_checkpoint_refuses_empty_or_unchanged_ledger(tmp_path):
         create_observation_ledger_checkpoint(
             database, created_at_utc=T0 + timedelta(minutes=1)
         )
+
+
+def test_checkpoint_creation_refuses_to_anchor_already_tampered_ledger(tmp_path):
+    database = tmp_path / "ledger.sqlite"
+    ledger = ObservationLedger(database)
+    _append(ledger)
+    create_observation_ledger_checkpoint(database, created_at_utc=T0)
+
+    with sqlite3.connect(database) as connection:
+        connection.execute("DROP TRIGGER provider_observations_no_update")
+        connection.execute(
+            "UPDATE provider_observations SET result_state='finished' WHERE observation_id=1"
+        )
+
+    with pytest.raises(ValueError, match="existing ledger checkpoints are invalid"):
+        create_observation_ledger_checkpoint(
+            database, created_at_utc=T0 + timedelta(minutes=1)
+        )
