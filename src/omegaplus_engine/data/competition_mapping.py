@@ -20,7 +20,10 @@ class CompetitionMapping:
     def _key(value: str) -> str:
         if not isinstance(value, str) or not value.strip():
             raise ValueError("competition name must be a non-empty string")
-        return re.sub(r"[^a-z0-9]+", "", value.casefold())
+        normalized = re.sub(r"[^a-z0-9]+", "", value.casefold())
+        if not normalized:
+            raise ValueError("competition name must contain at least one letter or digit")
+        return normalized
 
     @staticmethod
     def _provider(value: str | None) -> str | None:
