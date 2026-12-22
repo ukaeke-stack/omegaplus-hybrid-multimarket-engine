@@ -83,7 +83,7 @@ def test_reconstruction_rejects_noncanonical_competition_scopes(bad):
 
 def test_read_only_database_audit_reports_supported_store_integrity(tmp_path):
     import sqlite3
-    from scripts.audit_authorization_provenance import audit_database
+    from omegaplus_engine.data.authorization_provenance_database import audit_database
 
     path = tmp_path / "provenance.sqlite"
     row = persisted_row()
