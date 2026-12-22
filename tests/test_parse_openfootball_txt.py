@@ -75,3 +75,22 @@ def test_non_text_input_rejected():
         pass
     else:
         raise AssertionError("expected TypeError")
+
+
+def test_profile_counts_duplicate_and_conflicting_candidates_without_resolving_them():
+    text = """= Nigeria Premier League 2024/2025
+▪ Matchday 1
+23.08.
+  Home FC v Away FC 1-0
+  Home FC v Away FC 1-0
+▪ Matchday 2
+24.08.
+  Home FC v Away FC 2-0
+  Home FC v Away FC 3-0
+"""
+    _, rows = MODULE.parse_football_txt(text)
+    profile = MODULE.profile_matches(rows)
+    assert profile["duplicate_candidate_groups"] == 2
+    assert profile["duplicate_candidate_rows"] == 4
+    assert profile["conflicting_duplicate_groups"] == 1
+    assert profile["strict_training_eligible_rows"] == 0
