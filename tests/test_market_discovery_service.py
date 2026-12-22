@@ -108,3 +108,19 @@ def test_simple_discovery_does_not_enqueue_training_without_separate_rights(tmp_
     assert len(discoveries) == 2
     assert dispatched == []
     assert registry.pending_training() == ()
+
+
+def test_simple_discovery_refuses_provider_request_without_rights_authorization(tmp_path):
+    class ForbiddenFeed:
+        provider_id = "licensed-feed"
+
+        def fetch_market_offers(self):
+            raise AssertionError("provider must not be called without rights authorization")
+
+    registry = MarketDiscoveryRegistry(tmp_path / "markets-no-auth.sqlite")
+    result = run_discovery_cycle(
+        (ForbiddenFeed(),), registry,
+        policy=DiscoveryPolicy(authorized_providers=frozenset({"licensed-feed"})),
+    )
+    assert result == ()
+    assert registry.list_markets() == ()
