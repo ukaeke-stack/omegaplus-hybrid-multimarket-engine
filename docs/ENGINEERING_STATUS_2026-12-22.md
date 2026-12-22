@@ -290,3 +290,13 @@ No paid services were activated, no new licence agreement was accepted, no uncon
 - Focused reconciliation and benchmark tests passed. Full repository suite: **1,020 passed in 2.39s**. `git diff --check` passed. Ruff was not installed in the isolated environment, so no Ruff result is claimed.
 - This test-only change does not relax identity, timestamp, ambiguity, or point-in-time evidence rules. Strict historical training eligibility remains **zero**.
 - This change is committed to the branch in two sequential file commits; exact-head CI must be verified separately. No merge or deployment is authorized.
+
+
+## Point-in-time evidence boundary regressions — 2026-12-22 continuation
+
+- Added exact-microsecond cutoff coverage: an archive capture is usable at its precise bound and unusable one microsecond before it.
+- Added a daylight-saving fallback regression using the two distinct 01:30 local instants in America/New_York. The later fold is correctly after the earlier capture despite identical wall-clock text.
+- Focused evidence tests: **19 passed**. Full repository suite: **1,022 passed in 2.51s**. `git diff --check` passed.
+- The first DST test attempt exposed an invalid test fixture whose retrieval timestamp preceded its capture. The fixture chronology was corrected; no production code change was needed.
+- These tests verify timestamp semantics only; they do not turn archive captures into first-publication timestamps or relax historical training eligibility.
+- Exact-head GitHub CI verification is pending.
