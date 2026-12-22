@@ -315,6 +315,14 @@ def completed_fixture_to_match_record(
     )
 
 
+def _read_utc_clock(clock: Callable[[], datetime]) -> datetime:
+    """Read and normalize a timezone-aware observation clock."""
+    value = clock()
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("clock must return a timezone-aware datetime")
+    return value.astimezone(timezone.utc)
+
+
 def import_completed_fixtures(
     client: ApiFootballClient,
     store: CanonicalMatchStore,
@@ -330,18 +338,14 @@ def import_completed_fixtures(
         raise ValueError("timezone_name must be a non-empty IANA timezone name")
     if not isinstance(authorization, ProviderAuthorization):
         raise PermissionError("provider rights authorization is required")
-    started = clock()
-    if not isinstance(started, datetime) or started.tzinfo is None or started.utcoffset() is None:
-        raise ValueError("clock must return a timezone-aware datetime")
-    started = started.astimezone(timezone.utc)
+    started = _read_utc_clock(clock)
     authorization.authorize(
         source_name="api-football", competition="*", purpose="collection", at_utc=started
     )
     fixtures = client.fetch_completed_fixtures(date, timezone_name=timezone_name)
-    fetched_at = clock()
-    if not isinstance(fetched_at, datetime) or fetched_at.tzinfo is None or fetched_at.utcoffset() is None:
-        raise ValueError("clock must return a timezone-aware datetime")
-    fetched_at = fetched_at.astimezone(timezone.utc)
+    fetched_at = _read_utc_clock(clock)
+    if fetched_at < started:
+        raise ValueError("fetch clock cannot move backwards")
     prepared = []
     for fixture in fixtures:
         record = completed_fixture_to_match_record(fixture, retrieved_at_utc=fetched_at)
@@ -486,18 +490,14 @@ def import_fixture_observations(
     """Persist fixture observations only under explicit provider rights."""
     if not isinstance(authorization, ProviderAuthorization):
         raise PermissionError("provider rights authorization is required")
-    started = clock()
-    if not isinstance(started, datetime) or started.tzinfo is None or started.utcoffset() is None:
-        raise ValueError("clock must return a timezone-aware datetime")
-    started = started.astimezone(timezone.utc)
+    started = _read_utc_clock(clock)
     authorization.authorize(
         source_name="api-football", competition="*", purpose="collection", at_utc=started
     )
     fixtures = client.fetch_fixtures(date, timezone_name=timezone_name)
-    fetched_at = clock()
-    if not isinstance(fetched_at, datetime) or fetched_at.tzinfo is None or fetched_at.utcoffset() is None:
-        raise ValueError("clock must return a timezone-aware datetime")
-    fetched_at = fetched_at.astimezone(timezone.utc)
+    fetched_at = _read_utc_clock(clock)
+    if fetched_at < started:
+        raise ValueError("fetch clock cannot move backwards")
     prepared = []
     for fixture in fixtures:
         record = fixture_to_record(fixture, retrieved_at_utc=fetched_at)
