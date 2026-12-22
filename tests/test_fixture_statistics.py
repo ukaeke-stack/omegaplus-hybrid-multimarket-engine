@@ -254,3 +254,46 @@ def test_import_rejects_unbounded_duplicate_or_invalid_fixture_ids():
             import_fixture_statistics(Client(), store, [True])
     finally:
         store.close()
+
+
+def test_statistics_ingestion_requires_rights_authorization_before_provider_call():
+    class Client:
+        def fetch_fixture_statistics(self, *args, **kwargs):
+            raise AssertionError("provider must not be called without rights authorization")
+
+    store = FixtureStatisticsStore()
+    try:
+        with pytest.raises(PermissionError, match="authorization is required"):
+            import_fixture_statistics(
+                Client(), store, [1], competition_by_fixture={1: "Example League"}
+            )
+        assert store.observation_count() == 0
+    finally:
+        store.close()
+
+
+def test_statistics_ingestion_rejects_competition_scope_before_provider_call():
+    class Client:
+        def fetch_fixture_statistics(self, *args, **kwargs):
+            raise AssertionError("provider must not be called outside rights scope")
+
+    authorization = ProviderAuthorization(
+        source_name="api-football", approval_reference="test-approval",
+        rights_review_reference="test-review", terms_version="test-terms",
+        effective_from_utc=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        effective_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
+        approved_competitions=frozenset({"Other League"}),
+        permitted_purposes=frozenset({"collection", "retention"}),
+        reviewer_id="test-reviewer",
+        reviewed_at_utc=datetime(2025, 12, 31, tzinfo=timezone.utc),
+    )
+    store = FixtureStatisticsStore()
+    try:
+        with pytest.raises(PermissionError, match="outside the approved rights scope"):
+            import_fixture_statistics(
+                Client(), store, [1], authorization=authorization,
+                competition_by_fixture={1: "Example League"},
+            )
+        assert store.observation_count() == 0
+    finally:
+        store.close()
