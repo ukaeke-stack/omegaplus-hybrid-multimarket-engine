@@ -500,7 +500,9 @@ def import_fixture_observations(
         prepared.append(record)
     new_count = reused_count = 0
     for record in prepared:
-        result = store.record_observation(record)
+        result = store.record_observation(
+            record, authorization=authorization, authorized_at_utc=fetched_at,
+        )
         if result.get("status") == "observation_recorded":
             new_count += 1
         elif result.get("status") == "existing_observation_reused":
