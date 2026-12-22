@@ -79,3 +79,56 @@ def test_reconstruction_rejects_noncanonical_competition_scopes(bad):
     row["approved_competitions_json"] = bad
     with pytest.raises(ValueError, match="sorted unique|invalid JSON"):
         reconstruct_authorization_fingerprint(row)
+
+
+def test_read_only_database_audit_reports_supported_store_integrity(tmp_path):
+    import sqlite3
+    from scripts.audit_authorization_provenance import audit_database
+
+    path = tmp_path / "provenance.sqlite"
+    row = persisted_row()
+    db = sqlite3.connect(path)
+    db.execute("""CREATE TABLE match_observations (
+        source TEXT, approval_reference TEXT, rights_review_reference TEXT,
+        authorization_valid_from_utc TEXT, authorization_valid_until_utc TEXT,
+        terms_version TEXT, reviewer_id TEXT, reviewed_at_utc TEXT,
+        authorization_fingerprint TEXT, approved_competitions_json TEXT,
+        permitted_purposes_json TEXT
+    )""")
+    db.execute(
+        "INSERT INTO match_observations VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        tuple(row[field] for field in (
+            "source", "approval_reference", "rights_review_reference",
+            "authorization_valid_from_utc", "authorization_valid_until_utc",
+            "terms_version", "reviewer_id", "reviewed_at_utc",
+            "authorization_fingerprint", "approved_competitions_json",
+            "permitted_purposes_json",
+        )),
+    )
+    db.commit()
+    db.close()
+
+    result = audit_database(path)
+    assert result["status"] == "clean"
+    assert result["stores_audited"] == 1
+    assert result["stores"]["match_observations"]["authorized_valid"] == 1
+    assert result["stores"]["fixture_observations"]["status"] == "not_present"
+
+
+def test_read_only_database_audit_does_not_mutate_database(tmp_path):
+    import sqlite3
+    from scripts.audit_authorization_provenance import audit_database
+
+    path = tmp_path / "legacy.sqlite"
+    db = sqlite3.connect(path)
+    db.execute("CREATE TABLE fixture_observations (source TEXT)")
+    db.execute("INSERT INTO fixture_observations VALUES ('api-football')")
+    db.commit()
+    db.close()
+
+    result = audit_database(path)
+    assert result["status"] == "clean"
+    db = sqlite3.connect(path)
+    assert db.execute("SELECT COUNT(*) FROM fixture_observations").fetchone()[0] == 1
+    assert db.execute("PRAGMA table_info(fixture_observations)").fetchall() == [(0, "source", "TEXT", 0, None, 0)]
+    db.close()
