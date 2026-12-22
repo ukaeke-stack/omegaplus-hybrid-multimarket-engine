@@ -72,3 +72,39 @@ def test_tolerance_must_be_non_negative_integer():
         audit_fixture_observations([], kickoff_tolerance_minutes=-1)
     with pytest.raises(ValueError):
         audit_fixture_observations([], kickoff_tolerance_minutes=True)
+
+
+
+def test_identity_changes_under_same_provider_fixture_id_are_flagged():
+    changed_home = row(
+        fingerprint="sha256:identity-two",
+        home_team="Different Home FC",
+        retrieved_at_utc="2026-12-18T12:00:00Z",
+    )
+    changed_competition = row(
+        fingerprint="sha256:identity-three",
+        competition="Different League",
+        retrieved_at_utc="2026-12-18T13:00:00Z",
+    )
+    report = audit_fixture_observations([row(), changed_home, changed_competition])
+    conflicts = [
+        finding for finding in report["findings"]
+        if finding["code"] == "fixture_identity_field_conflict"
+    ]
+    assert {(item["field"], item["fixture_id"]) for item in conflicts} == {
+        ("home_team", "api-football:123"),
+        ("competition", "api-football:123"),
+    }
+    assert report["status"] == "review_required"
+    assert report["mutations_performed"] == 0
+
+
+def test_identity_comparison_normalizes_case_and_repeated_whitespace():
+    revised = row(
+        fingerprint="sha256:normalized-two",
+        competition="  npfl  ",
+        home_team=" HOME   ",
+        away_team="Away",
+        retrieved_at_utc="2026-12-18T11:00:00Z",
+    )
+    assert audit_fixture_observations([row(), revised])["status"] == "clean"
