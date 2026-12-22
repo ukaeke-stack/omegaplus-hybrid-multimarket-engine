@@ -7,6 +7,7 @@ from omegaplus_engine.markets.capture import (
     ProviderMarketSnapshot,
     ProviderObservationBatch,
     ProviderObservationRecord,
+    capture_provider_observation_batch,
 )
 from omegaplus_engine.markets.discovery import DiscoveryPolicy, ProviderMarketOffer
 from omegaplus_engine.markets.polling import ProviderPollingRegistry
@@ -95,3 +96,63 @@ def test_stale_snapshot_is_quarantined_before_any_evidence_is_persisted(tmp_path
     assert ledger.observations_as_of(now) == []
     assert discovery.list_markets() == ()
     assert polling.health("approved-feed")["quarantine_reason"] == "ValueError"
+
+
+def test_capture_persists_only_with_competition_scoped_shared_authorization(tmp_path):
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    ledger = ObservationLedger(tmp_path / "authorized-capture.sqlite")
+    authorization = ProviderAuthorization(
+        source_name="approved-feed", approval_reference="approval:capture",
+        rights_review_reference="review:capture", terms_version="terms-v1",
+        effective_from_utc=now - timedelta(minutes=1),
+        effective_until_utc=now + timedelta(hours=1),
+        approved_competitions=frozenset({"NPFL"}),
+        permitted_purposes=frozenset({"collection", "retention"}),
+        reviewer_id="reviewer-1", reviewed_at_utc=now - timedelta(minutes=2),
+    )
+    batch = ProviderObservationBatch(
+        provider_id="approved-feed", source_endpoint="https://feed.example.test/markets",
+        observed_at_utc=now, raw_payload=b'{"markets":[{"id":"market-1"}]}',
+        records=(ProviderObservationRecord("market-1", competition="NPFL"),),
+        collector_version="capture-test", response_status=200,
+        response_headers={"content-type": "application/json"},
+    )
+
+    ids = capture_provider_observation_batch(
+        batch, ledger, authorization=authorization,
+        authorized_providers=frozenset({"approved-feed"}), captured_at_utc=now,
+    )
+
+    assert len(ids) == 1
+    row = ledger.observations_as_of(now)[0]
+    assert row["approval_reference"] == "approval:capture"
+    assert row["rights_review_reference"] == "review:capture"
+
+
+def test_capture_rejects_unapproved_competition_without_ledger_write(tmp_path):
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    ledger = ObservationLedger(tmp_path / "unauthorized-capture.sqlite")
+    authorization = ProviderAuthorization(
+        source_name="approved-feed", approval_reference="approval:capture",
+        rights_review_reference="review:capture", terms_version="terms-v1",
+        effective_from_utc=now - timedelta(minutes=1),
+        effective_until_utc=now + timedelta(hours=1),
+        approved_competitions=frozenset({"NPFL"}),
+        permitted_purposes=frozenset({"collection", "retention"}),
+        reviewer_id="reviewer-1", reviewed_at_utc=now - timedelta(minutes=2),
+    )
+    batch = ProviderObservationBatch(
+        provider_id="approved-feed", source_endpoint="https://feed.example.test/markets",
+        observed_at_utc=now, raw_payload=b'{"markets":[{"id":"market-1"}]}',
+        records=(ProviderObservationRecord("market-1", competition="Unapproved League"),),
+        collector_version="capture-test", response_status=200,
+        response_headers={"content-type": "application/json"},
+    )
+
+    import pytest
+    with pytest.raises(PermissionError, match="outside the approved rights scope"):
+        capture_provider_observation_batch(
+            batch, ledger, authorization=authorization,
+            authorized_providers=frozenset({"approved-feed"}), captured_at_utc=now,
+        )
+    assert ledger.observations_as_of(now) == []
