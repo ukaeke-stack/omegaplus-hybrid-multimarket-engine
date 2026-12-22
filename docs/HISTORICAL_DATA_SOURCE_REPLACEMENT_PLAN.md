@@ -1076,3 +1076,9 @@ documentation; synthetic test approvals are not real source clearance.
 The strict historical training eligibility count remains **zero**. These
 changes strengthen future collection controls but do not create retrospective
 availability evidence or authorize any previously screened provider.
+
+## Worker-level provider-rights enforcement update (2026-12-22)
+
+The autonomous API-Football statistics backfill worker now requires an injected, human-reviewed `ProviderAuthorization` object before it can make a provider request. For each selected fixture it resolves the competition from the canonical match observation and checks both `collection` and `retention` scope against the exact provider identifier, competition and current UTC time. Retention is checked again after the response arrives and before persistence. Missing authorization returns `rights_authorization_required`; a scope mismatch fails closed and is quarantined for review. Unit tests use clearly synthetic authorizations only; these do not authorize production data use.
+
+This is not yet repository-wide enforcement. The results backfill worker, one-shot ingestion/statistics CLIs, and other direct API-Football call paths still require equivalent rights gates. In particular, the results worker currently requests date-wide pages rather than competition-scoped pages, so a future authorization migration must first add competition-scoped provider requests or otherwise prove the entire response is within the approved scope. Do not treat the worker change as clearance to enable API-Football collection. No real provider authorization has been supplied, and strict historical training eligibility remains zero.
