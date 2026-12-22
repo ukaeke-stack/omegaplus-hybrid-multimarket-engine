@@ -136,7 +136,14 @@ def test_fetch_source_rejects_credentials_query_and_wrong_host():
 
 
 def test_fetch_source_rejects_cross_host_redirect(monkeypatch):
+    class FakeHeaders:
+        def get(self, name):
+            return None
+        def get_content_type(self):
+            return "text/plain"
+
     class FakeResponse:
+        headers = FakeHeaders()
         def __enter__(self):
             return self
         def __exit__(self, *args):
@@ -227,3 +234,97 @@ def test_fetch_source_rejects_html_and_oversized_content_length(monkeypatch):
         assert "Content-Length" in str(exc)
     else:
         raise AssertionError("oversized declared source must be rejected")
+
+
+
+def test_fetch_source_rejects_same_host_path_redirect(monkeypatch):
+    class FakeHeaders:
+        def get(self, name):
+            return "5" if name == "Content-Length" else None
+        def get_content_type(self):
+            return "text/plain"
+
+    class FakeResponse:
+        headers = FakeHeaders()
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def getcode(self):
+            return 200
+        def geturl(self):
+            return "https://raw.githubusercontent.com/openfootball/world/other/file.txt"
+        def read(self, size):
+            return b"test\n"
+
+    monkeypatch.setattr(MODULE.urllib.request, "urlopen", lambda *a, **k: FakeResponse())
+    try:
+        MODULE.fetch_source(
+            "https://raw.githubusercontent.com/openfootball/world/pinned/file.txt"
+        )
+    except ValueError as exc:
+        assert "exact pinned URL" in str(exc)
+    else:
+        raise AssertionError("same-host path redirect must be rejected")
+
+
+def test_fetch_source_rejects_oversized_declared_content_length(monkeypatch):
+    class FakeHeaders:
+        def get(self, name):
+            return str(MODULE.MAX_SOURCE_BYTES + 1) if name == "Content-Length" else None
+        def get_content_type(self):
+            return "text/plain"
+
+    class FakeResponse:
+        headers = FakeHeaders()
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def getcode(self):
+            return 200
+        def geturl(self):
+            return "https://raw.githubusercontent.com/openfootball/world/pinned/file.txt"
+        def read(self, size):
+            raise AssertionError("oversized response must be rejected before reading")
+
+    monkeypatch.setattr(MODULE.urllib.request, "urlopen", lambda *a, **k: FakeResponse())
+    try:
+        MODULE.fetch_source(
+            "https://raw.githubusercontent.com/openfootball/world/pinned/file.txt"
+        )
+    except ValueError as exc:
+        assert "Content-Length" in str(exc)
+    else:
+        raise AssertionError("oversized response must be rejected")
+
+
+def test_fetch_source_rejects_unexpected_content_type(monkeypatch):
+    class FakeHeaders:
+        def get(self, name):
+            return None
+        def get_content_type(self):
+            return "text/html"
+
+    class FakeResponse:
+        headers = FakeHeaders()
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def getcode(self):
+            return 200
+        def geturl(self):
+            return "https://raw.githubusercontent.com/openfootball/world/pinned/file.txt"
+        def read(self, size):
+            return b"<html>not data</html>"
+
+    monkeypatch.setattr(MODULE.urllib.request, "urlopen", lambda *a, **k: FakeResponse())
+    try:
+        MODULE.fetch_source(
+            "https://raw.githubusercontent.com/openfootball/world/pinned/file.txt"
+        )
+    except ValueError as exc:
+        assert "unexpected content type" in str(exc)
+    else:
+        raise AssertionError("HTML response must be rejected")
