@@ -20,7 +20,7 @@ _TABLES = (
 def audit_database(path: Path) -> dict[str, Any]:
     if not path.is_file():
         raise FileNotFoundError(f"database file does not exist: {path}")
-    connection = sqlite3.connect(f"file:{path.resolve()}?mode=ro", uri=True)
+    connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
     connection.row_factory = sqlite3.Row
     try:
         present = {
