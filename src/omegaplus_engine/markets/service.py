@@ -19,8 +19,8 @@ from .polling import ProviderPollingRegistry
 from .provider_sources import FailureDisposition, classify_provider_failure
 from .provider_candidate_registry import ProviderCandidateRegistry
 from omegaplus_engine.data.observation_ledger import ObservationLedger
+from omegaplus_engine.data.provider_authorization import ProviderAuthorization
 from .capture import (
-    CaptureAuthorization,
     ProviderMarketSnapshot,
     capture_provider_observation_batch,
 )
@@ -193,7 +193,7 @@ def run_scheduled_discovery_cycle(
     provider_request_timeout_seconds: float = 20.0,
     clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     observation_ledger: ObservationLedger | None = None,
-    capture_authorizations: dict[str, CaptureAuthorization] | None = None,
+    capture_authorizations: dict[str, ProviderAuthorization] | None = None,
     provider_candidate_registry: ProviderCandidateRegistry | None = None,
 ) -> ScheduledDiscoveryResult:
     """Poll due, allowlisted adapters; quarantine integrity failures.
