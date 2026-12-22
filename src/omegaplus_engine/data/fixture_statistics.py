@@ -395,7 +395,10 @@ def import_fixture_statistics(
         if len(records) != 2:
             partial += 1
         for record in records:
-            counts = store.record_team_statistics(record)
+            counts = store.record_team_statistics(
+                record, authorization=authorization,
+                competition=competition_by_fixture[fixture_id].strip(),
+            )
             inserted += counts["observations_new"]
             reused += counts["observations_reused"]
     return {
