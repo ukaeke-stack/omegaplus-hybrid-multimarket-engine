@@ -90,7 +90,8 @@ class CanonicalMatchStore:
                 reviewed_at_utc TEXT,
                 authorization_fingerprint TEXT,
                 approved_competitions_json TEXT,
-                permitted_purposes_json TEXT TEXT NOT NULL DEFAULT
+                permitted_purposes_json TEXT,
+                inserted_at_utc TEXT NOT NULL DEFAULT
                     (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
             );
             CREATE INDEX IF NOT EXISTS idx_match_observations_match_source
