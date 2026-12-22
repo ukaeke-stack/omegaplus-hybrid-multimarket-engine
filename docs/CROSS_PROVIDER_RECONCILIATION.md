@@ -10,6 +10,7 @@ into a canonical or training dataset.
   identities must differ.
 - Provider-local match IDs must be unique within each batch.
 - Kickoff and retrieval timestamps must be timezone-aware.
+- Season identity is optional at ingestion, but when supplied it must match exactly after case/separator normalization. A known season never matches an unknown season; season is never inferred from kickoff dates.
 - Retrieval timestamps cannot precede kickoff; equality is accepted for boundary records.
 - Malformed records, boolean/non-integer/negative goal values, and invalid
   tolerance types fail closed.
@@ -45,7 +46,9 @@ provider's result is correct or that its publication time is known.
 ## Limitations
 
 Competition identity supports explicit global and provider-scoped aliases through
-`CompetitionMapping`; unreviewed labels remain unchanged. Season-aware
-competition identity remains a future extension. The module compares two batches
+`CompetitionMapping`; unreviewed labels remain unchanged. Fixture matching also
+includes the explicit season field when available. Missing season is not treated
+as a wildcard, preventing same-team/same-competition fixtures from different
+seasons from being reconciled. Season values are not inferred from kickoff dates. The module compares two batches
 and does not claim dataset completeness, verify result truth, or establish
 point-in-time availability.
