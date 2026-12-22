@@ -98,3 +98,15 @@ These controls are necessary but not sufficient to establish a production traini
 ## Safety and deployment status
 
 No paid services were activated, no new licence agreement was accepted, no unconnected account was accessed, no secret was exposed, no wager was placed and no production deployment occurred. No historical model was trained or promoted. The strict training-eligibility count remains zero.
+
+
+## External checkpoint anchor implementation — 2026-12-22 continuation
+
+- Added a portable JSON export of the latest clean observation-ledger checkpoint and a verifier that compares the external manifest with the latest internally verified checkpoint.
+- Export uses a temporary file, flush/fsync and atomic replacement. It refuses stale or tampered ledgers and prevents the resolved destination path from overwriting the source database.
+- The CLI exposes mutually exclusive `--export-anchor` and `--verify-anchor` operations; default remains read-only verification.
+- Manifest verification rejects unexpected/missing fields, booleans masquerading as integer counters, negative counters, malformed SHA-256 digests and invalid previous-checkpoint digest values.
+- Regression tests cover successful round-trip, tampering, stale-ledger refusal, destination/database collision and malformed manifest values.
+- CI on intermediate commit `a6c4e422` passed with 914 tests. A later regression test then exposed that the first attempted resolved-path guard had not actually been applied to the implementation; the exact failing test was `test_external_anchor_destination_cannot_overwrite_ledger_database`. The guard was corrected in commit `54ff681`. Further manifest validation and tests were added in commits `da63a64` and `91c3883`.
+- The latest branch head is expected to be checked independently; do not treat earlier passing runs as proof for the latest commits. The previous exact-head failure is a known, localized regression and is not hidden.
+- External manifests only become meaningful trust anchors when copied to an independently controlled storage/account with suitable access controls and retention. Storing the JSON beside the database under the same attacker permissions does not provide independent protection.
