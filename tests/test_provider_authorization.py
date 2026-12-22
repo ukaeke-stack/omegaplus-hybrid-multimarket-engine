@@ -221,3 +221,18 @@ def test_competition_scopes_are_trimmed_before_authorization():
 def test_rejects_duplicate_competitions_after_normalization():
     with pytest.raises(ValueError, match="duplicate normalized"):
         authorization(approved_competitions=frozenset({"NPFL", " NPFL "}))
+
+
+@pytest.mark.parametrize("source,competition", [
+    ("", "ENG-PREMIER-LEAGUE"),
+    ("ExampleProvider", ""),
+    ("ExampleProvider", "   "),
+])
+def test_authorize_rejects_blank_request_scope(source, competition):
+    with pytest.raises(PermissionError):
+        authorization().authorize(
+            source_name=source,
+            competition=competition,
+            purpose="collection",
+            at_utc=START,
+        )
