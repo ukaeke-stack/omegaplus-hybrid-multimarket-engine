@@ -123,7 +123,10 @@ class CanonicalMatchStore:
             payload["match_id"], payload["kickoff_utc"], payload["competition"],
             payload["home_team"], payload["away_team"], payload["home_goals"],
             payload["away_goals"], payload["source"], payload["retrieved_at_utc"],
-            fingerprint,
+            fingerprint, payload.get("approval_reference"),
+            payload.get("rights_review_reference"),
+            payload.get("authorization_valid_from_utc"),
+            payload.get("authorization_valid_until_utc"),
         )
         with self._lock:
             self._connection.execute("BEGIN IMMEDIATE")
