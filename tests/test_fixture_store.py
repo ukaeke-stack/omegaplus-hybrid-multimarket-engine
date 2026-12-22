@@ -76,6 +76,7 @@ def test_fixture_store_preserves_status_corrections():
 
 def test_fixture_importer_persists_all_statuses():
     from omegaplus_engine.data.api_football import import_fixture_observations
+    from omegaplus_engine.data.provider_authorization import ProviderAuthorization
 
     class Client:
         def fetch_fixtures(self, date, *, timezone_name):
@@ -89,7 +90,16 @@ def test_fixture_importer_persists_all_statuses():
     store = CanonicalFixtureStore()
     try:
         result = import_fixture_observations(
-            Client(), store, "2026-12-18", retrieved_at_utc=NOW
+            Client(), store, "2026-12-18", retrieved_at_utc=NOW,
+            authorization=ProviderAuthorization(
+                source_name="api-football", approval_reference="test-approval",
+                rights_review_reference="test-review", terms_version="test-terms",
+                effective_from_utc=NOW - timedelta(days=1),
+                effective_until_utc=NOW + timedelta(days=365),
+                approved_competitions=frozenset({"*"}),
+                permitted_purposes=frozenset({"collection", "retention"}),
+                reviewer_id="test-reviewer", reviewed_at_utc=NOW - timedelta(days=2),
+            ),
         )
         assert result["provider_fixtures_received"] == 2
         assert result["fixture_observations_persisted_or_reused"] == 2
