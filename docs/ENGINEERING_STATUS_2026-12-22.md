@@ -160,3 +160,20 @@ No paid services were activated, no new licence agreement was accepted, no uncon
 - Refreshed the live PR and workflow queue before this continuation. PR #765 remains open, draft, unmerged and undeployed.
 - On the then-current head `ba7e1476bce5a30548206f194c250283852f2967`, Python CI run `51018277380` completed successfully and MODEL-12 runs `51018277348` and `51018273301` also completed successfully. This confirms the prior documentation head's checks are no longer queued.
 - The new source-evaluation document is committed separately; its own exact-head CI must complete before claiming the new head is green.
+
+
+## OpenFootball Nigeria four-season pinned pilot — 2026-12-22
+
+- Added a CC0-1.0 source manifest pinned to OpenFootball/world commit `527fc5426e4d0d1156b5d485bc567b827656ba3d`, with four immutable NPFL season paths and Git object SHA-1 checks.
+- Added a bounded acquisition/profiling script. It verifies Git blob identity before parsing, preserves raw bytes separately from parsed JSON, records SHA-256 for each raw source, and refuses canonical-store promotion.
+- First completed workflow run 51036098798 succeeded. The acquisition step ran 14 tests and acquired all four sources:
+  - 2007-08: 379 rows; 379 dated; no kickoff times.
+  - 2008-09: 380 rows; 380 dated; no kickoff times.
+  - 2018-19: 279 rows; 279 dated and timed.
+  - 2022-23: 195 rows; 195 dated and timed.
+  - Total: 1,233 parsed rows; zero duplicate candidate groups in this four-season sample.
+- All four source Git blob hashes verified. SHA-256 digests and raw byte counts were recorded in the workflow artifact. Artifact ID 17537511533, 30-day retention.
+- The source does not provide an IANA timezone for its kickoff clocks or per-match first-result-publication timestamps. Strict training-eligible rows therefore remain **zero**. This archive is useful for historical NPFL coverage and parser/profile testing, not point-in-time model training.
+- Additional HTTP hardening now rejects credentials, non-HTTPS or lookalike hosts, changed redirect paths, unexpected response content types and oversized declared bodies. Regression tests were added for same-host redirect manipulation, HTML responses and oversized Content-Length.
+- Python CI on prior exact head `9dd6ac6010d9b181e655092354cbe12342136a77` passed **930 tests**. The additional HTTP-hardening tests are pending exact-head CI verification on the newer head; do not count them as passed yet.
+- No source records were merged into canonical storage, no model was trained, and PR #765 remains draft/unmerged/undeployed.
