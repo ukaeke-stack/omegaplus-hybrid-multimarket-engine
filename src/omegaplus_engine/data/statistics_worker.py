@@ -348,11 +348,16 @@ class StatisticsBackfillWorker:
                         self.state.record(fixture_id, status="complete", now=now)
                     continue
                 if self.state.is_due(fixture_id, now=now):
-                    match = next((
+                    matching_observations = [
                         row for row in observations
                         if row.get("match_id") == f"api-football:{fixture_id}"
                         and row.get("source") == "api-football"
-                    ), None)
+                    ]
+                    match = max(
+                        matching_observations,
+                        key=lambda row: str(row.get("retrieved_at_utc", "")),
+                        default=None,
+                    )
                     competition = match.get("competition") if match else None
                     if not isinstance(competition, str) or not competition.strip():
                         raise PermissionError("fixture competition is missing; statistics capture refused")
