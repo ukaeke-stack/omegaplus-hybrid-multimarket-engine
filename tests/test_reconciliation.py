@@ -336,3 +336,32 @@ def test_overlapping_candidate_component_is_stable_under_all_small_input_permuta
                 expected = observed
             else:
                 assert observed == expected
+
+def test_dst_fallback_fold_is_compared_as_absolute_instant():
+    from zoneinfo import ZoneInfo
+
+    local = ZoneInfo("America/New_York")
+    first_0130 = datetime(2024, 11, 3, 1, 30, tzinfo=local, fold=0)
+    second_0130 = datetime(2024, 11, 3, 1, 30, tzinfo=local, fold=1)
+    left = match("a-dst-fold", "a", kickoff=first_0130)
+    right = match("b-dst-fold", "b", kickoff=second_0130)
+    result = reconcile_provider_records(
+        [left], [right], kickoff_tolerance=timedelta(minutes=30)
+    )
+    assert result.matched == ()
+    assert result.unmatched_left_ids == ("a-dst-fold",)
+    assert result.unmatched_right_ids == ("b-dst-fold",)
+
+
+def test_retrieval_before_kickoff_across_dst_fold_is_rejected():
+    from zoneinfo import ZoneInfo
+
+    local = ZoneInfo("America/New_York")
+    first_0130 = datetime(2024, 11, 3, 1, 30, tzinfo=local, fold=0)
+    second_0130 = datetime(2024, 11, 3, 1, 30, tzinfo=local, fold=1)
+    bad = MatchRecord(
+        "a-dst-retrieval", second_0130, "Ligue 1", "Paris SG", "Lyon",
+        2, 1, "a", first_0130,
+    )
+    with pytest.raises(ValueError, match="cannot precede kickoff_utc"):
+        reconcile_provider_records([bad], [match("b-dst-retrieval", "b", kickoff=second_0130)])
