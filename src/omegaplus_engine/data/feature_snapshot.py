@@ -37,9 +37,10 @@ def _required_text(value: object, field: str) -> str:
 
 
 _FORBIDDEN_FEATURE_KEYS = {
-    "target_over_2_5", "target", "label", "outcome", "result",
-    "score", "full_time_score", "ft_result", "home_goals",
-    "away_goals", "total_goals",
+    "targetover25", "target", "label", "outcome", "result",
+    "score", "fulltimescore", "ftscore", "ftresult", "finalscore",
+    "homegoals", "awaygoals", "totalgoals", "homescore", "awayscore",
+    "fulltimeresult", "matchresult", "matchscore",
 }
 
 
@@ -47,7 +48,8 @@ def _reject_outcome_fields(value: object, field: str) -> None:
     """Reject outcome/label fields even when nested inside feature objects."""
     if isinstance(value, Mapping):
         for key, item in value.items():
-            if isinstance(key, str) and key.casefold() in _FORBIDDEN_FEATURE_KEYS:
+            normalized_key = "".join(character for character in key.casefold() if character.isalnum()) if isinstance(key, str) else ""
+            if normalized_key in _FORBIDDEN_FEATURE_KEYS:
                 raise ValueError(f"{field}.{key} contains a forbidden outcome or label field")
             _reject_outcome_fields(item, f"{field}.{key}")
     elif isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
