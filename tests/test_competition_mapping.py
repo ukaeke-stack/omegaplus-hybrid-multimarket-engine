@@ -23,3 +23,20 @@ def test_rejects_empty_names_and_provider_scope():
         mapping.add(" ", "EPL")
     with pytest.raises(ValueError, match="provider scope"):
         mapping.add("PL", "EPL", provider=" ")
+
+
+@pytest.mark.parametrize("provider", ["", "   ", 7, None])
+def test_invalid_provider_scope_is_rejected(provider):
+    mapping = CompetitionMapping()
+    if provider is None:
+        # None is the supported global scope.
+        mapping.add("League A", "Canonical League", provider=provider)
+    else:
+        with pytest.raises(ValueError, match="provider scope"):
+            mapping.add("League A", "Canonical League", provider=provider)
+
+
+def test_provider_scope_is_case_insensitive():
+    mapping = CompetitionMapping()
+    mapping.add("League A", "Canonical League", provider="Provider-X")
+    assert mapping.resolve("League A", provider="provider-x") == "Canonical League"
