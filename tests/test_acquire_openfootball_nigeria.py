@@ -158,7 +158,7 @@ def test_fetch_source_rejects_cross_host_redirect(monkeypatch):
     monkeypatch.setattr(MODULE.urllib.request, "urlopen", lambda *a, **k: FakeResponse())
     try:
         MODULE.fetch_source(
-            "https://raw.githubusercontent.com/openfootball/world/pinned/file.txt"
+            "https://raw.githubusercontent.com/openfootball/world/527fc5426e4d0d1156b5d485bc567b827656ba3d/africa/nigeria/2007-08_ng1.txt"
         )
     except ValueError as exc:
         assert "redirected outside" in str(exc)
@@ -253,14 +253,14 @@ def test_fetch_source_rejects_same_host_path_redirect(monkeypatch):
         def getcode(self):
             return 200
         def geturl(self):
-            return "https://raw.githubusercontent.com/openfootball/world/other/file.txt"
+            return "https://raw.githubusercontent.com/openfootball/world/527fc5426e4d0d1156b5d485bc567b827656ba3d/africa/nigeria/other.txt"
         def read(self, size):
             return b"test\n"
 
     monkeypatch.setattr(MODULE.urllib.request, "urlopen", lambda *a, **k: FakeResponse())
     try:
         MODULE.fetch_source(
-            "https://raw.githubusercontent.com/openfootball/world/pinned/file.txt"
+            "https://raw.githubusercontent.com/openfootball/world/527fc5426e4d0d1156b5d485bc567b827656ba3d/africa/nigeria/2007-08_ng1.txt"
         )
     except ValueError as exc:
         assert "exact pinned URL" in str(exc)
@@ -284,14 +284,14 @@ def test_fetch_source_rejects_oversized_declared_content_length(monkeypatch):
         def getcode(self):
             return 200
         def geturl(self):
-            return "https://raw.githubusercontent.com/openfootball/world/pinned/file.txt"
+            return "https://raw.githubusercontent.com/openfootball/world/527fc5426e4d0d1156b5d485bc567b827656ba3d/africa/nigeria/2007-08_ng1.txt"
         def read(self, size):
             raise AssertionError("oversized response must be rejected before reading")
 
     monkeypatch.setattr(MODULE.urllib.request, "urlopen", lambda *a, **k: FakeResponse())
     try:
         MODULE.fetch_source(
-            "https://raw.githubusercontent.com/openfootball/world/pinned/file.txt"
+            "https://raw.githubusercontent.com/openfootball/world/527fc5426e4d0d1156b5d485bc567b827656ba3d/africa/nigeria/2007-08_ng1.txt"
         )
     except ValueError as exc:
         assert "Content-Length" in str(exc)
@@ -315,14 +315,14 @@ def test_fetch_source_rejects_unexpected_content_type(monkeypatch):
         def getcode(self):
             return 200
         def geturl(self):
-            return "https://raw.githubusercontent.com/openfootball/world/pinned/file.txt"
+            return "https://raw.githubusercontent.com/openfootball/world/527fc5426e4d0d1156b5d485bc567b827656ba3d/africa/nigeria/2007-08_ng1.txt"
         def read(self, size):
             return b"<html>not data</html>"
 
     monkeypatch.setattr(MODULE.urllib.request, "urlopen", lambda *a, **k: FakeResponse())
     try:
         MODULE.fetch_source(
-            "https://raw.githubusercontent.com/openfootball/world/pinned/file.txt"
+            "https://raw.githubusercontent.com/openfootball/world/527fc5426e4d0d1156b5d485bc567b827656ba3d/africa/nigeria/2007-08_ng1.txt"
         )
     except ValueError as exc:
         assert "unexpected content type" in str(exc)
@@ -395,3 +395,35 @@ def test_failed_refresh_invalidates_previous_completion_marker(tmp_path, monkeyp
 
     assert not marker.exists()
     assert (output / "raw" / "2007-08.txt").read_bytes() == b"first-season"
+
+
+def test_atomic_write_failure_preserves_previous_file_and_cleans_temp(tmp_path, monkeypatch):
+    target = tmp_path / "artifact.json"
+    target.write_bytes(b"previous-complete-value")
+
+    def fail_replace(source, destination):
+        raise OSError("simulated atomic replace failure")
+
+    monkeypatch.setattr(MODULE.os, "replace", fail_replace)
+    try:
+        MODULE.atomic_write(target, b"new-value")
+    except OSError as exc:
+        assert "simulated atomic replace failure" in str(exc)
+    else:
+        raise AssertionError("replace failure should propagate")
+
+    assert target.read_bytes() == b"previous-complete-value"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["artifact.json"]
+
+
+def test_fetch_source_rejects_nonseason_archive_path():
+    url = (
+        "https://raw.githubusercontent.com/openfootball/world/"
+        "527fc5426e4d0d1156b5d485bc567b827656ba3d/africa/nigeria/not-a-season.txt"
+    )
+    try:
+        MODULE.fetch_source(url)
+    except ValueError as exc:
+        assert "Nigeria season path" in str(exc)
+    else:
+        raise AssertionError("non-season archive path must be rejected")
