@@ -19,6 +19,18 @@ from omegaplus_engine.data.match_store import CanonicalMatchStore
 NOW = datetime(2026, 12, 18, 20, tzinfo=timezone.utc)
 
 
+def rights_authorization():
+    return ProviderAuthorization(
+        source_name="api-football", approval_reference="test-approval",
+        rights_review_reference="test-review", terms_version="test-terms",
+        effective_from_utc=NOW - timedelta(days=1),
+        effective_until_utc=NOW + timedelta(days=365),
+        approved_competitions=frozenset({"*"}),
+        permitted_purposes=frozenset({"collection", "retention"}),
+        reviewer_id="test-reviewer", reviewed_at_utc=NOW - timedelta(days=2),
+    )
+
+
 def fixture(status="FT", home=2, away=1, fixture_id=987):
     return {
         "fixture": {
@@ -315,7 +327,7 @@ def test_results_import_records_immutable_run_and_quality_report():
     try:
         result = import_completed_fixtures(
             Client(), store, "2026-12-18",
-            retrieved_at_utc=NOW, run_ledger=ledger,
+            retrieved_at_utc=NOW, run_ledger=ledger, authorization=rights_authorization(),
         )
         assert result["completed_results_new"] == 1
         assert result["completed_results_reused"] == 0
@@ -343,11 +355,11 @@ def test_repeated_results_import_reuses_observation_but_records_new_run():
     try:
         first = import_completed_fixtures(
             Client(), store, "2026-12-18",
-            retrieved_at_utc=NOW, run_ledger=ledger,
+            retrieved_at_utc=NOW, run_ledger=ledger, authorization=rights_authorization(),
         )
         second = import_completed_fixtures(
             Client(), store, "2026-12-18",
-            retrieved_at_utc=NOW, run_ledger=ledger,
+            retrieved_at_utc=NOW, run_ledger=ledger, authorization=rights_authorization(),
         )
         assert first["completed_results_new"] == 1
         assert second["completed_results_reused"] == 1
@@ -371,7 +383,8 @@ def test_completed_results_import_passes_explicit_timezone_to_provider():
     store = CanonicalMatchStore()
     try:
         result = import_completed_fixtures(
-            client, store, "2026-12-18", timezone_name="Europe/London"
+            client, store, "2026-12-18", timezone_name="Europe/London",
+            authorization=rights_authorization(),
         )
         assert client.requested_timezone == "Europe/London"
         assert result["provider_fixtures_received"] == 0
@@ -388,7 +401,8 @@ def test_completed_results_import_rejects_empty_timezone():
     try:
         with pytest.raises(ValueError, match="timezone_name"):
             import_completed_fixtures(
-                Client(), store, "2026-12-18", timezone_name=" "
+                Client(), store, "2026-12-18", timezone_name=" ",
+                authorization=rights_authorization(),
             )
     finally:
         store.close()
