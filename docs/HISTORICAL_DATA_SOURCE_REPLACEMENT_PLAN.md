@@ -1234,3 +1234,50 @@ creating a duplicate row, and no authorization metadata is inferred for the
 legacy observation. These tests protect audit visibility and backward
 idempotency; they do not establish rights validity or historical training
 eligibility.
+
+
+## Full authorization-scope persistence and independent integrity audit — 2026-12-22
+
+The match, fixture and fixture-statistics observation stores now persist the
+complete reviewed authorization scope as canonical JSON arrays:
+`approved_competitions_json` and `permitted_purposes_json`. Arrays are sorted,
+unique and compactly encoded. The fields are included in the observation
+fingerprint for authorized writes and are exposed through the store read
+projections. Existing databases receive nullable additive columns; historical
+rows remain NULL and are not backfilled with invented scope.
+
+Added `authorization_provenance_audit.py` to reconstruct the authorization
+SHA-256 fingerprint from persisted provider identity, approval and review
+references, effective interval, terms version, reviewer, review timestamp and
+both scope arrays. The audit classifies genuinely unscoped legacy rows
+separately, flags partial provenance, rejects noncanonical scope arrays and
+detects digest mismatches. It explicitly reports that legal rights are not
+verified.
+
+Added `scripts/audit_authorization_provenance.py`, a read-only SQLite audit
+entry point. It checks any supported observation tables present in one or more
+database files without applying migrations or changing observations. The CLI
+returns a non-zero status when it finds partial/mismatched provenance or no
+supported observation tables.
+
+Regression coverage now checks authorized scope persistence and independent
+fingerprint reconstruction in all three stores, detection of tampered and
+partial metadata, canonical scope validation, and preservation of NULL scope
+fields in pre-migration databases. The legacy match idempotency test continues
+to verify that the old unscoped fingerprint is reused unchanged.
+
+The MODEL-12 WFD audit on commit `09dd81510b9088b915ea1290b0782fa859ac1e5c`
+completed successfully and emitted its readiness artifact. It examined 114,465
+records across 48 competitions and 341 competition-season groups. Strict
+eligibility remains zero: every row lacks an independently evidenced result
+publication timestamp and a timezone-aware kickoff timestamp. The dataset
+contains date-only match dates; its retrieval timestamp is not publication
+evidence. The audit also identified one conflicting duplicate fixture group
+in Italian Serie B. Chronological validation was not performed; predictive
+accuracy, forecasting and production use remain unauthorized.
+
+Python CI for the same commit completed with 890 passing tests. The separate
+MODEL-12 workflow also completed its strict audit, repository-test and artifact
+upload steps successfully. These are code-integrity and data-readiness
+assessment results, not approval to train or deploy models. Strict historical
+training eligibility remains **zero**.
