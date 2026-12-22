@@ -56,6 +56,14 @@ def _validate_batch(records: tuple[MatchRecord, ...], label: str) -> str | None:
                 or record.kickoff_utc.tzinfo is None
                 or record.kickoff_utc.utcoffset() is None):
             raise ValueError(f"{label}[{index}].kickoff_utc must be timezone-aware")
+        if (not isinstance(record.retrieved_at_utc, datetime)
+                or record.retrieved_at_utc.tzinfo is None
+                or record.retrieved_at_utc.utcoffset() is None):
+            raise ValueError(f"{label}[{index}].retrieved_at_utc must be timezone-aware")
+        if record.retrieved_at_utc < record.kickoff_utc:
+            raise ValueError(
+                f"{label}[{index}].retrieved_at_utc cannot precede kickoff_utc"
+            )
         for field in ("home_goals", "away_goals"):
             value = getattr(record, field)
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
