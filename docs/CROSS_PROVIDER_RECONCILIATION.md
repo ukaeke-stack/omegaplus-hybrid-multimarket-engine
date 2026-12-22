@@ -9,7 +9,8 @@ into a canonical or training dataset.
 - Each side must contain records from exactly one provider, and the two provider
   identities must differ.
 - Provider-local match IDs must be unique within each batch.
-- Kickoff timestamps must be timezone-aware.
+- Kickoff and retrieval timestamps must be timezone-aware.
+- Retrieval timestamps cannot precede kickoff; equality is accepted for boundary records.
 - Malformed records, boolean/non-integer/negative goal values, and invalid
   tolerance types fail closed.
 - The default kickoff tolerance is 15 minutes; negative tolerances are rejected.
