@@ -31,7 +31,7 @@ jobs:
       - name: Probe archived official result page
         run: |
           python scripts/wayback_result_availability_probe.py data/availability_evidence/wayback_pilot_manifest.csv --output-dir wayback_pilot
-      - name: Preserve evidence report
+      - name: Probe archived NPFL official result pages (bounded pilot)\n        run: |\n          python scripts/wayback_result_availability_probe.py data/availability_evidence/npfl_wayback_pilot_manifest.csv --output-dir wayback_pilot_npfl\n      - name: Preserve evidence report
         if: always()
         uses: actions/upload-artifact@v4
         with:
