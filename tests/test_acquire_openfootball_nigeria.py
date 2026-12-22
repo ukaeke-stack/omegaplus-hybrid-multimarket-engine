@@ -358,3 +358,40 @@ def test_atomic_write_replaces_complete_file_and_leaves_no_temp_file(tmp_path):
     MODULE.atomic_write(target, b"new-complete-payload")
     assert target.read_bytes() == b"new-complete-payload"
     assert sorted(p.name for p in target.parent.iterdir()) == ["artifact.json"]
+
+
+def test_failed_refresh_invalidates_previous_completion_marker(tmp_path, monkeypatch):
+    output = tmp_path / "out"
+    output.mkdir()
+    marker = output / "summary.json"
+    marker.write_text('{"old": true}', encoding="utf-8")
+    calls = {"count": 0}
+
+    def fetch(url):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            return b"first-season"
+        raise RuntimeError("simulated source outage")
+
+    def profile(entry, raw, parser):
+        return {
+            "raw_bytes": len(raw),
+            "sha256": "a" * 64,
+            "profile": {
+                "rows": 0, "dated_rows": 0, "timed_rows": 0,
+                "timezone_known_rows": 0, "duplicate_candidate_groups": 0,
+                "conflicting_duplicate_groups": 0,
+            },
+        }
+
+    monkeypatch.setattr(MODULE, "fetch_source", fetch)
+    monkeypatch.setattr(MODULE, "profile_entry", profile)
+    try:
+        MODULE.acquire(MANIFEST, output)
+    except RuntimeError as exc:
+        assert "simulated source outage" in str(exc)
+    else:
+        raise AssertionError("simulated outage should abort acquisition")
+
+    assert not marker.exists()
+    assert (output / "raw" / "2007-08.txt").read_bytes() == b"first-season"
