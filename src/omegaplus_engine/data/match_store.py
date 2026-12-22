@@ -118,8 +118,6 @@ class CanonicalMatchStore:
             authorization.authorize(source_name=record.source, competition=record.competition, purpose="collection", at_utc=authorization_time)
             authorization.authorize(source_name=record.source, competition=record.competition, purpose="retention", at_utc=authorization_time)
             payload.update({"approval_reference": authorization.approval_reference, "rights_review_reference": authorization.rights_review_reference, "authorization_valid_from_utc": _utc_iso(authorization.effective_from_utc, "effective_from_utc"), "authorization_valid_until_utc": _utc_iso(authorization.effective_until_utc, "effective_until_utc")})
-        else:
-            payload.update({"approval_reference": None, "rights_review_reference": None, "authorization_valid_from_utc": None, "authorization_valid_until_utc": None})
         fingerprint = _fingerprint(payload)
         values = (
             payload["match_id"], payload["kickoff_utc"], payload["competition"],
