@@ -54,7 +54,11 @@ class CanonicalFixtureStore:
                 approval_reference TEXT,
                 rights_review_reference TEXT,
                 authorization_valid_from_utc TEXT,
-                authorization_valid_until_utc TEXT
+                authorization_valid_until_utc TEXT,
+                terms_version TEXT,
+                reviewer_id TEXT,
+                reviewed_at_utc TEXT,
+                authorization_fingerprint TEXT
             );
             CREATE INDEX IF NOT EXISTS idx_fixture_observations_id
                 ON fixture_observations(fixture_id, retrieved_at_utc);
@@ -85,7 +89,7 @@ class CanonicalFixtureStore:
                 BEGIN SELECT RAISE(ABORT, 'fixture ingestion runs are append-only'); END;
         """)
         columns = {row[1] for row in self._db.execute("PRAGMA table_info(fixture_observations)").fetchall()}
-        for name in ("approval_reference", "rights_review_reference", "authorization_valid_from_utc", "authorization_valid_until_utc"):
+        for name in ("approval_reference", "rights_review_reference", "authorization_valid_from_utc", "authorization_valid_until_utc", "terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint"):
             if name not in columns:
                 self._db.execute("ALTER TABLE fixture_observations ADD COLUMN " + name + " TEXT")
 
@@ -108,7 +112,16 @@ class CanonicalFixtureStore:
             _timestamp(authorized_at, "authorized_at_utc")
             authorization.authorize(source_name=record.source, competition=record.competition, purpose="collection", at_utc=authorized_at)
             authorization.authorize(source_name=record.source, competition=record.competition, purpose="retention", at_utc=authorized_at)
-            payload.update({"approval_reference": authorization.approval_reference, "rights_review_reference": authorization.rights_review_reference, "authorization_valid_from_utc": _timestamp(authorization.effective_from_utc, "effective_from_utc"), "authorization_valid_until_utc": _timestamp(authorization.effective_until_utc, "effective_until_utc")})
+            payload.update({
+                "approval_reference": authorization.approval_reference,
+                "rights_review_reference": authorization.rights_review_reference,
+                "authorization_valid_from_utc": _timestamp(authorization.effective_from_utc, "effective_from_utc"),
+                "authorization_valid_until_utc": _timestamp(authorization.effective_until_utc, "effective_until_utc"),
+                "terms_version": authorization.terms_version,
+                "reviewer_id": authorization.reviewer_id,
+                "reviewed_at_utc": _timestamp(authorization.reviewed_at_utc, "reviewed_at_utc"),
+                "authorization_fingerprint": authorization.authorization_fingerprint,
+            })
         canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         fingerprint = "sha256:" + hashlib.sha256(canonical.encode()).hexdigest()
         with self._lock:
@@ -116,13 +129,16 @@ class CanonicalFixtureStore:
                 """INSERT OR IGNORE INTO fixture_observations
                 (fixture_id,kickoff_utc,competition,home_team,away_team,status,source,
                  retrieved_at_utc,fingerprint,approval_reference,rights_review_reference,
-                 authorization_valid_from_utc,authorization_valid_until_utc)
-                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                 authorization_valid_from_utc,authorization_valid_until_utc,
+                 terms_version,reviewer_id,reviewed_at_utc,authorization_fingerprint)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (payload["fixture_id"],payload["kickoff_utc"],payload["competition"],
                  payload["home_team"],payload["away_team"],payload["status"],payload["source"],
                  payload["retrieved_at_utc"],fingerprint,payload.get("approval_reference"),
                  payload.get("rights_review_reference"),payload.get("authorization_valid_from_utc"),
-                 payload.get("authorization_valid_until_utc")),
+                 payload.get("authorization_valid_until_utc"),payload.get("terms_version"),
+                 payload.get("reviewer_id"),payload.get("reviewed_at_utc"),
+                 payload.get("authorization_fingerprint")),
             )
             row = self._db.execute(
                 "SELECT observation_id FROM fixture_observations WHERE fingerprint=?",
