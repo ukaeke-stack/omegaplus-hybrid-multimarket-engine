@@ -394,6 +394,36 @@ def test_authorized_batch_rejects_out_of_scope_record_without_partial_write(tmp_
     assert ledger.observations_as_of(T0) == []
 
 
+
+@pytest.mark.parametrize("bad_scope", ['[[]]', '[1]', '[true]', '["league-1"," league-2"]'])
+def test_ledger_rejects_malformed_authorization_scope_without_type_errors(tmp_path, bad_scope):
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    authorization = ProviderAuthorization(
+        source_name="approved-demo", approval_reference="approval-1",
+        rights_review_reference="review-1", terms_version="terms-v1",
+        effective_from_utc=T0 - timedelta(days=1),
+        effective_until_utc=T0 + timedelta(days=1),
+        approved_competitions=frozenset({"league-1"}),
+        permitted_purposes=frozenset({"collection", "retention"}),
+        reviewer_id="reviewer-1", reviewed_at_utc=T0 - timedelta(days=2),
+    )
+    with pytest.raises(ValueError, match="sorted unique string array"):
+        append(
+            ledger,
+            approval_reference=authorization.approval_reference,
+            rights_review_reference=authorization.rights_review_reference,
+            authorization_valid_from_utc=authorization.effective_from_utc,
+            authorization_valid_until_utc=authorization.effective_until_utc,
+            terms_version=authorization.terms_version,
+            reviewer_id=authorization.reviewer_id,
+            reviewed_at_utc=authorization.reviewed_at_utc.isoformat(),
+            authorization_fingerprint=authorization.authorization_fingerprint,
+            approved_competitions_json=bad_scope,
+            permitted_purposes_json='["collection","retention"]',
+        )
+    assert ledger.observations_as_of(T0) == []
+
+
 def test_legacy_ledger_migration_adds_nullable_provenance_without_backfill(tmp_path):
     path = tmp_path / "legacy-observations.sqlite"
     with sqlite3.connect(path) as db:
