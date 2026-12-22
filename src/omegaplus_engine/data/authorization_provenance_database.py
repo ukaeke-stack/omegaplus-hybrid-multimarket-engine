@@ -6,6 +6,7 @@ import sqlite3
 from typing import Any
 
 from omegaplus_engine.data.authorization_provenance_audit import audit_authorization_provenance
+from omegaplus_engine.data.observation_ledger_checkpoints import verify_observation_ledger_checkpoints
 
 _TABLES = (
     "match_observations",
@@ -44,10 +45,14 @@ def audit_database(path: Path) -> dict[str, Any]:
                         item["source"] = item.get("source_name")
                     yield item
             stores[table] = audit_authorization_provenance(normalized_rows())
+        checkpoint_audit = verify_observation_ledger_checkpoints(path)
         audited_tables = [name for name, result in stores.items() if result["status"] != "not_present"]
         if not audited_tables:
             status = "no_supported_observation_tables"
-        elif any(stores[name]["status"] != "clean" for name in audited_tables):
+        elif (
+            any(stores[name]["status"] != "clean" for name in audited_tables)
+            or checkpoint_audit["status"] == "tampered"
+        ):
             status = "review_required"
         else:
             status = "clean"
@@ -56,6 +61,7 @@ def audit_database(path: Path) -> dict[str, Any]:
             "status": status,
             "stores_audited": len(audited_tables),
             "stores": stores,
+            "observation_ledger_checkpoints": checkpoint_audit,
             "legal_rights_verified": False,
         }
     finally:
