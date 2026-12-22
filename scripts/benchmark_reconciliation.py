@@ -137,29 +137,23 @@ def run(size: int, repeats: int) -> dict[str, object]:
         )
         reference_counts = _brute_force_reference(left, right, tolerance)
         production_counts = (
-            sum(
-                1
-                for lrec in left
-                for rrec in right
-                if lrec.match_id == rrec.match_id
-            ),
             len(production_result.matched),
             len(production_result.ambiguous_left_ids),
             len(production_result.ambiguous_right_ids),
         )
         # Compare candidate-graph-derived outcome totals; edge count is measured
         # by the reference, while production ambiguity/match totals must agree.
-        if production_counts[1:] != reference_counts[1:]:
+        if production_counts != reference_counts[1:]:
             raise RuntimeError(
                 f"{name} scenario disagrees with reference: "
-                f"production={production_counts[1:]}, reference={reference_counts[1:]}"
+                f"production={production_counts}, reference={reference_counts[1:]}"
             )
         scenarios.append({
             "name": name,
             "candidate_edges_reference": reference_counts[0],
-            "matched_pairs": production_counts[1],
-            "ambiguous_left": production_counts[2],
-            "ambiguous_right": production_counts[3],
+            "matched_pairs": production_counts[0],
+            "ambiguous_left": production_counts[1],
+            "ambiguous_right": production_counts[2],
             "indexed_production": _measure(
                 lambda: reconcile_provider_records(
                     left, right, kickoff_tolerance=tolerance
