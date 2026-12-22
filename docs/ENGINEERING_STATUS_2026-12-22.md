@@ -321,3 +321,18 @@ No paid services were activated, no new licence agreement was accepted, no uncon
 - Commits: 05f41096537fa4bf84bd3be10705072ee3668057, 390b46f282be1888311e0bd2e4f9295722f4b965, and 4ab2c93c16e34a5fd39010b9f2a06150227327ca.
 
 - Added `scripts/benchmark_feature_dataset.py` as a reproducible synthetic benchmark. It compares the optimized builder with the reference implementation and refuses to report timings unless every generated feature output matches exactly. Three-repeat, 1,500-record run: median 0.021572s optimized versus 0.849149s reference (**39.36×**), exact output match. This is synthetic-only and environment-specific.
+
+
+## Exact-head CI and rolling-feature benchmark refresh — 2026-12-22 continuation
+
+- Rechecked PR #765 at head `3c4487e1b4066f16a4f14e17569f39f73a717baa`. It remains open, draft, unmerged, and undeployed; GitHub reports it mergeable.
+- All four workflows for that exact head completed successfully:
+  - Python CI push run 51149394130: test job passed.
+  - MODEL-12 push run 51149394352: data-readiness job passed, repository tests passed, and readiness report uploaded.
+  - Python CI pull-request run 51149403433: test job passed.
+  - MODEL-12 pull-request run 51149403381: data-readiness job passed, repository tests passed, and readiness report uploaded.
+- The two MODEL-12 runs each published a 4,712-byte readiness artifact. Successful audit execution is not evidence that the source is training-ready; the strict eligibility result remains **zero**.
+- Refreshed the remote checkout to the exact PR head. Full local repository test suite completed successfully; `git diff --check` passed. The focused latest-head additions are included in the full run.
+- Re-ran the feature-dataset benchmark with 1,500 synthetic records and three repetitions. Exact feature-output equivalence passed; median optimized time 0.022004s versus reference 0.857482s (**38.97×**). This is a synthetic, environment-specific benchmark, not a production throughput claim.
+- One benchmark invocation initially used the unsupported `--fixtures` flag and exited with an argument error; it was rerun with the documented `--records` flag and completed successfully. No code or repository state was changed by the failed invocation.
+- No data-readiness rule was relaxed, no model was trained or promoted, and no deployment was performed. Next substantive gate remains acquisition or human-reviewed provenance for precise kickoff and point-in-time result availability, followed by end-to-end validated model evaluation.
