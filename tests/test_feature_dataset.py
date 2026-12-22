@@ -281,3 +281,34 @@ def test_point_in_time_builder_rejects_result_evidence_at_exact_kickoff():
     assert [item.match_id for item in dataset.examples] == ["m2"]
     assert dataset.availability_excluded_targets == 1
     assert dataset.availability_excluded_history_observations == 1
+
+
+def test_rolling_builder_matches_reference_features_for_unordered_inputs():
+    from omegaplus_engine.features.pre_match import build_team_form_features
+    from omegaplus_engine.data.schema_v2 import to_feature_match_record
+
+    rows = [
+        match("m4", 4, "A", "B", 1, 2),
+        match("m1", 1, "A", "C", 2, 0),
+        match("m3", 3, "B", "C", 0, 1),
+        match("m2", 2, "C", "A", 3, 1),
+        match("m5", 4, "B", "A", 2, 2),
+    ]
+    dataset = build_v2_feature_dataset(rows, window=3)
+    ordered = sorted(rows, key=lambda item: (item.kickoff_utc, item.match_id))
+
+    for example in dataset.examples:
+        source = next(item for item in ordered if item.match_id == example.match_id)
+        history = [
+            to_feature_match_record(item)
+            for item in ordered
+            if item.kickoff_utc < source.kickoff_utc
+        ]
+        expected = build_team_form_features(
+            history,
+            home_team=source.home_team,
+            away_team=source.away_team,
+            kickoff_utc=source.kickoff_utc,
+            window=3,
+        )
+        assert example.features == expected
