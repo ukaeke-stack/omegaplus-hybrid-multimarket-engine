@@ -176,3 +176,18 @@ def test_external_anchor_export_refuses_stale_ledger(tmp_path):
 
     with pytest.raises(ValueError, match="requires a clean ledger"):
         export_observation_ledger_anchor(database, tmp_path / "anchor.json")
+
+
+def test_external_anchor_destination_cannot_overwrite_ledger_database(tmp_path):
+    from omegaplus_engine.data.observation_ledger_checkpoints import (
+        export_observation_ledger_anchor,
+    )
+
+    database = tmp_path / "ledger.sqlite"
+    ledger = ObservationLedger(database)
+    _append(ledger)
+    create_observation_ledger_checkpoint(database, created_at_utc=T0)
+
+    with pytest.raises(ValueError, match="must not overwrite the ledger database"):
+        export_observation_ledger_anchor(database, database)
+    assert verify_observation_ledger_checkpoints(database)["status"] == "clean"
