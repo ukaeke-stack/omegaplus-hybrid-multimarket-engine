@@ -328,3 +328,33 @@ def test_fetch_source_rejects_unexpected_content_type(monkeypatch):
         assert "unexpected content type" in str(exc)
     else:
         raise AssertionError("HTML response must be rejected")
+
+
+
+def test_manifest_rejects_unbounded_or_mislabelled_entries():
+    data = load_manifest()
+    data["entries"] = data["entries"] * 5
+    try:
+        MODULE.validate_manifest(data)
+    except ValueError as exc:
+        assert "16-season acquisition bound" in str(exc)
+    else:
+        raise AssertionError("oversized manifest should be rejected")
+
+    data = load_manifest()
+    data["entries"][0]["path"] = "africa/nigeria/2008-09_ng1.txt"
+    try:
+        MODULE.validate_manifest(data)
+    except ValueError as exc:
+        assert "does not match" in str(exc)
+    else:
+        raise AssertionError("season/path mismatch should be rejected")
+
+
+def test_atomic_write_replaces_complete_file_and_leaves_no_temp_file(tmp_path):
+    target = tmp_path / "nested" / "artifact.json"
+    target.parent.mkdir()
+    target.write_bytes(b"old")
+    MODULE.atomic_write(target, b"new-complete-payload")
+    assert target.read_bytes() == b"new-complete-payload"
+    assert sorted(p.name for p in target.parent.iterdir()) == ["artifact.json"]
