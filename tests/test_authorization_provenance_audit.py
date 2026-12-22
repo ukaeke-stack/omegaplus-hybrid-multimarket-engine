@@ -226,9 +226,12 @@ def test_database_audit_requires_checkpoint_refresh_after_new_ledger_rows(tmp_pa
 
     path = tmp_path / "stale-checkpoint.sqlite"
     ledger = ObservationLedger(path)
+    auth = authorization()
     observed_at = datetime(2026, 12, 22, 8, 0, tzinfo=timezone.utc)
-    ledger.append_observation(
-        source_name="legacy-demo",
+    ledger.append_authorized_observation(
+        authorization=auth,
+        competition="League A",
+        source_name=auth.source_name,
         source_record_id="fixture-1",
         observed_at_utc=observed_at,
         collector_version="1.0.0",
@@ -237,8 +240,14 @@ def test_database_audit_requires_checkpoint_refresh_after_new_ledger_rows(tmp_pa
     )
     create_observation_ledger_checkpoint(path, created_at_utc=observed_at)
 
-    ledger.append_observation(
-        source_name="legacy-demo",
+    clean = audit_database(path)
+    assert clean["status"] == "clean"
+    assert clean["observation_ledger_checkpoints"]["status"] == "clean"
+
+    ledger.append_authorized_observation(
+        authorization=auth,
+        competition="League A",
+        source_name=auth.source_name,
         source_record_id="fixture-2",
         observed_at_utc=observed_at.replace(minute=1),
         collector_version="1.0.0",
@@ -247,6 +256,6 @@ def test_database_audit_requires_checkpoint_refresh_after_new_ledger_rows(tmp_pa
     )
     result = audit_database(path)
     assert result["status"] == "review_required"
+    assert result["stores"]["provider_observations"]["authorized_valid"] == 2
     assert result["observation_ledger_checkpoints"]["status"] == "checkpoint_stale"
     assert result["observation_ledger_checkpoints"]["uncheckpointed_rows"] == 1
-
