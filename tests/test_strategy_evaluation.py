@@ -5,8 +5,31 @@ import pytest
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.evaluation import (
-    EvaluationFold, evaluate_candidate_cohort, evaluate_rolling_origin,
+    EvaluationFold, evaluate_candidate_cohort as _evaluate_candidate_cohort,
+    evaluate_rolling_origin as _evaluate_rolling_origin,
 )
+
+
+
+def _availability(rows):
+    # Synthetic fixture metadata is explicitly designated as availability evidence here.
+    return {row.match_id: row.retrieved_at_utc for row in rows}
+
+
+def evaluate_rolling_origin(candidate, matches, folds, **kwargs):
+    rows = tuple(matches)
+    return _evaluate_rolling_origin(
+        candidate, rows, folds,
+        result_available_at_utc_by_match_id=_availability(rows), **kwargs,
+    )
+
+
+def evaluate_candidate_cohort(candidates, matches, folds, **kwargs):
+    rows = tuple(matches)
+    return _evaluate_candidate_cohort(
+        candidates, rows, folds,
+        result_available_at_utc_by_match_id=_availability(rows), **kwargs,
+    )
 
 UTC = timezone.utc
 BASE = datetime(2025, 1, 1, tzinfo=UTC)
