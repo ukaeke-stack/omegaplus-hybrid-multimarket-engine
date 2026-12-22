@@ -8,6 +8,7 @@ import sqlite3
 import pytest
 
 from omegaplus_engine.data.observation_ledger import ObservationLedger
+from omegaplus_engine.data.provider_authorization import ProviderAuthorization
 
 
 T0 = datetime(2026, 12, 22, 8, 0, tzinfo=timezone.utc)
@@ -202,3 +203,91 @@ def test_batch_identical_retry_returns_existing_ids(tmp_path):
     retry = ledger.append_observations_batch([item])
     assert retry == first
     assert len(ledger.observations_as_of(T0)) == 1
+
+
+def test_authorized_append_checks_collection_and_retention_and_persists_provenance(tmp_path):
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    authorization = ProviderAuthorization(
+        source_name="approved-demo",
+        approval_reference="approval-77",
+        rights_review_reference="rights-77",
+        terms_version="2026-12",
+        effective_from_utc=T0 - timedelta(days=1),
+        effective_until_utc=T0 + timedelta(days=1),
+        approved_competitions=frozenset({"league-1"}),
+        permitted_purposes=frozenset({"collection", "retention"}),
+        reviewer_id="reviewer-1",
+        reviewed_at_utc=T0 - timedelta(days=2),
+    )
+    observation_id = ledger.append_authorized_observation(
+        authorization=authorization,
+        competition="league-1",
+        source_name="approved-demo",
+        source_record_id="match-42",
+        observed_at_utc=T0,
+        collector_version="1.0.0",
+        source_endpoint=ENDPOINT,
+        raw_payload=b'{"status":"scheduled"}',
+    )
+    row = ledger.observations_as_of(T0)[0]
+    assert row["observation_id"] == observation_id
+    assert row["approval_reference"] == "approval-77"
+    assert row["rights_review_reference"] == "rights-77"
+    assert row["authorization_valid_from_utc"] == (T0 - timedelta(days=1)).isoformat()
+    assert row["authorization_valid_until_utc"] == (T0 + timedelta(days=1)).isoformat()
+
+
+def test_authorized_append_rejects_missing_retention_permission(tmp_path):
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    authorization = ProviderAuthorization(
+        source_name="approved-demo",
+        approval_reference="approval-78",
+        rights_review_reference="rights-78",
+        terms_version="2026-12",
+        effective_from_utc=T0 - timedelta(days=1),
+        effective_until_utc=T0 + timedelta(days=1),
+        approved_competitions=frozenset({"league-1"}),
+        permitted_purposes=frozenset({"collection"}),
+        reviewer_id="reviewer-1",
+        reviewed_at_utc=T0 - timedelta(days=2),
+    )
+    with pytest.raises(PermissionError, match="outside the approved rights scope"):
+        ledger.append_authorized_observation(
+            authorization=authorization,
+            competition="league-1",
+            source_name="approved-demo",
+            source_record_id="match-42",
+            observed_at_utc=T0,
+            collector_version="1.0.0",
+            source_endpoint=ENDPOINT,
+            raw_payload=b'{"status":"scheduled"}',
+        )
+    assert ledger.observations_as_of(T0) == []
+
+
+def test_authorized_append_rejects_wrong_provider_or_competition(tmp_path):
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    authorization = ProviderAuthorization(
+        source_name="approved-demo",
+        approval_reference="approval-79",
+        rights_review_reference="rights-79",
+        terms_version="2026-12",
+        effective_from_utc=T0 - timedelta(days=1),
+        effective_until_utc=T0 + timedelta(days=1),
+        approved_competitions=frozenset({"league-1"}),
+        permitted_purposes=frozenset({"collection", "retention"}),
+        reviewer_id="reviewer-1",
+        reviewed_at_utc=T0 - timedelta(days=2),
+    )
+    with pytest.raises(PermissionError):
+        ledger.append_authorized_observation(
+            authorization=authorization,
+            competition="league-2",
+            source_name="approved-demo",
+            source_record_id="match-42",
+            observed_at_utc=T0,
+            collector_version="1.0.0",
+            source_endpoint=ENDPOINT,
+            raw_payload=b"payload",
+        )
+    assert ledger.observations_as_of(T0) == []
