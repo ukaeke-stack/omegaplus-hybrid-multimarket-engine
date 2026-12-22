@@ -130,6 +130,10 @@ def test_authorized_observation_persists_provider_rights_provenance():
         assert row["approval_reference"] == "approval-1"
         assert row["rights_review_reference"] == "review-1"
         assert row["authorization_valid_from_utc"] == "2026-12-01T00:00:00Z"
+        assert row["terms_version"] == "terms-v1"
+        assert row["reviewer_id"] == "reviewer-1"
+        assert row["reviewed_at_utc"] == "2026-11-30T00:00:00Z"
+        assert row["authorization_fingerprint"] == authorization.authorization_fingerprint
     finally:
         store.close()
 
