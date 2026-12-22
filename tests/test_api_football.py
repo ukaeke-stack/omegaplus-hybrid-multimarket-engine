@@ -554,3 +554,35 @@ def test_http_provider_errors_retain_status_code_for_retry_policy(status_code):
     assert error.value.status_code == status_code
     assert "private body" not in str(error.value)
     assert "private-key" not in str(error.value)
+
+
+def test_completed_results_import_refuses_missing_authorization_before_provider_call():
+    class Client:
+        def fetch_completed_fixtures(self, *args, **kwargs):
+            raise AssertionError("provider must not be called without rights authorization")
+
+    store = CanonicalMatchStore()
+    try:
+        with pytest.raises(PermissionError, match="authorization is required"):
+            import_completed_fixtures(Client(), store, "2026-12-18")
+        assert store.observation_count() == 0
+    finally:
+        store.close()
+
+
+def test_completed_results_import_rejects_missing_competition_before_any_write():
+    class Client:
+        def fetch_completed_fixtures(self, *args, **kwargs):
+            row = fixture()
+            row.pop("league")
+            return [row, fixture(fixture_id=989)]
+
+    store = CanonicalMatchStore()
+    try:
+        with pytest.raises(ApiFootballError, match="competition metadata"):
+            import_completed_fixtures(
+                Client(), store, "2026-12-18", authorization=rights_authorization()
+            )
+        assert store.observation_count() == 0
+    finally:
+        store.close()
