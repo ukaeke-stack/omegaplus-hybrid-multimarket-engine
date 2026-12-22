@@ -233,6 +233,11 @@ def test_import_is_bounded_and_reports_missing_or_partial_coverage():
         assert result["fixtures_without_statistics"] == 1
         assert result["partial_team_responses"] == 1
         assert result["observations_new"] == 2 * len(provider_rows()[0]["statistics"]) + len(provider_rows()[1]["statistics"])
+        persisted = store.observations_for_fixture("api-football:1")
+        assert persisted
+        assert {row["approval_reference"] for row in persisted} == {"test-approval"}
+        assert {row["rights_review_reference"] for row in persisted} == {"test-review"}
+        assert {row["competition"] for row in persisted} == {"Example League"}
     finally:
         store.close()
 
@@ -294,6 +299,26 @@ def test_statistics_ingestion_rejects_competition_scope_before_provider_call():
                 Client(), store, [1], authorization=authorization,
                 competition_by_fixture={1: "Example League"},
             )
+        assert store.observation_count() == 0
+    finally:
+        store.close()
+
+
+def test_authorized_statistics_persistence_rejects_missing_competition(tmp_path):
+    authorization = ProviderAuthorization(
+        source_name="api-football", approval_reference="test-approval",
+        rights_review_reference="test-review", terms_version="test-terms",
+        effective_from_utc=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        effective_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
+        approved_competitions=frozenset({"Example League"}),
+        permitted_purposes=frozenset({"collection", "retention"}),
+        reviewer_id="test-reviewer", reviewed_at_utc=datetime(2025, 12, 31, tzinfo=timezone.utc),
+    )
+    record = fixture_statistics_to_records(999, provider_rows(), retrieved_at_utc=NOW)[0]
+    store = FixtureStatisticsStore(tmp_path / "stats.sqlite")
+    try:
+        with pytest.raises(PermissionError, match="competition is required"):
+            store.record_team_statistics(record, authorization=authorization)
         assert store.observation_count() == 0
     finally:
         store.close()
