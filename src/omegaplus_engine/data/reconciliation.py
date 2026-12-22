@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Iterable
 
 from omegaplus_engine.data.competition_mapping import CompetitionMapping
@@ -65,7 +65,7 @@ def _validate_batch(records: tuple[MatchRecord, ...], label: str) -> str | None:
             raise ValueError(f"{label}[{index}].retrieved_at_utc must be timezone-aware")
         if record.season is not None and (not isinstance(record.season, str) or not record.season.strip()):
             raise ValueError(f"{label}[{index}].season must be a non-empty string when supplied")
-        if record.retrieved_at_utc < record.kickoff_utc:
+        if record.retrieved_at_utc.astimezone(timezone.utc) < record.kickoff_utc.astimezone(timezone.utc):
             raise ValueError(
                 f"{label}[{index}].retrieved_at_utc cannot precede kickoff_utc"
             )
@@ -121,7 +121,7 @@ def reconcile_provider_records(
     for i, lrec in enumerate(left):
         for j, rrec in enumerate(right):
             if left_keys[i] == right_keys[j] and abs(
-                (lrec.kickoff_utc - rrec.kickoff_utc).total_seconds()
+                (lrec.kickoff_utc.astimezone(timezone.utc) - rrec.kickoff_utc.astimezone(timezone.utc)).total_seconds()
             ) <= tolerance:
                 candidates[i].append(j)
                 reverse[j].append(i)
@@ -145,7 +145,7 @@ def reconcile_provider_records(
         conflict = (lrec.home_goals, lrec.away_goals) != (rrec.home_goals, rrec.away_goals)
         matched.append(FixturePair(
             left=lrec, right=rrec,
-            kickoff_delta_seconds=abs((lrec.kickoff_utc-rrec.kickoff_utc).total_seconds()),
+            kickoff_delta_seconds=abs((lrec.kickoff_utc.astimezone(timezone.utc)-rrec.kickoff_utc.astimezone(timezone.utc)).total_seconds()),
             score_conflict=conflict,
         ))
 
