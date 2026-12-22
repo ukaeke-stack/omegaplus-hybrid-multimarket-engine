@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Iterable
@@ -76,6 +77,12 @@ def _validate_batch(records: tuple[MatchRecord, ...], label: str) -> str | None:
     return source
 
 
+def _epoch_microseconds(value: datetime) -> int:
+    """Convert an aware datetime to an exact UTC microsecond sort key."""
+    delta = value.astimezone(timezone.utc) - datetime(1970, 1, 1, tzinfo=timezone.utc)
+    return ((delta.days * 86_400 + delta.seconds) * 1_000_000) + delta.microseconds
+
+
 def reconcile_provider_records(
     left_records: Iterable[MatchRecord],
     right_records: Iterable[MatchRecord],
@@ -115,16 +122,37 @@ def reconcile_provider_records(
 
     left_keys = [key(record) for record in left]
     right_keys = [key(record) for record in right]
-    tolerance = kickoff_tolerance.total_seconds()
+    tolerance_microseconds = (
+        (kickoff_tolerance.days * 86_400 + kickoff_tolerance.seconds) * 1_000_000
+        + kickoff_tolerance.microseconds
+    )
+    # Index right-side kickoffs by normalized fixture identity. This replaces
+    # the previous full left×right scan with sorted range lookups; dense
+    # ambiguous windows still enumerate every real candidate edge.
+    right_by_key: dict[tuple[str, str, str, str], list[tuple[int, int]]] = {}
+    for j, record in enumerate(right):
+        right_by_key.setdefault(right_keys[j], []).append(
+            (_epoch_microseconds(record.kickoff_utc), j)
+        )
+    right_times: dict[tuple[str, str, str, str], list[int]] = {}
+    for identity, entries in right_by_key.items():
+        entries.sort()
+        right_times[identity] = [instant for instant, _ in entries]
+
     candidates: dict[int, list[int]] = {i: [] for i in range(len(left))}
     reverse: dict[int, list[int]] = {j: [] for j in range(len(right))}
-    for i, lrec in enumerate(left):
-        for j, rrec in enumerate(right):
-            if left_keys[i] == right_keys[j] and abs(
-                (lrec.kickoff_utc.astimezone(timezone.utc) - rrec.kickoff_utc.astimezone(timezone.utc)).total_seconds()
-            ) <= tolerance:
-                candidates[i].append(j)
-                reverse[j].append(i)
+    for i, record in enumerate(left):
+        entries = right_by_key.get(left_keys[i], ())
+        if not entries:
+            continue
+        instant = _epoch_microseconds(record.kickoff_utc)
+        times = right_times[left_keys[i]]
+        start = bisect_left(times, instant - tolerance_microseconds)
+        stop = bisect_right(times, instant + tolerance_microseconds)
+        possible = [right_index for _, right_index in entries[start:stop]]
+        candidates[i].extend(possible)
+        for j in possible:
+            reverse[j].append(i)
 
     matched: list[FixturePair] = []
     ambiguous_left: set[int] = set()
@@ -145,7 +173,10 @@ def reconcile_provider_records(
         conflict = (lrec.home_goals, lrec.away_goals) != (rrec.home_goals, rrec.away_goals)
         matched.append(FixturePair(
             left=lrec, right=rrec,
-            kickoff_delta_seconds=abs((lrec.kickoff_utc.astimezone(timezone.utc)-rrec.kickoff_utc.astimezone(timezone.utc)).total_seconds()),
+            kickoff_delta_seconds=abs(
+                (lrec.kickoff_utc.astimezone(timezone.utc)
+                 - rrec.kickoff_utc.astimezone(timezone.utc)).total_seconds()
+            ),
             score_conflict=conflict,
         ))
 
