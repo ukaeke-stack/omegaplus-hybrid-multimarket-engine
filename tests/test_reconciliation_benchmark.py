@@ -1,4 +1,17 @@
-from scripts.benchmark_reconciliation import run
+import importlib.util
+from pathlib import Path
+
+
+_SCRIPT = (
+    Path(__file__).resolve().parents[1]
+    / "scripts"
+    / "benchmark_reconciliation.py"
+)
+_SPEC = importlib.util.spec_from_file_location("benchmark_reconciliation", _SCRIPT)
+assert _SPEC is not None and _SPEC.loader is not None
+_MODULE = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(_MODULE)
+run = _MODULE.run
 
 
 def test_synthetic_reconciliation_benchmark_checks_reference_outcomes():
