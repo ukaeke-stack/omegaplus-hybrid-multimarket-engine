@@ -64,7 +64,7 @@ def test_fixture_store_rejects_naive_timestamps():
         away_team="B",
         status="NS",
         source="api-football",
-        clock=lambda: NOW,
+        retrieved_at_utc=NOW,
     )
     store = CanonicalFixtureStore()
     try:
