@@ -522,3 +522,34 @@ def test_indexed_reconciliation_matches_brute_force_candidate_oracle():
     } == observed_pairs
     assert permuted.ambiguous_left_ids == result.ambiguous_left_ids
     assert permuted.ambiguous_right_ids == result.ambiguous_right_ids
+
+def test_empty_provider_batches_return_empty_reconciliation():
+    result = reconcile_provider_records([], [])
+    assert result.matched == ()
+    assert result.ambiguous_left_ids == ()
+    assert result.ambiguous_right_ids == ()
+    assert result.unmatched_left_ids == ()
+    assert result.unmatched_right_ids == ()
+    assert result.score_conflict_pairs == ()
+
+
+def test_one_sided_empty_batch_reports_all_records_as_unmatched():
+    left_record = match("left-only", "provider-left")
+    right_record = match("right-only", "provider-right")
+
+    left_empty = reconcile_provider_records([], [right_record])
+    assert left_empty.unmatched_right_ids == ("right-only",)
+    assert left_empty.unmatched_left_ids == ()
+
+    right_empty = reconcile_provider_records([left_record], [])
+    assert right_empty.unmatched_left_ids == ("left-only",)
+    assert right_empty.unmatched_right_ids == ()
+
+
+def test_reconciliation_accepts_one_shot_iterables_without_reusing_them():
+    left = (record for record in [match("generator-left", "provider-left")])
+    right = (record for record in [match("generator-right", "provider-right")])
+    result = reconcile_provider_records(left, right)
+    assert [(pair.left.match_id, pair.right.match_id) for pair in result.matched] == [
+        ("generator-left", "generator-right")
+    ]
