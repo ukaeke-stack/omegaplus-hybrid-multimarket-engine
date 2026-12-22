@@ -353,3 +353,51 @@ def test_worker_rechecks_collection_rights_at_network_boundary(tmp_path):
     assert result.status == "failed"
     assert result.error_code == "PermissionError"
     assert client.calls == []
+
+
+def test_worker_uses_latest_competition_observation_for_authorization_scope(tmp_path):
+    clock = Clock()
+    match_db = tmp_path / "matches.sqlite"
+    match_store = CanonicalMatchStore(match_db)
+    match_store.record_observation(MatchRecord(
+        match_id="api-football:123",
+        kickoff_utc=START - timedelta(days=1),
+        competition="Obsolete Competition Name",
+        home_team="Home FC",
+        away_team="Away FC",
+        home_goals=2,
+        away_goals=1,
+        source="api-football",
+        retrieved_at_utc=START - timedelta(hours=1),
+    ))
+    match_store.record_observation(MatchRecord(
+        match_id="api-football:123",
+        kickoff_utc=START - timedelta(days=1),
+        competition="Example League",
+        home_team="Home FC",
+        away_team="Away FC",
+        home_goals=2,
+        away_goals=1,
+        source="api-football",
+        retrieved_at_utc=START,
+    ))
+    match_store.close()
+    client = FakeClient(statistics_response())
+    worker = StatisticsBackfillWorker(
+        match_database=match_db,
+        statistics_database=tmp_path / "statistics.sqlite",
+        scheduler_database=tmp_path / "scheduler.sqlite",
+        interval_seconds=1,
+        lease_seconds=60,
+        timezone_name="Africa/Lagos",
+        client_factory=lambda: client,
+        clock=clock,
+        heartbeat_interval_seconds=10,
+        enabled=True,
+        authorization=make_test_authorization(),
+    )
+
+    result = worker.run_once()
+
+    assert result.status == "complete"
+    assert client.calls == [(123, False)]
