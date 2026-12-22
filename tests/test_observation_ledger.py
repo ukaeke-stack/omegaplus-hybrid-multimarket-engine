@@ -291,3 +291,68 @@ def test_authorized_append_rejects_wrong_provider_or_competition(tmp_path):
             raw_payload=b"payload",
         )
     assert ledger.observations_as_of(T0) == []
+
+
+def test_authorized_batch_persists_only_scoped_records_with_provenance(tmp_path):
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    authorization = ProviderAuthorization(
+        source_name="approved-demo", approval_reference="approval-42",
+        rights_review_reference="review-42", terms_version="terms-2026-12",
+        effective_from_utc=T0 - timedelta(days=1),
+        effective_until_utc=T0 + timedelta(days=1),
+        approved_competitions=frozenset({"NPFL"}),
+        permitted_purposes=frozenset({"collection", "retention"}),
+        reviewer_id="reviewer-1", reviewed_at_utc=T0 - timedelta(days=2),
+    )
+    rows = [
+        {
+            "source_name": "approved-demo", "source_record_id": f"match-{i}",
+            "competition": "NPFL", "observed_at_utc": T0,
+            "collector_version": "1.0.0", "source_endpoint": ENDPOINT,
+            "raw_payload": f'{{"id":{i}}}'.encode(),
+        }
+        for i in (42, 43)
+    ]
+
+    ids = ledger.append_authorized_observations_batch(
+        authorization=authorization, observations=rows
+    )
+
+    assert len(ids) == 2
+    stored = ledger.observations_as_of(T0)
+    assert len(stored) == 2
+    assert {row["approval_reference"] for row in stored} == {"approval-42"}
+    assert {row["rights_review_reference"] for row in stored} == {"review-42"}
+
+
+def test_authorized_batch_rejects_out_of_scope_record_without_partial_write(tmp_path):
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    authorization = ProviderAuthorization(
+        source_name="approved-demo", approval_reference="approval-42",
+        rights_review_reference="review-42", terms_version="terms-2026-12",
+        effective_from_utc=T0 - timedelta(days=1),
+        effective_until_utc=T0 + timedelta(days=1),
+        approved_competitions=frozenset({"NPFL"}),
+        permitted_purposes=frozenset({"collection", "retention"}),
+        reviewer_id="reviewer-1", reviewed_at_utc=T0 - timedelta(days=2),
+    )
+    rows = [
+        {
+            "source_name": "approved-demo", "source_record_id": "match-42",
+            "competition": "NPFL", "observed_at_utc": T0,
+            "collector_version": "1.0.0", "source_endpoint": ENDPOINT,
+            "raw_payload": b'{"id":42}',
+        },
+        {
+            "source_name": "approved-demo", "source_record_id": "match-43",
+            "competition": "Unapproved League", "observed_at_utc": T0,
+            "collector_version": "1.0.0", "source_endpoint": ENDPOINT,
+            "raw_payload": b'{"id":43}',
+        },
+    ]
+
+    with pytest.raises(PermissionError, match="outside the approved rights scope"):
+        ledger.append_authorized_observations_batch(
+            authorization=authorization, observations=rows
+        )
+    assert ledger.observations_as_of(T0) == []
