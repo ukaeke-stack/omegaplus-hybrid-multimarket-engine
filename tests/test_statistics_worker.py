@@ -13,7 +13,7 @@ START = datetime(2026, 12, 19, 12, tzinfo=timezone.utc)
 
 def make_test_authorization(*, competitions=frozenset({"Example League"}), purposes=frozenset({"collection", "retention"})):
     return ProviderAuthorization(
-        source_name="api-football-statistics",
+        source_name="api-football",
         approval_reference="synthetic-test-approval",
         rights_review_reference="synthetic-test-review",
         terms_version="synthetic-test-terms",
@@ -124,6 +124,9 @@ def test_worker_imports_one_completed_fixture_and_persists_completion(tmp_path):
     snapshot = store.latest_snapshot_for_fixture("api-football:123")
     store.close()
     assert {row["team_id"] for row in snapshot} == {10, 20}
+    assert {row["approval_reference"] for row in snapshot} == {"synthetic-test-approval"}
+    assert {row["rights_review_reference"] for row in snapshot} == {"synthetic-test-review"}
+    assert {row["competition"] for row in snapshot} == {"Example League"}
 
     events = worker.state.events(123)
     assert [event["event_type"] for event in events] == ["complete"]
