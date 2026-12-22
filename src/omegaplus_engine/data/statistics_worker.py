@@ -397,7 +397,9 @@ class StatisticsBackfillWorker:
             )
             inserted = reused = 0
             for record in records:
-                counts = statistics_store.record_team_statistics(record)
+                counts = statistics_store.record_team_statistics(
+                    record, authorization=self.authorization, competition=competition,
+                )
                 inserted += counts["observations_new"]
                 reused += counts["observations_reused"]
 
