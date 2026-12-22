@@ -347,6 +347,11 @@ def import_fixture_statistics(
         )
     inserted = reused = without_stats = partial = requests = 0
     for fixture_id in fixture_ids:
+        request_at = datetime.now(timezone.utc)
+        authorization.authorize(
+            source_name="api-football", competition=competition_by_fixture[fixture_id].strip(),
+            purpose="collection", at_utc=request_at,
+        )
         response = client.fetch_fixture_statistics(fixture_id, include_halves=include_halves)
         requests += 1
         fetched_at = datetime.now(timezone.utc)
