@@ -171,11 +171,13 @@ def main(argv: list[str] | None = None) -> int:
                     if previous is None or str(row.get("retrieved_at_utc", "")) > str(previous.get("retrieved_at_utc", "")):
                         latest_by_match[match_id] = row
             authorization_time = datetime.now(timezone.utc)
+            competition_by_fixture: dict[int, str] = {}
             for fixture_id in selected:
                 row = latest_by_match.get(f"api-football:{fixture_id}")
                 competition = row.get("competition") if row else None
                 if not isinstance(competition, str) or not competition.strip():
                     raise ValueError(f"fixture {fixture_id} has no verified competition; statistics collection refused")
+                competition_by_fixture[fixture_id] = competition.strip()
                 authorization.authorize(
                     source_name="api-football", competition=competition,
                     purpose="collection", at_utc=authorization_time,
@@ -192,6 +194,8 @@ def main(argv: list[str] | None = None) -> int:
                 selected,
                 max_fixtures=args.limit,
                 include_halves=args.include_halves,
+                authorization=authorization,
+                competition_by_fixture=competition_by_fixture,
             )
     except (ApiFootballError, OSError, ValueError, ZoneInfoNotFoundError) as exc:
         print(f"API-Football statistics import failed: {exc}", file=sys.stderr)
