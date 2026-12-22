@@ -136,6 +136,8 @@ def test_authorized_observation_persists_provider_rights_provenance():
         assert row["authorization_fingerprint"] == authorization.authorization_fingerprint
         assert row["approved_competitions_json"] == '["Example League"]'
         assert row["permitted_purposes_json"] == '["collection","retention"]'
+        from omegaplus_engine.data.authorization_provenance_audit import audit_authorization_provenance
+        assert audit_authorization_provenance(store.all_observations())["authorized_valid"] == 1
     finally:
         store.close()
 
