@@ -58,7 +58,9 @@ class CanonicalFixtureStore:
                 terms_version TEXT,
                 reviewer_id TEXT,
                 reviewed_at_utc TEXT,
-                authorization_fingerprint TEXT
+                authorization_fingerprint TEXT,
+                approved_competitions_json TEXT,
+                permitted_purposes_json TEXT
             );
             CREATE INDEX IF NOT EXISTS idx_fixture_observations_id
                 ON fixture_observations(fixture_id, retrieved_at_utc);
@@ -89,7 +91,7 @@ class CanonicalFixtureStore:
                 BEGIN SELECT RAISE(ABORT, 'fixture ingestion runs are append-only'); END;
         """)
         columns = {row[1] for row in self._db.execute("PRAGMA table_info(fixture_observations)").fetchall()}
-        for name in ("approval_reference", "rights_review_reference", "authorization_valid_from_utc", "authorization_valid_until_utc", "terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint"):
+        for name in ("approval_reference", "rights_review_reference", "authorization_valid_from_utc", "authorization_valid_until_utc", "terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint", "approved_competitions_json", "permitted_purposes_json"):
             if name not in columns:
                 self._db.execute("ALTER TABLE fixture_observations ADD COLUMN " + name + " TEXT")
 
@@ -121,6 +123,8 @@ class CanonicalFixtureStore:
                 "reviewer_id": authorization.reviewer_id,
                 "reviewed_at_utc": _timestamp(authorization.reviewed_at_utc, "reviewed_at_utc"),
                 "authorization_fingerprint": authorization.authorization_fingerprint,
+                "approved_competitions_json": json.dumps(sorted(authorization.approved_competitions), separators=(",", ":")),
+                "permitted_purposes_json": json.dumps(sorted(authorization.permitted_purposes), separators=(",", ":")),
             })
         canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         fingerprint = "sha256:" + hashlib.sha256(canonical.encode()).hexdigest()
@@ -130,15 +134,17 @@ class CanonicalFixtureStore:
                 (fixture_id,kickoff_utc,competition,home_team,away_team,status,source,
                  retrieved_at_utc,fingerprint,approval_reference,rights_review_reference,
                  authorization_valid_from_utc,authorization_valid_until_utc,
-                 terms_version,reviewer_id,reviewed_at_utc,authorization_fingerprint)
-                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                 terms_version,reviewer_id,reviewed_at_utc,authorization_fingerprint,
+                 approved_competitions_json,permitted_purposes_json)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (payload["fixture_id"],payload["kickoff_utc"],payload["competition"],
                  payload["home_team"],payload["away_team"],payload["status"],payload["source"],
                  payload["retrieved_at_utc"],fingerprint,payload.get("approval_reference"),
                  payload.get("rights_review_reference"),payload.get("authorization_valid_from_utc"),
                  payload.get("authorization_valid_until_utc"),payload.get("terms_version"),
                  payload.get("reviewer_id"),payload.get("reviewed_at_utc"),
-                 payload.get("authorization_fingerprint")),
+                 payload.get("authorization_fingerprint"),payload.get("approved_competitions_json"),
+                 payload.get("permitted_purposes_json")),
             )
             row = self._db.execute(
                 "SELECT observation_id FROM fixture_observations WHERE fingerprint=?",
