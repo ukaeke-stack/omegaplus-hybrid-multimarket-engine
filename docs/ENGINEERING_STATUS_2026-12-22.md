@@ -319,3 +319,5 @@ No paid services were activated, no new licence agreement was accepted, no uncon
 - Synthetic 3,000-fixture benchmark (single run, same environment): optimized non-strict builder 0.0482s versus the previous reference construction 3.3272s, approximately **69× faster**. Strict evidence-gated build processed 3,000 fixtures in 0.0753s. These are local synthetic directional measurements, not production guarantees.
 - Ruff remains unavailable in the isolated environment. Exact-head GitHub CI must be checked independently.
 - Commits: 05f41096537fa4bf84bd3be10705072ee3668057, 390b46f282be1888311e0bd2e4f9295722f4b965, and 4ab2c93c16e34a5fd39010b9f2a06150227327ca.
+
+- Added `scripts/benchmark_feature_dataset.py` as a reproducible synthetic benchmark. It compares the optimized builder with the reference implementation and refuses to report timings unless every generated feature output matches exactly. Three-repeat, 1,500-record run: median 0.021572s optimized versus 0.849149s reference (**39.36×**), exact output match. This is synthetic-only and environment-specific.
