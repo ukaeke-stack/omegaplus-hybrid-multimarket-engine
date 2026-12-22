@@ -1175,3 +1175,7 @@ lease timestamps, which remain operational scheduling data rather than source
 observation timestamps. The controls prove internal chronology only; they do
 not establish when a provider first published a result or grant any provider
 rights. Strict historical training eligibility remains **zero**.
+
+## Duplicate-team statistics response rejection — 2026-12-22
+
+Atomic fixture-statistics persistence now rejects a batch containing repeated provider team IDs before opening its write transaction. A two-row response for one fixture can no longer masquerade as a complete home/away snapshot when both rows refer to the same team. A regression test verifies rejection and zero persisted rows. This complements the worker's two-team completeness gate; it does not establish historical publication-time evidence or change the strict training-eligibility count.
