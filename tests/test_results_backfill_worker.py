@@ -278,3 +278,19 @@ def test_results_worker_wildcard_authorization_still_checks_fixture_retention_sc
     store = CanonicalMatchStore(match_db)
     assert store.observation_count() == 0
     store.close()
+
+
+def test_results_worker_rejects_page_with_missing_competition_before_any_write(tmp_path):
+    clock = Clock()
+    malformed = fixture(203)
+    malformed.pop("league")
+    client = FakeClient({("2026-12-19", 1): ([malformed, fixture(204)], 1)})
+    worker, match_db, _ = make_worker(tmp_path, client, clock)
+
+    result = worker.run_once()
+
+    assert result.status == "failed"
+    assert result.error_code == "provider_fetch_PermissionError"
+    store = CanonicalMatchStore(match_db)
+    assert store.observation_count() == 0
+    store.close()
