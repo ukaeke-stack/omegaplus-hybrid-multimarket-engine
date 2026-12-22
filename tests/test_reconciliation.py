@@ -118,3 +118,37 @@ def test_invalid_score_values_are_rejected():
     bad = MatchRecord(bad.match_id, bad.kickoff_utc, bad.competition, bad.home_team, bad.away_team, True, bad.away_goals, bad.source, bad.retrieved_at_utc)
     with pytest.raises(ValueError, match="non-negative integer"):
         reconcile_provider_records([bad], [match("b1", "b")])
+
+
+
+def test_naive_retrieval_timestamp_is_rejected():
+    record = match("a1", "a")
+    bad = MatchRecord(
+        record.match_id, record.kickoff_utc, record.competition,
+        record.home_team, record.away_team, record.home_goals,
+        record.away_goals, record.source, RETRIEVED.replace(tzinfo=None),
+    )
+    with pytest.raises(ValueError, match="retrieved_at_utc must be timezone-aware"):
+        reconcile_provider_records([bad], [match("b1", "b")])
+
+
+def test_retrieval_timestamp_before_kickoff_is_rejected():
+    record = match("a1", "a")
+    bad = MatchRecord(
+        record.match_id, record.kickoff_utc, record.competition,
+        record.home_team, record.away_team, record.home_goals,
+        record.away_goals, record.source, BASE - timedelta(seconds=1),
+    )
+    with pytest.raises(ValueError, match="cannot precede kickoff_utc"):
+        reconcile_provider_records([bad], [match("b1", "b")])
+
+
+def test_retrieval_timestamp_equal_to_kickoff_is_accepted():
+    record = match("a1", "a")
+    boundary = MatchRecord(
+        record.match_id, record.kickoff_utc, record.competition,
+        record.home_team, record.away_team, record.home_goals,
+        record.away_goals, record.source, BASE,
+    )
+    result = reconcile_provider_records([boundary], [match("b1", "b")])
+    assert len(result.matched) == 1
