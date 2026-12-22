@@ -1186,3 +1186,12 @@ Atomic fixture-statistics persistence now rejects a batch containing repeated pr
 The provider-rights authorization contract now trims competition identifiers at construction and request time, rejects duplicate scopes that collapse to the same normalized identifier, and rejects blank provider/competition values at authorization checks. It also exposes a deterministic SHA-256 fingerprint over the complete reviewed authorization record: provider, approval and review references, terms version, effective window, competition and purpose scopes, reviewer identity, and review timestamp. The digest is an integrity identifier, not proof that referenced permission is genuine or legally sufficient.
 
 Regression coverage was added for stable fingerprints, fingerprint changes when terms version changes, normalized scope matching, duplicate normalized scopes, and blank request scopes. This change does not yet persist the complete fingerprint or reviewer/terms metadata in observation tables; that remains a separate additive-schema task. Historical training eligibility remains zero.
+
+
+## Complete rights provenance persisted in observation stores — 2026-12-22
+
+The canonical match, fixture, and fixture-statistics observation tables now persist four additional authorization fields for newly authorized observations: terms_version, reviewer_id, reviewed_at_utc, and authorization_fingerprint. The fingerprint covers the complete reviewed authorization record, including source, approval/review references, terms version, effective interval, competition/purpose scopes, reviewer and review timestamp.
+
+All three stores use additive nullable-column migrations. Existing rows are retained and receive NULL for fields that were not historically recorded; no authorization is inferred retroactively. Match and fixture observation fingerprints include the new authorization fields only when authorization is supplied, preserving legacy unscoped fingerprint behavior. Statistics fingerprints likewise add the extended provenance only for authorized writes, preserving the prior unauthorised-record identity contract.
+
+Regression tests now assert that all four fields are retrievable from authorized writes and that pre-migration databases retain their existing observations with NULL in the newly introduced fields. Append-only triggers remain in place. These changes establish persistence integrity, not the legal validity of any permission reference. Historical training eligibility remains zero pending independently defensible point-in-time evidence.
