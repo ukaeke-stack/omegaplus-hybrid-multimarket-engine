@@ -139,3 +139,6 @@ No paid services were activated, no new licence agreement was accepted, no uncon
 - International Wayback pilot: three positive team/score matches in the archive sample; all require human review. Capture timestamps remain upper bounds, never first-publication times.
 - Full source assessment: `docs/FOOTBALL_CHARTS_ARCHIVE_EVALUATION_2026-12-22.md`.
 - Strict historical training eligibility remains **zero**. No NPFL automated ingestion or training is authorized; its public pages have no established bulk/model-training licence.
+
+
+- Live-source cross-check: Football Charts' current league directory returns 99 entries (98 leagues plus UCL) and only three African league entries—Algeria, Egypt and Morocco. It does not currently list NPFL. Its no-key API allowance is limited and the free key is personal-use only; public apps/bots/channels require a commercial plan, so no API key was registered and no live API integration was made.
