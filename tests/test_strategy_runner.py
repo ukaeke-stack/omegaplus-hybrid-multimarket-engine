@@ -143,3 +143,25 @@ def test_result_availability_evidence_rejects_unknown_match_ids():
             rows, fit_cutoff_utc=CUTOFF, half_life_days=60,
             result_available_at_utc_by_match_id=evidence,
         )
+
+
+def test_result_available_exactly_at_fit_cutoff_is_excluded():
+    rows = history()
+    evidence = availability(rows)
+    evidence["1"] = CUTOFF
+    model = fit_decayed_goal_rate_model(
+        rows, fit_cutoff_utc=CUTOFF, half_life_days=60,
+        result_available_at_utc_by_match_id=evidence,
+    )
+    assert model.training_rows == len(rows) - 1
+
+
+def test_result_available_after_fit_cutoff_is_excluded_even_if_retrieved_earlier():
+    rows = history()
+    evidence = availability(rows)
+    evidence["1"] = CUTOFF + timedelta(microseconds=1)
+    model = fit_decayed_goal_rate_model(
+        rows, fit_cutoff_utc=CUTOFF, half_life_days=60,
+        result_available_at_utc_by_match_id=evidence,
+    )
+    assert model.training_rows == len(rows) - 1
