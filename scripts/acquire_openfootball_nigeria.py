@@ -111,7 +111,7 @@ def profile_entry(entry: dict, raw: bytes, parser) -> dict:
     except UnicodeDecodeError as exc:
         raise ValueError(f"source is not valid UTF-8: {entry['path']}") from exc
     title, matches = parser.parse_football_txt(source_text)
-    season_token = entry["season"].replace("-", "/")
+    season_token = f"{entry['season'][:4]}/20{entry['season'][5:]}"
     if season_token not in title:
         raise ValueError(f"season title mismatch for {entry['path']}")
     profile = parser.profile_matches(matches)
