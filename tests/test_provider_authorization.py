@@ -196,3 +196,28 @@ def test_loader_rejects_invalid_json_and_malformed_timestamp(tmp_path):
     path.write_text("{", encoding="utf-8")
     with pytest.raises(ValueError, match="valid JSON"):
         load_provider_authorization(path, expected_source_name="ExampleProvider")
+
+
+def test_authorization_fingerprint_is_stable_and_covers_reviewed_scope():
+    first = authorization()
+    equivalent = authorization()
+    changed_terms = authorization(terms_version="2026-11")
+    assert first.authorization_fingerprint == equivalent.authorization_fingerprint
+    assert first.authorization_fingerprint.startswith("sha256:")
+    assert first.authorization_fingerprint != changed_terms.authorization_fingerprint
+
+
+def test_competition_scopes_are_trimmed_before_authorization():
+    scoped = authorization(approved_competitions=frozenset({" ENG-PREMIER-LEAGUE "}))
+    scoped.authorize(
+        source_name=" ExampleProvider ",
+        competition=" ENG-PREMIER-LEAGUE ",
+        purpose="collection",
+        at_utc=START,
+    )
+    assert scoped.approved_competitions == frozenset({"ENG-PREMIER-LEAGUE"})
+
+
+def test_rejects_duplicate_competitions_after_normalization():
+    with pytest.raises(ValueError, match="duplicate normalized"):
+        authorization(approved_competitions=frozenset({"NPFL", " NPFL "}))
