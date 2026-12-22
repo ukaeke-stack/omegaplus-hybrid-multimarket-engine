@@ -1179,3 +1179,10 @@ rights. Strict historical training eligibility remains **zero**.
 ## Duplicate-team statistics response rejection — 2026-12-22
 
 Atomic fixture-statistics persistence now rejects a batch containing repeated provider team IDs before opening its write transaction. A two-row response for one fixture can no longer masquerade as a complete home/away snapshot when both rows refer to the same team. A regression test verifies rejection and zero persisted rows. This complements the worker's two-team completeness gate; it does not establish historical publication-time evidence or change the strict training-eligibility count.
+
+
+## Authorization scope normalization and fingerprint — 2026-12-22
+
+The provider-rights authorization contract now trims competition identifiers at construction and request time, rejects duplicate scopes that collapse to the same normalized identifier, and rejects blank provider/competition values at authorization checks. It also exposes a deterministic SHA-256 fingerprint over the complete reviewed authorization record: provider, approval and review references, terms version, effective window, competition and purpose scopes, reviewer identity, and review timestamp. The digest is an integrity identifier, not proof that referenced permission is genuine or legally sufficient.
+
+Regression coverage was added for stable fingerprints, fingerprint changes when terms version changes, normalized scope matching, duplicate normalized scopes, and blank request scopes. This change does not yet persist the complete fingerprint or reviewer/terms metadata in observation tables; that remains a separate additive-schema task. Historical training eligibility remains zero.
