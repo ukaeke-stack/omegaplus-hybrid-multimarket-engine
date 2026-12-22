@@ -304,7 +304,7 @@ class ResultsBackfillWorker:
             raise RuntimeError("results worker lease heartbeat failed") from failures[0]
         if fetch_error is not None:
             raise fetch_error
-        return response
+        return response, request_at
 
     def run_once(self) -> ResultsBackfillResult:
         if not self.enabled:
@@ -354,10 +354,12 @@ class ResultsBackfillWorker:
             page = int(cursor["current_page"])
             stage = "provider_fetch"
             client = self.client_factory()
-            fixtures, pages_total = self._heartbeat_fetch(
+            (fixtures, pages_total), request_at = self._heartbeat_fetch(
                 client, requested_date, page, token
             )
             fetched_at = _utc(self.clock())
+            if fetched_at < request_at:
+                raise ValueError("results worker fetch clock cannot move backwards")
             for fixture in fixtures:
                 league = fixture.get("league") if isinstance(fixture, dict) else None
                 competition = league.get("name") if isinstance(league, dict) else None
