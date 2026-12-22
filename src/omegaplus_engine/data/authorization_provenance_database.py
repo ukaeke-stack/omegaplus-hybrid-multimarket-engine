@@ -11,6 +11,7 @@ _TABLES = (
     "match_observations",
     "fixture_observations",
     "fixture_statistics_observations",
+    "provider_observations",
 )
 
 
@@ -34,7 +35,15 @@ def audit_database(path: Path) -> dict[str, Any]:
                 stores[table] = {"status": "not_present"}
                 continue
             rows = connection.execute(f'SELECT * FROM "{table}"').fetchall()
-            stores[table] = audit_authorization_provenance(dict(row) for row in rows)
+            def normalized_rows():
+                for stored in rows:
+                    item = dict(stored)
+                    # The append-only capture ledger names this field source_name;
+                    # the three normalized observation stores use source.
+                    if table == "provider_observations":
+                        item["source"] = item.get("source_name")
+                    yield item
+            stores[table] = audit_authorization_provenance(normalized_rows())
         audited_tables = [name for name, result in stores.items() if result["status"] != "not_present"]
         if not audited_tables:
             status = "no_supported_observation_tables"
