@@ -960,7 +960,7 @@ A security and validation pass tightened this boundary:
 - Make idempotent retries compare all persisted metadata, not only rights provenance, so a reused key with changed status, endpoint, headers or collector metadata is rejected rather than silently accepted.
 - Validate batch containers and entries before opening the transaction; retain all-or-nothing rollback semantics.
 
-The regression suite, `tests/test_observation_ledger.py`, now also covers query-string credential and fragment rejection, strict payload/status types, metadata drift on identical retries, invalid batch entries and idempotent batch replay. Python CI passed on the preceding ledger change at 774 tests; the latest validation hardening and expanded tests are committed separately and their CI result is pending.
+The regression suite, `tests/test_observation_ledger.py`, now also covers query-string credential and fragment rejection, strict payload/status types, metadata drift on identical retries, invalid batch entries and idempotent batch replay. Python CI completed successfully on commit `6d23a73` (workflow 50987083182): **800 tests passed in 2.59 seconds**. The run includes the hardened ledger and expanded tests.
 
 This ledger is a capture primitive, not a provider adapter or proof of source rights. It does not initiate network requests, infer first publication time, or promote provider processing timestamps into result availability evidence. A provider must still pass terms/licence review and explicit approval before a collector is enabled.
 
