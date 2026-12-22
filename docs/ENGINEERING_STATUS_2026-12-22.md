@@ -220,3 +220,17 @@ No paid services were activated, no new licence agreement was accepted, no uncon
   - MODEL-12 run 51071215940 on `f60fde2d0bcb049222d66c06cd648f9abd7963f8`: strict chronological audit, repository tests and report upload completed successfully.
 - The archive URL and atomic-failure tests are included in the 942-test Python CI run. Strict historical training eligibility remains **zero**; no canonical-store promotion or model training occurred.
 - PR #765 remains open, draft, unmerged and undeployed.
+
+
+## Provider fixture-identity drift audit — 2026-12-22
+
+- Extended the read-only fixture quality audit to compare competition, home-team and away-team identity fields across observations sharing the same provider fixture ID.
+- Any identity-field drift is now reported as `fixture_identity_field_conflict`, with the affected field, normalized distinct values and observation count. The audit does not select a winning value, rewrite observations or merge fixture IDs.
+- Comparisons normalize case and repeated whitespace only. This avoids treating superficial formatting changes as a conflict while retaining substantive name/competition changes for human review.
+- Added regression tests for home-team and competition drift and for benign case/whitespace variation.
+- Verification on head `f84119f010dee33c0e20b4be5385cffd53b8da17`:
+  - Python CI run 51073138943: **944 passed in 4.45s**.
+  - MODEL-12 run 51073138776: strict chronological audit and repository tests passed; report uploaded as artifact 17552308018.
+  - MODEL-12 report explicitly records `strict_eligible_records: 0`.
+- This audit is intentionally conservative: it checks consistency within an existing provider fixture ID. It is not cross-provider fixture matching, alias resolution, or proof that two provider IDs represent the same real-world event.
+- No historical training, canonical promotion, merge or deployment occurred. PR #765 remains draft and unmerged.
