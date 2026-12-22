@@ -473,3 +473,25 @@ def test_result_matcher_rejects_score_digit_substrings():
 def test_result_matcher_accepts_punctuation_around_complete_fixture_tokens():
     page = b"<html><body><span>Arsenal</span> [2 - 1] <span>Chelsea</span></body></html>"
     assert MODULE.page_contains_result(page, "Arsenal", "Chelsea", "2-1")
+
+
+
+def test_result_context_reads_official_json_ld_event_data():
+    page = b"""<html><head>
+    <script type="application/ld+json">
+    {"@type":"SportsEvent","name":"Arsenal vs Chelsea",
+     "homeTeam":{"name":"Arsenal"},"awayTeam":{"name":"Chelsea"},
+     "result":"2-1"}
+    </script></head><body>Match centre</body></html>"""
+    assert MODULE.find_result_context(page, "Arsenal", "Chelsea", "2-1") is not None
+
+
+def test_result_context_ignores_result_terms_in_executable_scripts():
+    page = b"""<html><head>
+    <script>const fake = "Arsenal Chelsea 2-1";</script>
+    </head><body>Match centre</body></html>"""
+    assert MODULE.find_result_context(page, "Arsenal", "Chelsea", "2-1") is None
+
+
+def test_parser_version_tracks_structured_data_support():
+    assert MODULE.PARSER_VERSION == "1.11.0"
