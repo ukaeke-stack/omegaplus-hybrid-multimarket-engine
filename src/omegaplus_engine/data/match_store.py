@@ -85,6 +85,10 @@ class CanonicalMatchStore:
                 rights_review_reference TEXT,
                 authorization_valid_from_utc TEXT,
                 authorization_valid_until_utc TEXT,
+                terms_version TEXT,
+                reviewer_id TEXT,
+                reviewed_at_utc TEXT,
+                authorization_fingerprint TEXT,
                 inserted_at_utc TEXT NOT NULL DEFAULT
                     (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
             );
@@ -98,7 +102,7 @@ class CanonicalMatchStore:
                 BEGIN SELECT RAISE(ABORT, 'match observations are append-only'); END;
         """)
         columns = {row[1] for row in self._connection.execute("PRAGMA table_info(match_observations)").fetchall()}
-        for name in ("approval_reference", "rights_review_reference", "authorization_valid_from_utc", "authorization_valid_until_utc"):
+        for name in ("approval_reference", "rights_review_reference", "authorization_valid_from_utc", "authorization_valid_until_utc", "terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint"):
             if name not in columns:
                 self._connection.execute("ALTER TABLE match_observations ADD COLUMN " + name + " TEXT")
 
@@ -117,7 +121,16 @@ class CanonicalMatchStore:
                 raise ValueError("authorized_at_utc must be timezone-aware")
             authorization.authorize(source_name=record.source, competition=record.competition, purpose="collection", at_utc=authorization_time)
             authorization.authorize(source_name=record.source, competition=record.competition, purpose="retention", at_utc=authorization_time)
-            payload.update({"approval_reference": authorization.approval_reference, "rights_review_reference": authorization.rights_review_reference, "authorization_valid_from_utc": _utc_iso(authorization.effective_from_utc, "effective_from_utc"), "authorization_valid_until_utc": _utc_iso(authorization.effective_until_utc, "effective_until_utc")})
+            payload.update({
+                "approval_reference": authorization.approval_reference,
+                "rights_review_reference": authorization.rights_review_reference,
+                "authorization_valid_from_utc": _utc_iso(authorization.effective_from_utc, "effective_from_utc"),
+                "authorization_valid_until_utc": _utc_iso(authorization.effective_until_utc, "effective_until_utc"),
+                "terms_version": authorization.terms_version,
+                "reviewer_id": authorization.reviewer_id,
+                "reviewed_at_utc": _utc_iso(authorization.reviewed_at_utc, "reviewed_at_utc"),
+                "authorization_fingerprint": authorization.authorization_fingerprint,
+            })
         fingerprint = _fingerprint(payload)
         values = (
             payload["match_id"], payload["kickoff_utc"], payload["competition"],
@@ -127,6 +140,8 @@ class CanonicalMatchStore:
             payload.get("rights_review_reference"),
             payload.get("authorization_valid_from_utc"),
             payload.get("authorization_valid_until_utc"),
+            payload.get("terms_version"), payload.get("reviewer_id"),
+            payload.get("reviewed_at_utc"), payload.get("authorization_fingerprint"),
         )
         with self._lock:
             self._connection.execute("BEGIN IMMEDIATE")
@@ -148,8 +163,9 @@ class CanonicalMatchStore:
                         match_id, kickoff_utc, competition, home_team, away_team,
                         home_goals, away_goals, source, retrieved_at_utc,
                         observation_fingerprint, approval_reference, rights_review_reference,
-                        authorization_valid_from_utc, authorization_valid_until_utc
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        authorization_valid_from_utc, authorization_valid_until_utc,
+                        terms_version, reviewer_id, reviewed_at_utc, authorization_fingerprint
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     values,
                 )
                 observation_id = cursor.lastrowid
@@ -172,7 +188,8 @@ class CanonicalMatchStore:
                           home_goals, away_goals, source, retrieved_at_utc,
                           observation_fingerprint, inserted_at_utc, approval_reference,
                           rights_review_reference, authorization_valid_from_utc,
-                          authorization_valid_until_utc
+                          authorization_valid_until_utc, terms_version, reviewer_id,
+                          reviewed_at_utc, authorization_fingerprint
                    FROM match_observations
                    WHERE match_id = ?
                    ORDER BY retrieved_at_utc, observation_id""",
