@@ -32,7 +32,8 @@ def test_fixture_cli_outputs_ingestion_and_database_quality_report(
 
     monkeypatch.setattr(cli, "ApiFootballClient", FakeClient)
 
-    def fake_import(client, store, date, *, timezone_name):
+    def fake_import(client, store, date, *, timezone_name, authorization):
+        assert authorization.source_name == "api-football"
         assert date == "2026-12-18"
         assert timezone_name == "Africa/Lagos"
         store.record_observation(FixtureRecord(
