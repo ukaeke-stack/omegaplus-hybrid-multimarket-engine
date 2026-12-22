@@ -874,3 +874,29 @@ required and strict training eligibility remains zero.
 The completed nine-fixture run (50873388852, artifact 17469975951) returned 13 CDX captures and examined all 13. Seven archived pages matched the requested team tokens and score, across four fixture rows: Brighton–Arsenal (4 matching captures), Manchester City–Brentford (1), Real Madrid–Celta (1), and Real Madrid–Leganés (1). Two Atlético–Barcelona archive fetches failed; these remain unknown, not negative evidence. The other five fixture rows had no verified candidate. There were no CDX query errors and no pagination-cap hits. All four candidates remain pending human review. The capture timestamps are months after the matches and are only upper bounds, not result-publication timestamps. Strict training eligibility remains **zero**.
 
 The parser 1.10.0 follow-up adds squad-qualifier exclusions because whole-word boundaries alone still accept a token such as Arsenal within Arsenal Women. This additional heuristic reduces senior/women's/reserve/youth fixture cross-matches but does not replace manual verification.
+
+
+## Parser 1.10.0 archive probe outcome — 2026-12-21
+
+The completed parser 1.10.0 run (50895476580, artifact 17477889124) examined
+11 captures across the nine-fixture manifest. Six captures matched the expected
+team names and full-time score across four fixture rows: Brighton–Arsenal
+(three matches), Manchester City–Brentford (one), Real Madrid–Celta (one), and
+Atlético–Barcelona (one). One Brighton–Arsenal capture fetch timed out; it
+remains unknown. There were no CDX query errors or pagination-cap hits. Four
+candidate rows remain pending manual review. Strict training eligibility is
+still **zero**. The difference in capture counts from earlier runs reflects
+archive index changes and probe timing; it is not evidence of reduced or
+increased historical availability.
+
+## Parser 1.11.0 structured-data extraction — 2026-12-22
+
+The result-page matcher now also examines explicitly typed
+`application/ld+json` and `application/json` script blocks, while continuing
+to exclude executable scripts and styles. This addresses official match pages
+whose event identity and score are present in structured page data rather than
+ordinary rendered text. Regression tests cover a structured SportsEvent result
+and verify that matching terms inside executable JavaScript do not qualify.
+The live nine-fixture probe has not yet completed on parser 1.11.0. Structured
+data matches remain automated candidates only and require manual review; the
+change does not relax evidence semantics or the strict training gate.
