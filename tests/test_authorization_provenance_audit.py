@@ -182,3 +182,38 @@ def test_database_audit_includes_append_only_provider_observation_ledger(tmp_pat
     assert result["status"] == "clean"
     assert result["stores"]["provider_observations"]["authorized_valid"] == 1
     assert result["stores_audited"] == 1
+
+def test_database_audit_surfaces_observation_ledger_checkpoint_tampering(tmp_path):
+    import sqlite3
+    from omegaplus_engine.data.authorization_provenance_database import audit_database
+    from omegaplus_engine.data.observation_ledger import ObservationLedger
+    from omegaplus_engine.data.observation_ledger_checkpoints import (
+        create_observation_ledger_checkpoint,
+    )
+
+    path = tmp_path / "checkpoint-audit.sqlite"
+    ledger = ObservationLedger(path)
+    observed_at = datetime(2026, 12, 22, 8, 0, tzinfo=timezone.utc)
+    ledger.append_observation(
+        source_name="legacy-demo",
+        source_record_id="fixture-1",
+        observed_at_utc=observed_at,
+        collector_version="1.0.0",
+        source_endpoint="https://api.example.test/fixtures/1",
+        raw_payload=b'{"status":"scheduled"}',
+    )
+    create_observation_ledger_checkpoint(path, created_at_utc=observed_at)
+
+    clean = audit_database(path)
+    assert clean["observation_ledger_checkpoints"]["status"] == "clean"
+
+    with sqlite3.connect(path) as db:
+        db.execute("DROP TRIGGER provider_observations_no_update")
+        db.execute(
+            "UPDATE provider_observations SET result_state='finished' WHERE observation_id=1"
+        )
+
+    tampered = audit_database(path)
+    assert tampered["status"] == "review_required"
+    assert tampered["observation_ledger_checkpoints"]["status"] == "tampered"
+
