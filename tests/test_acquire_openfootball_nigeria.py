@@ -1,0 +1,120 @@
+import importlib.util
+import json
+from pathlib import Path
+import sys
+
+PATH = Path(__file__).resolve().parents[1] / "scripts" / "acquire_openfootball_nigeria.py"
+SPEC = importlib.util.spec_from_file_location("acquire_openfootball_nigeria", PATH)
+MODULE = importlib.util.module_from_spec(SPEC)
+assert SPEC and SPEC.loader
+sys.modules[SPEC.name] = MODULE
+SPEC.loader.exec_module(MODULE)
+
+MANIFEST = Path(__file__).resolve().parents[1] / "data" / "sources" / "openfootball_nigeria_pilot_manifest.json"
+
+
+def load_manifest():
+    return json.loads(MANIFEST.read_text(encoding="utf-8"))
+
+
+def test_manifest_is_pinned_and_contains_four_unique_seasons():
+    data = MODULE.validate_manifest(load_manifest())
+    assert len(data["entries"]) == 4
+    assert len({entry["season"] for entry in data["entries"]}) == 4
+    assert data["source_commit"] == "527fc5426e4d0d1156b5d485bc567b827656ba3d"
+
+
+def test_manifest_rejects_mutable_refs_and_unapproved_paths():
+    data = load_manifest()
+    data["source_commit"] = "main"
+    try:
+        MODULE.validate_manifest(data)
+    except ValueError as exc:
+        assert "immutable commit SHA" in str(exc)
+    else:
+        raise AssertionError("mutable ref should be rejected")
+
+    data = load_manifest()
+    data["entries"][0]["path"] = "africa/other/season.txt"
+    try:
+        MODULE.validate_manifest(data)
+    except ValueError as exc:
+        assert "outside the Nigeria" in str(exc)
+    else:
+        raise AssertionError("non-Nigeria path should be rejected")
+
+
+def test_manifest_rejects_duplicate_seasons_and_bad_blob_digest():
+    data = load_manifest()
+    data["entries"][1]["season"] = data["entries"][0]["season"]
+    try:
+        MODULE.validate_manifest(data)
+    except ValueError as exc:
+        assert "duplicate season" in str(exc)
+    else:
+        raise AssertionError("duplicate season should be rejected")
+
+    data = load_manifest()
+    data["entries"][0]["git_blob_sha1"] = "not-a-digest"
+    try:
+        MODULE.validate_manifest(data)
+    except ValueError as exc:
+        assert "full lowercase SHA-1" in str(exc)
+    else:
+        raise AssertionError("invalid blob digest should be rejected")
+
+
+def test_git_blob_hash_uses_git_object_header():
+    raw = b"test\n"
+    assert MODULE.git_blob_sha1(raw) == "9daeafb9864cf43055ae93beb0afd6c7d144bfa4"
+
+
+def test_profile_entry_rejects_source_tampering():
+    entry = load_manifest()["entries"][0]
+    try:
+        MODULE.profile_entry(entry, b"tampered", MODULE._load_parser())
+    except ValueError as exc:
+        assert "Git blob SHA-1 mismatch" in str(exc)
+    else:
+        raise AssertionError("tampered source must be rejected")
+
+
+def test_profile_entry_records_raw_hash_and_keeps_training_eligibility_zero():
+    raw = (
+        b"= Nigeria Professional Football League 2022/2023\n"
+        b"\xe2\x96\xaa Matchday 1\n08.01.\n"
+        b"  16:00 Home FC v Away FC 1-0\n"
+    )
+    entry = {
+        "season": "2022-23",
+        "path": "africa/nigeria/2022-23_ng1.txt",
+        "git_blob_sha1": MODULE.git_blob_sha1(raw),
+    }
+    report = MODULE.profile_entry(entry, raw, MODULE._load_parser())
+    assert report["raw_bytes"] == len(raw)
+    assert len(report["sha256"]) == 64
+    assert report["profile"]["rows"] == 1
+    assert report["strict_training_eligible_rows"] == 0
+    assert report["matches"][0]["timezone"] is None
+
+
+def test_acquire_preserves_raw_and_parsed_artifacts_without_canonical_promotion(tmp_path, monkeypatch):
+    data = load_manifest()
+    data["entries"] = data["entries"][:1]
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    raw = (
+        b"= Nigeria | Professional Football League 2007/2008\n"
+        b"  Sat Sep 13 2008\n"
+        b"  Home FC v Away FC 2-1\n"
+    )
+    data["entries"][0]["git_blob_sha1"] = MODULE.git_blob_sha1(raw)
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(MODULE, "fetch_source", lambda url: raw)
+    summary = MODULE.acquire(manifest, tmp_path / "out")
+    assert summary["total_parsed_rows"] == 1
+    assert summary["strict_training_eligible_rows"] == 0
+    assert summary["canonical_store_promotion"] is False
+    assert (tmp_path / "out" / "raw" / "2007-08.txt").read_bytes() == raw
+    parsed = json.loads((tmp_path / "out" / "parsed" / "2007-08.json").read_text())
+    assert parsed["matches"][0]["match_date"] == "2008-09-13"
