@@ -1281,3 +1281,23 @@ MODEL-12 workflow also completed its strict audit, repository-test and artifact
 upload steps successfully. These are code-integrity and data-readiness
 assessment results, not approval to train or deploy models. Strict historical
 training eligibility remains **zero**.
+
+
+The independent audit now also enforces authorization chronology (review time
+must not be after the effective start; the validity interval must increase)
+and rejects unsupported permitted-purpose values. The read-only database
+implementation lives in the importable package module
+`authorization_provenance_database.py`; the command-line wrapper is
+`scripts/audit_authorization_provenance.py`. Usage:
+
+```bash
+python scripts/audit_authorization_provenance.py --database path/to/omegaplus.sqlite
+```
+
+Repeat `--database` for additional SQLite files. The audit does not run schema
+migrations and never updates or deletes observation rows.
+
+The complete repository test suite passed on commit
+`c771622809ba6918367f0a10da0d0b4bd3015351`: **894 passed**. The MODEL-12
+workflow on that commit also completed its checksum-pinned acquisition,
+strict readiness audit, repository tests and report upload successfully.
