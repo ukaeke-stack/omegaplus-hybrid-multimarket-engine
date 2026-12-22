@@ -336,6 +336,25 @@ def verify_external_observation_ledger_anchor(
     }
     if set(manifest) != required | {"schema"}:
         raise ValueError("external checkpoint manifest has missing or unexpected fields")
+    for field in ("checkpoint_id", "row_count", "last_observation_id"):
+        value = manifest[field]
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(f"external checkpoint manifest field {field} must be a non-negative integer")
+    for field in ("ledger_chain_sha256", "checkpoint_sha256"):
+        value = manifest[field]
+        if not isinstance(value, str) or len(value) != 64 or any(
+            character not in "0123456789abcdef" for character in value
+        ):
+            raise ValueError(f"external checkpoint manifest field {field} must be lowercase SHA-256")
+    previous = manifest["previous_checkpoint_sha256"]
+    if previous is not None and (
+        not isinstance(previous, str) or len(previous) != 64 or any(
+            character not in "0123456789abcdef" for character in previous
+        )
+    ):
+        raise ValueError("external checkpoint manifest previous digest must be null or lowercase SHA-256")
+    if not isinstance(manifest["created_at_utc"], str) or not manifest["created_at_utc"]:
+        raise ValueError("external checkpoint manifest created_at_utc must be a non-empty string")
     report = verify_observation_ledger_checkpoints(database)
     if report["status"] != "clean":
         return {"status": report["status"], "ledger_report": report}
