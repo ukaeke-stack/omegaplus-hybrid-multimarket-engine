@@ -268,6 +268,50 @@ def test_authorized_append_checks_collection_and_retention_and_persists_provenan
     assert json.loads(row["permitted_purposes_json"]) == ["collection", "retention"]
 
 
+
+def test_authorized_idempotent_retry_rejects_changed_rights_provenance(tmp_path):
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+
+    def authorization(approval):
+        return ProviderAuthorization(
+            source_name="approved-demo",
+            approval_reference=approval,
+            rights_review_reference="review-1",
+            terms_version="terms-v1",
+            effective_from_utc=T0 - timedelta(days=1),
+            effective_until_utc=T0 + timedelta(days=1),
+            approved_competitions=frozenset({"league-1"}),
+            permitted_purposes=frozenset({"collection", "retention"}),
+            reviewer_id="reviewer-1",
+            reviewed_at_utc=T0 - timedelta(days=2),
+        )
+
+    observation = {
+        "source_name": "approved-demo",
+        "source_record_id": "match-42",
+        "observed_at_utc": T0,
+        "collector_version": "1.0.0",
+        "source_endpoint": ENDPOINT,
+        "raw_payload": b'{"status":"scheduled"}',
+    }
+    first = ledger.append_authorized_observation(
+        authorization=authorization("approval-1"),
+        competition="league-1",
+        **observation,
+    )
+    with pytest.raises(ValueError, match="conflicts with stored observation metadata"):
+        ledger.append_authorized_observation(
+            authorization=authorization("approval-2"),
+            competition="league-1",
+            **observation,
+        )
+    rows = ledger.observations_as_of(T0)
+    assert len(rows) == 1
+    assert rows[0]["observation_id"] == first
+    assert rows[0]["approval_reference"] == "approval-1"
+
+
+
 def test_authorized_append_rejects_missing_retention_permission(tmp_path):
     ledger = ObservationLedger(tmp_path / "observations.sqlite")
     authorization = ProviderAuthorization(
