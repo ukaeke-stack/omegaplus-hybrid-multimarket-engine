@@ -301,6 +301,59 @@ class ObservationLedger:
         })
         return self.append_observation(**observation)
 
+    def append_authorized_observations_batch(
+        self,
+        *,
+        authorization: ProviderAuthorization,
+        observations: Sequence[Mapping],
+    ) -> tuple[int, ...]:
+        """Atomically append a batch after per-record collection and retention checks.
+
+        Each mapping must include a competition field. Authorization provenance
+        is attached by this method, not trusted from caller-supplied metadata.
+        """
+        if not isinstance(authorization, ProviderAuthorization):
+            raise PermissionError("explicit provider rights authorization is required")
+        if (
+            not isinstance(observations, Sequence)
+            or isinstance(observations, (str, bytes, bytearray))
+            or not observations
+        ):
+            raise ValueError("authorized observation batch must be a non-empty sequence")
+        prepared: list[dict] = []
+        for item in observations:
+            if not isinstance(item, Mapping):
+                raise ValueError("each authorized observation must be a mapping")
+            row = dict(item)
+            competition = row.pop("competition", None)
+            source_name = row.get("source_name")
+            observed_at = row.get("observed_at_utc")
+            authorization.authorize(
+                source_name=source_name, competition=competition,
+                purpose="collection", at_utc=observed_at,
+            )
+            authorization.authorize(
+                source_name=source_name, competition=competition,
+                purpose="retention", at_utc=observed_at,
+            )
+            if row.get("approval_reference") not in (None, authorization.approval_reference):
+                raise PermissionError("observation approval reference conflicts with authorization")
+            if row.get("rights_review_reference") not in (None, authorization.rights_review_reference):
+                raise PermissionError("observation rights review reference conflicts with authorization")
+            row.update({
+                "approval_reference": authorization.approval_reference,
+                "rights_review_reference": authorization.rights_review_reference,
+                "authorization_valid_from_utc": authorization.effective_from_utc,
+                "authorization_valid_until_utc": authorization.effective_until_utc,
+            })
+            prepared.append(row)
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            return tuple(
+                self.append_observation(**row, _connection=connection)
+                for row in prepared
+            )
+
     def append_observations_batch(self, observations: Sequence[Mapping]) -> tuple[int, ...]:
         """Append a related observation batch atomically in one SQLite transaction.
 
