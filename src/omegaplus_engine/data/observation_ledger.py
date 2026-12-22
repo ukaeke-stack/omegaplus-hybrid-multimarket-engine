@@ -13,6 +13,8 @@ from contextlib import nullcontext
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
+
+from .provider_authorization import ProviderAuthorization
 from urllib.parse import parse_qsl, urlparse
 
 
@@ -255,6 +257,49 @@ class ObservationLedger:
                 )
         return int(row["observation_id"])
 
+
+    def append_authorized_observation(
+        self,
+        *,
+        authorization: ProviderAuthorization,
+        competition: str,
+        **observation,
+    ) -> int:
+        """Persist an observation only when collection and retention are authorized.
+
+        The provider contract approval reference must match the reviewed rights
+        record. Both collection and retention are checked at the observation
+        time; model-training permission is deliberately not inferred here.
+        """
+        if not isinstance(authorization, ProviderAuthorization):
+            raise PermissionError("explicit provider rights authorization is required")
+        if not isinstance(competition, str) or not competition.strip():
+            raise PermissionError("an explicitly authorized competition is required")
+        source_name = observation.get("source_name")
+        observed_at = observation.get("observed_at_utc")
+        authorization.authorize(
+            source_name=source_name,
+            competition=competition,
+            purpose="collection",
+            at_utc=observed_at,
+        )
+        authorization.authorize(
+            source_name=source_name,
+            competition=competition,
+            purpose="retention",
+            at_utc=observed_at,
+        )
+        if observation.get("approval_reference") not in (None, authorization.approval_reference):
+            raise PermissionError("observation approval reference conflicts with authorization")
+        if observation.get("rights_review_reference") not in (None, authorization.rights_review_reference):
+            raise PermissionError("observation rights review reference conflicts with authorization")
+        observation.update({
+            "approval_reference": authorization.approval_reference,
+            "rights_review_reference": authorization.rights_review_reference,
+            "authorization_valid_from_utc": authorization.effective_from_utc,
+            "authorization_valid_until_utc": authorization.effective_until_utc,
+        })
+        return self.append_observation(**observation)
 
     def append_observations_batch(self, observations: Sequence[Mapping]) -> tuple[int, ...]:
         """Append a related observation batch atomically in one SQLite transaction.
