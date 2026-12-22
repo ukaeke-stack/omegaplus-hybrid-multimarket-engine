@@ -165,6 +165,10 @@ class FixtureStatisticsStore:
                 rights_review_reference TEXT,
                 authorization_valid_from_utc TEXT,
                 authorization_valid_until_utc TEXT,
+                terms_version TEXT,
+                reviewer_id TEXT,
+                reviewed_at_utc TEXT,
+                authorization_fingerprint TEXT,
                 fingerprint TEXT NOT NULL UNIQUE
             );
             CREATE INDEX IF NOT EXISTS idx_fixture_stats_fixture
@@ -179,7 +183,7 @@ class FixtureStatisticsStore:
         # Existing local databases predate authorization provenance. Add nullable
         # columns without rewriting historical observations or implying approval.
         columns = {row[1] for row in self._db.execute("PRAGMA table_info(fixture_statistics_observations)").fetchall()}
-        for name in ("competition", "approval_reference", "rights_review_reference", "authorization_valid_from_utc", "authorization_valid_until_utc"):
+        for name in ("competition", "approval_reference", "rights_review_reference", "authorization_valid_from_utc", "authorization_valid_until_utc", "terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint"):
             if name not in columns:
                 self._db.execute("ALTER TABLE fixture_statistics_observations ADD COLUMN " + name + " TEXT")
 
@@ -188,6 +192,7 @@ class FixtureStatisticsStore:
             raise ValueError("record must be TeamFixtureStatistics")
         retrieved = _aware_utc(record.retrieved_at_utc, "retrieved_at_utc")
         provenance: dict[str, str | None] = {"competition": None, "approval_reference": None, "rights_review_reference": None, "authorization_valid_from_utc": None, "authorization_valid_until_utc": None}
+        extended_provenance: dict[str, str] = {}
         if authorization is not None:
             if not isinstance(authorization, ProviderAuthorization):
                 raise PermissionError("provider rights authorization is required")
@@ -197,6 +202,12 @@ class FixtureStatisticsStore:
             authorization.authorize(source_name=record.source, competition=competition.strip(), purpose="collection", at_utc=authorized_at)
             authorization.authorize(source_name=record.source, competition=competition.strip(), purpose="retention", at_utc=authorized_at)
             provenance = {"competition": competition.strip(), "approval_reference": authorization.approval_reference, "rights_review_reference": authorization.rights_review_reference, "authorization_valid_from_utc": authorization.effective_from_utc.isoformat(), "authorization_valid_until_utc": authorization.effective_until_utc.isoformat()}
+            extended_provenance = {
+                "terms_version": authorization.terms_version,
+                "reviewer_id": authorization.reviewer_id,
+                "reviewed_at_utc": authorization.reviewed_at_utc.isoformat().replace("+00:00", "Z"),
+                "authorization_fingerprint": authorization.authorization_fingerprint,
+            }
         if not all(
             isinstance(value, str) and value.strip()
             for value in (record.fixture_id, record.team_name, record.source)
@@ -247,6 +258,7 @@ class FixtureStatisticsStore:
                     "source": record.source.strip(),
                     "retrieved_at_utc": retrieved.isoformat().replace("+00:00", "Z"),
                     **provenance,
+                    **extended_provenance,
                 }
                 canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
                 fingerprint = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -255,8 +267,9 @@ class FixtureStatisticsStore:
                     (fixture_id,team_id,team_name,metric_code,provider_label,raw_value_json,
                      numeric_value,source,retrieved_at_utc,competition,approval_reference,
                      rights_review_reference,authorization_valid_from_utc,
-                     authorization_valid_until_utc,fingerprint)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                     authorization_valid_until_utc,terms_version,reviewer_id,
+                     reviewed_at_utc,authorization_fingerprint,fingerprint)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (
                         payload["fixture_id"], payload["team_id"], payload["team_name"],
                         payload["metric_code"], payload["provider_label"],
@@ -265,7 +278,10 @@ class FixtureStatisticsStore:
                         payload["retrieved_at_utc"], payload["competition"],
                         payload["approval_reference"], payload["rights_review_reference"],
                         payload["authorization_valid_from_utc"],
-                        payload["authorization_valid_until_utc"], fingerprint,
+                        payload["authorization_valid_until_utc"],
+                        payload.get("terms_version"), payload.get("reviewer_id"),
+                        payload.get("reviewed_at_utc"), payload.get("authorization_fingerprint"),
+                        fingerprint,
                     ),
                 )
                 inserted += int(cur.rowcount == 1)
