@@ -49,9 +49,10 @@ def test_reconstructs_provider_authorization_fingerprint():
 
 def test_audit_accepts_authorized_and_legacy_rows_without_backfilling():
     result = audit_authorization_provenance([persisted_row(), {"source": "old-provider"}])
-    assert result["status"] == "clean"
+    assert result["status"] == "review_required"
     assert result["authorized_valid"] == 1
     assert result["legacy_unscoped"] == 1
+    assert result["legacy_provenance_unverifiable"] is True
     assert result["invalid"] == 0
     assert result["legal_rights_verified"] is False
 
@@ -127,7 +128,8 @@ def test_read_only_database_audit_does_not_mutate_database(tmp_path):
     db.close()
 
     result = audit_database(path)
-    assert result["status"] == "clean"
+    assert result["status"] == "review_required"
+    assert result["stores"]["fixture_observations"]["legacy_provenance_unverifiable"] is True
     db = sqlite3.connect(path)
     assert db.execute("SELECT COUNT(*) FROM fixture_observations").fetchone()[0] == 1
     assert db.execute("PRAGMA table_info(fixture_observations)").fetchall() == [(0, "source", "TEXT", 0, None, 0)]
