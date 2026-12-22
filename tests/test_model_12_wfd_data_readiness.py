@@ -88,6 +88,42 @@ def test_unapproved_licence_and_conflicting_fixture_are_excluded(tmp_path):
     assert report["integrity"]["conflicting_duplicate_fixture_groups"][0]["distinct_scorelines"] == [["0", "3"], ["2", "1"]]
 
 
+
+
+def test_same_date_same_teams_in_different_seasons_are_not_duplicate_fixtures(tmp_path):
+    first = _row("season-2016")
+    first.update({
+        "season": "2016-17",
+        "match_date": "2017-01-21",
+        "home_team": "Brescia Calcio",
+        "away_team": "US Avellino",
+        "home_goals": "0",
+        "away_goals": "2",
+    })
+    second = dict(first)
+    second.update({
+        "match_id": "season-2017",
+        "season": "2017-18",
+        "home_goals": "2",
+        "away_goals": "3",
+    })
+    csv_path, manifest_path, digest = _write_inputs(
+        tmp_path, [first, second], publication_column=True
+    )
+    report = MODULE["build_report"](
+        csv_path, expected_canonical_sha256=digest, source_manifest_path=manifest_path,
+        expected_source_release_sha256="b" * 64, approved_training_licences=["CC0-1.0"],
+    )
+    integrity = report["integrity"]
+    assert integrity["duplicate_fixture_identity_records"] == 0
+    assert integrity["conflicting_duplicate_fixture_groups"] == []
+    assert integrity["cross_season_fixture_date_collision_records"] == 2
+    collision = integrity["cross_season_fixture_date_collision_groups"][0]
+    assert collision["seasons"] == ["2016-17", "2017-18"]
+    assert collision["scorelines"] == [("0", "2"), ("2", "3")]
+    assert report["eligibility"]["reason_counts_overlapping"]["cross_season_fixture_date_collision"] == 2
+
+
 def test_source_and_canonical_checksums_are_enforced(tmp_path):
     csv_path, manifest_path, digest = _write_inputs(tmp_path, [_row()])
     with __import__("pytest").raises(ValueError, match="canonical snapshot SHA-256"):
