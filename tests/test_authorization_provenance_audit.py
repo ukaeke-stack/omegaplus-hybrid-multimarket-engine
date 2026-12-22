@@ -179,9 +179,10 @@ def test_database_audit_includes_append_only_provider_observation_ledger(tmp_pat
     db.close()
 
     result = audit_database(path)
-    assert result["status"] == "clean"
+    assert result["status"] == "review_required"
     assert result["stores"]["provider_observations"]["authorized_valid"] == 1
     assert result["stores_audited"] == 1
+    assert result["observation_ledger_checkpoints"]["status"] == "no_checkpoints"
 
 def test_database_audit_surfaces_observation_ledger_checkpoint_tampering(tmp_path):
     import sqlite3
