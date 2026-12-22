@@ -104,9 +104,18 @@ def fetch_source(url: str) -> bytes:
         final = urlsplit(response.geturl())
         if (final.scheme != "https" or final.hostname != "raw.githubusercontent.com"
                 or final.username or final.password or final.port not in (None, 443)
-                or final.query or final.fragment
-                or not final.path.startswith("/openfootball/world/")):
-            raise ValueError("source redirected outside the pinned raw GitHub host")
+                or final.path != parsed.path or final.query or final.fragment):
+            raise ValueError("source redirected outside the exact pinned URL")
+        content_length = response.headers.get("Content-Length")
+        if content_length is not None:
+            try:
+                declared_length = int(content_length)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("source Content-Length is invalid") from exc
+            if declared_length < 1 or declared_length > MAX_SOURCE_BYTES:
+                raise ValueError("source Content-Length exceeds the bounded size limit")
+        if response.headers.get_content_type() not in {"text/plain", "application/octet-stream"}:
+            raise ValueError("source response has an unexpected content type")
         raw = response.read(MAX_SOURCE_BYTES + 1)
     if not raw or len(raw) > MAX_SOURCE_BYTES:
         raise ValueError("source is empty or exceeds the bounded size limit")
