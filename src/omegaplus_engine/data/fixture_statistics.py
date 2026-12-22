@@ -159,6 +159,11 @@ class FixtureStatisticsStore:
                 numeric_value INTEGER,
                 source TEXT NOT NULL,
                 retrieved_at_utc TEXT NOT NULL,
+                competition TEXT,
+                approval_reference TEXT,
+                rights_review_reference TEXT,
+                authorization_valid_from_utc TEXT,
+                authorization_valid_until_utc TEXT,
                 fingerprint TEXT NOT NULL UNIQUE
             );
             CREATE INDEX IF NOT EXISTS idx_fixture_stats_fixture
@@ -170,11 +175,26 @@ class FixtureStatisticsStore:
                 BEFORE DELETE ON fixture_statistics_observations
                 BEGIN SELECT RAISE(ABORT, 'fixture statistics are append-only'); END;
         """)
+        # Existing local databases predate authorization provenance. Add nullable
+        # columns without rewriting historical observations or implying approval.
+        columns = {row[1] for row in self._db.execute("PRAGMA table_info(fixture_statistics_observations)").fetchall()}
+        for name in ("competition", "approval_reference", "rights_review_reference", "authorization_valid_from_utc", "authorization_valid_until_utc"):
+            if name not in columns:
+                self._db.execute("ALTER TABLE fixture_statistics_observations ADD COLUMN " + name + " TEXT")
 
-    def record_team_statistics(self, record: TeamFixtureStatistics) -> dict[str, int]:
+    def record_team_statistics(self, record: TeamFixtureStatistics, *, authorization: ProviderAuthorization | None = None, competition: str | None = None) -> dict[str, int]:
         if not isinstance(record, TeamFixtureStatistics):
             raise ValueError("record must be TeamFixtureStatistics")
         retrieved = _aware_utc(record.retrieved_at_utc, "retrieved_at_utc")
+        provenance: dict[str, str | None] = {"competition": None, "approval_reference": None, "rights_review_reference": None, "authorization_valid_from_utc": None, "authorization_valid_until_utc": None}
+        if authorization is not None:
+            if not isinstance(authorization, ProviderAuthorization):
+                raise PermissionError("provider rights authorization is required")
+            if not isinstance(competition, str) or not competition.strip():
+                raise PermissionError("competition is required for authorized statistics persistence")
+            authorization.authorize(source_name=record.source, competition=competition.strip(), purpose="collection", at_utc=retrieved)
+            authorization.authorize(source_name=record.source, competition=competition.strip(), purpose="retention", at_utc=retrieved)
+            provenance = {"competition": competition.strip(), "approval_reference": authorization.approval_reference, "rights_review_reference": authorization.rights_review_reference, "authorization_valid_from_utc": authorization.effective_from_utc.isoformat(), "authorization_valid_until_utc": authorization.effective_until_utc.isoformat()}
         if not all(
             isinstance(value, str) and value.strip()
             for value in (record.fixture_id, record.team_name, record.source)
@@ -224,20 +244,26 @@ class FixtureStatisticsStore:
                     "numeric_value": item.numeric_value,
                     "source": record.source.strip(),
                     "retrieved_at_utc": retrieved.isoformat().replace("+00:00", "Z"),
+                    **provenance,
                 }
                 canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
                 fingerprint = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
                 cur = self._db.execute(
                     """INSERT OR IGNORE INTO fixture_statistics_observations
                     (fixture_id,team_id,team_name,metric_code,provider_label,raw_value_json,
-                     numeric_value,source,retrieved_at_utc,fingerprint)
-                    VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                     numeric_value,source,retrieved_at_utc,competition,approval_reference,
+                     rights_review_reference,authorization_valid_from_utc,
+                     authorization_valid_until_utc,fingerprint)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (
                         payload["fixture_id"], payload["team_id"], payload["team_name"],
                         payload["metric_code"], payload["provider_label"],
                         json.dumps(payload["raw_value"], allow_nan=False),
                         payload["numeric_value"], payload["source"],
-                        payload["retrieved_at_utc"], fingerprint,
+                        payload["retrieved_at_utc"], payload["competition"],
+                        payload["approval_reference"], payload["rights_review_reference"],
+                        payload["authorization_valid_from_utc"],
+                        payload["authorization_valid_until_utc"], fingerprint,
                     ),
                 )
                 inserted += int(cur.rowcount == 1)
