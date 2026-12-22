@@ -101,7 +101,7 @@ def parse_match_rows(rows: Iterable[dict[str, str]]) -> list[MatchRecord]:
                 away_goals=_parse_score(values["away_goals"], "away_goals", line_number),
                 source=values["source"],
                 retrieved_at_utc=retrieved,
-                season=values.get("season") or None,
+                season=(row.get("season") or "").strip() or None,
             )
         )
     return records
