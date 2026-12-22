@@ -92,10 +92,15 @@ def run_discovery_cycle(
                 source_name=provider_id, competition=offer.competition,
                 purpose="retention", at_utc=fetched_at,
             )
-            authorization.authorize(
-                source_name=provider_id, competition=offer.competition,
-                purpose="model_training", at_utc=fetched_at,
-            )
+            try:
+                authorization.authorize(
+                    source_name=provider_id, competition=offer.competition,
+                    purpose="model_training", at_utc=fetched_at,
+                )
+            except PermissionError:
+                # Discovery and permitted evidence retention may proceed, but
+                # model-training rights are not inferred from those permissions.
+                continue
             training_authorized_offers.add((provider_id, offer.external_market_id))
         offers.extend(provider_offers)
 
