@@ -183,7 +183,7 @@ def test_fetch_source_rejects_same_host_redirect_to_different_path(monkeypatch):
 
     monkeypatch.setattr(MODULE.urllib.request, "urlopen", lambda *a, **k: FakeResponse())
     url = ("https://raw.githubusercontent.com/openfootball/world/"
-           "527fc5426e4d0d1156b5d485bc567b827656ba3d/africa/nigeria/source.txt")
+           "527fc5426e4d0d1156b5d485bc567b827656ba3d/africa/nigeria/2007-08_ng1.txt")
     try:
         MODULE.fetch_source(url)
     except ValueError as exc:
@@ -208,12 +208,12 @@ def test_fetch_source_rejects_html_and_oversized_content_length(monkeypatch):
             return 200
         def geturl(self):
             return ("https://raw.githubusercontent.com/openfootball/world/"
-                    "527fc5426e4d0d1156b5d485bc567b827656ba3d/africa/nigeria/source.txt")
+                    "527fc5426e4d0d1156b5d485bc567b827656ba3d/africa/nigeria/2007-08_ng1.txt")
         def read(self, size):
             return b"data"
 
     url = ("https://raw.githubusercontent.com/openfootball/world/"
-           "527fc5426e4d0d1156b5d485bc567b827656ba3d/africa/nigeria/source.txt")
+           "527fc5426e4d0d1156b5d485bc567b827656ba3d/africa/nigeria/2007-08_ng1.txt")
     monkeypatch.setattr(MODULE.urllib.request, "urlopen",
                         lambda *a, **k: FakeResponse({"Content-Type": "text/html"}))
     try:
