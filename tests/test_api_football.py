@@ -327,7 +327,7 @@ def test_results_import_records_immutable_run_and_quality_report():
     try:
         result = import_completed_fixtures(
             Client(), store, "2026-12-18",
-            retrieved_at_utc=NOW, run_ledger=ledger, authorization=rights_authorization(),
+            clock=lambda: NOW, run_ledger=ledger, authorization=rights_authorization(),
         )
         assert result["completed_results_new"] == 1
         assert result["completed_results_reused"] == 0
@@ -337,6 +337,7 @@ def test_results_import_records_immutable_run_and_quality_report():
         observation = store.observations_for_match("api-football:987")[0]
         assert observation["approval_reference"] == "test-approval"
         assert observation["rights_review_reference"] == "test-review"
+        assert observation["retrieved_at_utc"] == NOW.isoformat()
         assert result["ingestion_run"]["report"]["quality_scope"] == "all_persisted_observations"
         rows = ledger.recent()
         assert len(rows) == 1
@@ -358,11 +359,11 @@ def test_repeated_results_import_reuses_observation_but_records_new_run():
     try:
         first = import_completed_fixtures(
             Client(), store, "2026-12-18",
-            retrieved_at_utc=NOW, run_ledger=ledger, authorization=rights_authorization(),
+            clock=lambda: NOW, run_ledger=ledger, authorization=rights_authorization(),
         )
         second = import_completed_fixtures(
             Client(), store, "2026-12-18",
-            retrieved_at_utc=NOW, run_ledger=ledger, authorization=rights_authorization(),
+            clock=lambda: NOW, run_ledger=ledger, authorization=rights_authorization(),
         )
         assert first["completed_results_new"] == 1
         assert second["completed_results_reused"] == 1
