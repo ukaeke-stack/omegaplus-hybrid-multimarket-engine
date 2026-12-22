@@ -234,3 +234,14 @@ No paid services were activated, no new licence agreement was accepted, no uncon
   - MODEL-12 report explicitly records `strict_eligible_records: 0`.
 - This audit is intentionally conservative: it checks consistency within an existing provider fixture ID. It is not cross-provider fixture matching, alias resolution, or proof that two provider IDs represent the same real-world event.
 - No historical training, canonical promotion, merge or deployment occurred. PR #765 remains draft and unmerged.
+
+## Indexed fixture reconciliation and differential validation — 2026-12-22
+
+- Replaced the full left×right fixture scan with an identity-indexed kickoff search. Right-side records are grouped by normalized season/competition/home/away identity, sorted by exact UTC microsecond sort keys, and queried with binary-search bounds. Candidate edges inside the tolerance are still fully enumerated, preserving conservative ambiguity handling.
+- UTC sort keys use ordinal-based integer arithmetic to avoid overflow from subtracting the Unix epoch for otherwise valid extreme datetimes.
+- Added tests for positive and negative tolerance boundaries, exact boundary inclusion, identity isolation, dense ambiguous clusters, maximum UTC datetime, empty batches, one-shot iterables, and deterministic differential comparison against a deliberately simple brute-force candidate oracle over 90×105 records with mixed UTC offsets. The differential test also checks input-order invariance.
+- Exact code head `2b7b649e8abb5d9c1fcb7615b102e3ec706ec4f3` verification:
+  - Python CI push run `51099331783`: **1,016 passed in 2.98s**.
+  - MODEL-12 push run `51099331677`: strict audit, repository tests and report upload completed successfully; report artifact `17563283097`.
+  - MODEL-12 report covers 114,465 rows, 48 competitions and 341 competition-season groups. Strict eligible rows remain **zero**; all 114,465 rows are excluded primarily for missing/invalid independent result-publication timestamps, and all are date-only with no valid kickoff timestamp. The audit workflow passing means the readiness assessment completed, not that the dataset is training-ready.
+- No training, forecasting authorization, canonical promotion, merge or deployment occurred. PR #765 remains draft and unmerged.
