@@ -112,7 +112,7 @@ def parse_football_txt(text: str) -> tuple[str, list[ParsedMatch]]:
         records.append(ParsedMatch(
             season=season,
             matchday=matchday,
-            raw_date=current_date.isoformat() if current_date else None,
+            raw_date=current_raw_date,
             match_date=current_date.isoformat() if current_date else None,
             date_precision="day" if current_date else "unknown",
             raw_time=raw_time,
@@ -131,7 +131,7 @@ def profile_matches(matches: list[ParsedMatch]) -> dict[str, object]:
     """Return conservative quality counts; never infer missing kickoff instants."""
     keys: dict[tuple[str, str, str, str | None], list[ParsedMatch]] = {}
     for row in matches:
-        key = (row.season, row.matchday or "", row.home_team.casefold(), row.match_date)
+        key = (row.season, row.matchday or "", row.home_team.casefold() + ">" + row.away_team.casefold(), row.match_date)
         keys.setdefault(key, []).append(row)
     duplicate_groups = [rows for rows in keys.values() if len(rows) > 1]
     return {
