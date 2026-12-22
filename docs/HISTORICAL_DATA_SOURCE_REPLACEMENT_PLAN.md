@@ -1185,7 +1185,7 @@ Atomic fixture-statistics persistence now rejects a batch containing repeated pr
 
 The provider-rights authorization contract now trims competition identifiers at construction and request time, rejects duplicate scopes that collapse to the same normalized identifier, and rejects blank provider/competition values at authorization checks. It also exposes a deterministic SHA-256 fingerprint over the complete reviewed authorization record: provider, approval and review references, terms version, effective window, competition and purpose scopes, reviewer identity, and review timestamp. The digest is an integrity identifier, not proof that referenced permission is genuine or legally sufficient.
 
-Regression coverage was added for stable fingerprints, fingerprint changes when terms version changes, normalized scope matching, duplicate normalized scopes, and blank request scopes. This change does not yet persist the complete fingerprint or reviewer/terms metadata in observation tables; that remains a separate additive-schema task. Historical training eligibility remains zero.
+Regression coverage was added for stable fingerprints, fingerprint changes when terms version changes, normalized scope matching, duplicate normalized scopes, and blank request scopes. This entry records the state before the subsequent additive observation-store migration below. The later migration persists reviewer/terms metadata and the authorization fingerprint; the full authorization scope arrays are not yet stored, so independent reconstruction of that fingerprint from an observation row remains incomplete. Historical training eligibility remains zero.
 
 
 ## Complete rights provenance persisted in observation stores — 2026-12-22
@@ -1195,3 +1195,42 @@ The canonical match, fixture, and fixture-statistics observation tables now pers
 All three stores use additive nullable-column migrations. Existing rows are retained and receive NULL for fields that were not historically recorded; no authorization is inferred retroactively. Match and fixture observation fingerprints include the new authorization fields only when authorization is supplied, preserving legacy unscoped fingerprint behavior. Statistics fingerprints likewise add the extended provenance only for authorized writes, preserving the prior unauthorised-record identity contract.
 
 Regression tests now assert that all four fields are retrievable from authorized writes and that pre-migration databases retain their existing observations with NULL in the newly introduced fields. Append-only triggers remain in place. These changes establish persistence integrity, not the legal validity of any permission reference. Historical training eligibility remains zero pending independently defensible point-in-time evidence.
+
+
+## MODEL-12 WFD audit enabled on architecture branch — 2026-12-22
+
+The strict chronological data-readiness workflow was previously skipped on the
+active architecture branch because its branch condition only admitted the
+dedicated MODEL-12 feature branch. The workflow now runs on
+`architecture/next-gen-rebuild` as well.
+
+The successful audit on commit `aa38c137d2eeb7a4b04f80e9459a50f743ea0a3e`
+examined 114,465 World Football Database rows across 48 competitions and 341
+competition-season groups. It found zero strict training-eligible rows and
+114,465 ineligible rows. The principal exclusion is missing or invalid
+independently evidenced result-publication timestamps. The dataset also has
+date-only records, no timezone-aware kickoff timestamps, and no per-match
+publication timestamp column. Its `retrieved_at_utc` field is explicitly not
+publication evidence.
+
+The audit reports that chronological validation was not performed and that
+forecasting, predictive accuracy claims and production use are not authorized.
+The artifact is retained as the audit output. The successful workflow is an
+execution/integrity milestone, not a model-readiness pass. The zero-eligibility
+gate remains unchanged.
+
+## Match-store audit projection and migration regression — 2026-12-22
+
+The match store's `all_observations()` audit projection previously omitted
+terms version, reviewer identity, review timestamp and authorization
+fingerprint even though the underlying table and per-match retrieval exposed
+them. The projection now includes these fields, and a regression test verifies
+that the full provenance is available to repository-wide audit consumers.
+
+A second regression test constructs a pre-migration SQLite database with the
+original observation fingerprint, opens it through the additive migration,
+and replays the same observation. The legacy fingerprint is reused without
+creating a duplicate row, and no authorization metadata is inferred for the
+legacy observation. These tests protect audit visibility and backward
+idempotency; they do not establish rights validity or historical training
+eligibility.
