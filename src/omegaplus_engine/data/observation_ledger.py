@@ -53,15 +53,19 @@ END;
 
 
 def _utc_iso(value: datetime, field: str) -> str:
-    if value.tzinfo is None or value.utcoffset() is None:
-        raise ValueError(f"{field} must be timezone-aware")
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"{field} must be a timezone-aware datetime")
     return value.astimezone(timezone.utc).isoformat()
 
 
 def _https_endpoint(value: str) -> None:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("source_endpoint must be an absolute HTTPS URL")
     parsed = urlparse(value)
-    if parsed.scheme != "https" or not parsed.netloc:
-        raise ValueError("source_endpoint must be an HTTPS URL")
+    if parsed.scheme != "https" or not parsed.netloc or not parsed.hostname:
+        raise ValueError("source_endpoint must be an absolute HTTPS URL")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("source_endpoint must not contain embedded credentials")
 
 
 class ObservationLedger:
@@ -126,8 +130,8 @@ class ObservationLedger:
             (source_record_id, "source_record_id"),
             (collector_version, "collector_version"),
         ):
-            if not value.strip():
-                raise ValueError(f"{field} cannot be empty")
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{field} must be a non-empty string")
         _https_endpoint(source_endpoint)
         observed = _utc_iso(observed_at_utc, "observed_at_utc")
         kickoff = (
@@ -146,7 +150,11 @@ class ObservationLedger:
             "expires", "x-request-id", "x-provider-revision",
         }
         safe_headers: dict[str, str] = {}
+        if response_headers is not None and not isinstance(response_headers, Mapping):
+            raise ValueError("response_headers must be a mapping")
         for name, value in (response_headers or {}).items():
+            if not isinstance(name, str):
+                continue
             normalized = name.strip().lower()
             if normalized not in allowed_headers:
                 continue
