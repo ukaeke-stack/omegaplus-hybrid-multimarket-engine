@@ -9,7 +9,9 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path, PurePosixPath
+import tempfile
 import re
 from urllib.parse import urlsplit
 import urllib.request
@@ -57,6 +59,8 @@ def validate_manifest(data: object) -> dict:
     entries = data["entries"]
     if not isinstance(entries, list) or not entries:
         raise ValueError("manifest entries must be a non-empty list")
+    if len(entries) > 16:
+        raise ValueError("manifest exceeds the 16-season acquisition bound")
     seasons, paths = set(), set()
     for entry in entries:
         if not isinstance(entry, dict) or set(entry) != {
@@ -73,6 +77,8 @@ def validate_manifest(data: object) -> dict:
                 not path.startswith("africa/nigeria/") or
                 parsed.suffix != ".txt"):
             raise ValueError("source path is outside the Nigeria text archive")
+        if parsed.name != f"{season}_ng1.txt":
+            raise ValueError("source filename does not match its declared season")
         if not isinstance(blob, str) or not GIT_BLOB_RE.fullmatch(blob):
             raise ValueError("git_blob_sha1 must be a full lowercase SHA-1")
         if season in seasons or path in paths:
@@ -165,6 +171,30 @@ def profile_entry(entry: dict, raw: bytes, parser) -> dict:
     }
 
 
+def atomic_write(path: Path, payload: bytes) -> None:
+    """Replace one artifact atomically without exposing a partially written file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
+    )
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            temporary.unlink(missing_ok=True)
+        finally:
+            raise
+
+
+def atomic_write_text(path: Path, content: str) -> None:
+    atomic_write(path, content.encode("utf-8"))
+
+
 def acquire(manifest_path: Path, output_dir: Path) -> dict:
     data = validate_manifest(json.loads(manifest_path.read_text(encoding="utf-8")))
     parser = _load_parser()
@@ -180,10 +210,10 @@ def acquire(manifest_path: Path, output_dir: Path) -> dict:
         raw = fetch_source(url)
         report = profile_entry(entry, raw, parser)
         season = entry["season"]
-        (raw_dir / f"{season}.txt").write_bytes(raw)
-        (parsed_dir / f"{season}.json").write_text(
+        atomic_write(raw_dir / f"{season}.txt", raw)
+        atomic_write_text(
+            parsed_dir / f"{season}.json",
             json.dumps(report, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
         )
         results.append({
             "season": season,
@@ -209,8 +239,8 @@ def acquire(manifest_path: Path, output_dir: Path) -> dict:
         "strict_training_eligible_rows": 0,
         "canonical_store_promotion": False,
     }
-    (output_dir / "summary.json").write_text(
-        json.dumps(summary, indent=2) + "\n", encoding="utf-8"
+    atomic_write_text(
+        output_dir / "summary.json", json.dumps(summary, indent=2) + "\n"
     )
     return summary
 
