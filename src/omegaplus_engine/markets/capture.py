@@ -11,28 +11,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from omegaplus_engine.data.observation_ledger import ObservationLedger
+from omegaplus_engine.data.provider_authorization import ProviderAuthorization
 from .discovery import ProviderMarketOffer
-
-
-@dataclass(frozen=True, slots=True)
-class CaptureAuthorization:
-    provider_id: str
-    approval_reference: str
-    rights_review_reference: str
-    valid_from_utc: datetime
-    valid_until_utc: datetime
-
-    def __post_init__(self) -> None:
-        if not self.provider_id.strip():
-            raise ValueError("provider_id cannot be empty")
-        if not self.approval_reference.strip() or not self.rights_review_reference.strip():
-            raise ValueError("approval and rights-review references are required")
-        for name, value in (("valid_from_utc", self.valid_from_utc),
-                            ("valid_until_utc", self.valid_until_utc)):
-            if value.tzinfo is None or value.utcoffset() is None:
-                raise ValueError(f"{name} must be timezone-aware")
-        if self.valid_until_utc <= self.valid_from_utc:
-            raise ValueError("authorization validity window is empty")
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,12 +20,15 @@ class ProviderObservationRecord:
     """One provider record identified from a single exact HTTP response."""
 
     source_record_id: str
+    competition: str
     result_state: str | None = None
     kickoff_at_utc: datetime | None = None
 
     def __post_init__(self) -> None:
         if not self.source_record_id.strip():
             raise ValueError("source_record_id cannot be empty")
+        if not isinstance(self.competition, str) or not self.competition.strip():
+            raise ValueError("competition must be a non-empty string")
         if self.kickoff_at_utc is not None and (
             self.kickoff_at_utc.tzinfo is None or self.kickoff_at_utc.utcoffset() is None
         ):
@@ -85,7 +68,7 @@ def capture_provider_observation_batch(
     batch: ProviderObservationBatch,
     ledger: ObservationLedger,
     *,
-    authorization: CaptureAuthorization,
+    authorization: ProviderAuthorization,
     authorized_providers: frozenset[str],
     captured_at_utc: datetime,
 ) -> tuple[int, ...]:
@@ -103,19 +86,16 @@ def capture_provider_observation_batch(
         raise ValueError("batch observation time must equal the actual capture time")
     if observed > datetime.now(timezone.utc):
         raise ValueError("observation timestamp cannot be in the future")
-    if batch.provider_id != authorization.provider_id:
+    if batch.provider_id != authorization.source_name:
         raise PermissionError("provider identity does not match capture authorization")
     if batch.provider_id not in authorized_providers:
         raise PermissionError("provider is not in the active provider allowlist")
-    start = authorization.valid_from_utc.astimezone(timezone.utc)
-    end = authorization.valid_until_utc.astimezone(timezone.utc)
-    if not start <= captured < end:
-        raise PermissionError("provider authorization is not valid at capture time")
 
     observations = tuple(
         {
             "source_name": batch.provider_id,
             "source_record_id": record.source_record_id,
+            "competition": record.competition,
             "observed_at_utc": captured,
             "collector_version": batch.collector_version,
             "source_endpoint": batch.source_endpoint,
@@ -125,14 +105,12 @@ def capture_provider_observation_batch(
             "kickoff_at_utc": record.kickoff_at_utc,
             "response_status": batch.response_status,
             "response_headers": batch.response_headers,
-            "approval_reference": authorization.approval_reference,
-            "rights_review_reference": authorization.rights_review_reference,
-            "authorization_valid_from_utc": authorization.valid_from_utc,
-            "authorization_valid_until_utc": authorization.valid_until_utc,
         }
         for record in batch.records
     )
-    return ledger.append_observations_batch(observations)
+    return ledger.append_authorized_observations_batch(
+        authorization=authorization, observations=observations
+    )
 
 
 @dataclass(frozen=True, slots=True)
