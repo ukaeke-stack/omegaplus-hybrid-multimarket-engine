@@ -614,3 +614,80 @@ def test_indexed_reconciliation_quarantines_large_dense_candidate_component():
     ))
     assert result.unmatched_left_ids == ()
     assert result.unmatched_right_ids == ()
+
+
+def test_reconciliation_matches_independent_connected_component_oracle():
+    """Exercise candidate-graph topologies, not only aggregate edge counts."""
+    import random
+    from collections import deque
+
+    rng = random.Random(20261223)
+    tolerance = timedelta(minutes=7)
+
+    for scenario in range(80):
+        left_count = rng.randrange(0, 9)
+        right_count = rng.randrange(0, 9)
+        left_minutes = [rng.randrange(-20, 21) for _ in range(left_count)]
+        right_minutes = [rng.randrange(-20, 21) for _ in range(right_count)]
+        left = [
+            match(f"graph-{scenario}-L{i}", "provider-left",
+                  kickoff=BASE + timedelta(minutes=minute))
+            for i, minute in enumerate(left_minutes)
+        ]
+        right = [
+            match(f"graph-{scenario}-R{j}", "provider-right",
+                  kickoff=BASE + timedelta(minutes=minute))
+            for j, minute in enumerate(right_minutes)
+        ]
+
+        # Independent bipartite graph construction and connected-component
+        # classification. A one-edge component is a unique pair; every node
+        # in a larger component is quarantined, irrespective of local degree.
+        adjacency = {("L", i): set() for i in range(left_count)}
+        adjacency.update({("R", j): set() for j in range(right_count)})
+        for i, lminute in enumerate(left_minutes):
+            for j, rminute in enumerate(right_minutes):
+                if abs(lminute - rminute) <= 7:
+                    adjacency[("L", i)].add(("R", j))
+                    adjacency[("R", j)].add(("L", i))
+
+        seen = set()
+        expected_pairs = set()
+        expected_ambiguous_left = set()
+        expected_ambiguous_right = set()
+        for node in adjacency:
+            if node in seen or not adjacency[node]:
+                continue
+            component = set()
+            queue = deque([node])
+            seen.add(node)
+            while queue:
+                current = queue.popleft()
+                component.add(current)
+                for neighbor in adjacency[current]:
+                    if neighbor not in seen:
+                        seen.add(neighbor)
+                        queue.append(neighbor)
+            left_nodes = {item for side, item in component if side == "L"}
+            right_nodes = {item for side, item in component if side == "R"}
+            if len(component) == 2 and len(left_nodes) == len(right_nodes) == 1:
+                i, = left_nodes
+                j, = right_nodes
+                expected_pairs.add((left[i].match_id, right[j].match_id))
+            else:
+                expected_ambiguous_left.update(left[i].match_id for i in left_nodes)
+                expected_ambiguous_right.update(right[j].match_id for j in right_nodes)
+
+        result = reconcile_provider_records(left, right, kickoff_tolerance=tolerance)
+        observed_pairs = {(pair.left.match_id, pair.right.match_id) for pair in result.matched}
+        assert observed_pairs == expected_pairs, f"scenario {scenario}"
+        assert set(result.ambiguous_left_ids) == expected_ambiguous_left, f"scenario {scenario}"
+        assert set(result.ambiguous_right_ids) == expected_ambiguous_right, f"scenario {scenario}"
+        assert set(result.unmatched_left_ids) == {
+            record.match_id for i, record in enumerate(left)
+            if not adjacency[("L", i)]
+        }, f"scenario {scenario}"
+        assert set(result.unmatched_right_ids) == {
+            record.match_id for j, record in enumerate(right)
+            if not adjacency[("R", j)]
+        }, f"scenario {scenario}"
