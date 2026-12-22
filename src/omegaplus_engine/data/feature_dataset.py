@@ -6,8 +6,11 @@ strictly earlier kickoffs and reviewed team aliases only.
 """
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right, insort
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
+import heapq
 from typing import Mapping, Sequence
 import re
 
@@ -17,7 +20,6 @@ from omegaplus_engine.data.feature_snapshot import (
     FeatureValueSnapshot, build_feature_value_snapshot,
 )
 from omegaplus_engine.data.team_mapping import TeamMapping
-from omegaplus_engine.features.pre_match import build_team_form_features
 
 
 def _verified_result_matches_record(
@@ -66,6 +68,52 @@ class FeatureDataset:
     availability_excluded_history_observations: int = 0
 
 
+def _add_match_to_team_history(
+    state: dict, source: CanonicalMatchV2, home_name: str, away_name: str, window: int
+) -> None:
+    """Insert one newly observable result in kickoff order per team/venue."""
+    home_key, away_key = home_name.strip().casefold(), away_name.strip().casefold()
+    entries = (
+        ("overall", home_key, source.home_goals, source.away_goals),
+        ("overall", away_key, source.away_goals, source.home_goals),
+        ("home", home_key, source.home_goals, source.away_goals),
+        ("away", away_key, source.away_goals, source.home_goals),
+    )
+    for bucket, team_key, scored, conceded in entries:
+        recent = state[bucket][team_key]
+        insort(recent, (source.kickoff_utc, source.match_id, scored, conceded))
+        if len(recent) > window:
+            del recent[0]
+
+
+def _summarize_recent(appearances: Sequence[tuple]) -> dict:
+    count = len(appearances)
+    return {
+        "matches": count,
+        "goals_for_per_match": (sum(item[2] for item in appearances) / count) if count else None,
+        "goals_against_per_match": (sum(item[3] for item in appearances) / count) if count else None,
+    }
+
+
+def _features_from_team_history(
+    state: dict, *, home_team: str, away_team: str, kickoff_utc: datetime, window: int
+) -> dict:
+    home_key, away_key = home_team.strip().casefold(), away_team.strip().casefold()
+    return {
+        "feature_cutoff_utc": kickoff_utc.isoformat(),
+        "window": window,
+        "home_team": {
+            "overall": _summarize_recent(state["overall"][home_key]),
+            "home_venue": _summarize_recent(state["home"][home_key]),
+        },
+        "away_team": {
+            "overall": _summarize_recent(state["overall"][away_key]),
+            "away_venue": _summarize_recent(state["away"][away_key]),
+        },
+        "feature_policy": "strictly_before_target_kickoff",
+    }
+
+
 def build_v2_feature_dataset(
     records: Sequence[CanonicalMatchV2],
     *,
@@ -74,12 +122,12 @@ def build_v2_feature_dataset(
     availability_evidence: Mapping[str, AvailabilityEvidence] | None = None,
     training_cutoff_utc: datetime | None = None,
 ) -> FeatureDataset:
-    """Build one pre-match example per timestamped fixture.
+    """Build leakage-safe rolling examples with bounded per-team histories.
 
-    The feature history is restricted to matches with kickoff strictly before
-    the target kickoff. Equal-kickoff matches are excluded from each other's
-    histories because their within-time order is unknown. Alias resolution is
-    scoped by provider and competition; unresolved names remain unchanged.
+    Records are processed chronologically. A result enters the rolling state
+    only after its kickoff and, in strict mode, only when reviewed evidence
+    proves it was observable by the target kickoff. Equal-kickoff fixtures are
+    processed as a group and never enter one another's histories.
     """
     if not records:
         raise ValueError("records must not be empty")
@@ -107,86 +155,96 @@ def build_v2_feature_dataset(
             if evidence.subject != "result":
                 raise ValueError("feature history requires result availability evidence")
 
-    timestamped = [row for row in records if row.date_precision == "timestamp" and row.kickoff_utc is not None]
-    legacy_rows = [to_feature_match_record(row) for row in timestamped]
+    timestamped = [
+        row for row in records
+        if row.date_precision == "timestamp" and row.kickoff_utc is not None
+    ]
+    timestamped.sort(key=lambda row: (row.kickoff_utc, row.match_id))
     mapping = team_mapping or TeamMapping()
-
+    kickoff_times = [row.kickoff_utc for row in timestamped]
     normalized = []
-    for source, row in zip(timestamped, legacy_rows):
+    for source in timestamped:
         normalized.append((
             source,
-            row,
-            mapping.resolve(row.home_team, provider=source.source, competition=source.competition_id),
-            mapping.resolve(row.away_team, provider=source.source, competition=source.competition_id),
+            mapping.resolve(source.home_team, provider=source.source, competition=source.competition_id),
+            mapping.resolve(source.away_team, provider=source.source, competition=source.competition_id),
         ))
 
+    def valid_result_evidence(source: CanonicalMatchV2) -> AvailabilityEvidence | None:
+        if not strict_mode:
+            return None
+        item = availability_evidence.get(source.match_id)
+        if (
+            item is None
+            or item.match_id != source.match_id
+            or item.availability_bound_at_utc is None
+            or item.availability_bound_at_utc <= source.kickoff_utc
+            or not _verified_result_matches_record(item, source)
+        ):
+            return None
+        return item
+
+    valid_bounds = sorted(
+        item.availability_bound_at_utc
+        for source in timestamped
+        if (item := valid_result_evidence(source)) is not None
+    ) if strict_mode else []
+
+    state = {
+        "overall": defaultdict(list),
+        "home": defaultdict(list),
+        "away": defaultdict(list),
+    }
+    pending: list[tuple[datetime, int, CanonicalMatchV2, str, str]] = []
     examples = []
     availability_excluded_targets = 0
     availability_excluded_history_observations = 0
-    for source, target, home_name, away_name in normalized:
+    next_history_index = 0
+
+    for source, home_name, away_name in normalized:
+        kickoff = source.kickoff_utc
+        # Queue only fixtures whose kickoff is strictly earlier than this target.
+        while (
+            next_history_index < len(normalized)
+            and normalized[next_history_index][0].kickoff_utc < kickoff
+        ):
+            historical, historical_home, historical_away = normalized[next_history_index]
+            if strict_mode:
+                evidence = valid_result_evidence(historical)
+                if evidence is not None:
+                    heapq.heappush(
+                        pending,
+                        (evidence.availability_bound_at_utc, next_history_index, historical, historical_home, historical_away),
+                    )
+            else:
+                _add_match_to_team_history(state, historical, historical_home, historical_away, window)
+            next_history_index += 1
+
         if strict_mode:
-            label_evidence = availability_evidence.get(source.match_id)
-            label_bound = (
-                label_evidence.availability_bound_at_utc
-                if label_evidence is not None else None
-            )
+            while pending and pending[0][0] <= kickoff:
+                _, _, historical, historical_home, historical_away = heapq.heappop(pending)
+                _add_match_to_team_history(state, historical, historical_home, historical_away, window)
+
+            label_evidence = valid_result_evidence(source)
             if (
                 label_evidence is None
-                or label_evidence.match_id != source.match_id
-                or label_bound is None
-                or label_bound <= target.kickoff_utc
                 or not label_evidence.is_usable_by(training_cutoff_utc)
-                or not _verified_result_matches_record(label_evidence, source)
             ):
                 availability_excluded_targets += 1
                 continue
-        history = []
-        for historical_source, historical, _, _ in normalized:
-            if historical.kickoff_utc >= target.kickoff_utc:
-                continue
-            if strict_mode:
-                history_evidence = availability_evidence.get(historical_source.match_id)
-                history_bound = (
-                    history_evidence.availability_bound_at_utc
-                    if history_evidence is not None else None
-                )
-                if (
-                    history_evidence is None
-                    or history_evidence.match_id != historical_source.match_id
-                    or history_bound is None
-                    or history_bound <= historical.kickoff_utc
-                    or not history_evidence.is_usable_by(target.kickoff_utc)
-                    or not _verified_result_matches_record(history_evidence, historical_source)
-                ):
-                    availability_excluded_history_observations += 1
-                    continue
-            history.append(type(historical)(
-                match_id=historical.match_id,
-                kickoff_utc=historical.kickoff_utc,
-                competition=historical.competition,
-                home_team=mapping.resolve(
-                    historical.home_team, provider=historical_source.source,
-                    competition=historical_source.competition_id,
-                ),
-                away_team=mapping.resolve(
-                    historical.away_team, provider=historical_source.source,
-                    competition=historical_source.competition_id,
-                ),
-                home_goals=historical.home_goals,
-                away_goals=historical.away_goals,
-                source=historical.source,
-                retrieved_at_utc=historical.retrieved_at_utc,
-            ))
-        features = build_team_form_features(
-            history,
-            home_team=home_name,
-            away_team=away_name,
-            kickoff_utc=target.kickoff_utc,
-            window=window,
+            prior_count = bisect_left(kickoff_times, kickoff)
+            available_prior_count = bisect_right(valid_bounds, kickoff)
+            availability_excluded_history_observations += max(
+                0, prior_count - available_prior_count
+            )
+
+        features = _features_from_team_history(
+            state, home_team=home_name, away_team=away_name,
+            kickoff_utc=kickoff, window=window,
         )
         examples.append(FeatureExample(
             match_id=source.match_id,
-            kickoff_utc=target.kickoff_utc,
+            kickoff_utc=kickoff,
             competition_id=source.competition_id,
             home_team=home_name,
             away_team=away_name,
@@ -196,7 +254,6 @@ def build_v2_feature_dataset(
             away_goals=source.away_goals,
         ))
 
-    examples.sort(key=lambda item: (item.kickoff_utc, item.match_id))
     return FeatureDataset(
         examples=tuple(examples),
         input_rows=len(records),
