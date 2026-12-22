@@ -11,6 +11,7 @@ import importlib.util
 import json
 from pathlib import Path, PurePosixPath
 import re
+from urllib.parse import urlsplit
 import urllib.request
 
 SOURCE_COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -87,15 +88,25 @@ def git_blob_sha1(raw: bytes) -> str:
 
 
 def fetch_source(url: str) -> bytes:
-    if not url.startswith(
-        "https://raw.githubusercontent.com/openfootball/world/"
-    ):
+    parsed = urlsplit(url)
+    if (parsed.scheme != "https" or parsed.hostname != "raw.githubusercontent.com"
+            or parsed.username or parsed.password or parsed.port not in (None, 443)
+            or parsed.query or parsed.fragment
+            or not parsed.path.startswith("/openfootball/world/")):
         raise ValueError("source URL is outside the pinned raw GitHub host")
-    request = urllib.request.Request(url, headers={"User-Agent": "OMEGAPLUS-archive-audit/1.0"})
+    request = urllib.request.Request(
+        url, headers={"User-Agent": "OMEGAPLUS-archive-audit/1.0"}
+    )
     with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
         status = response.getcode()
         if status != 200:
             raise ValueError(f"source returned HTTP {status}")
+        final = urlsplit(response.geturl())
+        if (final.scheme != "https" or final.hostname != "raw.githubusercontent.com"
+                or final.username or final.password or final.port not in (None, 443)
+                or final.query or final.fragment
+                or not final.path.startswith("/openfootball/world/")):
+            raise ValueError("source redirected outside the pinned raw GitHub host")
         raw = response.read(MAX_SOURCE_BYTES + 1)
     if not raw or len(raw) > MAX_SOURCE_BYTES:
         raise ValueError("source is empty or exceeds the bounded size limit")
