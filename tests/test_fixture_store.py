@@ -64,7 +64,7 @@ def test_fixture_store_rejects_naive_timestamps():
         away_team="B",
         status="NS",
         source="api-football",
-        retrieved_at_utc=NOW,
+        clock=lambda: NOW,
     )
     store = CanonicalFixtureStore()
     try:
@@ -103,7 +103,7 @@ def test_fixture_importer_persists_all_statuses():
     store = CanonicalFixtureStore()
     try:
         result = import_fixture_observations(
-            Client(), store, "2026-12-18", retrieved_at_utc=NOW,
+            Client(), store, "2026-12-18", clock=lambda: NOW,
             authorization=ProviderAuthorization(
                 source_name="api-football", approval_reference="test-approval",
                 rights_review_reference="test-review", terms_version="test-terms",
@@ -190,11 +190,11 @@ def test_ingestion_ledger_records_duplicate_counts_and_allowlisted_quota():
     store = CanonicalFixtureStore()
     try:
         first = import_fixture_observations(
-            Client(), store, "2026-12-18", retrieved_at_utc=NOW,
+            Client(), store, "2026-12-18", clock=lambda: NOW,
             authorization=rights_authorization(),
         )
         second = import_fixture_observations(
-            Client(), store, "2026-12-18", retrieved_at_utc=NOW,
+            Client(), store, "2026-12-18", clock=lambda: NOW,
             authorization=rights_authorization(),
         )
         assert first["fixture_observations_new"] == 1
