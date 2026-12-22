@@ -191,3 +191,29 @@ def test_legacy_database_migration_preserves_observations_without_inventing_righ
             assert row[field] is None
     finally:
         store.close()
+
+
+def test_all_observations_exposes_complete_authorization_provenance():
+    authorization = ProviderAuthorization(
+        source_name="api-football", approval_reference="approval-1",
+        rights_review_reference="review-1", terms_version="terms-v1",
+        effective_from_utc=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        effective_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
+        approved_competitions=frozenset({"Example League"}),
+        permitted_purposes=frozenset({"collection", "retention"}),
+        reviewer_id="reviewer-1",
+        reviewed_at_utc=datetime(2026, 11, 30, tzinfo=timezone.utc),
+    )
+    store = CanonicalMatchStore()
+    try:
+        store.record_observation(
+            record(), authorization=authorization,
+            authorized_at_utc=datetime(2026, 12, 19, tzinfo=timezone.utc),
+        )
+        row = store.all_observations()[0]
+        assert row["terms_version"] == "terms-v1"
+        assert row["reviewer_id"] == "reviewer-1"
+        assert row["reviewed_at_utc"] == "2026-11-30T00:00:00Z"
+        assert row["authorization_fingerprint"] == authorization.authorization_fingerprint
+    finally:
+        store.close()
