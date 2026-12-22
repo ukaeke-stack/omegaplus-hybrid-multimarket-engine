@@ -148,3 +148,37 @@ def test_reconstruction_rejects_unsupported_purpose_scope():
     row["permitted_purposes_json"] = '["collection","wagering"]'
     with pytest.raises(ValueError, match="unsupported purpose"):
         reconstruct_authorization_fingerprint(row)
+
+
+def test_database_audit_includes_append_only_provider_observation_ledger(tmp_path):
+    import sqlite3
+    from omegaplus_engine.data.authorization_provenance_database import audit_database
+
+    path = tmp_path / "capture-ledger.sqlite"
+    row = persisted_row()
+    db = sqlite3.connect(path)
+    db.execute("""CREATE TABLE provider_observations (
+        source_name TEXT, approval_reference TEXT, rights_review_reference TEXT,
+        authorization_valid_from_utc TEXT, authorization_valid_until_utc TEXT,
+        terms_version TEXT, reviewer_id TEXT, reviewed_at_utc TEXT,
+        authorization_fingerprint TEXT, approved_competitions_json TEXT,
+        permitted_purposes_json TEXT
+    )""")
+    fields = (
+        "approval_reference", "rights_review_reference",
+        "authorization_valid_from_utc", "authorization_valid_until_utc",
+        "terms_version", "reviewer_id", "reviewed_at_utc",
+        "authorization_fingerprint", "approved_competitions_json",
+        "permitted_purposes_json",
+    )
+    db.execute(
+        "INSERT INTO provider_observations VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        (row["source"], *(row[field] for field in fields)),
+    )
+    db.commit()
+    db.close()
+
+    result = audit_database(path)
+    assert result["status"] == "clean"
+    assert result["stores"]["provider_observations"]["authorized_valid"] == 1
+    assert result["stores_audited"] == 1
