@@ -40,3 +40,12 @@ def test_provider_scope_is_case_insensitive():
     mapping = CompetitionMapping()
     mapping.add("League A", "Canonical League", provider="Provider-X")
     assert mapping.resolve("League A", provider="provider-x") == "Canonical League"
+
+
+@pytest.mark.parametrize("name", ["!!!", "---", "..."])
+def test_punctuation_only_competition_names_are_rejected(name):
+    mapping = CompetitionMapping()
+    with pytest.raises(ValueError, match="letter or digit"):
+        mapping.add(name, "Canonical League")
+    with pytest.raises(ValueError, match="letter or digit"):
+        mapping.resolve(name)
