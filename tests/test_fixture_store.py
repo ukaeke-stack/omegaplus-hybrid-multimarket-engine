@@ -327,3 +327,33 @@ def test_fixture_import_persists_authorization_provenance_end_to_end():
         assert rows[0]["rights_review_reference"] == "test-review"
     finally:
         store.close()
+
+def test_legacy_fixture_database_migration_preserves_null_rights_provenance(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "legacy-fixtures.sqlite"
+    db = sqlite3.connect(path)
+    db.execute("""CREATE TABLE fixture_observations (
+        observation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        fixture_id TEXT NOT NULL, kickoff_utc TEXT NOT NULL, competition TEXT NOT NULL,
+        home_team TEXT NOT NULL, away_team TEXT NOT NULL, status TEXT NOT NULL,
+        source TEXT NOT NULL, retrieved_at_utc TEXT NOT NULL, fingerprint TEXT NOT NULL UNIQUE,
+        approval_reference TEXT, rights_review_reference TEXT,
+        authorization_valid_from_utc TEXT, authorization_valid_until_utc TEXT
+    )""")
+    db.execute("""INSERT INTO fixture_observations
+        (fixture_id,kickoff_utc,competition,home_team,away_team,status,source,
+         retrieved_at_utc,fingerprint)
+        VALUES ('legacy-fixture','2026-12-01T10:00:00Z','League','A','B','NS',
+                'api-football','2026-12-01T09:00:00Z','legacy-fingerprint')""")
+    db.commit()
+    db.close()
+
+    store = CanonicalFixtureStore(path)
+    try:
+        row = store.observations_for_fixture("legacy-fixture")[0]
+        assert row["status"] == "NS"
+        for field in ("terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint"):
+            assert row[field] is None
+    finally:
+        store.close()
