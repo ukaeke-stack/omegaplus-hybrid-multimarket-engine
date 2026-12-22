@@ -360,6 +360,31 @@ def test_authorized_statistics_persistence_rejects_missing_competition(tmp_path)
         store.close()
 
 
+def test_statistics_batch_rejects_duplicate_team_ids_before_persistence():
+    records = fixture_statistics_to_records(457, provider_rows(), retrieved_at_utc=NOW)
+    duplicate_team = replace(records[1], team_id=records[0].team_id)
+    authorization = ProviderAuthorization(
+        source_name="api-football", approval_reference="test-approval",
+        rights_review_reference="test-review", terms_version="test-terms",
+        effective_from_utc=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        effective_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
+        approved_competitions=frozenset({"Example League"}),
+        permitted_purposes=frozenset({"collection", "retention"}),
+        reviewer_id="test-reviewer",
+        reviewed_at_utc=datetime(2025, 12, 31, tzinfo=timezone.utc),
+    )
+    store = FixtureStatisticsStore()
+    try:
+        with pytest.raises(ValueError, match="duplicate team IDs"):
+            store.record_team_statistics_batch(
+                (records[0], duplicate_team), authorization=authorization,
+                competition="Example League", authorized_at_utc=NOW,
+            )
+        assert store.observation_count() == 0
+    finally:
+        store.close()
+
+
 def test_statistics_batch_rolls_back_both_teams_when_second_team_is_invalid():
     records = fixture_statistics_to_records(456, provider_rows(), retrieved_at_utc=NOW)
     invalid_second = replace(
