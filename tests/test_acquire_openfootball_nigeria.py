@@ -118,3 +118,42 @@ def test_acquire_preserves_raw_and_parsed_artifacts_without_canonical_promotion(
     assert (tmp_path / "out" / "raw" / "2007-08.txt").read_bytes() == raw
     parsed = json.loads((tmp_path / "out" / "parsed" / "2007-08.json").read_text())
     assert parsed["matches"][0]["match_date"] == "2008-09-13"
+
+
+def test_fetch_source_rejects_credentials_query_and_wrong_host():
+    for url in (
+        "https://user@raw.githubusercontent.com/openfootball/world/x.txt",
+        "https://raw.githubusercontent.com:444/openfootball/world/x.txt",
+        "https://raw.githubusercontent.com/openfootball/world/x.txt?token=secret",
+        "https://example.com/openfootball/world/x.txt",
+    ):
+        try:
+            MODULE.fetch_source(url)
+        except ValueError as exc:
+            assert "outside the pinned raw GitHub host" in str(exc)
+        else:
+            raise AssertionError("unsafe URL must be rejected")
+
+
+def test_fetch_source_rejects_cross_host_redirect(monkeypatch):
+    class FakeResponse:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def getcode(self):
+            return 200
+        def geturl(self):
+            return "https://attacker.example/payload"
+        def read(self, size):
+            return b"unexpected"
+
+    monkeypatch.setattr(MODULE.urllib.request, "urlopen", lambda *a, **k: FakeResponse())
+    try:
+        MODULE.fetch_source(
+            "https://raw.githubusercontent.com/openfootball/world/pinned/file.txt"
+        )
+    except ValueError as exc:
+        assert "redirected outside" in str(exc)
+    else:
+        raise AssertionError("cross-host redirect must be rejected")
