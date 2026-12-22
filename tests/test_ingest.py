@@ -45,3 +45,12 @@ def test_rejects_negative_score():
 def test_rejects_retrieval_before_kickoff():
     with pytest.raises(ValueError, match="precedes kickoff"):
         parse_match_rows([row(retrieved_at_utc="2025-07-31T00:00:00Z")])
+
+def test_optional_season_is_preserved_when_supplied():
+    match = parse_match_rows([row(season="2025-26")])[0]
+    assert match.season == "2025-26"
+
+
+def test_missing_optional_season_remains_unknown():
+    match = parse_match_rows([row()])[0]
+    assert match.season is None
