@@ -13,7 +13,7 @@ from contextlib import nullcontext
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlparse
 
 
 _SCHEMA = """
@@ -66,6 +66,14 @@ def _https_endpoint(value: str) -> None:
         raise ValueError("source_endpoint must be an absolute HTTPS URL")
     if parsed.username is not None or parsed.password is not None:
         raise ValueError("source_endpoint must not contain embedded credentials")
+    if parsed.fragment:
+        raise ValueError("source_endpoint must not contain a fragment")
+    sensitive_query_keys = {
+        "api_key", "apikey", "access_token", "auth", "authorization",
+        "client_secret", "key", "password", "secret", "token",
+    }
+    if any(key.casefold() in sensitive_query_keys for key, _ in parse_qsl(parsed.query)):
+        raise ValueError("source_endpoint query must not contain credentials or API keys")
 
 
 class ObservationLedger:
@@ -139,12 +147,23 @@ class ObservationLedger:
             if kickoff_at_utc is not None
             else None
         )
-        payload = raw_payload.encode("utf-8") if isinstance(raw_payload, str) else bytes(raw_payload)
+        if not isinstance(raw_payload, (bytes, str)):
+            raise ValueError("raw_payload must be bytes or a string")
+        payload = raw_payload.encode("utf-8") if isinstance(raw_payload, str) else raw_payload
         if not payload:
             raise ValueError("raw_payload cannot be empty")
         digest = hashlib.sha256(payload).hexdigest()
-        if response_status is not None and not 100 <= response_status <= 599:
-            raise ValueError("response_status must be an HTTP status from 100 to 599")
+        if response_status is not None and (
+            isinstance(response_status, bool) or not isinstance(response_status, int)
+            or not 100 <= response_status <= 599
+        ):
+            raise ValueError("response_status must be an HTTP status integer from 100 to 599")
+        for value, field in (
+            (provider_revision, "provider_revision"),
+            (result_state, "result_state"),
+        ):
+            if value is not None and (not isinstance(value, str) or not value.strip()):
+                raise ValueError(f"{field} must be a non-empty string when supplied")
         allowed_headers = {
             "content-type", "date", "etag", "last-modified", "cache-control",
             "expires", "x-request-id", "x-provider-revision",
@@ -168,9 +187,9 @@ class ObservationLedger:
             authorization_valid_from_utc, authorization_valid_until_utc,
         )
         if any(value is not None for value in provenance_values):
-            if not approval_reference or not approval_reference.strip():
+            if not isinstance(approval_reference, str) or not approval_reference.strip():
                 raise ValueError("approval_reference is required with authorization provenance")
-            if not rights_review_reference or not rights_review_reference.strip():
+            if not isinstance(rights_review_reference, str) or not rights_review_reference.strip():
                 raise ValueError("rights_review_reference is required with authorization provenance")
             if authorization_valid_from_utc is None or authorization_valid_until_utc is None:
                 raise ValueError("authorization validity bounds are required with authorization provenance")
@@ -207,22 +226,32 @@ class ObservationLedger:
             )
             row = connection.execute(
                 """
-                SELECT observation_id, approval_reference, rights_review_reference,
-                       authorization_valid_from_utc, authorization_valid_until_utc
+                SELECT observation_id, collector_version, source_endpoint,
+                       provider_revision, result_state, kickoff_at_utc,
+                       response_status, response_headers_json, approval_reference,
+                       rights_review_reference, authorization_valid_from_utc,
+                       authorization_valid_until_utc
                 FROM provider_observations
                 WHERE source_name = ? AND source_record_id = ?
                   AND observed_at_utc = ? AND payload_sha256 = ?
                 """,
                 (source_name, source_record_id, observed, digest),
             ).fetchone()
-            expected_provenance = (approval_reference, rights_review_reference, valid_from, valid_until)
-            stored_provenance = (
-                row["approval_reference"], row["rights_review_reference"],
-                row["authorization_valid_from_utc"], row["authorization_valid_until_utc"],
+            expected_metadata = (
+                collector_version, source_endpoint, provider_revision, result_state,
+                kickoff, response_status, headers_json, approval_reference,
+                rights_review_reference, valid_from, valid_until,
             )
-            if stored_provenance != expected_provenance:
+            stored_metadata = (
+                row["collector_version"], row["source_endpoint"], row["provider_revision"],
+                row["result_state"], row["kickoff_at_utc"], row["response_status"],
+                row["response_headers_json"], row["approval_reference"],
+                row["rights_review_reference"], row["authorization_valid_from_utc"],
+                row["authorization_valid_until_utc"],
+            )
+            if stored_metadata != expected_metadata:
                 raise ValueError(
-                    "idempotent observation retry conflicts with stored authorization provenance"
+                    "idempotent observation retry conflicts with stored observation metadata"
                 )
         return int(row["observation_id"])
 
@@ -234,8 +263,14 @@ class ObservationLedger:
         append_observation. Any invalid row or conflicting retry rolls back
         the entire batch, so callers never observe a partial response batch.
         """
-        if not observations:
-            raise ValueError("observation batch cannot be empty")
+        if (
+            not isinstance(observations, Sequence)
+            or isinstance(observations, (str, bytes, bytearray))
+            or not observations
+        ):
+            raise ValueError("observation batch must be a non-empty sequence")
+        if any(not isinstance(item, Mapping) for item in observations):
+            raise ValueError("each observation batch item must be a mapping")
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             return tuple(
