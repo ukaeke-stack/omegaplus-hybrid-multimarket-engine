@@ -236,3 +236,14 @@ def test_authorize_rejects_blank_request_scope(source, competition):
             purpose="collection",
             at_utc=START,
         )
+
+
+@pytest.mark.parametrize("purpose", [None, "", "MODEL_TRAINING", [], {}, True])
+def test_authorize_rejects_malformed_purpose_values(purpose):
+    with pytest.raises(PermissionError, match="supported purpose"):
+        authorization().authorize(
+            source_name="ExampleProvider",
+            competition="ENG-PREMIER-LEAGUE",
+            purpose=purpose,
+            at_utc=START,
+        )
