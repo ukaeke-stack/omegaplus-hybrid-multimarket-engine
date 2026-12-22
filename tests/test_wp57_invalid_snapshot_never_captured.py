@@ -181,3 +181,69 @@ def test_capture_batch_rejects_malformed_record_and_http_status_types():
             records=("market-1",), collector_version="capture-test",
             response_status=200, response_headers={"content-type": "application/json"},
         )
+
+
+def test_scheduled_training_requires_separate_model_training_rights(tmp_path):
+    import pytest
+    from omegaplus_engine.markets.service import run_scheduled_discovery_cycle
+
+    for purpose_allowed in (False, True):
+        case_dir = tmp_path / ("allowed" if purpose_allowed else "collection-only")
+        case_dir.mkdir()
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        ledger = ObservationLedger(case_dir / "observations.sqlite")
+        polling = ProviderPollingRegistry(case_dir / "polling.sqlite")
+        discovery = MarketDiscoveryRegistry(case_dir / "markets.sqlite")
+        purposes = {"collection", "retention"}
+        if purpose_allowed:
+            purposes.add("model_training")
+        authorization = ProviderAuthorization(
+            source_name="approved-feed", approval_reference="approval:training",
+            rights_review_reference="review:training", terms_version="terms-v1",
+            effective_from_utc=now - timedelta(minutes=1),
+            effective_until_utc=now + timedelta(hours=1),
+            approved_competitions=frozenset({"NPFL"}),
+            permitted_purposes=frozenset(purposes), reviewer_id="reviewer-1",
+            reviewed_at_utc=now - timedelta(minutes=2),
+        )
+        offer = ProviderMarketOffer(
+            provider="approved-feed", external_market_id="market-1",
+            event_scope="match", family="goals_total", selection_schema=("over", "under"),
+            line="2.5", period="regulation", settlement_rules="90 minutes only",
+            source_authorized=True, data_coverage=0.9, settlement_reliability=0.99,
+            sample_size=900, source_quality=0.9, competition_coverage=0.8,
+            usefulness=0.9, resource_cost=1.0, source_observed_at=now,
+        )
+
+        class Adapter:
+            provider_id = "approved-feed"
+
+            def fetch_market_snapshot(self, *, timeout_seconds):
+                return ProviderMarketSnapshot(
+                    (offer,), ProviderObservationBatch(
+                        provider_id="approved-feed",
+                        source_endpoint="https://feed.example.test/markets",
+                        observed_at_utc=now, raw_payload=b'{"markets":[{"id":"market-1"}]}',
+                        records=(ProviderObservationRecord("market-1", competition="NPFL"),),
+                        collector_version="training-rights-test", response_status=200,
+                        response_headers={"content-type": "application/json"},
+                    ),
+                )
+
+        dispatched = []
+        result = run_scheduled_discovery_cycle(
+            [Adapter()], discovery, polling, now=now,
+            intervals_seconds={"approved-feed": 60},
+            policy=DiscoveryPolicy(authorized_providers=frozenset({"approved-feed"})),
+            training_dispatch=dispatched.append, observation_ledger=ledger,
+            capture_authorizations={"approved-feed": authorization},
+            clock=lambda: now,
+        )
+
+        assert len(result.discoveries) == 1
+        if purpose_allowed:
+            assert len(dispatched) == 1
+            assert len(discovery.pending_training()) == 0
+        else:
+            assert dispatched == []
+            assert discovery.pending_training() == ()
