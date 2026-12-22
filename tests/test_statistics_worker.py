@@ -140,6 +140,26 @@ def test_worker_imports_one_completed_fixture_and_persists_completion(tmp_path):
     assert client.calls == [(123, False)]
 
 
+
+def test_statistics_worker_rejects_backwards_fetch_clock_without_persisting(tmp_path):
+    clock = Clock()
+
+    class BackwardsClockClient(FakeClient):
+        def fetch_fixture_statistics(self, fixture_id, *, include_halves=False):
+            clock.value = START - timedelta(seconds=1)
+            return statistics_response()
+
+    client = BackwardsClockClient(statistics_response())
+    worker, stats_db, _ = make_worker(tmp_path, client, clock)
+
+    result = worker.run_once()
+
+    assert result.status == "failed"
+    assert result.error_code == "ValueError"
+    store = FixtureStatisticsStore(stats_db)
+    assert store.observation_count() == 0
+    store.close()
+
 def test_worker_retries_empty_statistics_only_after_durable_retry_window(tmp_path):
     clock = Clock()
     client = FakeClient([])
