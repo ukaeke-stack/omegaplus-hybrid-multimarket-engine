@@ -16,7 +16,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="omegaplus-api-football-competitions",
         description="Discover provider-listed competitions; does not assert plan entitlement.",
     )
-    parser.add_argument("--authorization-file", required=True, help="Human-reviewed provider rights authorization JSON file")
+    parser.add_argument("--authorization-file", help="Human-reviewed provider rights authorization JSON file")
     parser.add_argument("--country", help="Optional provider country filter, e.g. Nigeria")
     parser.add_argument("--season", type=int, help="Optional season year, e.g. 2025")
     parser.add_argument("--max-pages", type=int, default=100)
@@ -25,6 +25,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--target-name-term", action="append", default=[], help="Competition-name substring; repeat for alternatives")
     args = parser.parse_args(argv)
     try:
+        if not args.authorization_file:
+            raise ValueError("authorization-file is required for provider collection")
         authorization = load_provider_authorization(
             args.authorization_file, expected_source_name="api-football"
         )
