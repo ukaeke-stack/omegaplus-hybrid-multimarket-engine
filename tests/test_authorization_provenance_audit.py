@@ -132,3 +132,17 @@ def test_read_only_database_audit_does_not_mutate_database(tmp_path):
     assert db.execute("SELECT COUNT(*) FROM fixture_observations").fetchone()[0] == 1
     assert db.execute("PRAGMA table_info(fixture_observations)").fetchall() == [(0, "source", "TEXT", 0, None, 0)]
     db.close()
+
+
+def test_reconstruction_rejects_review_after_effective_start():
+    row = persisted_row()
+    row["reviewed_at_utc"] = "2026-12-02T00:00:00Z"
+    with pytest.raises(ValueError, match="review occurs after"):
+        reconstruct_authorization_fingerprint(row)
+
+
+def test_reconstruction_rejects_unsupported_purpose_scope():
+    row = persisted_row()
+    row["permitted_purposes_json"] = '["collection","wagering"]'
+    with pytest.raises(ValueError, match="unsupported purpose"):
+        reconstruct_authorization_fingerprint(row)
