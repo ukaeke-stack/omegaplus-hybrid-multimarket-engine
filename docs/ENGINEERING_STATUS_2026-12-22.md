@@ -112,3 +112,15 @@ No paid services were activated, no new licence agreement was accepted, no uncon
 - External manifests only become meaningful trust anchors when copied to an independently controlled storage/account with suitable access controls and retention. Storing the JSON beside the database under the same attacker permissions does not provide independent protection.
 
 - Verification update: the corrected path guard passed Python CI run 51014356057 on commit `54ff681` (**915 passed in 3.98s**). Manifest type/digest validation and its new regression test passed Python CI run 51014403898 on commit `91c3883` (**916 passed in 3.72s**). The latest documentation-only head is `966d053f78baa08abbb59df0f93fe96f4c08f9e6`; its MODEL-12 run 51014426444 had completed the strict data-readiness audit (114,465 records, zero eligible) and was still executing repository tests at the time of this update.
+
+
+## NPFL public-source and bounded archival pilot — 2026-12-22
+
+- Discovered official NPFL fixture index and two individual Matchday 18 detail pages with match identity, venue, local kickoff and score.
+- Added `data/availability_evidence/npfl_wayback_pilot_manifest.csv` with two matches and a separately documented `Africa/Lagos` local-time to UTC conversion.
+- Added `docs/NPFL_PUBLIC_SOURCE_EVALUATION_2026-12-22.md` documenting the official page fields, rights uncertainty, and explicit no-ingestion/no-training boundary.
+- Updated the Wayback pilot workflow to run both the existing international sample and the NPFL two-match pilot, with both output directories uploaded together.
+- An initial workflow edit contained escaped newline text and failed YAML parsing before a job ran. Replaced it with valid YAML in commit `5f627a5`; do not count the failed intermediate workflow as a data-pilot result.
+- Exact current head: `5f627a53204f6d4bac4e44815421f4205d896931`. Python CI run 51015098058, MODEL-12 run 51015098241, and Wayback pilot run 51015090055 were still in progress at the time of this status update. Do not infer success until completed.
+- NPFL public pages are not treated as an open dataset. Website footer says all rights reserved; no written permission for bulk collection, retention, redistribution or model training has been obtained. Only bounded public-reference and archival-evidence feasibility work is allowed pending rights review.
+- Strict historical training eligibility remains zero until independently evidenced result availability and feature lineage are established.
