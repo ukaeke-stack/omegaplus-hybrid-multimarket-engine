@@ -4,6 +4,7 @@ import json
 import pytest
 
 from omegaplus_engine.data.api_football import ApiFootballClient
+from omegaplus_engine.data.provider_authorization import ProviderAuthorization
 from omegaplus_engine.data.fixture_statistics import (
     FixtureStatisticsStore,
     fixture_statistics_to_records,
@@ -214,7 +215,18 @@ def test_import_is_bounded_and_reports_missing_or_partial_coverage():
     store = FixtureStatisticsStore()
     try:
         result = import_fixture_statistics(
-            client, store, [1, 2, 3], retrieved_at_utc=NOW, include_halves=True
+            client, store, [1, 2, 3], retrieved_at_utc=NOW, include_halves=True,
+            authorization=ProviderAuthorization(
+                source_name="api-football", approval_reference="test-approval",
+                rights_review_reference="test-review", terms_version="test-terms",
+                effective_from_utc=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                effective_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
+                approved_competitions=frozenset({"Example League"}),
+                permitted_purposes=frozenset({"collection", "retention"}),
+                reviewer_id="test-reviewer",
+                reviewed_at_utc=datetime(2025, 12, 31, tzinfo=timezone.utc),
+            ),
+            competition_by_fixture={1: "Example League", 2: "Example League", 3: "Example League"},
         )
         assert client.calls == [(1, True), (2, True), (3, True)]
         assert result["fixtures_requested"] == 3
