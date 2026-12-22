@@ -1,0 +1,60 @@
+{
+  "schema": "omegaplus-fixture-identity-review-v1",
+  "case_id": "wfd-italian-serie-b-brescia-avellino-2017-18-date",
+  "dataset_version": "1.0.0",
+  "source_archive_sha256": "cdaa881c3e5816bc729d7e0f2050644899f4092f007099f55aa418ec11eaddb8",
+  "canonical_snapshot_sha256": "d513eca971ddf7bd48ebd9a4f3a48de5a5dd3e833bd4123cc30da4ed2ece2c3a",
+  "status": "pending_human_review",
+  "source_mutation_authorized": false,
+  "issue": "Two different Serie B seasons contain the same date and home/away teams. The 2017-18 row appears to carry a one-year date error, not a duplicate of the 2016-17 fixture.",
+  "records": [
+    {
+      "match_id": "wfd-v1.0.0-r103844-e0395bcf85e2dbd1",
+      "season": "2016-17",
+      "match_date_as_supplied": "2017-01-21",
+      "home_team": "Brescia Calcio",
+      "away_team": "US Avellino",
+      "score": "0-2",
+      "review_disposition": "date_and_score_independently_corroborrated"
+    },
+    {
+      "match_id": "wfd-v1.0.0-r103850-745f71010c2fe5dd",
+      "season": "2017-18",
+      "match_date_as_supplied": "2017-01-21",
+      "proposed_match_date": "2018-01-21",
+      "home_team": "Brescia Calcio",
+      "away_team": "US Avellino",
+      "score": "2-3",
+      "review_disposition": "proposed_date_requires_human_approval"
+    }
+  ],
+  "evidence": [
+    {
+      "role": "official_league_match_report",
+      "url": "https://www.legab.it/seriebkt/lavellino-la-ribalta-vince-brescia",
+      "supports": "Brescia-Avellino finished 2-3 in the 22nd round; the report is dated 21 January 2018."
+    },
+    {
+      "role": "official_league_schedule_notice",
+      "url": "https://www.legab.it/news/gli-anticipi-ed-posticipi-delle-prime-due-giornate-ritorno",
+      "supports": "Lega B announced Brescia-Avellino for 21 January in the 2017-18 season's 22nd round."
+    },
+    {
+      "role": "independent_historical_match_index",
+      "url": "https://fbref.com/en/stathead/matchup/teams/4ef57aeb/2fe3a344/Brescia-vs-Avellino-History",
+      "supports": "Lists the separate 2017-01-21 0-2 fixture and the 2018-01-21 2-3 fixture."
+    }
+  ],
+  "handling": {
+    "do_not_overwrite_pinned_source_archive": true,
+    "do_not_change_canonical_snapshot_without_reviewed_correction_manifest": true,
+    "exclude_both_rows_from_strict_training_until_reviewed": true,
+    "retain_original_values_and_source_digests": true
+  },
+  "review": {
+    "reviewer_id": null,
+    "reviewed_at_utc": null,
+    "decision": "pending",
+    "decision_note": null
+  }
+}
