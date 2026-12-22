@@ -19,6 +19,7 @@ from typing import Callable
 from zoneinfo import ZoneInfo
 
 from omegaplus_engine.data.api_football import ApiFootballClient, ApiFootballError
+from omegaplus_engine.data.provider_authorization import ProviderAuthorization
 from omegaplus_engine.data.fixture_statistics import (
     FixtureStatisticsStore,
     fixture_statistics_to_records,
@@ -226,6 +227,7 @@ class StatisticsBackfillWorker:
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
         heartbeat_interval_seconds: float = 20.0,
         enabled: bool = False,
+        authorization: ProviderAuthorization | None = None,
     ) -> None:
         if any(str(path) == ":memory:" for path in (
             match_database, statistics_database, scheduler_database
@@ -250,6 +252,7 @@ class StatisticsBackfillWorker:
             raise ValueError("enabled must be a boolean")
         self.heartbeat_interval_seconds = heartbeat_interval_seconds
         self.enabled = enabled
+        self.authorization = authorization
         self.polling = ProviderPollingRegistry(
             self.scheduler_database, lease_seconds=lease_seconds
         )
@@ -292,6 +295,8 @@ class StatisticsBackfillWorker:
     def run_once(self) -> StatisticsWorkerResult:
         if not self.enabled:
             return StatisticsWorkerResult("disabled_by_configuration")
+        if not isinstance(self.authorization, ProviderAuthorization):
+            return StatisticsWorkerResult("rights_authorization_required")
         now = _utc(self.clock())
         self.polling.register(
             PROVIDER_ID, self.interval_seconds,
@@ -331,6 +336,26 @@ class StatisticsBackfillWorker:
                         self.state.record(fixture_id, status="complete", now=now)
                     continue
                 if self.state.is_due(fixture_id, now=now):
+                    match = next((
+                        row for row in observations
+                        if row.get("match_id") == f"api-football:{fixture_id}"
+                        and row.get("source") == "api-football"
+                    ), None)
+                    competition = match.get("competition") if match else None
+                    if not isinstance(competition, str) or not competition.strip():
+                        raise PermissionError("fixture competition is missing; statistics capture refused")
+                    self.authorization.authorize(
+                        source_name=PROVIDER_ID,
+                        competition=competition,
+                        purpose="collection",
+                        at_utc=now,
+                    )
+                    self.authorization.authorize(
+                        source_name=PROVIDER_ID,
+                        competition=competition,
+                        purpose="retention",
+                        at_utc=now,
+                    )
                     selected = fixture_id
                     break
 
@@ -344,6 +369,12 @@ class StatisticsBackfillWorker:
             client = self.client_factory()
             response = self._heartbeat_fetch(client, selected, token)
             fetched_at = _utc(self.clock())
+            self.authorization.authorize(
+                source_name=PROVIDER_ID,
+                competition=competition,
+                purpose="retention",
+                at_utc=fetched_at,
+            )
             if not self.polling.owns_active_lease(
                 PROVIDER_ID, lease_token=token, now=fetched_at
             ):
