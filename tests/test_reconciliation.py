@@ -11,7 +11,7 @@ RETRIEVED = BASE + timedelta(days=1)
 
 
 def match(match_id, source, home="Paris SG", away="Lyon", kickoff=BASE, score=(2, 1), competition="Ligue 1", season=None):
-    retrieved = max(RETRIEVED, kickoff + timedelta(seconds=1))
+    retrieved = kickoff + timedelta(days=1)
     return MatchRecord(match_id, kickoff, competition, home, away, score[0], score[1], source, retrieved, season)
 
 
