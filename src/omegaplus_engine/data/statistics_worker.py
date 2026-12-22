@@ -302,7 +302,7 @@ class StatisticsBackfillWorker:
             raise RuntimeError("statistics worker lease heartbeat failed") from failures[0]
         if fetch_error is not None:
             raise fetch_error
-        return response
+        return response, request_at
 
     def run_once(self) -> StatisticsWorkerResult:
         if not self.enabled:
@@ -384,8 +384,10 @@ class StatisticsBackfillWorker:
                 return StatisticsWorkerResult("idle_no_due_fixtures")
 
             client = self.client_factory()
-            response = self._heartbeat_fetch(client, selected, token, competition)
+            response, request_at = self._heartbeat_fetch(client, selected, token, competition)
             fetched_at = _utc(self.clock())
+            if fetched_at < request_at:
+                raise ValueError("statistics worker fetch clock cannot move backwards")
             self.authorization.authorize(
                 source_name="api-football",
                 competition=competition,
