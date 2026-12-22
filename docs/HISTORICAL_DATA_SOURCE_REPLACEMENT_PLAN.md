@@ -897,9 +897,17 @@ to exclude executable scripts and styles. This addresses official match pages
 whose event identity and score are present in structured page data rather than
 ordinary rendered text. Regression tests cover a structured SportsEvent result
 and verify that matching terms inside executable JavaScript do not qualify.
-The live nine-fixture probe has not yet completed on parser 1.11.0. Structured
-data matches remain automated candidates only and require manual review; the
-change does not relax evidence semantics or the strict training gate.
+The completed nine-fixture probe (workflow 50964395889, artifact 17508840329)
+returned and examined seven captures. Two fixture rows had verified candidates:
+Brighton–Arsenal (three matching captures; two additional fetches timed out)
+and Manchester City–Brentford (one matching capture). Three CDX queries timed
+out, and four rows had no verified candidate. There were no pagination-cap
+hits. The run did not produce additional matching fixture rows compared with
+the prior parser 1.10.0 sample; structured extraction is a supported parsing
+path, not evidence of a higher archive yield. Both candidate rows remain
+pending human review. Structured-data matches remain automated candidates only
+and require manual review; the change does not relax evidence semantics or the
+strict training gate.
 
 
 ## Additional API source clearance — 2026-12-22
@@ -945,10 +953,37 @@ The existing `ObservationLedger` is the persistence boundary for future point-in
 A security and validation pass tightened this boundary:
 - Reject non-string/blank source names, record IDs and collector versions with explicit validation errors.
 - Require a timezone-aware `datetime` for retrieval and kickoff fields rather than allowing incidental attribute/type errors.
-- Require an absolute HTTPS endpoint with a hostname and reject embedded URL credentials.
+- Require an absolute HTTPS endpoint with a hostname; reject embedded URL credentials, fragments and sensitive query parameters that could leak API keys or tokens.
+- Require raw payloads to be bytes or strings (no implicit coercion), and validate HTTP status values as non-boolean integers in the valid range.
+- Validate optional provider revision/result-state strings and authorization reference types.
 - Validate the response-header container and ignore non-string header names; only explicitly allowlisted headers are retained.
-- Keep raw payload bytes unchanged and preserve the existing idempotency and atomic batch semantics.
+- Make idempotent retries compare all persisted metadata, not only rights provenance, so a reused key with changed status, endpoint, headers or collector metadata is rejected rather than silently accepted.
+- Validate batch containers and entries before opening the transaction; retain all-or-nothing rollback semantics.
 
-A new regression suite, `tests/test_observation_ledger.py`, covers exact-byte hashing, secret-header exclusion, identical retry idempotency, distinct payload retention, as-of queries, HTTPS/credential rejection, malformed inputs, atomic batch rollback, append-only triggers and complete authorization provenance. CI is running against these changes; no result is claimed until that run completes.
+The regression suite, `tests/test_observation_ledger.py`, now also covers query-string credential and fragment rejection, strict payload/status types, metadata drift on identical retries, invalid batch entries and idempotent batch replay. Python CI passed on the preceding ledger change at 774 tests; the latest validation hardening and expanded tests are committed separately and their CI result is pending.
 
 This ledger is a capture primitive, not a provider adapter or proof of source rights. It does not initiate network requests, infer first publication time, or promote provider processing timestamps into result availability evidence. A provider must still pass terms/licence review and explicit approval before a collector is enabled.
+
+
+
+## Parser 1.11.0 and observation-ledger follow-up — 2026-12-22
+
+The parser 1.11.0 live run confirms that archive availability remains sparse
+and unstable across repeated probes. The two verified fixture rows are still
+not training-eligible: their capture timestamps are months after kickoff and
+only bound result visibility from above. The run's three CDX timeouts and two
+page-fetch timeouts are unknown outcomes, not negative evidence. No archive
+candidate was automatically promoted to verified evidence.
+
+The observation-ledger hardening also closes a retry-integrity gap: previously,
+an identical payload under the same unique key could be retried with changed
+non-rights metadata and silently return the original row. The ledger now
+compares collector version, endpoint, provider revision, result state, kickoff,
+HTTP status, safe headers and authorization provenance before accepting an
+idempotent retry. A mismatch raises an error. This preserves the invariant
+that one idempotency key denotes one immutable observation record.
+
+The new checks are still limited to persistence and input safety. They do not
+establish a provider's data rights, make a provider trustworthy, fetch data,
+or increase the strict historical training sample. The strict eligibility
+count remains **zero**.
