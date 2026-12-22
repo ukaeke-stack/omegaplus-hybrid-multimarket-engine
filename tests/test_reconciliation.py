@@ -252,3 +252,39 @@ def test_ambiguous_candidates_do_not_hide_independent_unique_pair():
     assert [(p.left.match_id, p.right.match_id) for p in result.matched] == [
         ("a-unique", "b-unique")
     ]
+
+def test_equivalent_kickoff_instants_with_different_offsets_match_at_zero_tolerance():
+    from datetime import timedelta as td, timezone as tz
+    left = match("a-offset", "a", kickoff=BASE)
+    right_kickoff = BASE.astimezone(tz(td(hours=1)))
+    right = match("b-offset", "b", kickoff=right_kickoff)
+    result = reconcile_provider_records(
+        [left], [right], kickoff_tolerance=td(0)
+    )
+    assert len(result.matched) == 1
+    assert result.matched[0].kickoff_delta_seconds == 0
+
+
+def test_kickoff_exactly_at_tolerance_boundary_is_included():
+    boundary = BASE + timedelta(minutes=15)
+    result = reconcile_provider_records(
+        [match("a-boundary", "a")],
+        [match("b-boundary", "b", kickoff=boundary)],
+        kickoff_tolerance=timedelta(minutes=15),
+    )
+    assert len(result.matched) == 1
+    assert result.matched[0].kickoff_delta_seconds == 900
+
+
+def test_retrieval_timestamp_comparison_uses_absolute_instant_across_offsets():
+    from datetime import timedelta as td, timezone as tz
+    kickoff = BASE.astimezone(tz(td(hours=2)))
+    retrieved_same_instant = BASE.astimezone(tz(td(hours=-5)))
+    record = MatchRecord(
+        "a-same-instant", kickoff, "Ligue 1", "Paris SG", "Lyon",
+        2, 1, "a", retrieved_same_instant,
+    )
+    result = reconcile_provider_records(
+        [record], [match("b-same-instant", "b", kickoff=BASE)]
+    )
+    assert len(result.matched) == 1
