@@ -28,14 +28,19 @@ jobs:
         run: |
           python -m pip install -e ".[dev]"
           pytest -q tests/test_wayback_result_availability_probe.py tests/test_compile_availability_review_queue.py
-      - name: Probe archived official result page
+      - name: Probe archived official result pages
         run: |
           python scripts/wayback_result_availability_probe.py data/availability_evidence/wayback_pilot_manifest.csv --output-dir wayback_pilot
-      - name: Probe archived NPFL official result pages (bounded pilot)\n        run: |\n          python scripts/wayback_result_availability_probe.py data/availability_evidence/npfl_wayback_pilot_manifest.csv --output-dir wayback_pilot_npfl\n      - name: Preserve evidence report
+      - name: Probe archived NPFL official result pages (bounded pilot)
+        run: |
+          python scripts/wayback_result_availability_probe.py data/availability_evidence/npfl_wayback_pilot_manifest.csv --output-dir wayback_pilot_npfl
+      - name: Preserve evidence reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: wayback-result-availability-pilot
-          path: wayback_pilot/
+          path: |
+            wayback_pilot/
+            wayback_pilot_npfl/
           if-no-files-found: warn
           retention-days: 14
