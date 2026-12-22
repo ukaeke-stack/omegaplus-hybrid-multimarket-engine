@@ -127,3 +127,15 @@ No paid services were activated, no new licence agreement was accepted, no uncon
 
 - Verification follow-up on documentation head `63055b4ed900d13df451382983ec0cd5e8919794`: Python CI run 51015204687 passed (**916 tests, 3.85s**). MODEL-12 run 51015202016 passed (**916 tests, 4.03s**) and reconfirmed 114,465 records with **zero** strictly eligible training rows. A duplicate MODEL-12 run 51015204612 was still in progress when checked; the completed run on the same commit already provides a successful result.
 - The bounded Wayback pilot run 51015090055 passed its unit-test step and was still processing the existing international manifest; the NPFL manifest step had not started. No archive-coverage result or artifact is claimed yet.
+
+
+## Football Charts 2026.10 and NPFL pilot — artifact review
+
+- Downloaded and inspected the completed artifacts from Football Charts audit run 51015193606 and Wayback pilot run 51015090055.
+- The Football Charts CSV has 76,991 rows, 92 competitions and 42 countries; published MD5 and expected row count passed. Its schema includes UTC kickoff, full-time/half-time scores and goal timing, but no per-match first-result-publication timestamp.
+- Coverage is only three African countries in this release: Algeria Ligue 1 (720 rows), Egypt Premier League (781), Morocco Botola Pro (728). Nigeria/NPFL is absent. South Africa, Ghana and Tunisia are also absent.
+- The 2026.10 release is CC BY 4.0; keep attribution to Damir Devetak / Football Charts and the DOI. This licence resolves reuse for this release, not point-in-time evidence.
+- NPFL Wayback pilot artifact: both tested official result pages returned zero CDX captures. This is a bounded no-candidate result, not evidence that the result was unpublished.
+- International Wayback pilot: three positive team/score matches in the archive sample; all require human review. Capture timestamps remain upper bounds, never first-publication times.
+- Full source assessment: `docs/FOOTBALL_CHARTS_ARCHIVE_EVALUATION_2026-12-22.md`.
+- Strict historical training eligibility remains **zero**. No NPFL automated ingestion or training is authorized; its public pages have no established bulk/model-training licence.
