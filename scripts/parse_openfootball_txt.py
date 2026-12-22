@@ -99,17 +99,21 @@ def parse_football_txt(content: str) -> tuple[str, list[ParsedMatch]]:
     return title, records
 
 def profile_matches(matches: list[ParsedMatch]) -> dict[str, int]:
-    groups = {}
+    """Return deterministic counts; duplicate candidates are never auto-resolved."""
+    groups: dict[tuple, list[tuple[int, int]]] = {}
     for row in matches:
         key = (row.season, row.matchday, row.match_date,
                row.home_team.casefold(), row.away_team.casefold())
-        groups[key] = groups.get(key, 0) + 1
+        groups.setdefault(key, []).append((row.home_goals, row.away_goals))
+    duplicate_groups = [scores for scores in groups.values() if len(scores) > 1]
     return {
         "rows": len(matches),
         "dated_rows": sum(x.match_date is not None for x in matches),
         "timed_rows": sum(x.kickoff_local_time is not None for x in matches),
         "timezone_known_rows": sum(x.timezone is not None for x in matches),
-        "duplicate_candidate_groups": sum(n > 1 for n in groups.values()),
+        "duplicate_candidate_groups": len(duplicate_groups),
+        "duplicate_candidate_rows": sum(len(scores) for scores in duplicate_groups),
+        "conflicting_duplicate_groups": sum(len(set(scores)) > 1 for scores in duplicate_groups),
         "strict_training_eligible_rows": 0,
     }
 
