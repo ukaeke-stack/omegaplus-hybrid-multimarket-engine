@@ -133,3 +133,66 @@ def test_competition_scope_is_not_implicitly_wildcarded():
             purpose="collection",
             at_utc=START,
         )
+
+
+def test_load_provider_authorization_from_reviewed_json_file(tmp_path):
+    import json
+    from omegaplus_engine.data.provider_authorization import load_provider_authorization
+
+    path = tmp_path / "rights.json"
+    path.write_text(json.dumps({
+        "source_name": "ExampleProvider",
+        "approval_reference": "APPROVAL-1",
+        "rights_review_reference": "REVIEW-1",
+        "terms_version": "2026-10",
+        "effective_from_utc": "2026-01-01T00:00:00Z",
+        "effective_until_utc": "2027-01-01T00:00:00Z",
+        "approved_competitions": ["NPFL"],
+        "permitted_purposes": ["collection", "retention"],
+        "reviewer_id": "reviewer-1",
+        "reviewed_at_utc": "2025-12-31T00:00:00Z",
+    }), encoding="utf-8")
+
+    loaded = load_provider_authorization(path, expected_source_name="ExampleProvider")
+    assert loaded.approved_competitions == frozenset({"NPFL"})
+    loaded.authorize(
+        source_name="ExampleProvider", competition="NPFL",
+        purpose="collection", at_utc=START,
+    )
+
+
+def test_loader_rejects_wrong_provider_and_unexpected_fields(tmp_path):
+    import json
+    from omegaplus_engine.data.provider_authorization import load_provider_authorization
+
+    path = tmp_path / "rights.json"
+    data = {
+        "source_name": "OtherProvider",
+        "approval_reference": "APPROVAL-1",
+        "rights_review_reference": "REVIEW-1",
+        "terms_version": "2026-10",
+        "effective_from_utc": "2026-01-01T00:00:00Z",
+        "effective_until_utc": "2027-01-01T00:00:00Z",
+        "approved_competitions": ["NPFL"],
+        "permitted_purposes": ["collection"],
+        "reviewer_id": "reviewer-1",
+        "reviewed_at_utc": "2025-12-31T00:00:00Z",
+    }
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError, match="different provider"):
+        load_provider_authorization(path, expected_source_name="ExampleProvider")
+
+    data["source_name"] = "ExampleProvider"
+    data["unexpected"] = "not-allowed"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError, match="unexpected fields"):
+        load_provider_authorization(path, expected_source_name="ExampleProvider")
+
+
+def test_loader_rejects_invalid_json_and_malformed_timestamp(tmp_path):
+    from omegaplus_engine.data.provider_authorization import load_provider_authorization
+
+    path = tmp_path / "rights.json"
+    path.write_text("{", encoding="utf-8")
+    with pytest.raises(ValueError, match="valid JSON"):
+        load_provider_authorization(path, expected_source_name="ExampleProvider")
