@@ -277,8 +277,10 @@ def export_observation_ledger_anchor(
     import os
     import tempfile
 
-    database_path = Path(database)
-    destination_path = Path(destination)
+    database_path = Path(database).resolve()
+    destination_path = Path(destination).resolve()
+    if destination_path == database_path:
+        raise ValueError("external anchor destination must not overwrite the ledger database")
     report = verify_observation_ledger_checkpoints(database_path)
     if report["status"] != "clean":
         raise ValueError(
