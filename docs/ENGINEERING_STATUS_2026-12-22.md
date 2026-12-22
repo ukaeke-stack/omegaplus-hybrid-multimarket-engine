@@ -245,3 +245,26 @@ No paid services were activated, no new licence agreement was accepted, no uncon
   - MODEL-12 push run `51099331677`: strict audit, repository tests and report upload completed successfully; report artifact `17563283097`.
   - MODEL-12 report covers 114,465 rows, 48 competitions and 341 competition-season groups. Strict eligible rows remain **zero**; all 114,465 rows are excluded primarily for missing/invalid independent result-publication timestamps, and all are date-only with no valid kickoff timestamp. The audit workflow passing means the readiness assessment completed, not that the dataset is training-ready.
 - No training, forecasting authorization, canonical promotion, merge or deployment occurred. PR #765 remains draft and unmerged.
+
+
+## Indexed reconciliation benchmark and exact-head verification — 2026-12-22
+
+- Ran the opt-in benchmark from the exact branch head in an isolated remote environment. It generated synthetic records only; no historical or production dataset was read.
+- Benchmark command: `python scripts/benchmark_reconciliation.py --size 400 --repeats 3` and a larger `--size 1000 --repeats 3` run. Each size means that many records per provider; timings are medians over three repetitions.
+- At 400 records/provider:
+  - Sparse: 400 candidate edges; indexed production median 0.066834 s versus brute-force reference 1.476396 s (about 22.1× lower elapsed time). Peak traced memory: 426,652 versus 111,448 bytes.
+  - Medium: 400 edges; 0.066776 s versus 1.401545 s (about 21.0×). Peak traced memory: 426,266 versus 111,448 bytes.
+  - Dense: 160,000 edges; 0.419690 s versus 1.455428 s (about 3.47×). Peak traced memory: 2,925,678 versus 4,317,108 bytes.
+- At 1,000 records/provider:
+  - Sparse: 1,000 edges; indexed production median 0.176189 s versus brute-force reference 9.480310 s (about 53.8×). Peak traced memory: 969,568 versus 287,528 bytes.
+  - Medium: 1,000 edges; 0.168852 s versus 8.935282 s (about 52.9×). Peak traced memory: 967,804 versus 287,528 bytes.
+  - Dense: 1,000,000 edges; 2.974752 s versus 9.712306 s (about 3.26×). Peak traced memory: 18,425,436 versus 38,680,388 bytes.
+- Every scenario's production match/ambiguity totals agreed with the brute-force candidate-graph reference. Dense scenarios correctly quarantined every left and right record as ambiguous; no false unique matches were emitted.
+- Interpretation limits: this is a synthetic, single-environment, three-repeat benchmark. The production path and reference include different bookkeeping, so ratios are directional rather than isolated-kernel speedups. Sparse/medium production peak memory is higher because the production reconciler retains richer result structures; the dense case has lower peak traced memory than the reference. These results do not establish performance on real provider data or guarantee production capacity.
+- Exact-head CI verification for commit `66692481ffede1acd112985fe58b2210ae3c51ef`:
+  - Python CI push run `51110521298`: **1,019 passed in 4.08s**.
+  - Python CI pull-request run `51110538573`: **1,019 passed in 4.79s**.
+  - MODEL-12 push run `51110521378`: strict readiness audit, repository tests (**1,019 passed in 4.05s**) and report upload all succeeded.
+  - MODEL-12 pull-request run `51110538407`: strict readiness audit, repository tests (**1,019 passed in 2.68s**) and report upload all succeeded.
+- Both MODEL-12 runs reconfirmed **114,465 records and zero strict training-eligible records**. Workflow success confirms the audit completed, not that the data is training-ready.
+- PR #765 remains open, draft, unmerged and undeployed. No model training, forecasting authorization, canonical promotion or wagering integration occurred.
