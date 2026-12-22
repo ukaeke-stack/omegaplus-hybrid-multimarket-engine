@@ -14,6 +14,9 @@ into a canonical or training dataset.
 - Retrieval timestamps cannot precede kickoff; equality is accepted for boundary records.
 - Malformed records, boolean/non-integer/negative goal values, and invalid
   tolerance types fail closed.
+- Provider and competition mapping scopes must be either null (global scope) or
+  non-empty strings. Other types and blank strings are rejected consistently
+  during both alias registration and resolution.
 - The default kickoff tolerance is 15 minutes; negative tolerances are rejected.
 
 ## Matching contract
@@ -49,6 +52,6 @@ Competition identity supports explicit global and provider-scoped aliases throug
 `CompetitionMapping`; unreviewed labels remain unchanged. Fixture matching also
 includes the explicit season field when available. Missing season is not treated
 as a wildcard, preventing same-team/same-competition fixtures from different
-seasons from being reconciled. Season values are not inferred from kickoff dates. The module compares two batches
-and does not claim dataset completeness, verify result truth, or establish
-point-in-time availability.
+seasons from being reconciled. Season values are not inferred from kickoff dates.
+The module compares two batches and does not claim dataset completeness, verify
+result truth, or establish point-in-time availability.
