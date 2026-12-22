@@ -281,3 +281,12 @@ No paid services were activated, no new licence agreement was accepted, no uncon
   - Dense: 1,000,000 edges; indexed median 2.912560 s; brute-force median 9.914409 s; about 3.40× lower elapsed time.
 - This rerun supersedes the earlier 1,000-record timing figures in this document. Synthetic-only, three-repeat and bookkeeping caveats still apply; no production data or real provider feed was used.
 - The new oracle code is committed in `36fd839365cf32f7a6ab688b52dbcbc41059629b`. CI for this new code commit must be checked independently; prior 1,019-test successes apply to parent commit `26daa6740e695cadcdd7d7432b7a5ec1b8458120`.
+
+
+## Independent reconciliation graph-oracle regression — 2026-12-22 continuation
+
+- Added a deterministic 80-scenario differential test that builds the bipartite candidate graph independently, traverses connected components, and classifies isolated one-edge components as unique pairs while quarantining every node in larger connected components.
+- The test checks exact matched IDs, exact ambiguous left/right IDs, and exact unmatched IDs. Scenarios vary both provider batch sizes (including empty sides) and kickoff distributions; the production implementation is not used to construct the expected graph.
+- Focused reconciliation and benchmark tests passed. Full repository suite: **1,020 passed in 2.39s**. `git diff --check` passed. Ruff was not installed in the isolated environment, so no Ruff result is claimed.
+- This test-only change does not relax identity, timestamp, ambiguity, or point-in-time evidence rules. Strict historical training eligibility remains **zero**.
+- This change is committed to the branch in two sequential file commits; exact-head CI must be verified separately. No merge or deployment is authorized.
