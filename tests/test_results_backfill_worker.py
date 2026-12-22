@@ -272,9 +272,8 @@ def test_results_worker_wildcard_authorization_still_checks_fixture_retention_sc
 
     result = worker.run_once()
 
-    assert result.status == "failed"
-    assert result.error_code == "provider_fetch_PermissionError"
-    assert len(client.calls) == 1
+    assert result.status == "rights_scope_denied"
+    assert client.calls == []
     store = CanonicalMatchStore(match_db)
     assert store.observation_count() == 0
     store.close()
