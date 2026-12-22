@@ -177,3 +177,20 @@ No paid services were activated, no new licence agreement was accepted, no uncon
 - Additional HTTP hardening now rejects credentials, non-HTTPS or lookalike hosts, changed redirect paths, unexpected response content types and oversized declared bodies. Regression tests were added for same-host redirect manipulation, HTML responses and oversized Content-Length.
 - Python CI on code head `383c82576bc37ec09461d179523dba50d2003595`, MODEL-12 run 51036510411: **934 passed in 5.84s**; strict WFD eligibility remained zero. The OpenFootball pinned-pilot workflow run 51036510457 also completed successfully on that code head, including the added HTTP redirect/content-type/size regression checks and the four-season acquisition. The subsequent `b89fdae` commit only updated this status document.
 - No source records were merged into canonical storage, no model was trained, and PR #765 remains draft/unmerged/undeployed.
+
+
+
+## NPFL acquisition reliability hardening and CI repair — 2026-12-22
+
+- Extended `scripts/acquire_openfootball_nigeria.py` with a hard maximum of 16 manifest entries and strict season-to-filename matching. This bounds network/source workload and prevents a manifest from labelling a different season's file as the requested season.
+- Added per-artifact atomic replacement for raw source bytes, parsed season JSON and the summary manifest. Temporary files are created in the destination directory, flushed and fsynced, then atomically replaced; failed writes clean up the temporary file. This protects individual artifacts from partial writes; it is not a transaction across the complete multi-file output set.
+- Added regression tests for manifest bounds, season/path mismatch and atomic file replacement.
+- First CI run on commit `23e3f84dc6d2468807e81c78795c4a2bd54d4668` exposed a test-ordering defect: the new season/filename invariant fired before the existing duplicate-season invariant. This was a real failing test, not a source-data failure. The acquisition workflow skipped acquisition as intended after the test failure; MODEL-12 audit ran but its repository-test step failed for the same reason.
+- Fixed validation precedence in commit `bf3494ad7474f86153929296d452e27de407e2c0` so duplicate season/path detection occurs before season-to-filename matching. No invariant was removed or relaxed.
+- Exact-head verification on `bf3494ad7474f86153929296d452e27de407e2c0`:
+  - Python CI run `51038093723` passed: **939 tests in 4.16s**.
+  - MODEL-12 run `51038093702` passed its strict chronological audit, repository tests and report upload.
+  - OpenFootball Nigeria pinned acquisition run `51038076798` passed parser/acquisition tests, acquired all four immutable seasons, and preserved raw sources, parsed profiles and SHA-256 manifest.
+  - MODEL-12 artifact ID `17536684406`, SHA-256 `a2ec37df0ff3a4bae3cc18e30e081bb3ca020228addc6803d31e1ce860c41ed3`.
+- The earlier failed runs on `23e3f84` remain failed in GitHub history; they are not hidden or rewritten. The corrected head has separate successful runs.
+- Strict historical training eligibility remains **zero**. No canonical-store promotion, model training, merge or deployment occurred. PR #765 remains draft and unmerged.
