@@ -37,6 +37,12 @@ CREATE TABLE IF NOT EXISTS provider_observations (
     rights_review_reference TEXT,
     authorization_valid_from_utc TEXT,
     authorization_valid_until_utc TEXT,
+    terms_version TEXT,
+    reviewer_id TEXT,
+    reviewed_at_utc TEXT,
+    authorization_fingerprint TEXT,
+    approved_competitions_json TEXT,
+    permitted_purposes_json TEXT,
     UNIQUE (source_name, source_record_id, observed_at_utc, payload_sha256)
 );
 CREATE INDEX IF NOT EXISTS idx_observation_record_time
@@ -103,6 +109,9 @@ class ObservationLedger:
                 "rights_review_reference",
                 "authorization_valid_from_utc",
                 "authorization_valid_until_utc",
+                "terms_version", "reviewer_id", "reviewed_at_utc",
+                "authorization_fingerprint", "approved_competitions_json",
+                "permitted_purposes_json",
             ):
                 if column not in columns:
                     connection.execute(
@@ -132,6 +141,12 @@ class ObservationLedger:
         rights_review_reference: str | None = None,
         authorization_valid_from_utc: datetime | None = None,
         authorization_valid_until_utc: datetime | None = None,
+        terms_version: str | None = None,
+        reviewer_id: str | None = None,
+        reviewed_at_utc: datetime | None = None,
+        authorization_fingerprint: str | None = None,
+        approved_competitions_json: str | None = None,
+        permitted_purposes_json: str | None = None,
         _connection: sqlite3.Connection | None = None,
     ) -> int:
         """Append a captured response; identical retries are idempotent."""
@@ -206,6 +221,25 @@ class ObservationLedger:
         if valid_from is not None and valid_until is not None and valid_until <= valid_from:
             raise ValueError("authorization_valid_until_utc must be later than authorization_valid_from_utc")
 
+        extended_provenance = (terms_version, reviewer_id, reviewed_at_utc, authorization_fingerprint, approved_competitions_json, permitted_purposes_json)
+        if any(value is not None for value in extended_provenance):
+            if not all(isinstance(value, str) and value.strip() for value in extended_provenance):
+                raise ValueError("complete authorization scope and reviewer provenance are required")
+            for field, value in (("reviewed_at_utc", reviewed_at_utc),):
+                try:
+                    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                except ValueError as exc:
+                    raise ValueError(f"{field} must be an ISO-8601 timestamp") from exc
+                if parsed.tzinfo is None or parsed.utcoffset() is None:
+                    raise ValueError(f"{field} must include a timezone")
+            for field, value in (("approved_competitions_json", approved_competitions_json), ("permitted_purposes_json", permitted_purposes_json)):
+                try:
+                    parsed_scope = json.loads(value)
+                except json.JSONDecodeError as exc:
+                    raise ValueError(f"{field} must be valid JSON") from exc
+                if not isinstance(parsed_scope, list) or not parsed_scope or parsed_scope != sorted(set(parsed_scope)) or any(not isinstance(item, str) or not item.strip() for item in parsed_scope):
+                    raise ValueError(f"{field} must be a non-empty sorted unique string array")
+
         connection_context = nullcontext(_connection) if _connection is not None else self._connect()
         with connection_context as connection:
             connection.execute(
@@ -216,14 +250,18 @@ class ObservationLedger:
                     result_state, kickoff_at_utc, payload_sha256, raw_payload,
                     response_status, response_headers_json, approval_reference,
                     rights_review_reference, authorization_valid_from_utc,
-                    authorization_valid_until_utc
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    authorization_valid_until_utc, terms_version, reviewer_id,
+                    reviewed_at_utc, authorization_fingerprint,
+                    approved_competitions_json, permitted_purposes_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     source_name, source_record_id, observed, collector_version,
                     source_endpoint, provider_revision, result_state, kickoff,
                     digest, sqlite3.Binary(payload), response_status, headers_json,
                     approval_reference, rights_review_reference, valid_from, valid_until,
+                    terms_version, reviewer_id, reviewed_at_utc, authorization_fingerprint,
+                    approved_competitions_json, permitted_purposes_json,
                 ),
             )
             row = connection.execute(
@@ -232,7 +270,9 @@ class ObservationLedger:
                        provider_revision, result_state, kickoff_at_utc,
                        response_status, response_headers_json, approval_reference,
                        rights_review_reference, authorization_valid_from_utc,
-                       authorization_valid_until_utc
+                       authorization_valid_until_utc, terms_version, reviewer_id,
+                       reviewed_at_utc, authorization_fingerprint,
+                       approved_competitions_json, permitted_purposes_json
                 FROM provider_observations
                 WHERE source_name = ? AND source_record_id = ?
                   AND observed_at_utc = ? AND payload_sha256 = ?
@@ -243,13 +283,17 @@ class ObservationLedger:
                 collector_version, source_endpoint, provider_revision, result_state,
                 kickoff, response_status, headers_json, approval_reference,
                 rights_review_reference, valid_from, valid_until,
+                terms_version, reviewer_id, reviewed_at_utc, authorization_fingerprint,
+                approved_competitions_json, permitted_purposes_json,
             )
             stored_metadata = (
                 row["collector_version"], row["source_endpoint"], row["provider_revision"],
                 row["result_state"], row["kickoff_at_utc"], row["response_status"],
                 row["response_headers_json"], row["approval_reference"],
                 row["rights_review_reference"], row["authorization_valid_from_utc"],
-                row["authorization_valid_until_utc"],
+                row["authorization_valid_until_utc"], row["terms_version"], row["reviewer_id"],
+                row["reviewed_at_utc"], row["authorization_fingerprint"],
+                row["approved_competitions_json"], row["permitted_purposes_json"],
             )
             if stored_metadata != expected_metadata:
                 raise ValueError(
@@ -298,6 +342,12 @@ class ObservationLedger:
             "rights_review_reference": authorization.rights_review_reference,
             "authorization_valid_from_utc": authorization.effective_from_utc,
             "authorization_valid_until_utc": authorization.effective_until_utc,
+            "terms_version": authorization.terms_version,
+            "reviewer_id": authorization.reviewer_id,
+            "reviewed_at_utc": authorization.reviewed_at_utc.isoformat(),
+            "authorization_fingerprint": authorization.authorization_fingerprint,
+            "approved_competitions_json": json.dumps(sorted(authorization.approved_competitions), separators=(",", ":")),
+            "permitted_purposes_json": json.dumps(sorted(authorization.permitted_purposes), separators=(",", ":")),
         })
         return self.append_observation(**observation)
 
@@ -345,6 +395,12 @@ class ObservationLedger:
                 "rights_review_reference": authorization.rights_review_reference,
                 "authorization_valid_from_utc": authorization.effective_from_utc,
                 "authorization_valid_until_utc": authorization.effective_until_utc,
+                "terms_version": authorization.terms_version,
+                "reviewer_id": authorization.reviewer_id,
+                "reviewed_at_utc": authorization.reviewed_at_utc.isoformat(),
+                "authorization_fingerprint": authorization.authorization_fingerprint,
+                "approved_competitions_json": json.dumps(sorted(authorization.approved_competitions), separators=(",", ":")),
+                "permitted_purposes_json": json.dumps(sorted(authorization.permitted_purposes), separators=(",", ":")),
             })
             prepared.append(row)
         with self._connect() as connection:
