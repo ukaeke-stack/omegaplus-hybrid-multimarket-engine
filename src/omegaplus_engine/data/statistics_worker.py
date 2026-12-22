@@ -400,12 +400,15 @@ class StatisticsBackfillWorker:
             records = fixture_statistics_to_records(
                 selected, response, retrieved_at_utc=fetched_at
             )
-            counts = statistics_store.record_team_statistics_batch(
-                records, authorization=self.authorization,
-                competition=competition, authorized_at_utc=fetched_at,
-            )
-            inserted = counts["observations_new"]
-            reused = counts["observations_reused"]
+            if records:
+                counts = statistics_store.record_team_statistics_batch(
+                    records, authorization=self.authorization,
+                    competition=competition, authorized_at_utc=fetched_at,
+                )
+                inserted = counts["observations_new"]
+                reused = counts["observations_reused"]
+            else:
+                inserted = reused = 0
 
             complete_response = len(records) == 2 and all(
                 any(
