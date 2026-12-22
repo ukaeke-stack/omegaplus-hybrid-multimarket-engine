@@ -268,3 +268,16 @@ No paid services were activated, no new licence agreement was accepted, no uncon
   - MODEL-12 pull-request run `51110538407`: strict readiness audit, repository tests (**1,019 passed in 2.68s**) and report upload all succeeded.
 - Both MODEL-12 runs reconfirmed **114,465 records and zero strict training-eligible records**. Workflow success confirms the audit completed, not that the data is training-ready.
 - PR #765 remains open, draft, unmerged and undeployed. No model training, forecasting authorization, canonical promotion or wagering integration occurred.
+
+
+## Benchmark oracle strengthening — 2026-12-22 continuation
+
+- Strengthened `scripts/benchmark_reconciliation.py`: the brute-force reference now returns exact matched fixture-ID pairs and exact ambiguous left/right ID sets, rather than only aggregate counts.
+- The benchmark now fails if the indexed production implementation returns the wrong pairing or quarantines a different set, even when aggregate counts happen to match.
+- The benchmark correctness test passed after this change. The 400-record/provider run passed all three scenarios.
+- Repeated the 1,000-record/provider benchmark after the oracle change (three repetitions):
+  - Sparse: 1,000 edges; indexed median 0.167593 s; brute-force median 9.661501 s; about 57.7× lower elapsed time.
+  - Medium: 1,000 edges; indexed median 0.173245 s; brute-force median 8.957603 s; about 51.7× lower elapsed time.
+  - Dense: 1,000,000 edges; indexed median 2.912560 s; brute-force median 9.914409 s; about 3.40× lower elapsed time.
+- This rerun supersedes the earlier 1,000-record timing figures in this document. Synthetic-only, three-repeat and bookkeeping caveats still apply; no production data or real provider feed was used.
+- The new oracle code is committed in `36fd839365cf32f7a6ab688b52dbcbc41059629b`. CI for this new code commit must be checked independently; prior 1,019-test successes apply to parent commit `26daa6740e695cadcdd7d7432b7a5ec1b8458120`.
