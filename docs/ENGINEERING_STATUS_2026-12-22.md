@@ -47,6 +47,17 @@ The branch now has:
 
 These controls are necessary but not sufficient to establish a production training dataset. Strict chronological training eligibility remains **zero** because the current pilot has no manually verified evidence rows and the feature archive itself is not point-in-time complete.
 
+
+### Provider-rights provenance and capture-ledger integrity
+
+- The read-only provenance auditor now includes the append-only `provider_observations` ledger alongside the three normalized observation stores.
+- Authorized ledger writes require a complete rights record, canonical competition/purpose scopes and a fingerprint that reconstructs exactly from the persisted metadata. Incomplete or altered provenance is rejected before persistence.
+- Idempotent retries compare the full rights record; the same payload cannot silently reuse an earlier observation while replacing its approval/reviewer/scope metadata.
+- A deterministic hash-chain checkpoint module and CLI now detect post-checkpoint row mutation, missing/reordered rows, checkpoint-link changes and checkpoint-digest changes. Checkpoint records are append-only under normal SQL access.
+- CLI: `python scripts/observation_ledger_checkpoint.py --database PATH --create` creates a checkpoint; omit `--create` to verify.
+- Checkpoints stored in the same SQLite file detect ordinary database-level tampering, but cannot defend against a privileged actor rewriting both observations and all checkpoints. Export checkpoint digests to an independently controlled system for that stronger threat model.
+- Checkpoint integrity is now included in the authorization-provenance database audit. No provider collection has been enabled by this work.
+
 ## CI findings and remediation
 
 - Python CI passed on commit `f806dfc0f50c73d495b7c1e74c95f9281edd1082`, workflow run 50995845264: **862 passed in 3.17 seconds**.
