@@ -237,7 +237,17 @@ class ObservationLedger:
                     parsed_scope = json.loads(value)
                 except json.JSONDecodeError as exc:
                     raise ValueError(f"{field} must be valid JSON") from exc
-                if not isinstance(parsed_scope, list) or not parsed_scope or parsed_scope != sorted(set(parsed_scope)) or any(not isinstance(item, str) or not item.strip() for item in parsed_scope):
+                if (
+                    not isinstance(parsed_scope, list)
+                    or not parsed_scope
+                    or any(
+                        not isinstance(item, str)
+                        or not item.strip()
+                        or item != item.strip()
+                        for item in parsed_scope
+                    )
+                    or parsed_scope != sorted(set(parsed_scope))
+                ):
                     raise ValueError(f"{field} must be a non-empty sorted unique string array")
 
         # Any rights metadata must be complete and cryptographically self-consistent.
