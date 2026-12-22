@@ -13,7 +13,7 @@ START = datetime(2026, 12, 19, 12, tzinfo=timezone.utc)
 
 def make_test_authorization(*, competitions=frozenset({"*"}), purposes=frozenset({"collection", "retention"})):
     return ProviderAuthorization(
-        source_name="api-football-results-backfill",
+        source_name="api-football",
         approval_reference="synthetic-test-approval",
         rights_review_reference="synthetic-test-review",
         terms_version="synthetic-test-terms",
