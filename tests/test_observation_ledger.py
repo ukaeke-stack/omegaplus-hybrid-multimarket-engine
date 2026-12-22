@@ -145,3 +145,60 @@ def test_authorization_provenance_must_be_complete_and_consistent(tmp_path):
                rights_review_reference="review-1",
                authorization_valid_from_utc=T0 - timedelta(days=1),
                authorization_valid_until_utc=T0 + timedelta(days=1))
+
+
+
+@pytest.mark.parametrize("endpoint", [
+    "https://api.example.test/v1/matches/42?api_key=secret",
+    "https://api.example.test/v1/matches/42?token=secret",
+    "https://api.example.test/v1/matches/42#credential-fragment",
+])
+def test_endpoint_rejects_query_credentials_and_fragments(tmp_path, endpoint):
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    with pytest.raises(ValueError):
+        append(ledger, source_endpoint=endpoint)
+
+
+@pytest.mark.parametrize("payload", [None, 123, bytearray(b"not-bytes")])
+def test_raw_payload_rejects_implicit_or_mutable_coercion(tmp_path, payload):
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    with pytest.raises(ValueError, match="bytes or a string"):
+        append(ledger, raw_payload=payload)
+
+
+@pytest.mark.parametrize("status", [True, "200", 99, 600])
+def test_response_status_requires_valid_integer_http_code(tmp_path, status):
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    with pytest.raises(ValueError, match="HTTP status integer"):
+        append(ledger, response_status=status)
+
+
+def test_idempotent_retry_rejects_metadata_drift_even_when_payload_is_identical(tmp_path):
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    append(ledger, result_state="scheduled")
+    with pytest.raises(ValueError, match="observation metadata"):
+        append(ledger, result_state="finished")
+    assert len(ledger.observations_as_of(T0)) == 1
+
+
+def test_batch_rejects_non_mapping_items_before_writing(tmp_path):
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    with pytest.raises(ValueError, match="mapping"):
+        ledger.append_observations_batch([{"source_name": "x"}, "invalid"])
+    assert ledger.observations_as_of(T0) == []
+
+
+def test_batch_identical_retry_returns_existing_ids(tmp_path):
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    item = {
+        "source_name": "approved-demo",
+        "source_record_id": "match-42",
+        "observed_at_utc": T0,
+        "collector_version": "1.0.0",
+        "source_endpoint": ENDPOINT,
+        "raw_payload": b'{"status":"scheduled"}',
+    }
+    first = ledger.append_observations_batch([item])
+    retry = ledger.append_observations_batch([item])
+    assert retry == first
+    assert len(ledger.observations_as_of(T0)) == 1
