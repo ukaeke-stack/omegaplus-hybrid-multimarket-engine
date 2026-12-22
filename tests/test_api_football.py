@@ -129,6 +129,27 @@ def test_import_persists_completed_and_skips_live():
             "non_final_or_unsettled_skipped": 1,
         }
         assert store.observation_count() == 1
+        persisted = store.observations_for_match("api-football:987")[0]
+        assert persisted["retrieved_at_utc"] == NOW.isoformat().replace("+00:00", "Z")
+    finally:
+        store.close()
+
+
+
+def test_import_rejects_backwards_fetch_clock_before_persistence():
+    class Client:
+        def fetch_completed_fixtures(self, date, *, timezone_name="Africa/Lagos"):
+            return [fixture()]
+
+    values = iter([NOW, NOW - timedelta(seconds=1)])
+    store = CanonicalMatchStore()
+    try:
+        with pytest.raises(ValueError, match="clock cannot move backwards"):
+            import_completed_fixtures(
+                Client(), store, "2026-12-18",
+                clock=lambda: next(values), authorization=rights_authorization(),
+            )
+        assert store.observation_count() == 0
     finally:
         store.close()
 
