@@ -428,12 +428,13 @@ def import_fixture_statistics(
             purpose="retention", at_utc=checked_at,
         )
     inserted = reused = without_stats = partial = requests = 0
+    last_observed_at = checked_at
     for fixture_id in fixture_ids:
         request_at = clock()
         if not isinstance(request_at, datetime) or request_at.tzinfo is None or request_at.utcoffset() is None:
             raise ValueError("clock must return a timezone-aware datetime")
         request_at = request_at.astimezone(timezone.utc)
-        if request_at < checked_at:
+        if request_at < last_observed_at:
             raise ValueError("request clock cannot move backwards")
         authorization.authorize(
             source_name="api-football", competition=competition_by_fixture[fixture_id].strip(),
@@ -447,6 +448,7 @@ def import_fixture_statistics(
         fetched_at = fetched_at.astimezone(timezone.utc)
         if fetched_at < request_at:
             raise ValueError("fetch clock cannot move backwards")
+        last_observed_at = fetched_at
         authorization.authorize(
             source_name="api-football", competition=competition_by_fixture[fixture_id].strip(),
             purpose="retention", at_utc=fetched_at,
