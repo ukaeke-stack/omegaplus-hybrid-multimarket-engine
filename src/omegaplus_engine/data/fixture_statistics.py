@@ -15,6 +15,7 @@ import math
 from pathlib import Path
 import sqlite3
 import threading
+from typing import Callable
 
 from omegaplus_engine.data.api_football import ApiFootballClient
 from omegaplus_engine.data.provider_authorization import ProviderAuthorization
@@ -376,11 +377,11 @@ def import_fixture_statistics(
     store: FixtureStatisticsStore,
     fixture_ids: Sequence[int],
     *,
-    retrieved_at_utc: datetime | None = None,
     max_fixtures: int = 50,
     include_halves: bool = False,
     authorization: ProviderAuthorization | None = None,
     competition_by_fixture: Mapping[int, str] | None = None,
+    clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
 ) -> dict[str, int]:
     """Import a bounded fixture batch only within reviewed provider rights."""
     if not isinstance(fixture_ids, Sequence) or isinstance(fixture_ids, (str, bytes, bytearray)):
@@ -410,7 +411,10 @@ def import_fixture_statistics(
         raise PermissionError("provider rights authorization is required")
     if not isinstance(competition_by_fixture, Mapping):
         raise PermissionError("competition mapping is required for provider rights checks")
-    checked_at = datetime.now(timezone.utc)
+    checked_at = clock()
+    if not isinstance(checked_at, datetime) or checked_at.tzinfo is None or checked_at.utcoffset() is None:
+        raise ValueError("clock must return a timezone-aware datetime")
+    checked_at = checked_at.astimezone(timezone.utc)
     for fixture_id in fixture_ids:
         competition = competition_by_fixture.get(fixture_id)
         if not isinstance(competition, str) or not competition.strip():
@@ -425,21 +429,31 @@ def import_fixture_statistics(
         )
     inserted = reused = without_stats = partial = requests = 0
     for fixture_id in fixture_ids:
-        request_at = datetime.now(timezone.utc)
+        request_at = clock()
+        if not isinstance(request_at, datetime) or request_at.tzinfo is None or request_at.utcoffset() is None:
+            raise ValueError("clock must return a timezone-aware datetime")
+        request_at = request_at.astimezone(timezone.utc)
+        if request_at < checked_at:
+            raise ValueError("request clock cannot move backwards")
         authorization.authorize(
             source_name="api-football", competition=competition_by_fixture[fixture_id].strip(),
             purpose="collection", at_utc=request_at,
         )
         response = client.fetch_fixture_statistics(fixture_id, include_halves=include_halves)
         requests += 1
-        fetched_at = datetime.now(timezone.utc)
+        fetched_at = clock()
+        if not isinstance(fetched_at, datetime) or fetched_at.tzinfo is None or fetched_at.utcoffset() is None:
+            raise ValueError("clock must return a timezone-aware datetime")
+        fetched_at = fetched_at.astimezone(timezone.utc)
+        if fetched_at < request_at:
+            raise ValueError("fetch clock cannot move backwards")
         authorization.authorize(
             source_name="api-football", competition=competition_by_fixture[fixture_id].strip(),
             purpose="retention", at_utc=fetched_at,
         )
         records = fixture_statistics_to_records(
             fixture_id, response,
-            retrieved_at_utc=retrieved_at_utc or fetched_at,
+            retrieved_at_utc=fetched_at,
         )
         if not records:
             without_stats += 1
