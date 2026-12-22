@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
+
+from omegaplus_engine.data.provider_authorization import ProviderAuthorization
 import sqlite3
 import threading
 
@@ -48,7 +50,11 @@ class CanonicalFixtureStore:
                 status TEXT NOT NULL,
                 source TEXT NOT NULL,
                 retrieved_at_utc TEXT NOT NULL,
-                fingerprint TEXT NOT NULL UNIQUE
+                fingerprint TEXT NOT NULL UNIQUE,
+                approval_reference TEXT,
+                rights_review_reference TEXT,
+                authorization_valid_from_utc TEXT,
+                authorization_valid_until_utc TEXT
             );
             CREATE INDEX IF NOT EXISTS idx_fixture_observations_id
                 ON fixture_observations(fixture_id, retrieved_at_utc);
@@ -78,8 +84,12 @@ class CanonicalFixtureStore:
                 BEFORE DELETE ON fixture_ingestion_runs
                 BEGIN SELECT RAISE(ABORT, 'fixture ingestion runs are append-only'); END;
         """)
+        columns = {row[1] for row in self._db.execute("PRAGMA table_info(fixture_observations)").fetchall()}
+        for name in ("approval_reference", "rights_review_reference", "authorization_valid_from_utc", "authorization_valid_until_utc"):
+            if name not in columns:
+                self._db.execute("ALTER TABLE fixture_observations ADD COLUMN " + name + " TEXT")
 
-    def record_observation(self, record: FixtureRecord) -> dict[str, object]:
+    def record_observation(self, record: FixtureRecord, *, authorization: ProviderAuthorization | None = None, authorized_at_utc: datetime | None = None) -> dict[str, object]:
         if not isinstance(record, FixtureRecord):
             raise ValueError("record must be a FixtureRecord")
         fields = ("fixture_id", "competition", "home_team", "away_team", "status", "source")
@@ -91,16 +101,28 @@ class CanonicalFixtureStore:
             payload[field] = value.strip()
         payload["kickoff_utc"] = _timestamp(record.kickoff_utc, "kickoff_utc")
         payload["retrieved_at_utc"] = _timestamp(record.retrieved_at_utc, "retrieved_at_utc")
+        if authorization is not None:
+            if not isinstance(authorization, ProviderAuthorization):
+                raise PermissionError("provider rights authorization is required")
+            authorized_at = datetime.now(timezone.utc) if authorized_at_utc is None else authorized_at_utc
+            _timestamp(authorized_at, "authorized_at_utc")
+            authorization.authorize(source_name=record.source, competition=record.competition, purpose="collection", at_utc=authorized_at)
+            authorization.authorize(source_name=record.source, competition=record.competition, purpose="retention", at_utc=authorized_at)
+            payload.update({"approval_reference": authorization.approval_reference, "rights_review_reference": authorization.rights_review_reference, "authorization_valid_from_utc": _timestamp(authorization.effective_from_utc, "effective_from_utc"), "authorization_valid_until_utc": _timestamp(authorization.effective_until_utc, "effective_until_utc")})
         canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         fingerprint = "sha256:" + hashlib.sha256(canonical.encode()).hexdigest()
         with self._lock:
             cur = self._db.execute(
                 """INSERT OR IGNORE INTO fixture_observations
                 (fixture_id,kickoff_utc,competition,home_team,away_team,status,source,
-                 retrieved_at_utc,fingerprint) VALUES (?,?,?,?,?,?,?,?,?)""",
+                 retrieved_at_utc,fingerprint,approval_reference,rights_review_reference,
+                 authorization_valid_from_utc,authorization_valid_until_utc)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (payload["fixture_id"],payload["kickoff_utc"],payload["competition"],
                  payload["home_team"],payload["away_team"],payload["status"],payload["source"],
-                 payload["retrieved_at_utc"],fingerprint),
+                 payload["retrieved_at_utc"],fingerprint,payload.get("approval_reference"),
+                 payload.get("rights_review_reference"),payload.get("authorization_valid_from_utc"),
+                 payload.get("authorization_valid_until_utc")),
             )
             row = self._db.execute(
                 "SELECT observation_id FROM fixture_observations WHERE fingerprint=?",
