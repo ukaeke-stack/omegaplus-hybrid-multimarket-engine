@@ -5,9 +5,25 @@ import pytest
 
 from omegaplus_engine.data.match_store import CanonicalMatchStore
 from omegaplus_engine.data.results_backfill_worker import ResultsBackfillWorker
+from omegaplus_engine.data.provider_authorization import ProviderAuthorization
 
 
 START = datetime(2026, 12, 19, 12, tzinfo=timezone.utc)
+
+
+def test_authorization(*, competitions=frozenset({"*"}), purposes=frozenset({"collection", "retention"})):
+    return ProviderAuthorization(
+        source_name="api-football-results-backfill",
+        approval_reference="synthetic-test-approval",
+        rights_review_reference="synthetic-test-review",
+        terms_version="synthetic-test-terms",
+        effective_from_utc=START - timedelta(days=1),
+        effective_until_utc=START + timedelta(days=365),
+        approved_competitions=competitions,
+        permitted_purposes=purposes,
+        reviewer_id="test-reviewer",
+        reviewed_at_utc=START - timedelta(days=2),
+    )
 
 
 class Clock:
@@ -65,6 +81,7 @@ def make_worker(
         clock=clock,
         heartbeat_interval_seconds=heartbeat_interval_seconds,
         enabled=enabled,
+        authorization=test_authorization(),
     )
     return worker, match_db, scheduler_db
 
@@ -145,6 +162,7 @@ def test_results_worker_rejects_changed_durable_start_date(tmp_path):
         client_factory=lambda: client,
         clock=clock,
         enabled=True,
+        authorization=test_authorization(),
     )
     with pytest.raises(ValueError, match="differs from durable cursor"):
         changed.run_once()
@@ -217,3 +235,46 @@ def test_results_worker_renews_lease_before_each_persisted_fixture(tmp_path):
     assert result.status == "page_imported"
     # One renewal per fixture, in addition to any lease maintenance elsewhere.
     assert len(renewals) >= 3
+
+
+def test_results_worker_refuses_collection_without_authorization(tmp_path):
+    clock = Clock()
+    client = FakeClient({})
+    worker, _, _ = make_worker(tmp_path, client, clock)
+    worker.authorization = None
+
+    result = worker.run_once()
+
+    assert result.status == "rights_authorization_required"
+    assert client.calls == []
+
+
+def test_results_worker_requires_explicit_provider_wide_scope_before_request(tmp_path):
+    clock = Clock()
+    client = FakeClient({("2026-12-19", 1): ([fixture(201)], 1)})
+    worker, match_db, _ = make_worker(tmp_path, client, clock)
+    worker.authorization = test_authorization(competitions=frozenset({"Example League"}))
+
+    result = worker.run_once()
+
+    assert result.status == "rights_scope_denied"
+    assert client.calls == []
+    store = CanonicalMatchStore(match_db)
+    assert store.observation_count() == 0
+    store.close()
+
+
+def test_results_worker_wildcard_authorization_still_checks_fixture_retention_scope(tmp_path):
+    clock = Clock()
+    client = FakeClient({("2026-12-19", 1): ([fixture(202)], 1)})
+    worker, match_db, _ = make_worker(tmp_path, client, clock)
+    worker.authorization = test_authorization(purposes=frozenset({"collection"}))
+
+    result = worker.run_once()
+
+    assert result.status == "failed"
+    assert result.error_code == "provider_fetch_PermissionError"
+    assert len(client.calls) == 1
+    store = CanonicalMatchStore(match_db)
+    assert store.observation_count() == 0
+    store.close()
