@@ -264,7 +264,7 @@ class StatisticsBackfillWorker:
         # between candidate selection and the request.
         request_at = _utc(self.clock())
         self.authorization.authorize(
-            source_name=PROVIDER_ID, competition=competition,
+            source_name="api-football", competition=competition,
             purpose="collection", at_utc=request_at,
         )
         self.authorization.authorize(
@@ -357,7 +357,7 @@ class StatisticsBackfillWorker:
                     if not isinstance(competition, str) or not competition.strip():
                         raise PermissionError("fixture competition is missing; statistics capture refused")
                     self.authorization.authorize(
-                        source_name=PROVIDER_ID,
+                        source_name="api-football",
                         competition=competition,
                         purpose="collection",
                         at_utc=now,
