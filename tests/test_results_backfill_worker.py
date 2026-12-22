@@ -114,6 +114,9 @@ def test_results_worker_imports_one_page_and_advances_durable_cursor(tmp_path):
 
     store = CanonicalMatchStore(match_db)
     assert store.observation_count() == 2
+    persisted = store.observations_for_match("api-football:101")[0]
+    assert persisted["approval_reference"] == "synthetic-test-approval"
+    assert persisted["rights_review_reference"] == "synthetic-test-review"
     store.close()
     assert len(worker.cursor.events()) == 2
 
