@@ -320,25 +320,31 @@ def import_completed_fixtures(
     store: CanonicalMatchStore,
     date: str,
     *,
-    retrieved_at_utc: datetime | None = None,
     run_ledger=None,
     timezone_name: str = "Africa/Lagos",
     authorization: ProviderAuthorization | None = None,
+    clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
 ) -> dict[str, object]:
     """Fetch completed results only under explicit provider collection/retention rights."""
     if not isinstance(timezone_name, str) or not timezone_name.strip():
         raise ValueError("timezone_name must be a non-empty IANA timezone name")
     if not isinstance(authorization, ProviderAuthorization):
         raise PermissionError("provider rights authorization is required")
-    started = datetime.now(timezone.utc)
+    started = clock()
+    if not isinstance(started, datetime) or started.tzinfo is None or started.utcoffset() is None:
+        raise ValueError("clock must return a timezone-aware datetime")
+    started = started.astimezone(timezone.utc)
     authorization.authorize(
         source_name="api-football", competition="*", purpose="collection", at_utc=started
     )
     fixtures = client.fetch_completed_fixtures(date, timezone_name=timezone_name)
-    fetched_at = datetime.now(timezone.utc)
+    fetched_at = clock()
+    if not isinstance(fetched_at, datetime) or fetched_at.tzinfo is None or fetched_at.utcoffset() is None:
+        raise ValueError("clock must return a timezone-aware datetime")
+    fetched_at = fetched_at.astimezone(timezone.utc)
     prepared = []
     for fixture in fixtures:
-        record = completed_fixture_to_match_record(fixture, retrieved_at_utc=retrieved_at_utc)
+        record = completed_fixture_to_match_record(fixture, retrieved_at_utc=fetched_at)
         if not isinstance(fixture.get("league"), dict):
             raise ApiFootballError("API-Football fixture has no competition metadata.")
         competition = fixture["league"].get("name")
@@ -474,21 +480,27 @@ def import_fixture_observations(
     date: str,
     *,
     timezone_name: str = "Africa/Lagos",
-    retrieved_at_utc: datetime | None = None,
     authorization: ProviderAuthorization | None = None,
+    clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
 ) -> dict[str, int]:
     """Persist fixture observations only under explicit provider rights."""
     if not isinstance(authorization, ProviderAuthorization):
         raise PermissionError("provider rights authorization is required")
-    started = datetime.now(timezone.utc)
+    started = clock()
+    if not isinstance(started, datetime) or started.tzinfo is None or started.utcoffset() is None:
+        raise ValueError("clock must return a timezone-aware datetime")
+    started = started.astimezone(timezone.utc)
     authorization.authorize(
         source_name="api-football", competition="*", purpose="collection", at_utc=started
     )
     fixtures = client.fetch_fixtures(date, timezone_name=timezone_name)
-    fetched_at = datetime.now(timezone.utc)
+    fetched_at = clock()
+    if not isinstance(fetched_at, datetime) or fetched_at.tzinfo is None or fetched_at.utcoffset() is None:
+        raise ValueError("clock must return a timezone-aware datetime")
+    fetched_at = fetched_at.astimezone(timezone.utc)
     prepared = []
     for fixture in fixtures:
-        record = fixture_to_record(fixture, retrieved_at_utc=retrieved_at_utc)
+        record = fixture_to_record(fixture, retrieved_at_utc=fetched_at)
         authorization.authorize(
             source_name="api-football", competition=record.competition,
             purpose="collection", at_utc=fetched_at,
