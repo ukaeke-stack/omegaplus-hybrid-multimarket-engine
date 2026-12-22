@@ -79,7 +79,7 @@ class ProviderAuthorization:
         at = _aware_utc(at_utc, "at_utc")
         if source_name != self.source_name:
             raise PermissionError("authorization source does not match provider")
-        if competition not in self.approved_competitions:
+        if competition not in self.approved_competitions and "*" not in self.approved_competitions:
             raise PermissionError("competition is outside the approved rights scope")
         if purpose not in _PURPOSES or purpose not in self.permitted_purposes:
             raise PermissionError("requested data use is outside the approved rights scope")
