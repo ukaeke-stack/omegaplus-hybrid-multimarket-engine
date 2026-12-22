@@ -60,7 +60,7 @@ These controls are necessary but not sufficient to establish a production traini
 
 ## CI findings and remediation
 
-- Latest completed Python CI for code/data-audit commit `1611dec20190dedd81ad6dd12c9b108075dfa1d4`, run 51003231981: **909 passed in 3.88 seconds**. A later checkpoint missing-database regression is still awaiting its own exact-head CI.
+- Latest completed Python CI for checkpoint-hardening commit `9514a0ccc478ff450e34ed8f1989c8e7649879c1`, run 51003344746: **911 passed in 3.96 seconds**. The subsequent read-only verification connection change on `8c9f84482b3e2666ef1c69c8cfe017b56320a4e4` is awaiting exact-head CI.
 - The integrated provenance/checkpoint audit commit `713c9afdfa8259f349ffa0c61298c871d878b7fc`, run 51002661672: **908 passed in 3.36 seconds**.
 - MODEL-12 chronological readiness workflow now executes on `architecture/next-gen-rebuild`; latest run 51002724206 completed successfully on documentation head `42bc69a4e0dc18b0a296e77d68ca20d546eec6a8`.
 - The readiness audit now uses season-aware fixture identity. Its first version falsely classified a cross-season date collision as a duplicate because the fixture key omitted season. Version 2 includes season in the duplicate key and reports same-date/team collisions across seasons separately.
