@@ -72,17 +72,11 @@ def run_discovery_cycle(
 
     discoveries = discover_markets(offers, policy=policy)
     registry.record(discoveries)
-    trainable = tuple(
-        market for market in discoveries
-        if market.eligible and market.offers
-        and all(
-            (offer.provider, offer.external_market_id) in training_authorized_offers
-            for offer in market.offers
-        )
+    registry.enqueue_training(
+        tuple(market.contract_id for market in discoveries if market.eligible)
     )
-    registry.enqueue_training(tuple(market.contract_id for market in trainable))
     if training_dispatch is not None:
-        by_id = {market.contract_id: market for market in trainable}
+        by_id = {market.contract_id: market for market in discoveries}
         for contract_id in registry.pending_training():
             market = by_id.get(contract_id)
             if market is None or not market.eligible:
@@ -382,11 +376,17 @@ def run_scheduled_discovery_cycle(
 
     discoveries = discover_markets(offers, policy=policy)
     registry.record(discoveries)
-    registry.enqueue_training(
-        tuple(market.contract_id for market in discoveries if market.eligible)
+    trainable = tuple(
+        market for market in discoveries
+        if market.eligible and market.offers
+        and all(
+            (offer.provider, offer.external_market_id) in training_authorized_offers
+            for offer in market.offers
+        )
     )
+    registry.enqueue_training(tuple(market.contract_id for market in trainable))
     if training_dispatch is not None:
-        by_id = {market.contract_id: market for market in discoveries}
+        by_id = {market.contract_id: market for market in trainable}
         for contract_id in registry.pending_training():
             market = by_id.get(contract_id)
             if market is None or not market.eligible:
