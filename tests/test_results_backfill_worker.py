@@ -122,6 +122,26 @@ def test_results_worker_imports_one_page_and_advances_durable_cursor(tmp_path):
     assert len(worker.cursor.events()) == 2
 
 
+
+def test_results_worker_rejects_backwards_fetch_clock_without_persisting(tmp_path):
+    clock = Clock()
+
+    class BackwardsClockClient(FakeClient):
+        def fetch_completed_fixtures_page(self, requested_date, *, page, timezone_name):
+            clock.value = START - timedelta(seconds=1)
+            return ([fixture(110)], 1)
+
+    client = BackwardsClockClient({("2026-12-19", 1): ([fixture(110)], 1)})
+    worker, match_db, _ = make_worker(tmp_path, client, clock)
+
+    result = worker.run_once()
+
+    assert result.status == "failed"
+    assert result.error_code == "ValueError"
+    store = CanonicalMatchStore(match_db)
+    assert store.observation_count() == 0
+    store.close()
+
 def test_results_worker_does_not_call_provider_when_disabled(tmp_path):
     clock = Clock()
     client = FakeClient({})
