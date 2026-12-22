@@ -259,7 +259,18 @@ class StatisticsBackfillWorker:
         )
         self.state = StatisticsBackfillState(self.scheduler_database)
 
-    def _heartbeat_fetch(self, client: ApiFootballClient, fixture_id: int, token: str):
+    def _heartbeat_fetch(self, client: ApiFootballClient, fixture_id: int, token: str, competition: str):
+        # Revalidate immediately before network I/O; authorization may expire
+        # between candidate selection and the request.
+        request_at = _utc(self.clock())
+        self.authorization.authorize(
+            source_name=PROVIDER_ID, competition=competition,
+            purpose="collection", at_utc=request_at,
+        )
+        self.authorization.authorize(
+            source_name=PROVIDER_ID, competition=competition,
+            purpose="retention", at_utc=request_at,
+        )
         stop = threading.Event()
         failures: list[BaseException] = []
 
@@ -368,7 +379,7 @@ class StatisticsBackfillWorker:
                 return StatisticsWorkerResult("idle_no_due_fixtures")
 
             client = self.client_factory()
-            response = self._heartbeat_fetch(client, selected, token)
+            response = self._heartbeat_fetch(client, selected, token, competition)
             fetched_at = _utc(self.clock())
             self.authorization.authorize(
                 source_name=PROVIDER_ID,
