@@ -182,7 +182,7 @@ class FixtureStatisticsStore:
             if name not in columns:
                 self._db.execute("ALTER TABLE fixture_statistics_observations ADD COLUMN " + name + " TEXT")
 
-    def record_team_statistics(self, record: TeamFixtureStatistics, *, authorization: ProviderAuthorization | None = None, competition: str | None = None) -> dict[str, int]:
+    def record_team_statistics(self, record: TeamFixtureStatistics, *, authorization: ProviderAuthorization | None = None, competition: str | None = None, authorized_at_utc: datetime | None = None) -> dict[str, int]:
         if not isinstance(record, TeamFixtureStatistics):
             raise ValueError("record must be TeamFixtureStatistics")
         retrieved = _aware_utc(record.retrieved_at_utc, "retrieved_at_utc")
@@ -192,8 +192,9 @@ class FixtureStatisticsStore:
                 raise PermissionError("provider rights authorization is required")
             if not isinstance(competition, str) or not competition.strip():
                 raise PermissionError("competition is required for authorized statistics persistence")
-            authorization.authorize(source_name=record.source, competition=competition.strip(), purpose="collection", at_utc=retrieved)
-            authorization.authorize(source_name=record.source, competition=competition.strip(), purpose="retention", at_utc=retrieved)
+            authorized_at = _aware_utc(authorized_at_utc or datetime.now(timezone.utc), "authorized_at_utc")
+            authorization.authorize(source_name=record.source, competition=competition.strip(), purpose="collection", at_utc=authorized_at)
+            authorization.authorize(source_name=record.source, competition=competition.strip(), purpose="retention", at_utc=authorized_at)
             provenance = {"competition": competition.strip(), "approval_reference": authorization.approval_reference, "rights_review_reference": authorization.rights_review_reference, "authorization_valid_from_utc": authorization.effective_from_utc.isoformat(), "authorization_valid_until_utc": authorization.effective_until_utc.isoformat()}
         if not all(
             isinstance(value, str) and value.strip()
@@ -398,6 +399,7 @@ def import_fixture_statistics(
             counts = store.record_team_statistics(
                 record, authorization=authorization,
                 competition=competition_by_fixture[fixture_id].strip(),
+                authorized_at_utc=fetched_at,
             )
             inserted += counts["observations_new"]
             reused += counts["observations_reused"]
