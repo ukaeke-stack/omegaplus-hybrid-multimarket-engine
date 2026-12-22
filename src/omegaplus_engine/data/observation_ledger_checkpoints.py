@@ -10,6 +10,7 @@ controlled system for that stronger threat model.
 from __future__ import annotations
 
 import base64
+from contextlib import closing
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -100,10 +101,13 @@ def create_observation_ledger_checkpoint(
     if not isinstance(timestamp, datetime) or timestamp.tzinfo is None or timestamp.utcoffset() is None:
         raise ValueError("created_at_utc must be a timezone-aware datetime")
     created = timestamp.astimezone(timezone.utc).isoformat()
-    with _connect(database) as connection:
+    with closing(_connect(database)) as connection:
         connection.executescript(_CHECKPOINT_SCHEMA)
         connection.execute("BEGIN IMMEDIATE")
         try:
+            integrity = _verify_connection(connection)
+            if integrity["status"] == "tampered":
+                raise ValueError("cannot create a checkpoint while existing ledger checkpoints are invalid")
             if connection.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='provider_observations'"
             ).fetchone() is None:
@@ -159,27 +163,29 @@ def create_observation_ledger_checkpoint(
             raise
 
 
-def verify_observation_ledger_checkpoints(database: str | Path) -> dict[str, Any]:
-    """Verify ledger rows and every stored checkpoint, including checkpoint links."""
-    with _connect(database) as connection:
-        tables = {
-            row["name"] for row in connection.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'"
-            ).fetchall()
-        }
-        if "provider_observations" not in tables:
-            return {"status": "missing_ledger", "checkpoints_verified": 0, "rows_verified": 0}
-        if "provider_observation_checkpoints" not in tables:
-            return {"status": "no_checkpoints", "checkpoints_verified": 0, "rows_verified": 0}
-        checkpoints = connection.execute(
-            "SELECT * FROM provider_observation_checkpoints ORDER BY checkpoint_id"
+def _verify_connection(connection: sqlite3.Connection) -> dict[str, Any]:
+    tables = {
+        row["name"] for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
         ).fetchall()
-        rows = connection.execute(
-            "SELECT * FROM provider_observations ORDER BY observation_id"
-        ).fetchall()
-
+    }
+    if "provider_observations" not in tables:
+        return {"status": "missing_ledger", "checkpoints_verified": 0, "rows_verified": 0}
+    if "provider_observation_checkpoints" not in tables:
+        return {"status": "no_checkpoints", "checkpoints_verified": 0, "rows_verified": 0}
+    checkpoints = connection.execute(
+        "SELECT * FROM provider_observation_checkpoints ORDER BY checkpoint_id"
+    ).fetchall()
+    rows = connection.execute(
+        "SELECT * FROM provider_observations ORDER BY observation_id"
+    ).fetchall()
     if not checkpoints:
-        return {"status": "no_checkpoints", "checkpoints_verified": 0, "rows_verified": len(rows)}
+        return {
+            "status": "no_checkpoints",
+            "checkpoints_verified": 0,
+            "rows_verified": len(rows),
+        }
+
     chain = _INITIAL_CHAIN
     row_index = 0
     previous_digest = None
@@ -221,11 +227,18 @@ def verify_observation_ledger_checkpoints(database: str | Path) -> dict[str, Any
         previous_digest = checkpoint["checkpoint_sha256"]
 
     verified = len(checkpoints) - len(findings)
+    last_checkpoint_count = int(checkpoints[-1]["row_count"])
     return {
         "status": "tampered" if findings else "clean",
         "checkpoints_verified": verified,
         "rows_verified": int(checkpoints[verified - 1]["row_count"]) if verified else 0,
-        "uncheckpointed_rows": max(0, len(rows) - (int(checkpoints[-1]["row_count"]) if not findings else 0)),
+        "uncheckpointed_rows": max(0, len(rows) - last_checkpoint_count),
         "findings": findings,
         "external_anchor_required_for_database_rewrite_resistance": True,
     }
+
+
+def verify_observation_ledger_checkpoints(database: str | Path) -> dict[str, Any]:
+    """Verify ledger rows and every stored checkpoint, including checkpoint links."""
+    with closing(_connect(database)) as connection:
+        return _verify_connection(connection)
