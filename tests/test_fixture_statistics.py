@@ -256,6 +256,8 @@ def test_import_is_bounded_and_reports_missing_or_partial_coverage():
         assert {row["authorization_fingerprint"] for row in persisted} == {expected_auth.authorization_fingerprint}
         assert {row["approved_competitions_json"] for row in persisted} == {'["Example League"]'}
         assert {row["permitted_purposes_json"] for row in persisted} == {'["collection","retention"]'}
+        from omegaplus_engine.data.authorization_provenance_audit import audit_authorization_provenance
+        assert audit_authorization_provenance(persisted)["authorized_valid"] == len(persisted)
     finally:
         store.close()
 
