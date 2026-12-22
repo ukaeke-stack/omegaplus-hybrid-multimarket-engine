@@ -127,6 +127,9 @@ def test_worker_imports_one_completed_fixture_and_persists_completion(tmp_path):
     assert {row["approval_reference"] for row in snapshot} == {"synthetic-test-approval"}
     assert {row["rights_review_reference"] for row in snapshot} == {"synthetic-test-review"}
     assert {row["competition"] for row in snapshot} == {"Example League"}
+    assert {row["retrieved_at_utc"] for row in snapshot} == {
+        START.isoformat().replace("+00:00", "Z")
+    }
 
     events = worker.state.events(123)
     assert [event["event_type"] for event in events] == ["complete"]
