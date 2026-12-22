@@ -359,7 +359,9 @@ def import_completed_fixtures(
         if record is None:
             skipped += 1
             continue
-        persisted = store.record_observation(record)
+        persisted = store.record_observation(
+            record, authorization=authorization, authorized_at_utc=fetched_at,
+        )
         imported += 1
         if persisted.get("status") == "observation_recorded":
             new_count += 1
