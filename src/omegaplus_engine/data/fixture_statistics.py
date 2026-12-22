@@ -287,6 +287,8 @@ class FixtureStatisticsStore:
             raise ValueError("records must contain TeamFixtureStatistics values")
         if len({record.fixture_id for record in records}) != 1:
             raise ValueError("a statistics batch must contain exactly one fixture")
+        if len({record.team_id for record in records}) != len(records):
+            raise ValueError("a statistics batch cannot contain duplicate team IDs")
         if len({record.source for record in records}) != 1:
             raise ValueError("a statistics batch must contain exactly one provider")
         if len({record.retrieved_at_utc for record in records}) != 1:
