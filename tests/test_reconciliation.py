@@ -195,3 +195,59 @@ def test_season_separator_variants_normalize_to_same_identity():
     right = match("b-season", "b", season="202324")
     result = reconcile_provider_records([left], [right])
     assert len(result.matched) == 1
+
+
+@pytest.mark.parametrize("season", ["!!!", "---", "..."])
+def test_punctuation_only_season_is_rejected_instead_of_collapsing_to_missing(season):
+    left = match("a-invalid-season", "a", season=season)
+    with pytest.raises(ValueError, match="fixture identity fields"):
+        reconcile_provider_records([left], [match("b-missing-season", "b")])
+
+
+@pytest.mark.parametrize("field", ["competition", "home", "away"])
+def test_punctuation_only_fixture_identity_is_rejected(field):
+    kwargs = {field: "!!!"}
+    left = match("a-invalid", "a", **kwargs)
+    with pytest.raises(ValueError, match="fixture identity fields"):
+        reconcile_provider_records([left], [match("b-invalid", "b", **kwargs)])
+
+
+def test_missing_season_matches_missing_season_across_provider_batches():
+    left = match("a-no-season", "a")
+    right = match("b-no-season", "b")
+    result = reconcile_provider_records([left], [right])
+    assert len(result.matched) == 1
+
+
+def test_reconciliation_is_independent_of_input_order_for_unique_pairs():
+    left = [
+        match("a1", "a", home="Club One", away="Club Two"),
+        match("a2", "a", home="Club Three", away="Club Four", kickoff=BASE + timedelta(hours=2)),
+    ]
+    right = [
+        match("b2", "b", home="Club Three", away="Club Four", kickoff=BASE + timedelta(hours=2)),
+        match("b1", "b", home="Club One", away="Club Two"),
+    ]
+    first = reconcile_provider_records(left, right)
+    second = reconcile_provider_records(list(reversed(left)), list(reversed(right)))
+    assert {(p.left.match_id, p.right.match_id) for p in first.matched} == {
+        (p.left.match_id, p.right.match_id) for p in second.matched
+    }
+
+
+def test_ambiguous_candidates_do_not_hide_independent_unique_pair():
+    left = [
+        match("a-ambiguous", "a"),
+        match("a-unique", "a", home="Club Three", away="Club Four", kickoff=BASE + timedelta(hours=3)),
+    ]
+    right = [
+        match("b-ambiguous-1", "b", kickoff=BASE - timedelta(minutes=1)),
+        match("b-ambiguous-2", "b", kickoff=BASE + timedelta(minutes=1)),
+        match("b-unique", "b", home="Club Three", away="Club Four", kickoff=BASE + timedelta(hours=3)),
+    ]
+    result = reconcile_provider_records(left, right)
+    assert result.ambiguous_left_ids == ("a-ambiguous",)
+    assert result.ambiguous_right_ids == ("b-ambiguous-1", "b-ambiguous-2")
+    assert [(p.left.match_id, p.right.match_id) for p in result.matched] == [
+        ("a-unique", "b-unique")
+    ]
