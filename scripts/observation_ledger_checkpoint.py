@@ -25,7 +25,7 @@ def main() -> int:
         "--created-at-utc",
         help="optional timezone-aware ISO-8601 timestamp for reproducible checkpoint creation",
     )
-    args = parser.parse_args()
+    group = parser.add_mutually_exclusive_group()\n    group.add_argument("--export-anchor", type=Path, help="write the latest clean checkpoint to an external JSON manifest")\n    group.add_argument("--verify-anchor", type=Path, help="compare an external JSON anchor with the current ledger")\n    args = parser.parse_args()
     try:
         if args.create:
             if args.created_at_utc is None:
@@ -46,9 +46,9 @@ def main() -> int:
         return 2
 
     print(json.dumps(result, sort_keys=True, indent=2))
-    if result["status"] in {"clean", "checkpoint_created"}:
+    if result["status"] in {"clean", "checkpoint_created", "anchor_exported"}:
         return 0
-    if result["status"] == "tampered":
+    if result["status"] in {"tampered", "external_anchor_mismatch"}:
         return 2
     return 1
 
