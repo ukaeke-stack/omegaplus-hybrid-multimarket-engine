@@ -212,3 +212,26 @@ def test_verifier_rejects_nested_outcome_and_label_fields_even_with_valid_digest
     payload["examples"][0]["features"]["nested"] = {"deeper": {forbidden_key: 2}}
     with pytest.raises(ValueError, match="forbidden outcome or label"):
         verify_feature_value_snapshot(_rehash_payload(payload))
+
+
+
+@pytest.mark.parametrize("forbidden_key", [
+    "homeScore", "away-score", "full_time_result", "Final Score",
+    "match_result", "targetOver2_5",
+])
+def test_builder_rejects_normalized_outcome_key_aliases(forbidden_key):
+    rows = examples()
+    rows[0].features["nested"] = {forbidden_key: 2}
+    with pytest.raises(ValueError, match="forbidden outcome or label"):
+        build(rows)
+
+
+@pytest.mark.parametrize("forbidden_key", [
+    "homeScore", "away-score", "full_time_result", "Final Score",
+    "match_result", "targetOver2_5",
+])
+def test_verifier_rejects_normalized_outcome_key_aliases(forbidden_key):
+    payload = build().as_dict()
+    payload["examples"][0]["features"]["nested"] = {forbidden_key: 2}
+    with pytest.raises(ValueError, match="forbidden outcome or label"):
+        verify_feature_value_snapshot(_rehash_payload(payload))
