@@ -1301,3 +1301,17 @@ The complete repository test suite passed on commit
 `c771622809ba6918367f0a10da0d0b4bd3015351`: **894 passed**. The MODEL-12
 workflow on that commit also completed its checksum-pinned acquisition,
 strict readiness audit, repository tests and report upload successfully.
+
+
+## NPFL source discovery update — 2026-12-22
+
+The official NPFL fixtures/results index and individual event pages were found and checked as a candidate evidence source. Two 2026/27 Matchday 18 event pages expose date, local kickoff, venue and final score:
+
+- Barau FC 1–1 Katsina United FC, 20 December 2026, 4:00 pm, Sani Abacha Stadium: https://npfl.com.ng/event/barau-fc-vs-katsina-united-fc-2/
+- Rivers United FC 1–0 Enyimba FC, 20 December 2026, 4:00 pm, Adokiye Amiesimaka Stadium: https://npfl.com.ng/event/rivers-united-fc-vs-enyimba-fc-4/
+
+A separate two-match manifest was added at `data/availability_evidence/npfl_wayback_pilot_manifest.csv`. Displayed local times were normalized to UTC using `Africa/Lagos`; this conversion is recorded as a venue-timezone assumption, not a source-declared UTC timestamp. The source page does not expose an actual-kickoff timestamp or first-result-publication timestamp.
+
+Rights remain unresolved. The website footer states all rights reserved, and NPFL's published framework identifies NPFL ownership of promotional, marketing, merchandising and advertising rights. No general licence for bulk extraction, retention, redistribution or model training was found. The pages are therefore limited to public-reference review and a small archival-evidence feasibility pilot; no season-wide ingestion or training is authorized. See `docs/NPFL_PUBLIC_SOURCE_EVALUATION_2026-12-22.md`.
+
+The Wayback pilot workflow now runs the existing international sample and the bounded NPFL sample separately and preserves both reports in one artifact. An initial malformed YAML insertion was caught immediately; the workflow was rewritten with valid multiline YAML. The malformed intermediate workflow run failed before executing jobs and is superseded by the corrected workflow at commit `5f627a5`. Its Python CI, MODEL-12 audit and bounded archive pilot were queued/in progress at the time of this update.
