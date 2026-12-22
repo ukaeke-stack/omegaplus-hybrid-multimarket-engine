@@ -20,7 +20,7 @@ Sun Aug 24 2025
     title, rows = MODULE.parse_football_txt(source)
     assert title.endswith("2025/2026")
     assert len(rows) == 2
-    assert rows[0].match_date == "2025-08-22"
+    assert rows[0].match_date == "2025-08-22"\n    assert rows[0].raw_date == "Fri Aug 22 2025"
     assert rows[0].kickoff_local_time is None
     assert rows[0].timezone is None
     assert rows[1].home_goals == 2
