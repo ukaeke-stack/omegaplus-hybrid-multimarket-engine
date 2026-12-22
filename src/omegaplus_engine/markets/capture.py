@@ -25,14 +25,20 @@ class ProviderObservationRecord:
     kickoff_at_utc: datetime | None = None
 
     def __post_init__(self) -> None:
-        if not self.source_record_id.strip():
-            raise ValueError("source_record_id cannot be empty")
+        if not isinstance(self.source_record_id, str) or not self.source_record_id.strip():
+            raise ValueError("source_record_id must be a non-empty string")
         if not isinstance(self.competition, str) or not self.competition.strip():
             raise ValueError("competition must be a non-empty string")
-        if self.kickoff_at_utc is not None and (
-            self.kickoff_at_utc.tzinfo is None or self.kickoff_at_utc.utcoffset() is None
+        if self.result_state is not None and (
+            not isinstance(self.result_state, str) or not self.result_state.strip()
         ):
-            raise ValueError("kickoff_at_utc must be timezone-aware")
+            raise ValueError("result_state must be a non-empty string when supplied")
+        if self.kickoff_at_utc is not None and (
+            not isinstance(self.kickoff_at_utc, datetime)
+            or self.kickoff_at_utc.tzinfo is None
+            or self.kickoff_at_utc.utcoffset() is None
+        ):
+            raise ValueError("kickoff_at_utc must be a timezone-aware datetime")
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,18 +56,32 @@ class ProviderObservationBatch:
     provider_revision: str | None = None
 
     def __post_init__(self) -> None:
-        if not self.provider_id.strip() or not self.collector_version.strip():
-            raise ValueError("provider_id and collector_version are required")
-        if self.observed_at_utc.tzinfo is None or self.observed_at_utc.utcoffset() is None:
-            raise ValueError("observed_at_utc must be timezone-aware")
+        if not isinstance(self.provider_id, str) or not self.provider_id.strip():
+            raise ValueError("provider_id must be a non-empty string")
+        if not isinstance(self.collector_version, str) or not self.collector_version.strip():
+            raise ValueError("collector_version must be a non-empty string")
+        if not isinstance(self.source_endpoint, str) or not self.source_endpoint.strip():
+            raise ValueError("source_endpoint must be a non-empty string")
+        if not isinstance(self.observed_at_utc, datetime) or (
+            self.observed_at_utc.tzinfo is None or self.observed_at_utc.utcoffset() is None
+        ):
+            raise ValueError("observed_at_utc must be a timezone-aware datetime")
         if not isinstance(self.raw_payload, bytes) or not self.raw_payload:
             raise ValueError("raw_payload must contain the exact non-empty response bytes")
-        if not self.records:
-            raise ValueError("at least one source record identity is required")
+        if not isinstance(self.records, tuple) or not self.records:
+            raise ValueError("records must be a non-empty tuple")
+        if any(not isinstance(record, ProviderObservationRecord) for record in self.records):
+            raise TypeError("records must contain ProviderObservationRecord instances")
         if len({record.source_record_id for record in self.records}) != len(self.records):
             raise ValueError("duplicate source record IDs in one response batch")
-        if not 200 <= self.response_status <= 299:
-            raise ValueError("only successful provider responses may enter the observation ledger")
+        if isinstance(self.response_status, bool) or not isinstance(self.response_status, int) or not 200 <= self.response_status <= 299:
+            raise ValueError("response_status must be a successful HTTP status integer")
+        if not isinstance(self.response_headers, Mapping):
+            raise ValueError("response_headers must be a mapping")
+        if self.provider_revision is not None and (
+            not isinstance(self.provider_revision, str) or not self.provider_revision.strip()
+        ):
+            raise ValueError("provider_revision must be a non-empty string when supplied")
 
 
 def capture_provider_observation_batch(
