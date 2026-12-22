@@ -112,7 +112,7 @@ def test_import_persists_completed_and_skips_live():
     store = CanonicalMatchStore()
     try:
         counts = import_completed_fixtures(
-            Client(), store, "2026-12-18", retrieved_at_utc=NOW,
+            Client(), store, "2026-12-18", clock=lambda: NOW,
             authorization=ProviderAuthorization(
                 source_name="api-football", approval_reference="test-approval",
                 rights_review_reference="test-review", terms_version="test-terms",
