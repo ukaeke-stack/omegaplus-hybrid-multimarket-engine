@@ -43,3 +43,13 @@ def test_rejects_empty_names_and_scopes():
         mapping.add(" ", "Canonical")
     with pytest.raises(ValueError, match="provider scope"):
         mapping.add("Alias", "Canonical", provider=" ")
+
+
+@pytest.mark.parametrize("scope", [7, "", "   "])
+@pytest.mark.parametrize("field", ["provider", "competition"])
+def test_non_string_or_blank_scope_values_fail_closed(scope, field):
+    mapping = TeamMapping()
+    with pytest.raises(ValueError, match=f"{field} scope"):
+        mapping.add("Alias", "Canonical", **{field: scope})
+    with pytest.raises(ValueError, match=f"{field} scope"):
+        mapping.resolve("Alias", **{field: scope})
