@@ -90,6 +90,18 @@ def test_checkpoint_records_are_append_only_under_normal_sql_access(tmp_path):
             connection.execute("DELETE FROM provider_observation_checkpoints")
 
 
+
+@pytest.mark.parametrize(
+    "operation",
+    [create_observation_ledger_checkpoint, verify_observation_ledger_checkpoints],
+)
+def test_checkpoint_commands_do_not_create_missing_database(tmp_path, operation):
+    database = tmp_path / "missing.sqlite"
+    with pytest.raises(FileNotFoundError, match="database does not exist"):
+        operation(database)
+    assert not database.exists()
+
+
 def test_checkpoint_refuses_empty_or_unchanged_ledger(tmp_path):
     database = tmp_path / "ledger.sqlite"
     ObservationLedger(database)
