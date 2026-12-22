@@ -311,7 +311,7 @@ def export_observation_ledger_anchor(
         ) as handle:
             temporary_name = handle.name
             json.dump(manifest, handle, sort_keys=True, indent=2, allow_nan=False)
-            handle.write("\\n")
+            handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary_name, destination_path)
