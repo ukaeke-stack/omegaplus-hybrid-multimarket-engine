@@ -285,3 +285,19 @@ def test_fixture_import_rejects_unauthorized_competition_before_any_write():
         assert store.observation_count() == 0
     finally:
         store.close()
+
+
+def test_authorized_fixture_observation_persists_rights_provenance():
+    record = fixture_to_record(payload(), retrieved_at_utc=NOW)
+    store = CanonicalFixtureStore()
+    try:
+        result = store.record_observation(
+            record, authorization=rights_authorization(), authorized_at_utc=NOW
+        )
+        row = store.observations_for_fixture(record.fixture_id)[0]
+        assert result["status"] == "observation_recorded"
+        assert row["approval_reference"] == "test-approval"
+        assert row["rights_review_reference"] == "test-review"
+        assert row["authorization_valid_from_utc"] == (NOW - timedelta(days=1)).isoformat().replace("+00:00", "Z")
+    finally:
+        store.close()
