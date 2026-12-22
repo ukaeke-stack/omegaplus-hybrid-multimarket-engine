@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create or verify tamper-evident checkpoints for a provider observation ledger."""
+"""Create, verify, export, or compare tamper-evident ledger checkpoints."""
 from __future__ import annotations
 
 import argparse
@@ -10,6 +10,8 @@ import sqlite3
 
 from omegaplus_engine.data.observation_ledger_checkpoints import (
     create_observation_ledger_checkpoint,
+    export_observation_ledger_anchor,
+    verify_external_observation_ledger_anchor,
     verify_observation_ledger_checkpoints,
 )
 
@@ -17,17 +19,34 @@ from omegaplus_engine.data.observation_ledger_checkpoints import (
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database", required=True, type=Path, help="SQLite ledger database")
-    parser.add_argument(
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument(
         "--create", action="store_true",
         help="append a checkpoint; default behavior verifies existing checkpoints",
+    )
+    actions.add_argument(
+        "--export-anchor", type=Path,
+        help="write the latest clean checkpoint to an external JSON manifest",
+    )
+    actions.add_argument(
+        "--verify-anchor", type=Path,
+        help="compare an external JSON anchor with the current ledger",
     )
     parser.add_argument(
         "--created-at-utc",
         help="optional timezone-aware ISO-8601 timestamp for reproducible checkpoint creation",
     )
-    group = parser.add_mutually_exclusive_group()\n    group.add_argument("--export-anchor", type=Path, help="write the latest clean checkpoint to an external JSON manifest")\n    group.add_argument("--verify-anchor", type=Path, help="compare an external JSON anchor with the current ledger")\n    args = parser.parse_args()
+    args = parser.parse_args()
     try:
-        if args.create:
+        if args.export_anchor is not None:
+            if args.created_at_utc is not None:
+                raise ValueError("--created-at-utc requires --create")
+            result = export_observation_ledger_anchor(args.database, args.export_anchor)
+        elif args.verify_anchor is not None:
+            if args.created_at_utc is not None:
+                raise ValueError("--created-at-utc requires --create")
+            result = verify_external_observation_ledger_anchor(args.database, args.verify_anchor)
+        elif args.create:
             if args.created_at_utc is None:
                 result = create_observation_ledger_checkpoint(args.database)
             else:
