@@ -1125,3 +1125,28 @@ Completed-results persistence now follows the same provenance rule: authorized A
 Fixture metadata observations now carry the same approval and rights-review provenance as completed results and statistics. The API-Football fixture importer passes the shared authorization into CanonicalFixtureStore, which persists the validity window in each append-only observation. Existing fixture databases are migrated additively; pre-existing rows remain without authorization attribution. This closes the remaining API-Football fixture metadata persistence gap identified in the ingestion-path audit.
 
 Statistics response persistence is now atomic per fixture across both teams. The importer and autonomous worker pass each fixture's normalized team records to a single transaction; if either team's data fails validation or authorization, the entire fixture snapshot rolls back rather than retaining a one-sided partial write. Empty provider responses remain valid no-statistics outcomes and are not sent to the non-empty batch writer. The worker also resolves competition rights from the latest canonical observation for that fixture, avoiding accidental use of an older competition label.
+
+## Provider fetch-time consistency and clock monotonicity — 2026-12-22
+
+The API-Football completed-results and fixture-metadata import boundaries now
+read a timezone-aware UTC clock immediately before authorization and again
+after the provider response. The second observation is the persisted retrieval
+time and the authorization evaluation time. If the injected clock moves
+backwards during the request, the import fails before persistence rather than
+recording an observation earlier than its own authorization/start time.
+Naive or non-datetime clock values are rejected.
+
+The results backfill worker uses one page-level fetch timestamp for each
+completed-result record and its collection/retention authorization checks.
+The statistics worker likewise uses one post-response timestamp for the
+statistics records, atomic two-team persistence authorization, and durable
+fixture-state event. Lease renewals and worker completion timestamps remain
+operational timestamps and are intentionally separate from provider fetch
+time.
+
+Regression coverage now asserts that results and statistics rows retain the
+same timestamp used for their rights checks, and that a backwards API importer
+clock leaves the canonical results store unchanged. These checks establish
+internal timestamp consistency; they do not prove upstream publication time,
+source licensing, or strict historical training eligibility. Strict
+point-in-time historical training eligibility remains **zero**.
