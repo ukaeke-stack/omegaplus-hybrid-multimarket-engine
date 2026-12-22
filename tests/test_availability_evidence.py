@@ -151,3 +151,26 @@ def test_evidence_deserializer_rejects_naive_timestamp_strings():
 def test_verified_result_requires_parseable_full_time_score():
     with pytest.raises(ValueError, match="full-time score"):
         base(observed_score="Barcelona won")
+
+
+def test_availability_cutoff_uses_absolute_utc_instant_at_exact_microsecond_boundary():
+    bound = datetime(2025, 5, 11, 20, 0, 0, 500000, tzinfo=UTC)
+    evidence = base(archive_capture_at_utc=bound)
+    assert evidence.is_usable_by(bound)
+    assert not evidence.is_usable_by(bound - timedelta(microseconds=1))
+
+
+def test_availability_cutoff_respects_dst_fallback_fold_as_distinct_instants():
+    from zoneinfo import ZoneInfo
+
+    eastern = ZoneInfo("America/New_York")
+    first_0130 = datetime(2025, 11, 2, 1, 30, tzinfo=eastern, fold=0)
+    second_0130 = datetime(2025, 11, 2, 1, 30, tzinfo=eastern, fold=1)
+    evidence = base(
+        archive_capture_at_utc=first_0130,
+        retrieved_at_utc=datetime(2025, 11, 3, tzinfo=UTC),
+        reviewed_at_utc=datetime(2025, 11, 4, tzinfo=UTC),
+    )
+
+    assert evidence.is_usable_by(second_0130)
+    assert not evidence.is_usable_by(first_0130 - timedelta(microseconds=1))
