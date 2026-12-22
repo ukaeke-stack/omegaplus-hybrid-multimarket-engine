@@ -87,8 +87,12 @@ def _checkpoint_digest(
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
-def _connect(database: str | Path) -> sqlite3.Connection:
-    connection = sqlite3.connect(str(database), isolation_level=None)
+def _connect(database: str | Path, *, read_only: bool = False) -> sqlite3.Connection:
+    if read_only:
+        uri = Path(database).resolve().as_uri() + "?mode=ro"
+        connection = sqlite3.connect(uri, uri=True, isolation_level=None)
+    else:
+        connection = sqlite3.connect(str(database), isolation_level=None)
     connection.row_factory = sqlite3.Row
     return connection
 
@@ -246,5 +250,5 @@ def verify_observation_ledger_checkpoints(database: str | Path) -> dict[str, Any
     database_path = Path(database)
     if not database_path.is_file():
         raise FileNotFoundError(f"observation ledger database does not exist: {database_path}")
-    with closing(_connect(database_path)) as connection:
+    with closing(_connect(database_path, read_only=True)) as connection:
         return _verify_connection(connection)
