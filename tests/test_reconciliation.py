@@ -208,7 +208,8 @@ def test_punctuation_only_season_is_rejected_instead_of_collapsing_to_missing(se
 def test_punctuation_only_fixture_identity_is_rejected(field):
     kwargs = {field: "!!!"}
     left = match("a-invalid", "a", **kwargs)
-    with pytest.raises(ValueError, match="fixture identity fields"):
+    expected_message = "competition name" if field == "competition" else "team name"
+    with pytest.raises(ValueError, match=expected_message):
         reconcile_provider_records([left], [match("b-invalid", "b", **kwargs)])
 
 
