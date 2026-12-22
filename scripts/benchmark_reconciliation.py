@@ -69,8 +69,8 @@ def _scenario(name: str, size: int) -> tuple[list[MatchRecord], list[MatchRecord
 
 def _brute_force_reference(
     left: list[MatchRecord], right: list[MatchRecord], tolerance: timedelta
-) -> tuple[int, int, int, int]:
-    """Return (edges, matched, ambiguous-left, ambiguous-right) via full scan."""
+) -> tuple[int, tuple[tuple[str, str], ...], tuple[str, ...], tuple[str, ...]]:
+    """Return candidate-edge count and exact matched/ambiguous IDs via full scan."""
     window = tolerance.total_seconds()
     left_edges: dict[int, list[int]] = {}
     right_edges: dict[int, list[int]] = {}
@@ -87,19 +87,29 @@ def _brute_force_reference(
             if delta <= window:
                 left_edges.setdefault(i, []).append(j)
                 right_edges.setdefault(j, []).append(i)
+
     ambiguous_left: set[int] = set()
     ambiguous_right: set[int] = set()
-    matched = 0
-    for i, candidates in left_edges.items():
-        if len(candidates) != 1:
+    matched_pairs: list[tuple[str, str]] = []
+    for i, possible in left_edges.items():
+        if len(possible) != 1:
             ambiguous_left.add(i)
-            ambiguous_right.update(candidates)
-        elif len(right_edges[candidates[0]]) != 1:
-            ambiguous_left.update(right_edges[candidates[0]])
-            ambiguous_right.add(candidates[0])
-        else:
-            matched += 1
-    return sum(map(len, left_edges.values())), matched, len(ambiguous_left), len(ambiguous_right)
+            ambiguous_right.update(possible)
+            continue
+        j = possible[0]
+        competing_left = right_edges[j]
+        if len(competing_left) != 1:
+            ambiguous_left.update(competing_left)
+            ambiguous_right.add(j)
+            continue
+        matched_pairs.append((left[i].match_id, right[j].match_id))
+
+    return (
+        sum(map(len, left_edges.values())),
+        tuple(sorted(matched_pairs)),
+        tuple(sorted(left[i].match_id for i in ambiguous_left)),
+        tuple(sorted(right[j].match_id for j in ambiguous_right)),
+    )
 
 
 def _measure(callable_, repeats: int) -> dict[str, float | int]:
@@ -136,24 +146,25 @@ def run(size: int, repeats: int) -> dict[str, object]:
             left, right, kickoff_tolerance=tolerance
         )
         reference_counts = _brute_force_reference(left, right, tolerance)
-        production_counts = (
-            len(production_result.matched),
-            len(production_result.ambiguous_left_ids),
-            len(production_result.ambiguous_right_ids),
+        production_outcomes = (
+            tuple(sorted((pair.left.match_id, pair.right.match_id)
+                         for pair in production_result.matched)),
+            production_result.ambiguous_left_ids,
+            production_result.ambiguous_right_ids,
         )
-        # Compare candidate-graph-derived outcome totals; edge count is measured
-        # by the reference, while production ambiguity/match totals must agree.
-        if production_counts != reference_counts[1:]:
+        # Compare exact identities, not only aggregate counts: equal totals can
+        # conceal a wrong pairing or the wrong ambiguity quarantine set.
+        if production_outcomes != reference_counts[1:]:
             raise RuntimeError(
                 f"{name} scenario disagrees with reference: "
-                f"production={production_counts}, reference={reference_counts[1:]}"
+                f"production={production_outcomes}, reference={reference_counts[1:]}"
             )
         scenarios.append({
             "name": name,
             "candidate_edges_reference": reference_counts[0],
-            "matched_pairs": production_counts[0],
-            "ambiguous_left": production_counts[1],
-            "ambiguous_right": production_counts[2],
+            "matched_pairs": len(production_outcomes[0]),
+            "ambiguous_left": len(production_outcomes[1]),
+            "ambiguous_right": len(production_outcomes[2]),
             "indexed_production": _measure(
                 lambda: reconcile_provider_records(
                     left, right, kickoff_tolerance=tolerance
