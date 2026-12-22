@@ -1150,3 +1150,12 @@ clock leaves the canonical results store unchanged. These checks establish
 internal timestamp consistency; they do not prove upstream publication time,
 source licensing, or strict historical training eligibility. Strict
 point-in-time historical training eligibility remains **zero**.
+
+The one-shot per-fixture statistics importer has also been aligned with this
+contract. Its caller can no longer override the persisted retrieval timestamp;
+it records the post-response UTC clock reading and uses that same value for
+retention authorization and statistics persistence. It rejects naive clock
+values and backwards movement across authorization, request and response
+observations. A regression test verifies a backwards fetch clock produces no
+statistics writes. The CLI's authorization file remains a rights assertion
+that requires genuine human review; synthetic test fixtures are not approval.
