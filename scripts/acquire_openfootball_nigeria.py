@@ -197,6 +197,11 @@ def atomic_write_text(path: Path, content: str) -> None:
 
 def acquire(manifest_path: Path, output_dir: Path) -> dict:
     data = validate_manifest(json.loads(manifest_path.read_text(encoding="utf-8")))
+    # summary.json is the generation-complete marker. Remove any prior marker
+    # before changing artifacts; write a fresh marker only after every season
+    # has been acquired and persisted successfully.
+    summary_path = output_dir / "summary.json"
+    summary_path.unlink(missing_ok=True)
     parser = _load_parser()
     raw_dir, parsed_dir = output_dir / "raw", output_dir / "parsed"
     raw_dir.mkdir(parents=True, exist_ok=True)
@@ -240,7 +245,7 @@ def acquire(manifest_path: Path, output_dir: Path) -> dict:
         "canonical_store_promotion": False,
     }
     atomic_write_text(
-        output_dir / "summary.json", json.dumps(summary, indent=2) + "\n"
+        summary_path, json.dumps(summary, indent=2) + "\n"
     )
     return summary
 
