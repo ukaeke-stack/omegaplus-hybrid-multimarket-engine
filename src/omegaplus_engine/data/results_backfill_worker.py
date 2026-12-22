@@ -395,7 +395,10 @@ class ResultsBackfillWorker:
                 if record is None:
                     skipped_count += 1
                     continue
-                persisted = match_store.record_observation(record)
+                persisted = match_store.record_observation(
+                    record, authorization=self.authorization,
+                    authorized_at_utc=_utc(self.clock()),
+                )
                 if persisted["status"] == "observation_recorded":
                     new_count += 1
                 elif persisted["status"] == "existing_observation_reused":
