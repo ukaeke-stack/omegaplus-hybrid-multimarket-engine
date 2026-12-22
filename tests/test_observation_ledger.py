@@ -134,18 +134,43 @@ def test_authorization_provenance_must_be_complete_and_consistent(tmp_path):
     ledger = ObservationLedger(tmp_path / "observations.sqlite")
     with pytest.raises(ValueError, match="approval_reference"):
         append(ledger, rights_review_reference="review-1")
-    valid = {
+    partial = {
         "approval_reference": "approval-1",
         "rights_review_reference": "review-1",
         "authorization_valid_from_utc": T0 - timedelta(days=1),
         "authorization_valid_until_utc": T0 + timedelta(days=1),
     }
-    append(ledger, **valid)
-    with pytest.raises(ValueError, match="conflicts"):
-        append(ledger, approval_reference="approval-other",
-               rights_review_reference="review-1",
-               authorization_valid_from_utc=T0 - timedelta(days=1),
-               authorization_valid_until_utc=T0 + timedelta(days=1))
+    with pytest.raises(ValueError, match="provenance must be complete"):
+        append(ledger, **partial)
+    assert ledger.observations_as_of(T0) == []
+
+
+def test_ledger_rejects_authorization_fingerprint_tampering(tmp_path):
+    ledger = ObservationLedger(tmp_path / "observations.sqlite")
+    authorization = ProviderAuthorization(
+        source_name="approved-demo", approval_reference="approval-1",
+        rights_review_reference="review-1", terms_version="terms-v1",
+        effective_from_utc=T0 - timedelta(days=1),
+        effective_until_utc=T0 + timedelta(days=1),
+        approved_competitions=frozenset({"league-1"}),
+        permitted_purposes=frozenset({"collection", "retention"}),
+        reviewer_id="reviewer-1", reviewed_at_utc=T0 - timedelta(days=2),
+    )
+    with pytest.raises(ValueError, match="fingerprint does not match"):
+        append(
+            ledger,
+            approval_reference=authorization.approval_reference,
+            rights_review_reference=authorization.rights_review_reference,
+            authorization_valid_from_utc=authorization.effective_from_utc,
+            authorization_valid_until_utc=authorization.effective_until_utc,
+            terms_version=authorization.terms_version,
+            reviewer_id=authorization.reviewer_id,
+            reviewed_at_utc=authorization.reviewed_at_utc.isoformat(),
+            authorization_fingerprint="sha256:" + "0" * 64,
+            approved_competitions_json='["league-1"]',
+            permitted_purposes_json='["collection","retention"]',
+        )
+    assert ledger.observations_as_of(T0) == []
 
 
 
