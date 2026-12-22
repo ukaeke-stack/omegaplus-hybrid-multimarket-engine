@@ -114,3 +114,22 @@ def test_rejects_naive_authorization_check_time():
             purpose="collection",
             at_utc=datetime(2026, 6, 1),
         )
+
+
+def test_explicit_wildcard_scope_authorizes_provider_wide_request():
+    authorization(approved_competitions=frozenset({"*"})).authorize(
+        source_name="ExampleProvider",
+        competition="NPFL",
+        purpose="collection",
+        at_utc=START,
+    )
+
+
+def test_competition_scope_is_not_implicitly_wildcarded():
+    with pytest.raises(PermissionError):
+        authorization().authorize(
+            source_name="ExampleProvider",
+            competition="*",
+            purpose="collection",
+            at_utc=START,
+        )
