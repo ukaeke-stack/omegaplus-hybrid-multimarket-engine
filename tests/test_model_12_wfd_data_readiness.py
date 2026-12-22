@@ -47,6 +47,7 @@ def test_date_only_records_without_publication_time_are_not_strictly_eligible(tm
         csv_path, expected_canonical_sha256=digest, source_manifest_path=manifest_path,
         expected_source_release_sha256="b" * 64, approved_training_licences=["CC0-1.0"],
     )
+    assert report["analysis_schema"] == "model-12-wfd-data-readiness-v2"
     assert report["eligibility"]["strict_eligible_records"] == 0
     assert report["eligibility"]["primary_exclusion_reason_counts"]["missing_or_invalid_result_publication_timestamp"] == 1
     assert report["eligibility"]["reason_counts_overlapping"]["date_only_no_kickoff_order"] == 1
