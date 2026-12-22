@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 import json
 import os
 import sys
@@ -14,6 +14,7 @@ from omegaplus_engine.data.fixture_statistics import (
     import_fixture_statistics,
 )
 from omegaplus_engine.data.match_store import CanonicalMatchStore
+from omegaplus_engine.data.provider_authorization import load_provider_authorization
 
 
 def _requested_date(value: str) -> date:
@@ -85,6 +86,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Backfill per-fixture statistics for completed results already in the local match store.",
     )
     parser.add_argument("--date", required=True, help="Completed fixture date in YYYY-MM-DD")
+    parser.add_argument("--authorization-file", help="Human-reviewed provider rights authorization JSON file (required for collection)")
     parser.add_argument(
         "--timezone", default="Africa/Lagos",
         help="IANA timezone used for the requested calendar date (default: Africa/Lagos)",
@@ -156,6 +158,32 @@ def main(argv: list[str] | None = None) -> int:
                 "observations_reused": 0,
             }
         else:
+            if not args.authorization_file:
+                raise ValueError("authorization-file is required for statistics collection")
+            authorization = load_provider_authorization(
+                args.authorization_file, expected_source_name="api-football"
+            )
+            latest_by_match: dict[str, dict[str, object]] = {}
+            for row in match_store.all_observations():
+                match_id = row.get("match_id")
+                if isinstance(match_id, str) and row.get("source") == "api-football":
+                    previous = latest_by_match.get(match_id)
+                    if previous is None or str(row.get("retrieved_at_utc", "")) > str(previous.get("retrieved_at_utc", "")):
+                        latest_by_match[match_id] = row
+            authorization_time = datetime.now(timezone.utc)
+            for fixture_id in selected:
+                row = latest_by_match.get(f"api-football:{fixture_id}")
+                competition = row.get("competition") if row else None
+                if not isinstance(competition, str) or not competition.strip():
+                    raise ValueError(f"fixture {fixture_id} has no verified competition; statistics collection refused")
+                authorization.authorize(
+                    source_name="api-football", competition=competition,
+                    purpose="collection", at_utc=authorization_time,
+                )
+                authorization.authorize(
+                    source_name="api-football", competition=competition,
+                    purpose="retention", at_utc=authorization_time,
+                )
             client = ApiFootballClient()
             statistics_store = FixtureStatisticsStore(args.statistics_database)
             report["statistics_import"] = import_fixture_statistics(
