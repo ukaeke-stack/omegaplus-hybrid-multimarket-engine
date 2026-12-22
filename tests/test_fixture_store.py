@@ -242,3 +242,46 @@ def test_ingestion_run_ledger_rejects_updates_and_deletes():
             )
     finally:
         store.close()
+
+
+def test_fixture_import_refuses_missing_authorization_before_provider_call():
+    from omegaplus_engine.data.api_football import import_fixture_observations
+
+    class Client:
+        def fetch_fixtures(self, *args, **kwargs):
+            raise AssertionError("provider must not be called without rights authorization")
+
+    store = CanonicalFixtureStore()
+    try:
+        with pytest.raises(PermissionError, match="authorization is required"):
+            import_fixture_observations(Client(), store, "2026-12-18")
+        assert store.observation_count() == 0
+    finally:
+        store.close()
+
+
+def test_fixture_import_rejects_unauthorized_competition_before_any_write():
+    from omegaplus_engine.data.api_football import import_fixture_observations
+
+    class Client:
+        def fetch_fixtures(self, *args, **kwargs):
+            return [payload("NS")]
+
+    authorization = ProviderAuthorization(
+        source_name="api-football", approval_reference="test-approval",
+        rights_review_reference="test-review", terms_version="test-terms",
+        effective_from_utc=NOW - timedelta(days=1),
+        effective_until_utc=NOW + timedelta(days=365),
+        approved_competitions=frozenset({"Other League"}),
+        permitted_purposes=frozenset({"collection", "retention"}),
+        reviewer_id="test-reviewer", reviewed_at_utc=NOW - timedelta(days=2),
+    )
+    store = CanonicalFixtureStore()
+    try:
+        with pytest.raises(PermissionError, match="outside the approved rights scope"):
+            import_fixture_observations(
+                Client(), store, "2026-12-18", authorization=authorization
+            )
+        assert store.observation_count() == 0
+    finally:
+        store.close()
