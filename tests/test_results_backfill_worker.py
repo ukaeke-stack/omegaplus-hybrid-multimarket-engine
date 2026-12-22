@@ -137,7 +137,7 @@ def test_results_worker_rejects_backwards_fetch_clock_without_persisting(tmp_pat
     result = worker.run_once()
 
     assert result.status == "failed"
-    assert result.error_code == "ValueError"
+    assert result.error_code == "provider_fetch_ValueError"
     store = CanonicalMatchStore(match_db)
     assert store.observation_count() == 0
     store.close()
