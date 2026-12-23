@@ -1,0 +1,241 @@
+import base64
+import json
+import re
+from datetime import datetime, timezone
+
+from omegaplus_engine.data.competition_registry_store import CompetitionRegistryStore
+from omegaplus_engine.data.global_competition_registry import (
+    CompetitionCoverageEvidence,
+    CompetitionIdentity,
+    ProviderCompetitionReference,
+)
+from omegaplus_engine.serve import create_app
+
+
+def _seed(path):
+    store = CompetitionRegistryStore(path)
+    ref = ProviderCompetitionReference(
+        "catalogue", "premier", datetime(2026, 1, 1, tzinfo=timezone.utc)
+    )
+    item = CompetitionIdentity(
+        competition_id="eng.premier",
+        sport_id="football",
+        name="Premier League",
+        competition_type="league",
+        scope="domestic",
+        country_code="GB",
+        country_name="United Kingdom",
+        provider_references=(ref,),
+        coverage=CompetitionCoverageEvidence(provider_references=(ref,)),
+    )
+    store.register(item)
+    store.close()
+
+
+def _request(app, *, path, query="", authorization=None):
+    environ = {
+        "REQUEST_METHOD": "GET",
+        "PATH_INFO": path,
+        "QUERY_STRING": query,
+    }
+    if authorization is not None:
+        environ["HTTP_AUTHORIZATION"] = authorization
+    captured = {}
+
+    def start_response(status, headers):
+        captured["status"] = status
+        captured["headers"] = dict(headers)
+
+    body = b"".join(app(environ, start_response))
+    return captured["status"], captured["headers"], json.loads(body)
+
+
+def _auth():
+    token = base64.b64encode(b"admin:long-test-password-123").decode("ascii")
+    return f"Basic {token}"
+
+
+def test_competition_coverage_endpoint_requires_authentication(tmp_path):
+    app = create_app({
+        "OMEGAPLUS_ACCESS_USER": "admin",
+        "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password-123",
+        "OMEGAPLUS_COMPETITION_REGISTRY_DB": str(tmp_path / "registry.sqlite"),
+    })
+
+    status, headers, body = _request(
+        app, path="/api/v1/admin/competition-coverage"
+    )
+
+    assert status == "401 Unauthorized"
+    assert body == {"error": "unauthorized"}
+    assert "WWW-Authenticate" in headers
+
+
+def test_competition_coverage_endpoint_returns_filtered_page(tmp_path):
+    database = tmp_path / "registry.sqlite"
+    _seed(database)
+    app = create_app({
+        "OMEGAPLUS_ACCESS_USER": "admin",
+        "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password-123",
+        "OMEGAPLUS_COMPETITION_REGISTRY_DB": str(database),
+    })
+
+    status, headers, body = _request(
+        app,
+        path="/api/v1/admin/competition-coverage",
+        query="sport_id=football&country_code=GB&limit=1&offset=0",
+        authorization=_auth(),
+    )
+
+    assert status == "200 OK"
+    assert headers["Cache-Control"] == "no-store"
+    assert body["total_competitions"] == 1
+    assert body["returned_competitions"] == 1
+    assert body["competitions"][0]["competition_id"] == "eng.premier"
+
+
+def test_competition_coverage_endpoint_rejects_invalid_query(tmp_path):
+    database = tmp_path / "registry.sqlite"
+    _seed(database)
+    app = create_app({
+        "OMEGAPLUS_ACCESS_USER": "admin",
+        "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password-123",
+        "OMEGAPLUS_COMPETITION_REGISTRY_DB": str(database),
+    })
+
+    status, _, body = _request(
+        app,
+        path="/api/v1/admin/competition-coverage",
+        query="limit=1000",
+        authorization=_auth(),
+    )
+
+    assert status == "400 Bad Request"
+    assert body == {"error": "invalid_competition_coverage_query"}
+
+
+def test_competition_coverage_endpoint_does_not_create_unconfigured_registry():
+    app = create_app({
+        "OMEGAPLUS_ACCESS_USER": "admin",
+        "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password-123",
+    })
+
+    status, _, body = _request(
+        app,
+        path="/api/v1/admin/competition-coverage",
+        authorization=_auth(),
+    )
+
+    assert status == "503 Service Unavailable"
+    assert body == {"error": "competition_registry_not_configured"}
+
+def test_competition_coverage_endpoint_rejects_unknown_repeated_and_blank_filters(tmp_path):
+    database = tmp_path / "registry.sqlite"
+    _seed(database)
+    app = create_app({
+        "OMEGAPLUS_ACCESS_USER": "admin",
+        "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password-123",
+        "OMEGAPLUS_COMPETITION_REGISTRY_DB": str(database),
+    })
+
+    for query in (
+        "unknown=value",
+        "sport_id=football&sport_id=basketball",
+        "country_code=%20",
+    ):
+        status, _, body = _request(
+            app,
+            path="/api/v1/admin/competition-coverage",
+            query=query,
+            authorization=_auth(),
+        )
+        assert status == "400 Bad Request"
+        assert body == {"error": "invalid_competition_coverage_query"}
+
+
+def test_admin_console_requires_authentication():
+    app = create_app({
+        "OMEGAPLUS_ACCESS_USER": "admin",
+        "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password-123",
+    })
+    captured = {}
+
+    def start_response(status, headers):
+        captured["status"] = status
+        captured["headers"] = dict(headers)
+
+    body = b"".join(app({
+        "REQUEST_METHOD": "GET",
+        "PATH_INFO": "/admin/competition-coverage",
+    }, start_response))
+
+    assert captured["status"] == "401 Unauthorized"
+    assert b"Competition coverage" not in body
+
+
+def test_admin_console_renders_nonce_protected_ui_and_same_origin_api():
+    app = create_app({
+        "OMEGAPLUS_ACCESS_USER": "admin",
+        "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password-123",
+    })
+    captured = {}
+
+    def start_response(status, headers):
+        captured["status"] = status
+        captured["headers"] = dict(headers)
+
+    body = b"".join(app({
+        "REQUEST_METHOD": "GET",
+        "PATH_INFO": "/admin/competition-coverage",
+        "HTTP_AUTHORIZATION": _auth(),
+    }, start_response))
+    html = body.decode("utf-8")
+    csp = captured["headers"]["Content-Security-Policy"]
+
+    assert captured["status"] == "200 OK"
+    assert captured["headers"]["Content-Type"] == "text/html; charset=utf-8"
+    assert captured["headers"]["Cache-Control"] == "no-store"
+    assert "Competition coverage" in html
+    assert "/api/v1/admin/competition-coverage?" in html
+    assert "script-src 'nonce-" in csp
+    assert "style-src 'nonce-" in csp
+    assert "connect-src 'self'" in csp
+    assert "unsafe-inline" not in csp
+
+
+def test_admin_console_uses_matching_fresh_nonce_for_each_response():
+    app = create_app({
+        "OMEGAPLUS_ACCESS_USER": "admin",
+        "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password-123",
+    })
+
+    responses = []
+    for _ in range(2):
+        captured = {}
+
+        def start_response(status, headers):
+            captured["status"] = status
+            captured["headers"] = dict(headers)
+
+        body = b"".join(app({
+            "REQUEST_METHOD": "GET",
+            "PATH_INFO": "/admin/competition-coverage",
+            "HTTP_AUTHORIZATION": _auth(),
+        }, start_response)).decode("utf-8")
+        responses.append((captured, body))
+
+    nonces = []
+    for captured, html in responses:
+        csp = captured["headers"]["Content-Security-Policy"]
+        script_nonces = re.findall(r'<script nonce="([^"]+)"', html)
+        style_nonces = re.findall(r'<style nonce="([^"]+)"', html)
+        csp_nonces = re.findall(r"'nonce-([^']+)'", csp)
+
+        assert captured["status"] == "200 OK"
+        assert len(script_nonces) == 1
+        assert len(style_nonces) == 1
+        assert len(csp_nonces) == 2
+        assert script_nonces[0] == style_nonces[0] == csp_nonces[0] == csp_nonces[1]
+        nonces.append(script_nonces[0])
+
+    assert nonces[0] != nonces[1]

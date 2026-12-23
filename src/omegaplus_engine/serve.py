@@ -1,7 +1,7 @@
 """Minimal authenticated HTTP runtime for deployment smoke tests.
 
-This runtime deliberately exposes health only. Prediction endpoints remain unavailable
-until independently validated market models and the prediction ledger are connected.
+Prediction endpoints remain unavailable until independently validated models and
+the prediction ledger are connected.
 """
 from __future__ import annotations
 
@@ -10,13 +10,19 @@ import binascii
 import hmac
 import json
 import os
+import secrets
+import sqlite3
 from typing import Callable, Iterable, Mapping
+from urllib.parse import parse_qs
 from wsgiref.simple_server import make_server
+
+from omegaplus_engine.admin_console import render_competition_admin_console
+from omegaplus_engine.data.competition_coverage_admin import CompetitionCoverageAdminService
+from omegaplus_engine.data.competition_registry_store import CompetitionRegistryStore
 
 
 StartResponse = Callable[[str, list[tuple[str, str]]], object]
 Environ = Mapping[str, object]
-
 
 _SECURITY_HEADERS = [
     ("Cache-Control", "no-store"),
@@ -44,6 +50,24 @@ def _json_response(
             *(extra_headers or []),
         ],
     )
+    return [body]
+
+
+def _html_response(start_response: StartResponse, nonce: str) -> list[bytes]:
+    body = render_competition_admin_console(nonce).encode("utf-8")
+    headers = [
+        ("Content-Type", "text/html; charset=utf-8"),
+        ("Content-Length", str(len(body))),
+        ("Cache-Control", "no-store"),
+        ("X-Content-Type-Options", "nosniff"),
+        ("X-Frame-Options", "DENY"),
+        ("Referrer-Policy", "no-referrer"),
+        ("Permissions-Policy", "camera=(), microphone=(), geolocation=()"),
+        ("Content-Security-Policy",
+         f"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
+         f"script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'"),
+    ]
+    start_response("200 OK", headers)
     return [body]
 
 
@@ -78,16 +102,13 @@ def create_app(
 
         if method != "GET":
             return _json_response(
-                start_response,
-                "405 Method Not Allowed",
-                {"error": "method_not_allowed"},
-                [("Allow", "GET")],
+                start_response, "405 Method Not Allowed",
+                {"error": "method_not_allowed"}, [("Allow", "GET")],
             )
 
         if path in {"/healthz", "/api/v1/health"}:
             return _json_response(
-                start_response,
-                "200 OK",
+                start_response, "200 OK",
                 {
                     "service": "omegaplus-hybrid-engine",
                     "status": "running",
@@ -98,23 +119,68 @@ def create_app(
 
         if not username or not password:
             return _json_response(
-                start_response,
-                "503 Service Unavailable",
+                start_response, "503 Service Unavailable",
                 {"error": "service_authentication_not_configured"},
             )
 
         if not _authorized(wsgi_environ, username, password):
             return _json_response(
-                start_response,
-                "401 Unauthorized",
+                start_response, "401 Unauthorized",
                 {"error": "unauthorized"},
                 [("WWW-Authenticate", 'Basic realm="OMEGAPLUS API", charset="UTF-8"')],
             )
 
+        if path == "/admin/competition-coverage":
+            return _html_response(start_response, secrets.token_urlsafe(24))
+
+        if path == "/api/v1/admin/competition-coverage":
+            database = settings.get("OMEGAPLUS_COMPETITION_REGISTRY_DB", "")
+            if not database:
+                return _json_response(
+                    start_response, "503 Service Unavailable",
+                    {"error": "competition_registry_not_configured"},
+                )
+            try:
+                query = parse_qs(
+                    str(wsgi_environ.get("QUERY_STRING", "")),
+                    keep_blank_values=True,
+                    strict_parsing=True,
+                )
+                allowed = {"sport_id", "country_code", "gender", "age_group",
+                           "coverage_level", "limit", "offset"}
+                if set(query) - allowed or any(len(values) != 1 for values in query.values()):
+                    raise ValueError("unsupported or repeated query parameter")
+                filters = {
+                    key: query[key][0]
+                    for key in ("sport_id", "country_code", "gender", "age_group", "coverage_level")
+                    if key in query
+                }
+                if any(not value.strip() for value in filters.values()):
+                    raise ValueError("filter values must be non-empty")
+                limit = int(query.get("limit", ["100"])[0])
+                offset = int(query.get("offset", ["0"])[0])
+                store = CompetitionRegistryStore(database)
+                try:
+                    payload = CompetitionCoverageAdminService(store).snapshot(
+                        **filters, limit=limit, offset=offset
+                    )
+                finally:
+                    store.close()
+            except (ValueError, TypeError):
+                return _json_response(
+                    start_response, "400 Bad Request",
+                    {"error": "invalid_competition_coverage_query"},
+                )
+            except (OSError, sqlite3.Error):
+                return _json_response(
+                    start_response, "503 Service Unavailable",
+                    {"error": "competition_registry_unavailable"},
+                )
+            return _json_response(start_response, "200 OK", payload)
+
         if path == "/api/v1/predictions":
             return _json_response(
-                start_response,
-                "503 Service Unavailable",
+                start_response, "503 Service Unavailable",
                 {
                     "error": "prediction_serving_not_enabled",
                     "detail": "No market model has passed the release gates.",
