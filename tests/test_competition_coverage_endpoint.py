@@ -1,0 +1,129 @@
+import base64
+import json
+from datetime import datetime, timezone
+
+from omegaplus_engine.data.competition_registry_store import CompetitionRegistryStore
+from omegaplus_engine.data.global_competition_registry import (
+    CompetitionCoverageEvidence,
+    CompetitionIdentity,
+    ProviderCompetitionReference,
+)
+from omegaplus_engine.serve import create_app
+
+
+def _seed(path):
+    store = CompetitionRegistryStore(path)
+    ref = ProviderCompetitionReference(
+        "catalogue", "premier", datetime(2026, 1, 1, tzinfo=timezone.utc)
+    )
+    item = CompetitionIdentity(
+        competition_id="eng.premier",
+        sport_id="football",
+        name="Premier League",
+        competition_type="league",
+        scope="domestic",
+        country_code="GB",
+        country_name="United Kingdom",
+        provider_references=(ref,),
+        coverage=CompetitionCoverageEvidence(provider_references=(ref,)),
+    )
+    store.register(item)
+    store.close()
+
+
+def _request(app, *, path, query="", authorization=None):
+    environ = {
+        "REQUEST_METHOD": "GET",
+        "PATH_INFO": path,
+        "QUERY_STRING": query,
+    }
+    if authorization is not None:
+        environ["HTTP_AUTHORIZATION"] = authorization
+    captured = {}
+
+    def start_response(status, headers):
+        captured["status"] = status
+        captured["headers"] = dict(headers)
+
+    body = b"".join(app(environ, start_response))
+    return captured["status"], captured["headers"], json.loads(body)
+
+
+def _auth():
+    token = base64.b64encode(b"admin:long-test-password-123").decode("ascii")
+    return f"Basic {token}"
+
+
+def test_competition_coverage_endpoint_requires_authentication(tmp_path):
+    app = create_app({
+        "OMEGAPLUS_ACCESS_USER": "admin",
+        "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password-123",
+        "OMEGAPLUS_COMPETITION_REGISTRY_DB": str(tmp_path / "registry.sqlite"),
+    })
+
+    status, headers, body = _request(
+        app, path="/api/v1/admin/competition-coverage"
+    )
+
+    assert status == "401 Unauthorized"
+    assert body == {"error": "unauthorized"}
+    assert "WWW-Authenticate" in headers
+
+
+def test_competition_coverage_endpoint_returns_filtered_page(tmp_path):
+    database = tmp_path / "registry.sqlite"
+    _seed(database)
+    app = create_app({
+        "OMEGAPLUS_ACCESS_USER": "admin",
+        "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password-123",
+        "OMEGAPLUS_COMPETITION_REGISTRY_DB": str(database),
+    })
+
+    status, headers, body = _request(
+        app,
+        path="/api/v1/admin/competition-coverage",
+        query="sport_id=football&country_code=GB&limit=1&offset=0",
+        authorization=_auth(),
+    )
+
+    assert status == "200 OK"
+    assert headers["Cache-Control"] == "no-store"
+    assert body["total_competitions"] == 1
+    assert body["returned_competitions"] == 1
+    assert body["competitions"][0]["competition_id"] == "eng.premier"
+
+
+def test_competition_coverage_endpoint_rejects_invalid_query(tmp_path):
+    database = tmp_path / "registry.sqlite"
+    _seed(database)
+    app = create_app({
+        "OMEGAPLUS_ACCESS_USER": "admin",
+        "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password-123",
+        "OMEGAPLUS_COMPETITION_REGISTRY_DB": str(database),
+    })
+
+    status, _, body = _request(
+        app,
+        path="/api/v1/admin/competition-coverage",
+        query="limit=1000",
+        authorization=_auth(),
+    )
+
+    assert status == "400 Bad Request"
+    assert body == {"error": "invalid_competition_coverage_query"}
+
+
+def test_competition_coverage_endpoint_does_not_create_unconfigured_registry():
+    app = create_app({
+        "OMEGAPLUS_ACCESS_USER": "admin",
+        "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password-123",
+    })
+
+    status, _, body = _request(
+        app,
+        path="/api/v1/admin/competition-coverage",
+        authorization=_auth(),
+    )
+
+    assert status == "503 Service Unavailable"
+    assert body == {"error": "competition_registry_not_configured"}
