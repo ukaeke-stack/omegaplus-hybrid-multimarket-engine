@@ -10,6 +10,7 @@ from omegaplus_engine.data.provider_authorization import ProviderAuthorization
 def record(**overrides):
     values = {
         "match_id": "provider-42",
+        "sport_id": "football",
         "kickoff_utc": datetime(2026, 12, 18, 15, tzinfo=timezone.utc),
         "competition": "Example League",
         "home_team": "Home FC",
@@ -32,6 +33,7 @@ def test_records_and_reads_match_observation():
         assert len(rows) == 1
         assert rows[0]["home_goals"] == 2
         assert rows[0]["source"] == "api-football"
+        assert rows[0]["sport_id"] == "football"
         assert rows[0]["kickoff_utc"] == "2026-12-18T15:00:00Z"
     finally:
         store.close()
@@ -191,6 +193,7 @@ def test_legacy_database_migration_preserves_observations_without_inventing_righ
     try:
         row = store.observations_for_match("legacy-1")[0]
         assert row["home_goals"] == 1
+        assert row["sport_id"] is None
         for field in ("terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint", "approved_competitions_json", "permitted_purposes_json"):
             assert row[field] is None
     finally:
