@@ -45,6 +45,7 @@ def test_fixture_cli_outputs_ingestion_and_database_quality_report(
             status="NS",
             source="test-provider",
             retrieved_at_utc=datetime(2026, 12, 18, 10, tzinfo=timezone.utc),
+            sport_id="football",
         ))
         return {
             "provider_fixtures_received": 1,
