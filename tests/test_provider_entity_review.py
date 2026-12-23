@@ -352,3 +352,27 @@ def test_candidate_listing_does_not_advertise_empty_followup_page():
     finally:
         candidates.close()
         accounts.close()
+
+def test_candidate_page_with_more_uses_one_bounded_lookahead():
+    candidates = ProviderEntityCandidateStore()
+    try:
+        ids = [
+            candidate(candidates, external_id=str(number), label=f"Team {number}")["candidate_id"]
+            for number in (10, 11, 12)
+        ]
+        first, has_more = candidates.candidates_page_with_more(
+            provider_id="api-football", sport_id="football",
+            provider_namespace="api-football-v3", limit=2,
+        )
+        assert [item["candidate_id"] for item in first] == ids[:2]
+        assert has_more is True
+
+        last, has_more = candidates.candidates_page_with_more(
+            provider_id="api-football", sport_id="football",
+            provider_namespace="api-football-v3",
+            after_candidate_id=ids[1], limit=2,
+        )
+        assert [item["candidate_id"] for item in last] == ids[2:]
+        assert has_more is False
+    finally:
+        candidates.close()
