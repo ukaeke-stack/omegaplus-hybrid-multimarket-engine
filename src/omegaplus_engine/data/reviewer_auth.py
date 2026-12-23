@@ -113,11 +113,23 @@ class ReviewerAccountStore:
                 raise
         return self._principal(username, "admin")
 
-    def require_permission(self, principal: ReviewerPrincipal, permission: str) -> None:
+    def _require_permission_locked(
+        self, principal: ReviewerPrincipal, permission: str
+    ) -> None:
         if not isinstance(principal, ReviewerPrincipal) or principal._issuer is not self._issuer:
             raise ReviewerAuthenticationError("principal was not authenticated by this account store")
-        if permission not in _PERMISSIONS.get(principal.role, frozenset()):
+        row = self._db.execute(
+            "SELECT role, active FROM reviewer_accounts WHERE username=?",
+            (principal.username,),
+        ).fetchone()
+        if row is None or not bool(row["active"]) or row["role"] != principal.role:
+            raise ReviewerAuthenticationError("reviewer account is inactive or its role has changed")
+        if permission not in _PERMISSIONS.get(str(row["role"]), frozenset()):
             raise ReviewerAuthenticationError("reviewer permission denied")
+
+    def require_permission(self, principal: ReviewerPrincipal, permission: str) -> None:
+        with self._lock:
+            self._require_permission_locked(principal, permission)
 
     def create_account(
         self, username: str, password: str, role: str, *,
@@ -168,16 +180,21 @@ class ReviewerAccountStore:
     def set_active(
         self, username: str, active: bool, *, actor: ReviewerPrincipal
     ) -> None:
-        self.require_permission(actor, "reviewers:manage")
         if not isinstance(active, bool):
             raise ValueError("active must be boolean")
         with self._lock:
-            if not active:
+            # Serialize administrator-count checks across independent store
+            # instances sharing the same SQLite database.
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                self._require_permission_locked(actor, "reviewers:manage")
                 row = self._db.execute(
                     "SELECT role, active FROM reviewer_accounts WHERE username=?",
                     (username,),
                 ).fetchone()
-                if row is not None and row["role"] == "admin" and bool(row["active"]):
+                if row is None:
+                    raise KeyError(f"unknown reviewer account: {username}")
+                if not active and row["role"] == "admin" and bool(row["active"]):
                     active_admins = int(self._db.execute(
                         "SELECT COUNT(*) FROM reviewer_accounts "
                         "WHERE role='admin' AND active=1"
@@ -186,12 +203,14 @@ class ReviewerAccountStore:
                         raise ReviewerAuthenticationError(
                             "cannot deactivate the last active administrator"
                         )
-            cursor = self._db.execute(
-                "UPDATE reviewer_accounts SET active=? WHERE username=?",
-                (int(active), username),
-            )
-        if cursor.rowcount != 1:
-            raise KeyError(f"unknown reviewer account: {username}")
+                self._db.execute(
+                    "UPDATE reviewer_accounts SET active=? WHERE username=?",
+                    (int(active), username),
+                )
+                self._db.execute("COMMIT")
+            except Exception:
+                self._db.execute("ROLLBACK")
+                raise
 
     def close(self) -> None:
         with self._lock:
