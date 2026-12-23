@@ -1,4 +1,5 @@
 from datetime import date, datetime, timezone
+import sqlite3
 
 import pytest
 
@@ -218,3 +219,36 @@ def test_file_backed_registry_health_report_reports_wal_mode(tmp_path):
     assert report["status"] == "healthy"
     assert report["journal_mode"] == "wal"
     store.close()
+
+
+def test_read_only_registry_opens_existing_database_without_schema_changes(tmp_path):
+    path = tmp_path / "read-only registry #1.sqlite"
+    writable = CompetitionRegistryStore(path)
+    writable.register(_competition())
+    writable.close()
+
+    before = path.read_bytes()
+    reader = CompetitionRegistryStore(path, read_only=True)
+    assert reader.list_competitions()[0]["competition_id"] == "football:ng:npfl"
+    assert reader.count_competitions() == 1
+    assert reader.health_report()["status"] == "healthy"
+    with pytest.raises(sqlite3.OperationalError):
+        reader.register(_competition(competition_id="football:ng:second", provider_id=None))
+    with pytest.raises(sqlite3.OperationalError):
+        reader.add_season(CompetitionSeason(
+            "football", "football:ng:npfl", "2027", "2027"
+        ))
+    reader.close()
+    assert path.read_bytes() == before
+
+
+def test_read_only_registry_refuses_missing_database_without_creating_it(tmp_path):
+    path = tmp_path / "must-not-be-created.sqlite"
+    with pytest.raises(FileNotFoundError):
+        CompetitionRegistryStore(path, read_only=True)
+    assert not path.exists()
+
+
+def test_read_only_registry_rejects_in_memory_database():
+    with pytest.raises(ValueError, match="file-backed"):
+        CompetitionRegistryStore(":memory:", read_only=True)
