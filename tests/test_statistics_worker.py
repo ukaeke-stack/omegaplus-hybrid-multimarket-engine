@@ -393,6 +393,7 @@ def test_worker_uses_latest_competition_observation_for_authorization_scope(tmp_
         away_goals=1,
         source="api-football",
         retrieved_at_utc=START - timedelta(hours=1),
+        sport_id="football",
     ))
     match_store.record_observation(MatchRecord(
         match_id="api-football:123",
@@ -404,6 +405,7 @@ def test_worker_uses_latest_competition_observation_for_authorization_scope(tmp_
         away_goals=1,
         source="api-football",
         retrieved_at_utc=START,
+        sport_id="football",
     ))
     match_store.close()
     client = FakeClient(statistics_response())
