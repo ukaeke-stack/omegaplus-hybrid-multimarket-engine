@@ -13,12 +13,17 @@ class AccountBoundResultConsensusWriter:
             raise ValueError("account settlement requires explicit source independence groups")
         self.ledger, self.policy = ledger, policy
 
-    def settle_forecast(self, *, account_id: str, forecast_id: str, results, settled_at_utc: str):
+    def settle_forecast(
+        self, *, account_id: str, forecast_id: str, sport_id: str,
+        results, settled_at_utc: str,
+    ):
         rows = tuple(results)
         if not rows or any(not isinstance(x, AccountAuthenticatedFinalResult) for x in rows):
             raise PermissionError("all settlement inputs must be authenticated final results")
         consensus = reconcile_result_sources([x.match_record for x in rows], self.policy)
-        forecast = self.ledger.get_published_forecast_for_account(account_id, forecast_id)
+        forecast = self.ledger.get_published_forecast_for_account(
+            account_id, forecast_id, sport_id=sport_id
+        )
         if forecast is None:
             raise PermissionError("forecast not found in requested account scope")
         sport_id = forecast["sport_id"]
