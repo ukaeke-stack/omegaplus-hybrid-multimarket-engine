@@ -127,3 +127,26 @@ def test_competition_coverage_endpoint_does_not_create_unconfigured_registry():
 
     assert status == "503 Service Unavailable"
     assert body == {"error": "competition_registry_not_configured"}
+
+def test_competition_coverage_endpoint_rejects_unknown_repeated_and_blank_filters(tmp_path):
+    database = tmp_path / "registry.sqlite"
+    _seed(database)
+    app = create_app({
+        "OMEGAPLUS_ACCESS_USER": "admin",
+        "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password-123",
+        "OMEGAPLUS_COMPETITION_REGISTRY_DB": str(database),
+    })
+
+    for query in (
+        "unknown=value",
+        "sport_id=football&sport_id=basketball",
+        "country_code=%20",
+    ):
+        status, _, body = _request(
+            app,
+            path="/api/v1/admin/competition-coverage",
+            query=query,
+            authorization=_auth(),
+        )
+        assert status == "400 Bad Request"
+        assert body == {"error": "invalid_competition_coverage_query"}
