@@ -334,3 +334,15 @@ Run 'cat /mnt/files/.composio/output/bash_pair_stdout.txt' to view the full outp
 - Local full-suite verification on commit `5427fbe425f8f04a83719c736f21ba0e301ee9e6`: **1,032 passed in 1.96 seconds**; `git diff --check` passed.
 - The optimization does not change the fold cutoffs, training eligibility rules, predictions' mathematical model, evaluation fixtures, metrics or promotion policy. It does not create missing point-in-time evidence or alter the zero-row strict historical eligibility status.
 - CI and MODEL-12 workflow runs for this exact head must complete before this increment is considered fully verified.
+
+
+## Multi-sport extensibility foundation — 2026-12-23
+
+- Added `src/omegaplus_engine/sports/catalog.py` and the public `sports` package with an explicit, immutable sport-definition contract and duplicate-safe registry.
+- Registered football as the only `research`-status sport. Basketball, tennis, baseball, cricket, ice hockey and American football are `planned` catalogue entries only; no non-football provider, data collector, model, forecast or production market was activated.
+- Sport definitions explicitly describe participant type/count, scoring unit, periods, regulation-period count and market families. Invalid identifiers, malformed event structure, duplicate market-family labels, unsupported lifecycle states and duplicate registration fail closed.
+- Added 14 parameterized and direct regression cases in `tests/test_sport_catalog.py` for lifecycle status, distinct sport structures, unknown identifiers, duplicate registration and malformed contracts.
+- Updated `docs/NEXT_GEN_ARCHITECTURE.md` and `README.md` with the shared-platform/sport-engine boundary, independent sport release gates and extension sequence.
+- Remote verification on exact branch head `eefbc33e0e13644806bb813a06ab86d2c48c390c`: focused sport-catalogue tests passed; full repository `pytest -q` passed; `git diff --check` passed; working tree clean. The quiet full-suite output did not emit a numeric test count, so none is asserted here.
+- Exact-head GitHub Python CI run `51244654290` and MODEL-12 audit run `51244654167` were queued and then observed in progress at the time of this entry; their final outcomes must be checked independently.
+- This increment is architecture and domain-contract groundwork, not completion of multi-sport forecasting. Football's strict historical training eligibility remains zero. No merge, deployment or production activation occurred.
