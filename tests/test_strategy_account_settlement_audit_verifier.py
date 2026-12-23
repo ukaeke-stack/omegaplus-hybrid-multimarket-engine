@@ -205,26 +205,39 @@ def test_same_settlement_id_can_be_reused_in_a_different_sport():
     football_row = ledger.list_verified_settlements_for_account(
         "acct-a", "over_2_5", "champion", sport_id="football"
     )[0]
-    ledger.record_published_forecast(
-        "acct-a", "over_2_5", "champion", "basketball-forecast",
-        "2026-12-17T08:00:00Z", {"market_id": "over_2_5"},
-        sport_id="basketball",
+    # Exercise the composite database key directly. Basketball is planned, so
+    # production publication and settlement APIs must reject this market pair.
+    payload = json.dumps({"market_id": "over_2_5"}, sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(payload.encode()).hexdigest()
+    ledger._db.execute(
+        """INSERT INTO published_forecasts
+           (account_id, sport_id, market_id, candidate_id, forecast_id,
+            published_at_utc, payload_json, payload_sha256)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        ("acct-a", "basketball", "over_2_5", "champion", "basketball-forecast",
+         "2026-12-17T08:00:00Z", payload, digest),
     )
-    ledger.record_fixture_binding(
-        "acct-a", "basketball-forecast", canonical_match_id="fixture-1",
-        competition="League One", home_team="Alpha", away_team="Beta",
-        kickoff_utc=KICKOFF.isoformat(), mapping_provenance="reviewed",
-        reviewed_by="reviewer", bound_at_utc="2026-12-17T08:01:00Z",
-        sport_id="basketball",
+    ledger._db.execute(
+        """INSERT INTO fixture_bindings
+           (account_id, sport_id, forecast_id, canonical_match_id, competition,
+            home_team, away_team, kickoff_utc, mapping_provenance, reviewed_by, bound_at_utc)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        ("acct-a", "basketball", "basketball-forecast", "fixture-1", "League One",
+         "Alpha", "Beta", KICKOFF.isoformat(), "reviewed", "reviewer",
+         "2026-12-17T08:01:00Z"),
     )
-    ledger.record_verified_settlement(
-        account_id="acct-a", settlement_id=football_row["settlement_id"],
-        forecast_id="basketball-forecast", market_id="over_2_5",
-        candidate_id="champion", canonical_match_id="fixture-1",
-        home_goals=2, away_goals=1, outcome=1, settled_at_utc=NOW.isoformat(),
-        source_provenance={"verified_source_ids": ["provider-a", "provider-b"]},
-        sport_id="basketball",
+    ledger._db.execute(
+        """INSERT INTO verified_settlements
+           (account_id, sport_id, settlement_id, forecast_id, market_id, candidate_id,
+            canonical_match_id, home_goals, away_goals, outcome, settled_at_utc,
+            source_provenance)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        ("acct-a", "basketball", football_row["settlement_id"], "basketball-forecast",
+         "over_2_5", "champion", "fixture-1", 2, 1, 1, NOW.isoformat(),
+         json.dumps({"verified_source_ids": ["provider-a", "provider-b"]},
+                    sort_keys=True, separators=(",", ":"))),
     )
+    ledger._db.commit()
     assert len(ledger.list_verified_settlements_for_account(
         "acct-a", "over_2_5", "champion", sport_id="football"
     )) == 1
@@ -237,18 +250,26 @@ def test_same_settlement_id_can_be_reused_in_a_different_sport():
 def test_unscoped_forecast_and_binding_reads_fail_closed_on_cross_sport_id_collision():
     ledger = AccountScopedForecastLedger()
     for sport in ("football", "basketball"):
-        ledger.record_published_forecast(
-            "acct-a", "over_2_5", "champion", "reused-forecast",
-            "2026-12-17T08:00:00Z", {"market_id": "over_2_5"},
-            sport_id=sport,
+        payload = json.dumps({"market_id": "over_2_5"}, sort_keys=True, separators=(",", ":"))
+        digest = hashlib.sha256(payload.encode()).hexdigest()
+        ledger._db.execute(
+            """INSERT INTO published_forecasts
+               (account_id, sport_id, market_id, candidate_id, forecast_id,
+                published_at_utc, payload_json, payload_sha256)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            ("acct-a", sport, "over_2_5", "champion", "reused-forecast",
+             "2026-12-17T08:00:00Z", payload, digest),
         )
-        ledger.record_fixture_binding(
-            "acct-a", "reused-forecast", canonical_match_id="fixture-1",
-            competition="League One", home_team="Alpha", away_team="Beta",
-            kickoff_utc=KICKOFF.isoformat(), mapping_provenance="reviewed",
-            reviewed_by="reviewer", bound_at_utc="2026-12-17T08:01:00Z",
-            sport_id=sport,
+        ledger._db.execute(
+            """INSERT INTO fixture_bindings
+               (account_id, sport_id, forecast_id, canonical_match_id, competition,
+                home_team, away_team, kickoff_utc, mapping_provenance, reviewed_by, bound_at_utc)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            ("acct-a", sport, "reused-forecast", "fixture-1", "League One",
+             "Alpha", "Beta", KICKOFF.isoformat(), "reviewed", "reviewer",
+             "2026-12-17T08:01:00Z"),
         )
+    ledger._db.commit()
     with pytest.raises(ValueError, match="sport_id is required"):
         ledger.get_published_forecast_for_account("acct-a", "reused-forecast")
     with pytest.raises(ValueError, match="sport_id is required"):
