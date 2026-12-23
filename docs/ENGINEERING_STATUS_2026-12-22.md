@@ -393,3 +393,21 @@ Run 'cat /mnt/files/.composio/output/bash_pair_stdout.txt' to view the full outp
 - MODEL-12 WFD readiness run 51274881176 completed successfully, including checksum-pinned WFD acquisition, strict readiness audit, repository tests and report upload. The audit report artifact is 17637053497 (4,712 bytes; expires 2027-03-23).
 - A second duplicate Python CI run 51274881270 also completed successfully with **1,124 passed**. The latest status is based on run 51274890892.
 - Workflow success confirms the audit executed; it does not change the strict training-eligibility count of **zero**. No training, promotion or deployment occurred.
+
+
+## NPFL CC0 source acquisition and audit — 2026-12-23
+
+- Discovered `openfootball/world`, which explicitly lists Nigeria's Premier Football League and declares CC0-1.0 for its data and scripts. Pinned upstream commit: `93418aaeb775b5c038a92c7c234bf4672de69c32` (2026-12-15).
+- Added `scripts/audit_openfootball_npfl.py`, `tests/test_openfootball_npfl_audit.py`, and `.github/workflows/openfootball-npfl-audit.yml`, with full details in `docs/OPENFOOTBALL_NPFL_SOURCE_AUDIT_2026-12-23.md`.
+- The pinned audit acquired 21 NPFL first-division files and parsed **7,379** match rows, matching the aggregate declared count. It found 5,248 kickoff clock values, 430 match rows under explicit-year date contexts, and 6,949 rows under yearless date contexts. It found zero invalid FT scores, zero invalid HT scores, zero source-local duplicate date/team keys and zero malformed match-like lines.
+- The audit's zero duplicate count is only for its source-local key; it is not a cross-source identity proof. Most rows have no year on their date heading, and the source does not declare a timezone for its clock values. Do not infer calendar years or UTC offsets.
+- The raw snapshot and JSON report are in artifact 17637664868 (67,918 bytes; 30-day retention to 2027-01-22). The source is reproducibly reacquirable from the pinned CC0 commit; raw files have not yet been promoted into the canonical match store.
+- Strict training-eligible rows remain **zero**. No result-publication/availability timestamps are supplied.
+- Initial full-suite collection failed because the new test module could not import the `scripts` namespace. The test import path was fixed, and the malformed-row regression was strengthened. On final implementation head `845865125180e4c4163240a8389752c79dd79ad6`, Python CI passed **1,127 tests in 5.54s** (run 51275522562); MODEL-12 readiness passed **1,127 tests in 6.38s** (run 51275522555); OpenFootball NPFL acquisition/audit passed (run 51275511717).
+
+## Current source disposition
+
+- Football Charts Zenodo archive: retain for UTC kickoff/label coverage, subject to known defects and no result-availability timestamps.
+- OpenFootball NPFL text archive: retain as CC0 supplementary NPFL result cross-check; refactor/normalize only after date precision and source conflicts are reviewed.
+- Football Charts API/MCP: research benchmark only until commercial training/retention rights are explicit.
+- GOAL API, AnySport and FootyStats NPFL sources: do not ingest without appropriate rights review and, where needed, user-approved account/payment access.
