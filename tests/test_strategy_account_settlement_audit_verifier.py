@@ -52,12 +52,14 @@ def settled_ledger():
         ledger.record_published_forecast(
             account, "over_2_5", "champion", "same-forecast",
             "2026-12-17T08:00:00Z", {"market_id": "over_2_5"},
+            sport_id="football",
         )
         ledger.record_fixture_binding(
             account, "same-forecast", canonical_match_id="fixture-1",
             competition="League One", home_team="Alpha", away_team="Beta",
             kickoff_utc=KICKOFF.isoformat(), mapping_provenance="reviewed",
             reviewed_by="reviewer", bound_at_utc="2026-12-17T08:01:00Z",
+            sport_id="football",
         )
     AccountBoundResultConsensusWriter(ledger=ledger, policy=policy()).settle_forecast(
         account_id="acct-a", forecast_id="same-forecast",
