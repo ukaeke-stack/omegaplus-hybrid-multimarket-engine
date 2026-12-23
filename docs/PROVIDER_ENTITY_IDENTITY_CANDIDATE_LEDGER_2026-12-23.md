@@ -135,8 +135,13 @@ store that authenticated them; principals from another store or manually
 constructed principals are rejected by that store's permission checks.
 
 This is a backend security primitive, not a production authentication system
-or admin console. It is not yet connected to HTTP routes or the provider entity
-approval service. Before exposing it remotely, add transport-level rate
-limiting, secure session/token handling, CSRF protection where applicable,
-TLS enforcement, audit events, recovery procedures, and operational secret
-management. No reviewer approval endpoint is enabled by this change.
+or admin console. The authenticated approval application-service wrapper now requires a
+principal issued by the supplied account store and derives the recorded
+reviewer ID from that authenticated principal; callers cannot choose a
+different reviewer ID through this entry point. The lower-level helper that
+accepts a reviewer ID remains a backend primitive and must not be exposed
+directly over a network API. Neither function is yet connected to HTTP routes
+or a user-facing admin console. Before remote exposure, add transport-level
+rate limiting, secure session/token handling, CSRF protection where
+applicable, TLS enforcement, audit events, recovery procedures, and
+operational secret management. No reviewer approval endpoint is enabled.
