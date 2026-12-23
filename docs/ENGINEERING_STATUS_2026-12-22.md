@@ -323,3 +323,14 @@ No paid services were activated, no new licence agreement was accepted, no uncon
 - Added `scripts/benchmark_feature_dataset.py` as a reproducible synthetic benchmark. It compares the optimized builder with the reference implementation and refuses to report timings unless every generated feature output matches exactly. Three-repeat, 1,500-record run: median 0.021572s optimized versus 0.849149s reference (**39.36×**), exa
 ... (output truncated, full output saved to: /mnt/files/.composio/output/bash_pair_stdout.txt)
 Run 'cat /mnt/files/.composio/output/bash_pair_stdout.txt' to view the full output, or use 'head -n 100 /mnt/files/.composio/output/bash_pair_stdout.txt' / 'tail -n 100 /mnt/files/.composio/output/bash_pair_stdout.txt' to view parts of it.
+
+## Strategy evaluation fit-once optimization — 2026-12-23
+
+- Rolling-origin evaluation previously refitted the same candidate model once for every evaluation fixture, although the training set and fold cutoff were unchanged. This repeated identical work and made evaluation cost scale unnecessarily with the number of fixtures.
+- Refactored evaluation to fit each candidate and optional champion once per fold, then reuse those fitted models across that fold's evaluation fixtures.
+- Replaced repeated linear match-ID lookup during availability-evidence validation with a single ID index.
+- Replaced repeated linear forecast-probability lookup while assembling the persisted forecast rows with per-model match-ID indexes.
+- Added a regression test proving a two-fold evaluation with candidate plus champion performs exactly four model fits, not one fit per forecast row.
+- Local full-suite verification on commit `5427fbe425f8f04a83719c736f21ba0e301ee9e6`: **1,032 passed in 1.96 seconds**; `git diff --check` passed.
+- The optimization does not change the fold cutoffs, training eligibility rules, predictions' mathematical model, evaluation fixtures, metrics or promotion policy. It does not create missing point-in-time evidence or alter the zero-row strict historical eligibility status.
+- CI and MODEL-12 workflow runs for this exact head must complete before this increment is considered fully verified.
