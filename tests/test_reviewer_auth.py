@@ -188,3 +188,50 @@ def test_stale_admin_principal_cannot_manage_accounts_after_deactivation():
             )
     finally:
         store.close()
+
+
+def test_security_audit_is_append_only_and_admin_read_only():
+    store = ReviewerAccountStore()
+    try:
+        admin = store.bootstrap_admin("root-admin", "root-admin-unique-passphrase")
+        store.create_account(
+            "reviewer-01", "long-and-unique-passphrase", "reviewer",
+            provisioned_by=admin,
+        )
+        reviewer = store.authenticate("reviewer-01", "long-and-unique-passphrase")
+        assert reviewer is not None
+        events = store.audit_events(admin)
+        assert [event["event_type"] for event in events[:3]] == [
+            "login", "account_created", "admin_bootstrap"
+        ]
+        with pytest.raises(ReviewerAuthenticationError):
+            store.audit_events(reviewer)
+        with pytest.raises(ValueError, match="limit"):
+            store.audit_events(admin, limit=1001)
+        with pytest.raises(Exception, match="append-only"):
+            store._db.execute(
+                "UPDATE reviewer_auth_audit SET outcome='tampered' WHERE event_id=1"
+            )
+        with pytest.raises(Exception, match="append-only"):
+            store._db.execute("DELETE FROM reviewer_auth_audit WHERE event_id=1")
+    finally:
+        store.close()
+
+
+def test_stale_admin_cannot_create_account_after_deactivation():
+    store = ReviewerAccountStore()
+    try:
+        first = store.bootstrap_admin("root-admin", "root-admin-unique-passphrase")
+        second = store.create_account(
+            "second-admin", "second-admin-unique-passphrase", "admin",
+            provisioned_by=first,
+        )
+        store.set_active("root-admin", False, actor=second)
+        with pytest.raises(ReviewerAuthenticationError, match="inactive"):
+            store.create_account(
+                "late-reviewer", "late-reviewer-unique-passphrase", "reviewer",
+                provisioned_by=first,
+            )
+        assert store.authenticate("late-reviewer", "late-reviewer-unique-passphrase") is None
+    finally:
+        store.close()
