@@ -10,7 +10,7 @@ The public `openfootball/world` repository explicitly lists Nigeria's Premier Fo
 - Licence declaration: CC0-1.0
 - NPFL path: `africa/nigeria/*_ng1.txt`
 
-The upstream tree contains first-division files for seasons including 2003, 2004, 2005, 2007-08 through 2018-19, 2020-21 through 2025-26. The actual file list and per-season row counts are to be captured by the pinned audit workflow, not assumed from a generic coverage statement.
+The upstream tree contains first-division files for seasons including 2003, 2004, 2005, 2007-08 through 2018-19, 2020-21 through 2025-26. The pinned audit workflow found 21 first-division season files and parsed 7,379 match rows; the aggregate declared count was also 7,379.
 
 ## Inspection findings
 
@@ -46,3 +46,22 @@ No paid service, account, API key or external credential is required for this pu
 3. Compare overlapping NPFL fixtures/results against a second independent source and preserve conflicts.
 4. Add only fields whose semantics and precision are defensible; keep source-specific raw rows immutable.
 5. Keep strict historical training eligibility at zero until result availability and feature point-in-time evidence are independently established.
+
+
+## Verified acquisition result — 2026-12-23
+
+The pinned workflow completed successfully on OMEGAPLUS branch head `845865125180e4c4163240a8389752c79dd79ad6` (run 51275511717):
+
+- 21 NPFL first-division season files acquired from upstream commit `93418aaeb775b5c038a92c7c234bf4672de69c32`.
+- 7,379 parsed match rows; aggregate declared count also 7,379.
+- 5,248 rows include a kickoff clock time (71.1%).
+- 430 rows have an explicit-year date context (5.8%); 6,949 rows use yearless date contexts (94.2%).
+- 0 invalid full-time score rows, 0 invalid half-time score rows, 0 duplicate date/team keys under the audit's conservative file-local key, and 0 malformed match-like lines.
+- Strict training-eligible rows: **0**.
+- Artifact 17637664868 preserves the 21 raw files and JSON report (67,918-byte archive; expires 2027-01-22).
+
+The yearless date count is a major limitation: most match rows cannot be assigned an exact calendar date from the individual date heading alone without inference. The audit intentionally does not infer a missing year from a season label. The clock-time values also have no declared timezone in this source format and must not be converted to UTC by assumption. A zero duplicate count only applies to the audit's source-local date-context/team key; it does not prove cross-source identity or absence of all duplicates.
+
+A first full-suite run failed during test collection because the tests imported `scripts` without adding the repository root to the import path. The test module now explicitly adds the repository root; a regression also checks that malformed score-bearing rows are detected. On the final audit head, Python CI passed **1,127 tests in 5.54s** (run 51275522562), MODEL-12 WFD readiness passed and ran **1,127 tests in 6.38s** (run 51275522555), and the focused OpenFootball NPFL audit workflow passed (run 51275511717). The intermediate import failure is fixed; no failure is hidden or counted as a pass.
+
+The raw files are preserved in a 30-day Actions artifact, not yet committed as permanent canonical source data. They remain reproducibly reacquirable from the pinned CC0 upstream commit. Promotion to canonical NPFL data requires a date/time normalization review and independent result cross-check.
