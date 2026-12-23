@@ -6,7 +6,7 @@ strictly earlier kickoffs and reviewed team aliases only.
 """
 from __future__ import annotations
 
-from bisect import bisect_left, bisect_right, insort
+from bisect import bisect_right, insort
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
@@ -15,6 +15,7 @@ from typing import Mapping, Sequence
 import re
 
 from omegaplus_engine.data.schema_v2 import CanonicalMatchV2, to_feature_match_record
+from omegaplus_engine.data.schema_v3 import CanonicalMatchV3
 from omegaplus_engine.data.availability_evidence import AvailabilityEvidence
 from omegaplus_engine.data.feature_snapshot import (
     FeatureValueSnapshot, build_feature_value_snapshot,
@@ -23,7 +24,7 @@ from omegaplus_engine.data.team_mapping import TeamMapping
 
 
 def _verified_result_matches_record(
-    evidence: AvailabilityEvidence, record: CanonicalMatchV2
+    evidence: AvailabilityEvidence, record: CanonicalMatchV2 | CanonicalMatchV3
 ) -> bool:
     """Require reviewed evidence to identify the exact canonical fixture and score.
 
@@ -56,6 +57,7 @@ class FeatureExample:
     target_over_2_5: bool
     home_goals: int
     away_goals: int
+    sport_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,11 +117,11 @@ def _features_from_team_history(
 
 
 def build_v2_feature_dataset(
-    records: Sequence[CanonicalMatchV2],
+    records: Sequence[CanonicalMatchV2 | CanonicalMatchV3],
     *,
     team_mapping: TeamMapping | None = None,
     window: int = 5,
-    availability_evidence: Mapping[str, AvailabilityEvidence] | None = None,
+    availability_evidence: Mapping[str | tuple[str, str], AvailabilityEvidence] | None = None,
     training_cutoff_utc: datetime | None = None,
 ) -> FeatureDataset:
     """Build leakage-safe rolling examples with bounded per-team histories.
@@ -131,8 +133,20 @@ def build_v2_feature_dataset(
     """
     if not records:
         raise ValueError("records must not be empty")
-    if len({row.match_id for row in records}) != len(records):
-        raise ValueError("duplicate match_id values are not allowed")
+    identities = [(getattr(row, "sport_id", None), row.match_id) for row in records]
+    if len(set(identities)) != len(identities):
+        raise ValueError("duplicate (sport_id, match_id) identities are not allowed")
+    scopes_by_match_id: dict[str, str | None] = {}
+    for sport_id, match_id in identities:
+        if match_id in scopes_by_match_id and (
+            sport_id is None or scopes_by_match_id[match_id] is None
+        ):
+            raise ValueError(
+                "ambiguous match_id collision between scoped and unscoped records"
+            )
+        scopes_by_match_id.setdefault(match_id, sport_id)
+    if any(getattr(row, "sport_id", None) not in (None, "football") for row in records):
+        raise ValueError("Over 2.5 feature datasets accept football records only")
     if isinstance(window, bool) or not isinstance(window, int) or window < 1:
         raise ValueError("window must be a positive integer")
     strict_mode = availability_evidence is not None or training_cutoff_utc is not None
@@ -150,8 +164,11 @@ def build_v2_feature_dataset(
         for key, evidence in availability_evidence.items():
             if not isinstance(evidence, AvailabilityEvidence):
                 raise ValueError("availability_evidence values must be AvailabilityEvidence records")
-            if key != evidence.match_id:
-                raise ValueError("availability evidence mapping key must equal evidence.match_id")
+            if isinstance(key, tuple):
+                if len(key) != 2 or key != (evidence.sport_id, evidence.match_id):
+                    raise ValueError("sport-scoped availability key must equal (evidence.sport_id, evidence.match_id)")
+            elif key != evidence.match_id or evidence.sport_id is not None:
+                raise ValueError("legacy availability key requires matching unscoped evidence")
             if evidence.subject != "result":
                 raise ValueError("feature history requires result availability evidence")
 
@@ -159,9 +176,8 @@ def build_v2_feature_dataset(
         row for row in records
         if row.date_precision == "timestamp" and row.kickoff_utc is not None
     ]
-    timestamped.sort(key=lambda row: (row.kickoff_utc, row.match_id))
+    timestamped.sort(key=lambda row: (row.kickoff_utc, getattr(row, "sport_id", None) or "", row.match_id))
     mapping = team_mapping or TeamMapping()
-    kickoff_times = [row.kickoff_utc for row in timestamped]
     normalized = []
     for source in timestamped:
         normalized.append((
@@ -170,13 +186,20 @@ def build_v2_feature_dataset(
             mapping.resolve(source.away_team, provider=source.source, competition=source.competition_id),
         ))
 
-    def valid_result_evidence(source: CanonicalMatchV2) -> AvailabilityEvidence | None:
+    def valid_result_evidence(source: CanonicalMatchV2 | CanonicalMatchV3) -> AvailabilityEvidence | None:
         if not strict_mode:
             return None
-        item = availability_evidence.get(source.match_id)
+        sport_id = getattr(source, "sport_id", None)
+        if sport_id is not None:
+            item = availability_evidence.get((sport_id, source.match_id))
+            if item is None or item.sport_id != sport_id:
+                return None
+        else:
+            item = availability_evidence.get(source.match_id)
         if (
             item is None
             or item.match_id != source.match_id
+            or item.sport_id != sport_id
             or item.availability_bound_at_utc is None
             or item.availability_bound_at_utc <= source.kickoff_utc
             or not _verified_result_matches_record(item, source)
@@ -184,18 +207,15 @@ def build_v2_feature_dataset(
             return None
         return item
 
-    valid_bounds = sorted(
-        item.availability_bound_at_utc
-        for source in timestamped
-        if (item := valid_result_evidence(source)) is not None
-    ) if strict_mode else []
+    def new_sport_history():
+        return {
+            "overall": defaultdict(list),
+            "home": defaultdict(list),
+            "away": defaultdict(list),
+        }
 
-    state = {
-        "overall": defaultdict(list),
-        "home": defaultdict(list),
-        "away": defaultdict(list),
-    }
-    pending: list[tuple[datetime, int, CanonicalMatchV2, str, str]] = []
+    state_by_sport = defaultdict(new_sport_history)
+    pending: list[tuple[datetime, int, CanonicalMatchV2 | CanonicalMatchV3, str, str]] = []
     examples = []
     availability_excluded_targets = 0
     availability_excluded_history_observations = 0
@@ -217,13 +237,19 @@ def build_v2_feature_dataset(
                         (evidence.availability_bound_at_utc, next_history_index, historical, historical_home, historical_away),
                     )
             else:
-                _add_match_to_team_history(state, historical, historical_home, historical_away, window)
+                _add_match_to_team_history(
+                    state_by_sport[getattr(historical, "sport_id", None)],
+                    historical, historical_home, historical_away, window,
+                )
             next_history_index += 1
 
         if strict_mode:
             while pending and pending[0][0] <= kickoff:
                 _, _, historical, historical_home, historical_away = heapq.heappop(pending)
-                _add_match_to_team_history(state, historical, historical_home, historical_away, window)
+                _add_match_to_team_history(
+                    state_by_sport[getattr(historical, "sport_id", None)],
+                    historical, historical_home, historical_away, window,
+                )
 
             label_evidence = valid_result_evidence(source)
             if (
@@ -232,14 +258,25 @@ def build_v2_feature_dataset(
             ):
                 availability_excluded_targets += 1
                 continue
-            prior_count = bisect_left(kickoff_times, kickoff)
-            available_prior_count = bisect_right(valid_bounds, kickoff)
+            same_sport_prior = [
+                row for row in timestamped
+                if getattr(row, "sport_id", None) == getattr(source, "sport_id", None)
+                and row.kickoff_utc < kickoff
+            ]
+            same_sport_bounds = [
+                item.availability_bound_at_utc
+                for row in same_sport_prior
+                if (item := valid_result_evidence(row)) is not None
+            ]
+            prior_count = len(same_sport_prior)
+            available_prior_count = bisect_right(sorted(same_sport_bounds), kickoff)
             availability_excluded_history_observations += max(
                 0, prior_count - available_prior_count
             )
 
         features = _features_from_team_history(
-            state, home_team=home_name, away_team=away_name,
+            state_by_sport[getattr(source, "sport_id", None)],
+            home_team=home_name, away_team=away_name,
             kickoff_utc=kickoff, window=window,
         )
         examples.append(FeatureExample(
@@ -252,6 +289,7 @@ def build_v2_feature_dataset(
             target_over_2_5=source.over_2_5,
             home_goals=source.home_goals,
             away_goals=source.away_goals,
+            sport_id=getattr(source, "sport_id", None),
         ))
 
     return FeatureDataset(

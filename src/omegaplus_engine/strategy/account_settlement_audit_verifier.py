@@ -11,10 +11,16 @@ class AccountSettlementAuditVerifier:
             raise ValueError("account settlement audit requires explicit source independence groups")
         self.ledger, self.policy = ledger, policy
 
-    def verify_account_settlements(self, *, account_id: str, market_id: str, candidate_id: str, settlement_evidence):
+    def verify_account_settlements(self, *, account_id: str, sport_id: str, market_id: str, candidate_id: str, settlement_evidence):
         if market_id != "over_2_5":
             raise PermissionError("audit verifier only supports over_2_5")
-        rows = self.ledger.list_verified_settlements_for_account(account_id, market_id, candidate_id)
+        if not isinstance(sport_id, str) or not sport_id.strip():
+            raise PermissionError("audit verification requires an explicit sport_id")
+        rows = self.ledger.list_verified_settlements_for_account(
+            account_id, market_id, candidate_id, sport_id=sport_id
+        )
+        if any(row.get("sport_id") != sport_id for row in rows):
+            raise PermissionError("settlement sport scope is missing or inconsistent")
         evidence = list(settlement_evidence)
         ids = [x.get("settlement_id") for x in evidence if isinstance(x, dict)]
         if len(ids) != len(evidence) or len(ids) != len(set(ids)):
@@ -40,8 +46,11 @@ class AccountSettlementAuditVerifier:
             for key in ("forecast_id", "home_goals", "away_goals", "outcome"):
                 if report.get(key) != row[key]:
                     raise PermissionError("report evidence does not match verified ledger settlement")
-            binding = self.ledger.get_fixture_binding_for_account(account_id, row["forecast_id"])
-            if not binding or binding["canonical_match_id"] != row["canonical_match_id"]:
+            binding = self.ledger.get_fixture_binding_for_account(
+                account_id, row["forecast_id"], sport_id=sport_id
+            )
+            if (not binding or binding.get("sport_id") != sport_id
+                    or binding["canonical_match_id"] != row["canonical_match_id"]):
                 raise PermissionError("settlement fixture binding is missing or inconsistent")
             proofs.append({
                 "settlement_id":row["settlement_id"], "forecast_id":row["forecast_id"],

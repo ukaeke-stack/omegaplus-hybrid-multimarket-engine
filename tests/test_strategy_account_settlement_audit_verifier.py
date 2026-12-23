@@ -80,7 +80,7 @@ def test_verifies_exact_account_audit_and_emits_report_proof():
     ledger = settled_ledger()
     verifier = AccountSettlementAuditVerifier(ledger=ledger, policy=policy())
     result = verifier.verify_account_settlements(
-        account_id="acct-a", market_id="over_2_5", candidate_id="champion",
+        account_id="acct-a", sport_id="football", market_id="over_2_5", candidate_id="champion",
         settlement_evidence=report_evidence(ledger),
     )
     assert result["status"] == "verified_audit_backed"
@@ -97,7 +97,7 @@ def test_same_forecast_id_in_another_account_is_not_visible():
     ledger = settled_ledger()
     verifier = AccountSettlementAuditVerifier(ledger=ledger, policy=policy())
     assert verifier.verify_account_settlements(
-        account_id="acct-b", market_id="over_2_5", candidate_id="champion",
+        account_id="acct-b", sport_id="football", market_id="over_2_5", candidate_id="champion",
         settlement_evidence=[],
     )["verified_settlements"] == []
     ledger.close()
@@ -108,7 +108,7 @@ def test_rejects_missing_or_extra_report_evidence():
     verifier = AccountSettlementAuditVerifier(ledger=ledger, policy=policy())
     with pytest.raises(PermissionError, match="exactly match"):
         verifier.verify_account_settlements(
-            account_id="acct-a", market_id="over_2_5", candidate_id="champion",
+            account_id="acct-a", sport_id="football", market_id="over_2_5", candidate_id="champion",
             settlement_evidence=[],
         )
     ledger.close()
@@ -120,7 +120,7 @@ def test_rejects_duplicate_report_evidence():
     verifier = AccountSettlementAuditVerifier(ledger=ledger, policy=policy())
     with pytest.raises(PermissionError, match="duplicate"):
         verifier.verify_account_settlements(
-            account_id="acct-a", market_id="over_2_5", candidate_id="champion",
+            account_id="acct-a", sport_id="football", market_id="over_2_5", candidate_id="champion",
             settlement_evidence=evidence * 2,
         )
     ledger.close()
@@ -129,18 +129,18 @@ def test_rejects_duplicate_report_evidence():
 def test_rejects_tampered_provenance_and_unknown_source():
     ledger = settled_ledger()
     class TamperedLedger:
-        def list_verified_settlements_for_account(self, account, market, candidate):
-            rows = ledger.list_verified_settlements_for_account(account, market, candidate)
+        def list_verified_settlements_for_account(self, account, market, candidate, *, sport_id=None):
+            rows = ledger.list_verified_settlements_for_account(account, market, candidate, sport_id=sport_id)
             provenance = json.loads(rows[0]["source_provenance"])
             provenance["verified_source_ids"] = ["provider-a", "attacker"]
             rows[0]["source_provenance"] = json.dumps(provenance)
             return rows
-        def get_fixture_binding_for_account(self, account, forecast):
-            return ledger.get_fixture_binding_for_account(account, forecast)
+        def get_fixture_binding_for_account(self, account, forecast, *, sport_id=None):
+            return ledger.get_fixture_binding_for_account(account, forecast, sport_id=sport_id)
     verifier = AccountSettlementAuditVerifier(ledger=TamperedLedger(), policy=policy())
     with pytest.raises(PermissionError, match="not trusted"):
         verifier.verify_account_settlements(
-            account_id="acct-a", market_id="over_2_5", candidate_id="champion",
+            account_id="acct-a", sport_id="football", market_id="over_2_5", candidate_id="champion",
             settlement_evidence=report_evidence(ledger),
         )
     ledger.close()
@@ -151,13 +151,28 @@ def test_rejects_wrong_market_and_candidate_scope():
     verifier = AccountSettlementAuditVerifier(ledger=ledger, policy=policy())
     with pytest.raises(PermissionError, match="only supports"):
         verifier.verify_account_settlements(
-            account_id="acct-a", market_id="match_winner", candidate_id="champion",
+            account_id="acct-a", sport_id="football", market_id="match_winner", candidate_id="champion",
             settlement_evidence=[],
         )
     assert verifier.verify_account_settlements(
-        account_id="acct-a", market_id="over_2_5", candidate_id="other-candidate",
+        account_id="acct-a", sport_id="football", market_id="over_2_5", candidate_id="other-candidate",
         settlement_evidence=[],
     )["verified_settlements"] == []
+    ledger.close()
+
+
+
+def test_audit_scope_excludes_other_sports_and_rejects_unscoped_legacy_rows():
+    ledger = settled_ledger()
+    verifier = AccountSettlementAuditVerifier(ledger=ledger, policy=policy())
+    assert verifier.verify_account_settlements(
+        account_id="acct-a", sport_id="basketball", market_id="over_2_5",
+        candidate_id="champion", settlement_evidence=[],
+    )["verified_settlements"] == []
+    # The same account's football settlement must not leak into another sport.
+    assert ledger.list_verified_settlements_for_account(
+        "acct-a", "over_2_5", "champion", sport_id="basketball"
+    ) == []
     ledger.close()
 
 
@@ -182,4 +197,86 @@ def test_consensus_writer_rejects_result_from_another_sport():
             results=[result("provider-a", "basketball"), result("provider-b", "basketball")],
             settled_at_utc=NOW.isoformat(),
         )
+    ledger.close()
+
+
+def test_same_settlement_id_can_be_reused_in_a_different_sport():
+    ledger = settled_ledger()
+    football_row = ledger.list_verified_settlements_for_account(
+        "acct-a", "over_2_5", "champion", sport_id="football"
+    )[0]
+    ledger.record_published_forecast(
+        "acct-a", "over_2_5", "champion", "basketball-forecast",
+        "2026-12-17T08:00:00Z", {"market_id": "over_2_5"},
+        sport_id="basketball",
+    )
+    ledger.record_fixture_binding(
+        "acct-a", "basketball-forecast", canonical_match_id="fixture-1",
+        competition="League One", home_team="Alpha", away_team="Beta",
+        kickoff_utc=KICKOFF.isoformat(), mapping_provenance="reviewed",
+        reviewed_by="reviewer", bound_at_utc="2026-12-17T08:01:00Z",
+        sport_id="basketball",
+    )
+    ledger.record_verified_settlement(
+        account_id="acct-a", settlement_id=football_row["settlement_id"],
+        forecast_id="basketball-forecast", market_id="over_2_5",
+        candidate_id="champion", canonical_match_id="fixture-1",
+        home_goals=2, away_goals=1, outcome=1, settled_at_utc=NOW.isoformat(),
+        source_provenance={"verified_source_ids": ["provider-a", "provider-b"]},
+        sport_id="basketball",
+    )
+    assert len(ledger.list_verified_settlements_for_account(
+        "acct-a", "over_2_5", "champion", sport_id="football"
+    )) == 1
+    assert len(ledger.list_verified_settlements_for_account(
+        "acct-a", "over_2_5", "champion", sport_id="basketball"
+    )) == 1
+    ledger.close()
+
+
+def test_unscoped_forecast_and_binding_reads_fail_closed_on_cross_sport_id_collision():
+    ledger = AccountScopedForecastLedger()
+    for sport in ("football", "basketball"):
+        ledger.record_published_forecast(
+            "acct-a", "over_2_5", "champion", "reused-forecast",
+            "2026-12-17T08:00:00Z", {"market_id": "over_2_5"},
+            sport_id=sport,
+        )
+        ledger.record_fixture_binding(
+            "acct-a", "reused-forecast", canonical_match_id="fixture-1",
+            competition="League One", home_team="Alpha", away_team="Beta",
+            kickoff_utc=KICKOFF.isoformat(), mapping_provenance="reviewed",
+            reviewed_by="reviewer", bound_at_utc="2026-12-17T08:01:00Z",
+            sport_id=sport,
+        )
+    with pytest.raises(ValueError, match="sport_id is required"):
+        ledger.get_published_forecast_for_account("acct-a", "reused-forecast")
+    with pytest.raises(ValueError, match="sport_id is required"):
+        ledger.get_fixture_binding_for_account("acct-a", "reused-forecast")
+    assert ledger.get_published_forecast_for_account(
+        "acct-a", "reused-forecast", sport_id="football"
+    )["sport_id"] == "football"
+    assert ledger.get_fixture_binding_for_account(
+        "acct-a", "reused-forecast", sport_id="basketball"
+    )["sport_id"] == "basketball"
+    ledger.close()
+
+
+def test_forecast_page_payload_cannot_override_canonical_sport_identity():
+    ledger = AccountScopedForecastLedger()
+    ledger.record_published_forecast(
+        "acct-a", "over_2_5", "champion", "canonical-football-id",
+        "2026-12-17T08:00:00Z",
+        {"sport_id": "basketball", "forecast_id": "payload-forgery",
+         "market_id": "match_winner", "account_id": "acct-attacker"},
+        sport_id="football",
+    )
+    page = ledger.list_forecasts_page_for_account(
+        "acct-a", "over_2_5", "champion", sport_id="football"
+    )
+    row = page["items"][0]
+    assert row["sport_id"] == "football"
+    assert row["forecast_id"] == "canonical-football-id"
+    assert row["market_id"] == "over_2_5"
+    assert row["account_id"] == "acct-a"
     ledger.close()

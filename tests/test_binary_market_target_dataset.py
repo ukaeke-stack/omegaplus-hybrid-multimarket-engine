@@ -111,3 +111,99 @@ def test_rejects_unsupported_market_and_invalid_market_list():
         build([record("m1", 2, 1)], ["over_2_5", "over_2_5"])
     with pytest.raises(ValueError, match="non-empty"):
         build([record("m1", 2, 1)], [""])
+
+
+
+def test_v3_market_target_row_retains_explicit_sport_scope():
+    from omegaplus_engine.data.schema_v3 import CanonicalMatchV3
+
+    row = CanonicalMatchV3(
+        sport_id="football",
+        match_id="v3-match",
+        competition_id="league-1",
+        competition_name="Test League",
+        country="Testland",
+        season="2025-26",
+        round="1",
+        match_date=BASE.date(),
+        kickoff_utc=BASE,
+        date_precision="timestamp",
+        home_team="Home FC",
+        away_team="Away FC",
+        home_goals=2,
+        away_goals=1,
+        source="canonical-test",
+        retrieved_at_utc=BASE + timedelta(hours=3),
+        upstream_source="official-feed",
+        upstream_source_url="https://example.test/results",
+        upstream_licence="test-licence",
+    )
+    dataset = build_binary_market_target_dataset(
+        [row],
+        market_ids=["over_2_5"],
+        independently_settled_match_ids=[("football", "v3-match")],
+    )
+    assert dataset.rows[0].sport_id == "football"
+    assert dataset.rows[0].match_id == "v3-match"
+
+    with pytest.raises(ValueError, match="require composite settlement identity"):
+        build_binary_market_target_dataset(
+            [row],
+            market_ids=["over_2_5"],
+            independently_settled_match_ids=["v3-match"],
+        )
+
+
+def test_binary_market_target_dataset_rejects_nonfootball_v3_records():
+    from omegaplus_engine.data.schema_v3 import CanonicalMatchV3
+
+    row = CanonicalMatchV3(
+        sport_id="basketball",
+        match_id="basketball-match",
+        competition_id="league-1",
+        competition_name="Test League",
+        country="Testland",
+        season="2025-26",
+        round="1",
+        match_date=BASE.date(),
+        kickoff_utc=BASE,
+        date_precision="timestamp",
+        home_team="Home BC",
+        away_team="Away BC",
+        home_goals=80,
+        away_goals=76,
+        source="canonical-test",
+        retrieved_at_utc=BASE + timedelta(hours=3),
+        upstream_source="official-feed",
+        upstream_source_url="https://example.test/results",
+        upstream_licence="test-licence",
+    )
+    with pytest.raises(ValueError, match="football-only"):
+        build_binary_market_target_dataset(
+            [row],
+            market_ids=["over_2_5"],
+            independently_settled_match_ids=["basketball-match"],
+        )
+
+
+
+def test_target_builder_rejects_legacy_v2_and_scoped_v3_id_collision():
+    from omegaplus_engine.data.schema_v3 import CanonicalMatchV3
+
+    legacy = record("shared-id", 2, 1)
+    scoped = CanonicalMatchV3(
+        sport_id="football", match_id="shared-id", competition_id="league-1",
+        competition_name="Test League", country="Testland", season="2025-26",
+        round="1", match_date=BASE.date(), kickoff_utc=BASE,
+        date_precision="timestamp", home_team="Home FC", away_team="Away FC",
+        home_goals=2, away_goals=1, source="canonical-test",
+        retrieved_at_utc=BASE + timedelta(hours=3),
+        upstream_source="official-feed", upstream_source_url="https://example.test/results",
+        upstream_licence="test-licence",
+    )
+    with pytest.raises(ValueError, match="scoped and unscoped"):
+        build_binary_market_target_dataset(
+            [legacy, scoped],
+            market_ids=["over_2_5"],
+            independently_settled_match_ids=["shared-id", ("football", "shared-id")],
+        )

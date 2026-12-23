@@ -367,3 +367,152 @@ def test_point_in_time_history_does_not_admit_same_kickoff_fixture():
     assert all(item.features["home_team"]["overall"]["matches"] == 0 for item in same_kickoff)
     later = next(item for item in dataset.examples if item.match_id == "later")
     assert later.features["home_team"]["overall"]["matches"] == 2
+
+
+
+def test_v3_canonical_record_keeps_sport_scope_in_feature_example():
+    from omegaplus_engine.data.schema_v3 import CanonicalMatchV3
+
+    row = CanonicalMatchV3(
+        sport_id="football",
+        match_id="v3-match",
+        competition_id="league-1",
+        competition_name="Example League",
+        country="Example",
+        season="2025-26",
+        round=None,
+        match_date=date(2025, 8, 1),
+        kickoff_utc=datetime(2025, 8, 1, 15, tzinfo=timezone.utc),
+        date_precision="timestamp",
+        home_team="Home FC",
+        away_team="Away FC",
+        home_goals=2,
+        away_goals=1,
+        source="provider-a",
+        retrieved_at_utc=datetime(2025, 8, 1, 18, tzinfo=timezone.utc),
+        upstream_source="provider",
+        upstream_source_url="https://example.org/match",
+        upstream_licence="CC0",
+    )
+    dataset = build_v2_feature_dataset([row])
+    assert len(dataset.examples) == 1
+    assert dataset.examples[0].sport_id == "football"
+    assert dataset.examples[0].match_id == "v3-match"
+
+
+def test_over25_feature_builder_rejects_nonfootball_v3_records():
+    from omegaplus_engine.data.schema_v3 import CanonicalMatchV3
+
+    row = CanonicalMatchV3(
+        sport_id="basketball",
+        match_id="basketball-match",
+        competition_id="league-1",
+        competition_name="Example League",
+        country="Example",
+        season="2025-26",
+        round=None,
+        match_date=date(2025, 8, 1),
+        kickoff_utc=datetime(2025, 8, 1, 15, tzinfo=timezone.utc),
+        date_precision="timestamp",
+        home_team="Home BC",
+        away_team="Away BC",
+        home_goals=80,
+        away_goals=76,
+        source="provider-a",
+        retrieved_at_utc=datetime(2025, 8, 1, 18, tzinfo=timezone.utc),
+        upstream_source="provider",
+        upstream_source_url="https://example.org/match",
+        upstream_licence="CC0",
+    )
+    with pytest.raises(ValueError, match="football records only"):
+        build_v2_feature_dataset([row])
+
+
+def test_sport_scoped_availability_evidence_handles_reused_match_ids():
+    from omegaplus_engine.data.schema_v3 import CanonicalMatchV3
+
+    def v3(sport, home, away, hg, ag):
+        return CanonicalMatchV3(
+            sport_id=sport, match_id="shared-id", competition_id="league",
+            competition_name="Example League", country="Example", season="2025",
+            round=None, match_date=date(2025, 8, 1),
+            kickoff_utc=datetime(2025, 8, 1, 15, tzinfo=timezone.utc),
+            date_precision="timestamp", home_team=home, away_team=away,
+            home_goals=hg, away_goals=ag, source=f"{sport}-provider",
+            retrieved_at_utc=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            upstream_source="provider", upstream_source_url="https://example.org/match",
+            upstream_licence="CC0",
+        )
+
+    football = v3("football", "Home FC", "Away FC", 2, 1)
+    basketball = v3("basketball", "Home FC", "Away FC", 80, 75)
+
+    def scoped_evidence(sport, score):
+        return AvailabilityEvidence(
+            evidence_id=f"ev-{sport}", sport_id=sport, match_id="shared-id",
+            subject="result", source_name="Official archived match page",
+            source_url=f"https://example.org/{sport}/match",
+            evidence_class="ARCHIVE_CAPTURE_UPPER_BOUND",
+            retrieved_at_utc=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            archive_capture_at_utc=datetime(2025, 8, 1, 18, tzinfo=timezone.utc),
+            content_sha256="a" * 64, parser_version="test-1",
+            review_status="verified",
+            reviewed_at_utc=datetime(2026, 1, 2, tzinfo=timezone.utc),
+            reviewer_id="reviewer", observed_home_team="Home FC",
+            observed_away_team="Away FC", observed_score=score,
+        )
+
+    evidence_map = {
+        ("football", "shared-id"): scoped_evidence("football", "2-1"),
+        ("basketball", "shared-id"): scoped_evidence("basketball", "80-75"),
+    }
+    football_dataset = build_v2_feature_dataset(
+        [football], availability_evidence=evidence_map,
+        training_cutoff_utc=datetime(2025, 8, 2, tzinfo=timezone.utc),
+    )
+    assert [row.match_id for row in football_dataset.examples] == ["shared-id"]
+    assert football_dataset.examples[0].sport_id == "football"
+
+
+def test_v3_strict_feature_builder_requires_scoped_evidence_key():
+    from omegaplus_engine.data.schema_v3 import CanonicalMatchV3
+
+    row = CanonicalMatchV3(
+        sport_id="football", match_id="v3-match", competition_id="league",
+        competition_name="Example League", country="Example", season="2025",
+        round=None, match_date=date(2025, 8, 1),
+        kickoff_utc=datetime(2025, 8, 1, 15, tzinfo=timezone.utc),
+        date_precision="timestamp", home_team="A", away_team="B",
+        home_goals=1, away_goals=0, source="provider",
+        retrieved_at_utc=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        upstream_source="provider", upstream_source_url="https://example.org/match",
+        upstream_licence="CC0",
+    )
+    unscoped = evidence("v3-match", 1, 18, home="A", away="B", score="1-0")
+    dataset = build_v2_feature_dataset(
+        [row], availability_evidence={"v3-match": unscoped},
+        training_cutoff_utc=datetime(2025, 8, 2, tzinfo=timezone.utc),
+    )
+    # Unscoped legacy evidence cannot satisfy a v3 composite lookup; fail closed.
+    assert dataset.examples == ()
+    assert dataset.availability_excluded_targets == 1
+
+
+
+def test_feature_builder_rejects_legacy_v2_and_scoped_v3_id_collision():
+    from omegaplus_engine.data.schema_v3 import CanonicalMatchV3
+
+    legacy = match("shared-id", 1, "A", "B", 1, 0)
+    scoped = CanonicalMatchV3(
+        sport_id="football", match_id="shared-id", competition_id="league-1",
+        competition_name="Example League", country="Example", season="2025",
+        round=None, match_date=date(2025, 8, 1),
+        kickoff_utc=datetime(2025, 8, 1, 15, tzinfo=timezone.utc),
+        date_precision="timestamp", home_team="A", away_team="B",
+        home_goals=1, away_goals=0, source="provider",
+        retrieved_at_utc=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        upstream_source="provider", upstream_source_url="https://example.org/match",
+        upstream_licence="CC0",
+    )
+    with pytest.raises(ValueError, match="scoped and unscoped"):
+        build_v2_feature_dataset([legacy, scoped])

@@ -514,8 +514,11 @@ class AccountScopedForecastLedger:
         items = []
         for row in rows:
             item = dict(row)
-            item.update(json.loads(item.pop("payload_json")))
-            items.append(item)
+            payload = json.loads(item.pop("payload_json"))
+            # Payload fields are descriptive only; immutable ledger columns win
+            # so caller-controlled JSON cannot spoof sport or forecast identity.
+            payload.update(item)
+            items.append(payload)
         next_cursor = None
         if has_more and rows:
             token = json.dumps(
@@ -570,10 +573,13 @@ class AccountScopedForecastLedger:
         account_id = self._required(account_id, "account_id")
         forecast_id = self._required(forecast_id, "forecast_id")
         if sport_id is None:
-            row = self._db.execute(
+            rows = self._db.execute(
                 "SELECT * FROM published_forecasts WHERE account_id=? AND forecast_id=?",
                 (account_id, forecast_id),
-            ).fetchone()
+            ).fetchall()
+            if len(rows) > 1:
+                raise ValueError("sport_id is required when forecast identity is ambiguous across sports")
+            row = rows[0] if rows else None
         else:
             sport_id = self._required_sport_id(sport_id)
             row = self._db.execute(
@@ -590,10 +596,13 @@ class AccountScopedForecastLedger:
         self, account_id: str, forecast_id: str, *, sport_id: str | None = None
     ):
         if sport_id is None:
-            row = self._db.execute(
+            rows = self._db.execute(
                 "SELECT * FROM fixture_bindings WHERE account_id=? AND forecast_id=?",
                 (account_id, forecast_id),
-            ).fetchone()
+            ).fetchall()
+            if len(rows) > 1:
+                raise ValueError("sport_id is required when fixture binding identity is ambiguous across sports")
+            row = rows[0] if rows else None
         else:
             sport_id = self._required_sport_id(sport_id)
             row = self._db.execute(
@@ -654,8 +663,8 @@ class AccountScopedForecastLedger:
             provenance_json, sport_id,
         )
         existing = self._db.execute(
-            "SELECT * FROM verified_settlements WHERE account_id=? AND settlement_id=?",
-            (account_id, settlement_id),
+            "SELECT * FROM verified_settlements WHERE account_id=? AND sport_id=? AND settlement_id=?",
+            (account_id, sport_id, settlement_id),
         ).fetchone()
         if existing is not None:
             existing_values = tuple(existing[key] for key in (
@@ -677,11 +686,22 @@ class AccountScopedForecastLedger:
         self._db.commit()
         return {"status": "settlement_recorded", "settlement_id": settlement_id}
 
-    def list_verified_settlements_for_account(self, account_id: str, market_id: str, candidate_id: str):
-        rows = self._db.execute(
-            "SELECT * FROM verified_settlements WHERE account_id=? AND market_id=? AND candidate_id=? ORDER BY settlement_id",
-            (account_id, market_id, candidate_id),
-        ).fetchall()
+    def list_verified_settlements_for_account(
+        self, account_id: str, market_id: str, candidate_id: str,
+        *, sport_id: str | None = None,
+    ):
+        """List settlements, optionally restricted to one registered sport."""
+        query = (
+            "SELECT * FROM verified_settlements "
+            "WHERE account_id=? AND market_id=? AND candidate_id=?"
+        )
+        args: list[Any] = [account_id, market_id, candidate_id]
+        if sport_id is not None:
+            sport_id = self._required_sport_id(sport_id)
+            query += " AND sport_id=?"
+            args.append(sport_id)
+        query += " ORDER BY settlement_id"
+        rows = self._db.execute(query, args).fetchall()
         return [dict(row) for row in rows]
 
     def close(self) -> None:
