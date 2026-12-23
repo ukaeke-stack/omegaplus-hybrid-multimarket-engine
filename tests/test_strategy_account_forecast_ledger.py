@@ -218,3 +218,29 @@ def test_fixture_binding_database_trigger_rejects_missing_or_mismatched_scope():
              "2026-12-17T08:00:00Z", "basketball"),
         )
     ledger.close()
+
+
+def test_settlement_database_trigger_rejects_sport_mismatch():
+    ledger = AccountScopedForecastLedger()
+    ledger.record_published_forecast(
+        "acct-a", "over_2_5", "champion", "f-settle",
+        "2026-12-17T08:00:00Z", {}, sport_id="football",
+    )
+    ledger.record_fixture_binding(
+        "acct-a", "f-settle", canonical_match_id="match-1",
+        competition="League One", home_team="Alpha", away_team="Beta",
+        kickoff_utc="2026-12-17T10:00:00Z", mapping_provenance="reviewed",
+        reviewed_by="reviewer", bound_at_utc="2026-12-17T08:01:00Z",
+        sport_id="football",
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="sport_id must match"):
+        ledger._db.execute(
+            """INSERT INTO verified_settlements
+               (account_id, settlement_id, forecast_id, market_id, candidate_id,
+                canonical_match_id, home_goals, away_goals, outcome, settled_at_utc,
+                source_provenance, sport_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            ("acct-a", "s-1", "f-settle", "over_2_5", "champion", "match-1",
+             2, 1, 1, "2026-12-17T12:00:00Z", '{"source":"test"}', "basketball"),
+        )
+    ledger.close()
