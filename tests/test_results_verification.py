@@ -103,8 +103,7 @@ def test_trust_policy_rejects_incomplete_independence_group_mapping():
 
 
 def test_reconcile_rejects_missing_or_mixed_sport_identity():
-    missing = result("provider-a")
-    missing.sport_id = None
+    missing = result("provider-a", sport_id=None)
     with pytest.raises(ValueError, match="sport_id must be explicitly set"):
         reconcile_result_sources([missing, result("provider-b")], policy())
 
