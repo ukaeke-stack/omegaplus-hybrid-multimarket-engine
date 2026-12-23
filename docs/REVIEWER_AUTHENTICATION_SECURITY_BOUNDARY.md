@@ -11,7 +11,7 @@ Status: backend security foundation; not a production-ready web authentication s
 - Roles are `viewer`, `reviewer`, and `admin`, with explicit permission sets.
 - Authenticated principals are issuer-bound to the account-store instance. A principal from another store or a manually constructed principal is rejected.
 - Opaque reviewer sessions can be issued with a 60-second to 24-hour bounded lifetime. A cryptographically random bearer token is returned once; only its SHA-256 digest is stored.
-- Session lookup checks expiry, revocation, current account activation and current role on every resolution. Explicit revocation is recorded without retaining the bearer token.
+- Session lookup checks expiry, revocation, current account activation and current role on every resolution. Explicit revocation is recorded without retaining the bearer token. Revocation is serialized across independent SQLite store connections so a token can generate at most one successful revocation audit event.
 - Permission checks re-read the current account row, active flag, and role. Deactivation or role change invalidates previously issued principals on their next authorization check.
 - Account creation revalidates the administrator inside the same SQLite write transaction as the insert, preventing a stale administrator principal from provisioning accounts after deactivation.
 - The final active administrator cannot be deactivated.
