@@ -439,8 +439,14 @@ class CompetitionRegistryStore:
                           country_code: str | None = None,
                           gender: str | None = None,
                           age_group: str | None = None,
-                          coverage_level: str | None = None) -> list[dict[str, object]]:
+                          coverage_level: str | None = None,
+                          limit: int | None = None,
+                          offset: int = 0) -> list[dict[str, object]]:
         """List matching records using indexed SQL predicates where available."""
+        if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500):
+            raise ValueError("limit must be an integer between 1 and 500")
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+            raise ValueError("offset must be a non-negative integer")
         clauses: list[str] = []
         values: list[object] = []
         for column, value in (("sport_id", sport_id), ("coverage_level", coverage_level)):
@@ -459,6 +465,12 @@ class CompetitionRegistryStore:
         if clauses:
             query += " WHERE " + " AND ".join(clauses)
         query += " ORDER BY sport_id,competition_id"
+        if limit is not None:
+            query += " LIMIT ? OFFSET ?"
+            values.extend((limit, offset))
+        elif offset:
+            query += " LIMIT -1 OFFSET ?"
+            values.append(offset)
         with self._lock:
             rows = self._db.execute(query, values).fetchall()
         return [
@@ -469,6 +481,29 @@ class CompetitionRegistryStore:
             }
             for row in rows
         ]
+
+    def count_competitions(self, *, sport_id: str | None = None,
+                           country_code: str | None = None,
+                           gender: str | None = None,
+                           age_group: str | None = None,
+                           coverage_level: str | None = None) -> int:
+        """Count filtered catalogue records without materializing their payloads."""
+        clauses: list[str] = []
+        values: list[object] = []
+        for column, value in (("sport_id", sport_id), ("coverage_level", coverage_level)):
+            if value is not None:
+                clauses.append(f"{column}=?")
+                values.append(value)
+        for field, value in (("country_code", country_code), ("gender", gender),
+                             ("age_group", age_group)):
+            if value is not None:
+                clauses.append(f"json_extract(payload_json, '$.{field}')=?")
+                values.append(value)
+        query = "SELECT COUNT(*) FROM global_competitions"
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        with self._lock:
+            return int(self._db.execute(query, values).fetchone()[0])
 
     def coverage_report(self, *, sport_id: str | None = None) -> dict[str, object]:
         """Return deterministic catalogue counts by evidence and geography dimensions.
