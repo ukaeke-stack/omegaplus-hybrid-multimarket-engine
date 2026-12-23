@@ -41,7 +41,9 @@ contract.
   New sport-scoped snapshots use the v2 feature snapshot schema.
 - Historical rows with unknown or missing sport scope must remain unresolved;
   no team-name, competition-name, provider-ID or default-based inference is
-  permitted.
+  permitted. A repeated provider match ID that mixes a scoped v3 row with an
+  unscoped legacy v2 row is rejected as ambiguous rather than treated as two
+  distinct fixtures.
 
 ## Current limitations
 
