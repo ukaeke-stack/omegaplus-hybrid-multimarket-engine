@@ -121,7 +121,7 @@ def build_v2_feature_dataset(
     *,
     team_mapping: TeamMapping | None = None,
     window: int = 5,
-    availability_evidence: Mapping[str, AvailabilityEvidence] | None = None,
+    availability_evidence: Mapping[str | tuple[str, str], AvailabilityEvidence] | None = None,
     training_cutoff_utc: datetime | None = None,
 ) -> FeatureDataset:
     """Build leakage-safe rolling examples with bounded per-team histories.
@@ -141,8 +141,6 @@ def build_v2_feature_dataset(
     if isinstance(window, bool) or not isinstance(window, int) or window < 1:
         raise ValueError("window must be a positive integer")
     strict_mode = availability_evidence is not None or training_cutoff_utc is not None
-    if strict_mode and len({row.match_id for row in records}) != len(records):
-        raise ValueError("strict availability evidence is not sport-scoped; duplicate match IDs across sports are unsafe")
     if strict_mode and (availability_evidence is None or training_cutoff_utc is None):
         raise ValueError("availability_evidence and training_cutoff_utc must be supplied together")
     if strict_mode and not isinstance(availability_evidence, Mapping):
@@ -157,8 +155,11 @@ def build_v2_feature_dataset(
         for key, evidence in availability_evidence.items():
             if not isinstance(evidence, AvailabilityEvidence):
                 raise ValueError("availability_evidence values must be AvailabilityEvidence records")
-            if key != evidence.match_id:
-                raise ValueError("availability evidence mapping key must equal evidence.match_id")
+            if isinstance(key, tuple):
+                if len(key) != 2 or key != (evidence.sport_id, evidence.match_id):
+                    raise ValueError("sport-scoped availability key must equal (evidence.sport_id, evidence.match_id)")
+            elif key != evidence.match_id or evidence.sport_id is not None:
+                raise ValueError("legacy availability key requires matching unscoped evidence")
             if evidence.subject != "result":
                 raise ValueError("feature history requires result availability evidence")
 
@@ -179,10 +180,17 @@ def build_v2_feature_dataset(
     def valid_result_evidence(source: CanonicalMatchV2 | CanonicalMatchV3) -> AvailabilityEvidence | None:
         if not strict_mode:
             return None
-        item = availability_evidence.get(source.match_id)
+        sport_id = getattr(source, "sport_id", None)
+        if sport_id is not None:
+            item = availability_evidence.get((sport_id, source.match_id))
+            if item is None or item.sport_id != sport_id:
+                return None
+        else:
+            item = availability_evidence.get(source.match_id)
         if (
             item is None
             or item.match_id != source.match_id
+            or item.sport_id != sport_id
             or item.availability_bound_at_utc is None
             or item.availability_bound_at_utc <= source.kickoff_utc
             or not _verified_result_matches_record(item, source)
