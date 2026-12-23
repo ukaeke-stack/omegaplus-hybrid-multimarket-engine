@@ -232,3 +232,31 @@ def test_same_settlement_id_can_be_reused_in_a_different_sport():
         "acct-a", "over_2_5", "champion", sport_id="basketball"
     )) == 1
     ledger.close()
+
+
+def test_unscoped_forecast_and_binding_reads_fail_closed_on_cross_sport_id_collision():
+    ledger = AccountScopedForecastLedger()
+    for sport in ("football", "basketball"):
+        ledger.record_published_forecast(
+            "acct-a", "over_2_5", "champion", "reused-forecast",
+            "2026-12-17T08:00:00Z", {"market_id": "over_2_5"},
+            sport_id=sport,
+        )
+        ledger.record_fixture_binding(
+            "acct-a", "reused-forecast", canonical_match_id="fixture-1",
+            competition="League One", home_team="Alpha", away_team="Beta",
+            kickoff_utc=KICKOFF.isoformat(), mapping_provenance="reviewed",
+            reviewed_by="reviewer", bound_at_utc="2026-12-17T08:01:00Z",
+            sport_id=sport,
+        )
+    with pytest.raises(ValueError, match="sport_id is required"):
+        ledger.get_published_forecast_for_account("acct-a", "reused-forecast")
+    with pytest.raises(ValueError, match="sport_id is required"):
+        ledger.get_fixture_binding_for_account("acct-a", "reused-forecast")
+    assert ledger.get_published_forecast_for_account(
+        "acct-a", "reused-forecast", sport_id="football"
+    )["sport_id"] == "football"
+    assert ledger.get_fixture_binding_for_account(
+        "acct-a", "reused-forecast", sport_id="basketball"
+    )["sport_id"] == "basketball"
+    ledger.close()
