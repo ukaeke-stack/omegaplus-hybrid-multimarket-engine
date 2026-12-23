@@ -275,6 +275,36 @@ class CompetitionRegistryStore:
                             "coverage_level": row["coverage_level"]})
         return results
 
+    def coverage_report(self, *, sport_id: str | None = None) -> dict[str, object]:
+        """Return deterministic catalogue counts by evidence and geography dimensions.
+
+        Counts describe registry records only. They are not fixture totals,
+        provider entitlement, historical completeness or model-readiness claims.
+        """
+        competitions = self.list_competitions(sport_id=sport_id)
+        def counts(field: str, *, nested: str | None = None) -> dict[str, int]:
+            result: dict[str, int] = {}
+            for item in competitions:
+                value = item.get(field)
+                if nested is not None and isinstance(value, dict):
+                    value = value.get(nested)
+                key = str(value) if value not in (None, "") else "unspecified"
+                result[key] = result.get(key, 0) + 1
+            return dict(sorted(result.items()))
+
+        return {
+            "sport_filter": sport_id,
+            "total_competitions": len(competitions),
+            "by_sport": counts("sport_id"),
+            "by_country": counts("country_code"),
+            "by_gender": counts("gender"),
+            "by_age_group": counts("age_group"),
+            "by_scope": counts("scope"),
+            "by_coverage_level": counts("coverage_level"),
+            "by_competition_type": counts("competition_type"),
+            "interpretation": "catalogue_counts_only_not_prediction_readiness",
+        }
+
     def list_seasons(self, sport_id: str, competition_id: str) -> list[dict[str, object]]:
         with self._lock:
             rows = self._db.execute(
