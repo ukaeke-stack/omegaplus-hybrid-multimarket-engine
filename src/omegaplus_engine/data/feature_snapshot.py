@@ -140,7 +140,9 @@ def build_feature_value_snapshot(
         else:
             identity = (match_id,)
         if identity in seen_ids:
-            raise ValueError(f"duplicate feature snapshot identity: {identity}")
+            if scope_enabled:
+                raise ValueError(f"duplicate (sport_id, match_id) identity: {identity}")
+            raise ValueError(f"duplicate match_id in feature snapshot: {match_id}")
         seen_ids.add(identity)
         if not isinstance(features, Mapping) or not features:
             raise ValueError(f"examples[{index}].features must be a non-empty mapping")
@@ -243,7 +245,9 @@ def verify_feature_value_snapshot(
         else:
             identity = (match_id,)
         if identity in seen_ids:
-            raise ValueError(f"duplicate feature snapshot identity: {identity}")
+            if scoped_schema:
+                raise ValueError(f"duplicate (sport_id, match_id) identity: {identity}")
+            raise ValueError(f"duplicate match_id in feature snapshot: {match_id}")
         seen_ids.add(identity)
         kickoff_text = row["kickoff_utc"]
         if not isinstance(kickoff_text, str):
