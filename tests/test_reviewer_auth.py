@@ -363,3 +363,59 @@ def test_session_timestamp_accepts_zero_and_numeric_epoch_values():
         assert store.authenticate_session(token, now_epoch=2) is None
     finally:
         store.close()
+
+def test_audit_events_can_be_read_through_admin_session_only():
+    store = ReviewerAccountStore()
+    try:
+        admin = store.bootstrap_admin("root-admin", "root-admin-unique-passphrase")
+        reviewer = store.create_account(
+            "reviewer-01", "long-and-unique-passphrase", "reviewer",
+            provisioned_by=admin,
+        )
+        admin_token = store.create_session(admin, now_epoch=3000)
+        reviewer_token = store.create_session(reviewer, now_epoch=3000)
+
+        events = store.audit_events_with_session(admin_token, now_epoch=3001)
+        assert events
+        assert events[0]["event_type"] == "session_created"
+
+        with pytest.raises(ReviewerAuthenticationError, match="permission denied"):
+            store.audit_events_with_session(reviewer_token, now_epoch=3001)
+
+        assert store.revoke_session(admin_token, now_epoch=3002) is True
+        with pytest.raises(ReviewerAuthenticationError, match="invalid, expired or revoked"):
+            store.audit_events_with_session(admin_token, now_epoch=3003)
+    finally:
+        store.close()
+
+
+def test_audit_session_read_rechecks_current_admin_role_and_expiry():
+    store = ReviewerAccountStore()
+    try:
+        admin = store.bootstrap_admin("root-admin", "root-admin-unique-passphrase")
+        second = store.create_account(
+            "second-admin", "second-admin-unique-passphrase", "admin",
+            provisioned_by=admin,
+        )
+        token = store.create_session(admin, ttl_seconds=60, now_epoch=4000)
+
+        with pytest.raises(ReviewerAuthenticationError, match="invalid, expired or revoked"):
+            store.audit_events_with_session(token, now_epoch=4060)
+
+        token = store.create_session(admin, now_epoch=5000)
+        store.set_active("root-admin", False, actor=second)
+        with pytest.raises(ReviewerAuthenticationError, match="invalid, expired or revoked"):
+            store.audit_events_with_session(token, now_epoch=5001)
+    finally:
+        store.close()
+
+
+def test_audit_session_rejects_invalid_limits():
+    store = ReviewerAccountStore()
+    try:
+        admin = store.bootstrap_admin("root-admin", "root-admin-unique-passphrase")
+        token = store.create_session(admin, now_epoch=6000)
+        with pytest.raises(ValueError, match="limit"):
+            store.audit_events_with_session(token, limit=1001, now_epoch=6001)
+    finally:
+        store.close()
