@@ -301,6 +301,7 @@ def test_composite_sport_identity_allows_same_account_forecast_id_in_two_sports(
         ]
         assert primary_key == ["account_id", "sport_id", "forecast_id"]
         assert ledger.sport_scope_audit()["release_ready"] is True
+        assert ledger._db.execute("PRAGMA foreign_key_check").fetchall() == []
     finally:
         ledger.close()
 
@@ -334,6 +335,41 @@ def test_legacy_unscoped_forecast_identity_remains_unique_after_key_migration(tm
                    VALUES (?, NULL, ?, ?, ?, ?, ?, ?)""",
                 ("acct-a", "over_2_5", "candidate", "legacy-id",
                  "2026-12-17T08:01:00Z", "{}", "different"),
+            )
+    finally:
+        ledger.close()
+
+
+def test_cross_sport_forecast_pagination_uses_composite_cursor():
+    ledger = AccountScopedForecastLedger()
+    try:
+        for sport in ("football", "basketball", "tennis"):
+            for index in range(2):
+                ledger.record_published_forecast(
+                    "acct-a", "market", "candidate", f"same-{index}",
+                    f"2026-12-17T08:0{index}:00Z",
+                    {"sport": sport, "index": index}, sport_id=sport,
+                )
+        first = ledger.list_forecasts_page_for_account(
+            "acct-a", "market", "candidate", limit=2
+        )
+        assert [(x["sport_id"], x["forecast_id"]) for x in first["items"]] == [
+            ("basketball", "same-0"), ("basketball", "same-1")
+        ]
+        second = ledger.list_forecasts_page_for_account(
+            "acct-a", "market", "candidate", limit=2, cursor=first["next_cursor"]
+        )
+        assert [(x["sport_id"], x["forecast_id"]) for x in second["items"]] == [
+            ("football", "same-0"), ("football", "same-1")
+        ]
+        filtered = ledger.list_forecasts_page_for_account(
+            "acct-a", "market", "candidate", limit=1, sport_id="tennis"
+        )
+        assert [x["forecast_id"] for x in filtered["items"]] == ["same-0"]
+        with pytest.raises(ValueError, match="sport filter"):
+            ledger.list_forecasts_page_for_account(
+                "acct-a", "market", "candidate", limit=1,
+                cursor=filtered["next_cursor"], sport_id="football",
             )
     finally:
         ledger.close()
