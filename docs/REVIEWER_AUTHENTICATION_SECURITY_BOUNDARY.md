@@ -43,6 +43,8 @@ Do not expose the lower-level `reviewer_id`-accepting review helper to a network
 - A session-authorized, bounded provider-candidate listing service enforces `identity_candidates:read` and supports cursor-style pagination scoped to provider, sport and provider namespace. It remains an application service, not an exposed HTTP route.
 - Provider identity approval has a transport-neutral session entry point. It rejects expired, revoked and deactivated sessions and derives reviewer identity from the current stored account.
 - Audit retrieval now has a session-based application-service method. It resolves a live session and rechecks current administrator permission before returning events; viewer and reviewer roles cannot read the audit trail.
+- Session resolution and audit authorization/read now share a SQLite read transaction, preventing a concurrent revocation or role change on another connection from slipping between those checks.
+- Candidate pagination now reports an explicit `has_more` flag and only returns a continuation cursor when another scoped candidate actually exists; an exactly full final page no longer advertises an empty follow-up page.
 - Regression coverage includes candidate pagination, namespace isolation, session expiry and revocation, audit permission denial, and administrator deactivation.
 - HTTP cookie parsing, CSRF validation, rate limiting and route exposure remain unimplemented.
 - The reviewer authentication test suite also covers one-time and concurrent bootstrap, password validation, role permissions, forged/foreign principals, disabled-account denial, stale-principal revocation, last-administrator protection, append-only audit triggers and opaque session invalidation.
