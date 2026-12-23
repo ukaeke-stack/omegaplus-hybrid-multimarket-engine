@@ -205,3 +205,24 @@ The sport catalogue is not a provider integration, data acquisition licence,
 trained model, forecast, market recommendation or promise of launch timing.
 No basketball, tennis or other non-football forecast may be issued merely
 because its sport appears in the catalogue.
+
+
+### Sport-scoped market contract
+
+The sport catalogue is connected to market definitions through
+`omegaplus_engine.sports.market_binding`. A binding must name a registered
+sport and a market family declared by that sport. Where an exact market ID is
+provided, it must resolve in the football market catalogue and its family must
+match exactly. Football market IDs cannot be reused as identifiers for another
+sport.
+
+A binding is forecast-enabled only when both the sport and the exact market
+are in research status. Family-only bindings for future sports remain planned.
+This deliberately separates a future sport's market-family vocabulary from
+an implemented, evaluated market definition.
+
+Line-based shot markets require an explicit finite offer-level decimal line.
+Binary floating-point values, booleans, NaN and infinity are rejected. The
+line is part of the binding rather than hard-coded into a generic sport or
+market family. Provider event definitions and settlement rules remain separate
+evidence requirements; a valid binding does not imply a feed or model exists.
