@@ -167,9 +167,16 @@ def list_provider_entity_candidates_with_session(
         after_candidate_id=after_candidate_id,
         limit=limit,
     )
-    next_after = items[-1]["candidate_id"] if len(items) == limit and items else None
+    has_more = bool(items) and candidate_store.has_candidates_after(
+        provider_id=provider_id,
+        sport_id=sport_id,
+        provider_namespace=provider_namespace,
+        after_candidate_id=int(items[-1]["candidate_id"]),
+    )
+    next_after = int(items[-1]["candidate_id"]) if has_more else None
     return {
         "items": items,
         "count": len(items),
+        "has_more": has_more,
         "next_after_candidate_id": next_after,
     }
