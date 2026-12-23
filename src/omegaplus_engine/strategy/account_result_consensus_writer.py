@@ -35,6 +35,8 @@ class AccountBoundResultConsensusWriter:
             raise PermissionError("forecast has unresolved sport identity")
         if binding["sport_id"] != sport_id:
             raise PermissionError("reviewed fixture binding sport does not match forecast")
+        if getattr(record, "sport_id", None) != sport_id:
+            raise PermissionError("authenticated result sport does not match published forecast")
         market = forecast["market_id"]
         if market != "over_2_5":
             raise PermissionError("settlement writer only supports over_2_5")
