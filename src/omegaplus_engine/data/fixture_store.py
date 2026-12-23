@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 
 from omegaplus_engine.data.provider_authorization import ProviderAuthorization
+from omegaplus_engine.sports.catalog import get_sport
 import sqlite3
 import threading
 
@@ -22,6 +23,7 @@ class FixtureRecord:
     status: str
     source: str
     retrieved_at_utc: datetime
+    sport_id: str = "football"
 
 
 def _timestamp(value: datetime, field: str) -> str:
@@ -43,6 +45,7 @@ class CanonicalFixtureStore:
             CREATE TABLE IF NOT EXISTS fixture_observations (
                 observation_id INTEGER PRIMARY KEY AUTOINCREMENT,
                 fixture_id TEXT NOT NULL,
+                sport_id TEXT NOT NULL DEFAULT 'football',
                 kickoff_utc TEXT NOT NULL,
                 competition TEXT NOT NULL,
                 home_team TEXT NOT NULL,
@@ -91,6 +94,8 @@ class CanonicalFixtureStore:
                 BEGIN SELECT RAISE(ABORT, 'fixture ingestion runs are append-only'); END;
         """)
         columns = {row[1] for row in self._db.execute("PRAGMA table_info(fixture_observations)").fetchall()}
+        if "sport_id" not in columns:
+            self._db.execute("ALTER TABLE fixture_observations ADD COLUMN sport_id TEXT NOT NULL DEFAULT 'football'")
         for name in ("approval_reference", "rights_review_reference", "authorization_valid_from_utc", "authorization_valid_until_utc", "terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint", "approved_competitions_json", "permitted_purposes_json"):
             if name not in columns:
                 self._db.execute("ALTER TABLE fixture_observations ADD COLUMN " + name + " TEXT")
@@ -99,7 +104,8 @@ class CanonicalFixtureStore:
         if not isinstance(record, FixtureRecord):
             raise ValueError("record must be a FixtureRecord")
         fields = ("fixture_id", "competition", "home_team", "away_team", "status", "source")
-        payload = {}
+        get_sport(record.sport_id)
+        payload = {"sport_id": record.sport_id}
         for field in fields:
             value = getattr(record, field)
             if not isinstance(value, str) or not value.strip():
@@ -131,13 +137,13 @@ class CanonicalFixtureStore:
         with self._lock:
             cur = self._db.execute(
                 """INSERT OR IGNORE INTO fixture_observations
-                (fixture_id,kickoff_utc,competition,home_team,away_team,status,source,
+                (fixture_id,sport_id,kickoff_utc,competition,home_team,away_team,status,source,
                  retrieved_at_utc,fingerprint,approval_reference,rights_review_reference,
                  authorization_valid_from_utc,authorization_valid_until_utc,
                  terms_version,reviewer_id,reviewed_at_utc,authorization_fingerprint,
                  approved_competitions_json,permitted_purposes_json)
-                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (payload["fixture_id"],payload["kickoff_utc"],payload["competition"],
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (payload["fixture_id"],payload["sport_id"],payload["kickoff_utc"],payload["competition"],
                  payload["home_team"],payload["away_team"],payload["status"],payload["source"],
                  payload["retrieved_at_utc"],fingerprint,payload.get("approval_reference"),
                  payload.get("rights_review_reference"),payload.get("authorization_valid_from_utc"),
@@ -156,11 +162,12 @@ class CanonicalFixtureStore:
             "fingerprint": fingerprint,
         }
 
-    def observations_for_fixture(self, fixture_id: str) -> list[dict[str, object]]:
+    def observations_for_fixture(self, fixture_id: str, *, sport_id: str = "football") -> list[dict[str, object]]:
+        get_sport(sport_id)
         with self._lock:
             rows = self._db.execute(
-                "SELECT * FROM fixture_observations WHERE fixture_id=? ORDER BY retrieved_at_utc, observation_id",
-                (fixture_id,),
+                "SELECT * FROM fixture_observations WHERE fixture_id=? AND sport_id=? ORDER BY retrieved_at_utc, observation_id",
+                (fixture_id, sport_id),
             ).fetchall()
         return [dict(row) for row in rows]
 
@@ -168,7 +175,7 @@ class CanonicalFixtureStore:
         """Return a stable snapshot of all observations for read-only auditing."""
         with self._lock:
             rows = self._db.execute(
-                "SELECT * FROM fixture_observations ORDER BY fixture_id, retrieved_at_utc, observation_id"
+                "SELECT * FROM fixture_observations ORDER BY sport_id, fixture_id, retrieved_at_utc, observation_id"
             ).fetchall()
         return [dict(row) for row in rows]
 
