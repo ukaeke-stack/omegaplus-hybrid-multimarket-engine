@@ -23,7 +23,7 @@ The read-only SQLite schema audit reports domain tables with explicit sport scop
 5. Introduce a required sport key at ingestion boundaries before enabling a second sport.
 6. Keep unresolved rows quarantined and excluded from cross-sport forecasts and settlement.
 7. Re-run the audit and compare its JSON artifact before and after each migration.
-8. Use `--strict` to fail the audit command when domain tables are legacy-unscoped or have nullable, null/blank, or unknown sport scope. The catalogue check establishes identifier recognition only; planned sports are not thereby operational.
+8. Use `--strict` to fail the audit command when domain tables are legacy-unscoped, have nullable, null/blank, or unknown sport scope, or retain a football-only default. A football default is not an explicit multi-sport ingestion contract. The catalogue check establishes identifier recognition only; planned sports are not thereby operational.
 
 ## Release gate
 
