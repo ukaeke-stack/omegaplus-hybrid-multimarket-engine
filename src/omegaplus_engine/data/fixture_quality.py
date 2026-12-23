@@ -46,7 +46,7 @@ def audit_fixture_observations(
 
     rows = list(observations)
     findings: list[dict[str, Any]] = []
-    by_fixture: dict[str, list[tuple[int, Mapping[str, Any]]]] = defaultdict(list)
+    by_fixture: dict[tuple[str | None, str], list[tuple[int, Mapping[str, Any]]]] = defaultdict(list)
     seen_fingerprints: set[str] = set()
 
     for index, row in enumerate(rows):
@@ -60,7 +60,10 @@ def audit_fixture_observations(
             })
             continue
         fixture_id = str(row["fixture_id"])
-        by_fixture[fixture_id].append((index, row))
+        raw_sport_id = row.get("sport_id")
+        sport_id = raw_sport_id.strip() if isinstance(raw_sport_id, str) and raw_sport_id.strip() else None
+        fixture_key = (sport_id, fixture_id)
+        by_fixture[fixture_key].append((index, row))
         fingerprint = str(row["fingerprint"])
         if fingerprint in seen_fingerprints:
             findings.append({
@@ -89,7 +92,7 @@ def audit_fixture_observations(
             })
 
     tolerance_seconds = kickoff_tolerance_minutes * 60
-    for fixture_id, fixture_rows in sorted(by_fixture.items()):
+    for (sport_id, fixture_id), fixture_rows in sorted(by_fixture.items(), key=lambda item: ((item[0][0] or ""), item[0][1])):
         times = [
             _parse_timestamp(row["kickoff_utc"])
             for _, row in fixture_rows
@@ -100,6 +103,7 @@ def audit_fixture_observations(
             if spread > tolerance_seconds:
                 findings.append({
                     "code": "kickoff_time_conflict",
+                    "sport_id": sport_id,
                     "fixture_id": fixture_id,
                     "spread_seconds": int(spread),
                     "observation_count": len(fixture_rows),
@@ -116,6 +120,7 @@ def audit_fixture_observations(
             if len(normalized_values) > 1:
                 findings.append({
                     "code": "fixture_identity_field_conflict",
+                    "sport_id": sport_id,
                     "fixture_id": fixture_id,
                     "field": field,
                     "distinct_values": sorted(normalized_values),
