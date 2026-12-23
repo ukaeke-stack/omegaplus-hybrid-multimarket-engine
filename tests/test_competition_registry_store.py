@@ -194,3 +194,27 @@ def test_registry_filter_query_plan_uses_expression_index(field, value, index_na
     )
     assert index_name in plan
     store.close()
+
+def test_registry_health_report_confirms_sqlite_capabilities_and_integrity():
+    store = CompetitionRegistryStore()
+    report = store.health_report()
+    assert report["status"] == "healthy"
+    assert report["checks"] == {
+        "foreign_keys_enabled": True,
+        "json_extract_available": True,
+        "quick_check_ok": True,
+        "required_indexes_present": True,
+    }
+    assert report["missing_indexes"] == []
+    assert report["interpretation"] == (
+        "sqlite_store_diagnostics_only_not_production_readiness"
+    )
+    store.close()
+
+
+def test_file_backed_registry_health_report_reports_wal_mode(tmp_path):
+    store = CompetitionRegistryStore(tmp_path / "health.db")
+    report = store.health_report()
+    assert report["status"] == "healthy"
+    assert report["journal_mode"] == "wal"
+    store.close()
