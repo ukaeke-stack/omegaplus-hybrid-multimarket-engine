@@ -131,3 +131,31 @@ def test_coverage_report_counts_registry_dimensions_without_claiming_readiness()
     assert report["by_coverage_level"] == {"discovered": 1, "registered": 1}
     assert report["interpretation"] == "catalogue_counts_only_not_prediction_readiness"
     assert store.coverage_report(sport_id="basketball")["total_competitions"] == 0
+
+
+
+def test_registry_filters_apply_combined_sql_predicates_without_cross_sport_leaks():
+    store = CompetitionRegistryStore()
+    store.register(_competition())
+    store.register(CompetitionIdentity(
+        competition_id="football:ng:women-youth", sport_id="football",
+        name="Women's Youth League", competition_type="league", scope="domestic",
+        country_code="NG", country_name="Nigeria", gender="women", age_group="youth",
+    ))
+    store.register(_competition(
+        sport_id="basketball", competition_id="basketball:ng:league",
+        provider_id="basketball-1",
+    ))
+
+    selected = store.list_competitions(
+        sport_id="football", country_code="NG", gender="men",
+        age_group="senior", coverage_level="discovered",
+    )
+    assert [item["competition_id"] for item in selected] == ["football:ng:npfl"]
+    assert store.list_competitions(
+        sport_id="football", country_code="NG", gender="women", age_group="youth"
+    )[0]["competition_id"] == "football:ng:women-youth"
+    assert store.list_competitions(
+        sport_id="basketball", country_code="NG"
+    )[0]["competition_id"] == "basketball:ng:league"
+    store.close()
