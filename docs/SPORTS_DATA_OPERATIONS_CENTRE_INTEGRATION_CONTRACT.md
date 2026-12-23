@@ -146,3 +146,24 @@ Passing one stage never implies later stages. Research eligibility is not live-s
 - Poll failures, partial ingestion, quarantines and late observations remain auditable.
 - No historical row becomes training-eligible solely because a parser accepts it or a retrieval timestamp exists.
 - No UI action can start/stop collectors, modify provider credentials or grant research/live eligibility in this read-only phase.
+
+
+## Implemented status-normalization primitive
+
+The branch now includes `omegaplus_engine.operations.status.StatusObservation` and
+`render_status_observation`. This is a pure normalization contract for future
+authoritative integrations; it does not query providers, workers or databases.
+
+The primitive requires a named source, non-empty explicit scope, a timezone-aware
+observation timestamp and a positive integer freshness threshold. Runtime
+`healthy`, `degraded` and `failed` claims require an evidence reference.
+Telemetry-bearing observations become `stale` only when their age exceeds the
+declared threshold; the original reported status remains available separately.
+Configuration states such as `disabled` and `not_configured` are not mislabeled
+as stale. Timestamps are emitted in UTC, and observations more than 60 seconds
+in the future are rejected.
+
+This primitive is not yet wired to a real telemetry source or the browser
+administration console. It must not be used to create placeholder provider or
+collector rows. Tests cover provenance requirements, freshness boundaries,
+timezone normalization, future clock skew, invalid scope and status values.
