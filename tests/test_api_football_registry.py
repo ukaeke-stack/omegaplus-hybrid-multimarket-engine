@@ -95,3 +95,54 @@ def test_adapter_keeps_distinct_gender_age_competitions_separate():
         scope="domestic",
     )
     assert len({mens.competition_id, womens.competition_id, youth.competition_id}) == 3
+
+
+def test_catalogue_ingestion_persists_only_explicitly_classified_competitions():
+    from omegaplus_engine.data.api_football_registry import ingest_api_football_catalogue
+
+    first = sample()
+    second = Competition(
+        provider_league_id=1000, name="National Cup", competition_type="Cup",
+        country="Nigeria", country_code="NG", seasons=(2025,), current_season=2025,
+    )
+    store = CompetitionRegistryStore()
+    classifications = {
+        999: {"gender": "men", "age_group": "senior", "scope": "domestic"},
+        1000: {"gender": "women", "age_group": "senior", "scope": "domestic"},
+    }
+    result = ingest_api_football_catalogue(
+        [first, second], store=store, retrieved_at_utc=NOW,
+        classifications_by_provider_id=classifications,
+    )
+    assert result["competitions_registered"] == 2
+    assert result["season_records_processed"] == 3
+    assert result["prediction_readiness"] == "not_established"
+    assert len(store.list_competitions(sport_id="football")) == 2
+    assert len(store.list_seasons("football", "football:ng:league:men:senior:premier-league")) == 2
+    # Replaying the same provider catalogue is idempotent.
+    replay = ingest_api_football_catalogue(
+        [first, second], store=store, retrieved_at_utc=NOW,
+        classifications_by_provider_id=classifications,
+    )
+    assert replay["competitions_already_present"] == 2
+    store.close()
+
+
+def test_catalogue_ingestion_prevalidates_all_classifications_before_writing():
+    from omegaplus_engine.data.api_football_registry import ingest_api_football_catalogue
+
+    store = CompetitionRegistryStore()
+    with pytest.raises(ValueError, match="classification missing"):
+        ingest_api_football_catalogue(
+            [sample(), Competition(
+                provider_league_id=1000, name="National Cup", competition_type="Cup",
+                country="Nigeria", country_code="NG", seasons=(2025,), current_season=2025,
+            )],
+            store=store,
+            retrieved_at_utc=NOW,
+            classifications_by_provider_id={
+                999: {"gender": "men", "age_group": "senior", "scope": "domestic"},
+            },
+        )
+    assert store.list_competitions() == []
+    store.close()
