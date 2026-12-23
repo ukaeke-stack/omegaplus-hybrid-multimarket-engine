@@ -265,6 +265,56 @@ class CompetitionRegistryStore:
             "season_records_already_present": seasons_existing,
         }
 
+    def health_report(self) -> dict[str, object]:
+        """Return read-only SQLite capability and integrity diagnostics.
+
+        This is an operational diagnostic, not a production-readiness approval.
+        It deliberately does not expose database paths or connection secrets.
+        """
+        with self._lock:
+            foreign_keys_enabled = bool(
+                self._db.execute("PRAGMA foreign_keys").fetchone()[0]
+            )
+            journal_mode = str(
+                self._db.execute("PRAGMA journal_mode").fetchone()[0]
+            ).lower()
+            quick_check = str(
+                self._db.execute("PRAGMA quick_check").fetchone()[0]
+            )
+            try:
+                json_extract_available = (
+                    self._db.execute("SELECT json_extract('{\\"probe\\":1}', '$.probe')").fetchone()[0]
+                    == 1
+                )
+            except sqlite3.DatabaseError:
+                json_extract_available = False
+            indexes = {
+                str(row["name"])
+                for row in self._db.execute(
+                    "PRAGMA index_list('global_competitions')"
+                ).fetchall()
+            }
+        required_indexes = {
+            "idx_global_competitions_country",
+            "idx_global_competitions_gender",
+            "idx_global_competitions_age_group",
+            "idx_competition_crosswalk_canonical",
+        }
+        missing_indexes = sorted(required_indexes - indexes)
+        checks = {
+            "foreign_keys_enabled": foreign_keys_enabled,
+            "json_extract_available": json_extract_available,
+            "quick_check_ok": quick_check == "ok",
+            "required_indexes_present": not missing_indexes,
+        }
+        return {
+            "status": "healthy" if all(checks.values()) else "degraded",
+            "checks": checks,
+            "journal_mode": journal_mode,
+            "missing_indexes": missing_indexes,
+            "interpretation": "sqlite_store_diagnostics_only_not_production_readiness",
+        }
+
     def close(self) -> None:
         with self._lock:
             self._db.close()
