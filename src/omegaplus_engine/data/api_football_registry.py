@@ -103,3 +103,72 @@ def api_football_seasons_to_canonical(
         )
         for year in item.seasons
     )
+
+
+def ingest_api_football_catalogue(
+    items: tuple[Competition, ...] | list[Competition],
+    *,
+    store,
+    retrieved_at_utc: datetime,
+    classifications_by_provider_id: dict[int, dict[str, str]],
+) -> dict[str, object]:
+    """Persist a discovered catalogue using explicit competition classifications.
+
+    All catalogue rows are converted and validated before the first write. The
+    caller must classify gender, age group and scope for every provider ID;
+    missing classifications are not inferred from names or country metadata.
+    """
+    from omegaplus_engine.data.competition_registry_store import CompetitionRegistryStore
+
+    if not isinstance(store, CompetitionRegistryStore):
+        raise TypeError("store must be a CompetitionRegistryStore")
+    if not isinstance(items, (tuple, list)):
+        raise TypeError("items must be a list or tuple of Competition records")
+    provider_ids = [item.provider_league_id for item in items]
+    if len(provider_ids) != len(set(provider_ids)):
+        raise ValueError("catalogue contains duplicate provider competition IDs")
+
+    prepared = []
+    for item in items:
+        classification = classifications_by_provider_id.get(item.provider_league_id)
+        if not isinstance(classification, dict):
+            raise ValueError(
+                f"explicit classification missing for provider competition {item.provider_league_id}"
+            )
+        required = {"gender", "age_group", "scope"}
+        if not required.issubset(classification):
+            raise ValueError(
+                f"classification for provider competition {item.provider_league_id} "
+                "must include gender, age_group and scope"
+            )
+        identity = api_football_competition_to_identity(
+            item,
+            retrieved_at_utc=retrieved_at_utc,
+            gender=classification["gender"],
+            age_group=classification["age_group"],
+            scope=classification["scope"],
+            region=classification.get("region"),
+        )
+        seasons = api_football_seasons_to_canonical(item, identity)
+        prepared.append((identity, seasons))
+
+    registered = existing = season_count = 0
+    for identity, seasons in prepared:
+        result = store.register(identity)
+        if result["status"] == "registered":
+            registered += 1
+        else:
+            existing += 1
+        for season in seasons:
+            store.add_season(season)
+            season_count += 1
+
+    return {
+        "catalogue_entries_received": len(items),
+        "competitions_registered": registered,
+        "competitions_already_present": existing,
+        "season_records_processed": season_count,
+        "coverage_level": "discovered",
+        "provider": "api-football",
+        "prediction_readiness": "not_established",
+    }
