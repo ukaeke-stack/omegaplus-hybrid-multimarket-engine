@@ -202,3 +202,24 @@ def test_prevalence_baseline_uses_competition_history_not_global_pool():
     )
     baseline = result["forecast_rows"][0]["league_prevalence"]
     assert baseline == 0.0
+
+def test_evaluator_fits_each_model_once_per_fold(monkeypatch):
+    import omegaplus_engine.strategy.evaluation as evaluation_module
+
+    original_fit = evaluation_module.fit_decayed_goal_rate_model
+    calls = []
+
+    def counted_fit(*args, **kwargs):
+        calls.append(kwargs["fit_cutoff_utc"])
+        return original_fit(*args, **kwargs)
+
+    monkeypatch.setattr(evaluation_module, "fit_decayed_goal_rate_model", counted_fit)
+    result = evaluate_rolling_origin(
+        candidate(), dataset(), folds(),
+        champion=candidate("dixon_coles_decay"),
+    )
+
+    # Two models (candidate and champion) are fitted once for each of two folds,
+    # rather than being refitted for every evaluation fixture.
+    assert len(calls) == 4
+    assert result["sample_size"] == 13
