@@ -2,13 +2,22 @@
 
 ## Status
 
-This document defines the next persistence boundary to change after the sport-scoped match observation work. It is an implementation contract, not evidence that the forecast ledger has already been migrated.
+This document defines the persistence boundary for sport-scoped forecasts and settlements. The additive nullable-column migration and a read-only unresolved/unknown-scope audit are now implemented in `AccountScopedForecastLedger`; explicit sport-required writes and database-enforced cross-table consistency remain unfinished.
 
 ## Existing boundary
 
 The account forecast ledger currently scopes forecast identifiers by account and stores a market identifier, candidate identifier, publication timestamp and immutable payload. Fixture bindings and verified settlements are also account-scoped. Account isolation is not sport isolation: the schema does not independently identify the sport for a forecast, fixture binding or settlement.
 
 The current prediction request and prediction value contracts identify a match and market but do not carry a sport identifier. The market catalogue is shared and does not establish that every market is supported by every sport.
+
+## Implemented migration increment
+
+- Added nullable `sport_id` columns to published forecasts, fixture bindings and verified settlements.
+- Existing records are preserved with `sport_id = NULL`; no football inference or payload rewrite occurs.
+- Added account/sport/forecast lookup indexes and a read-only audit reporting unresolved and unregistered sport identifiers.
+- Added regression coverage for opening a pre-migration database, preserving its forecast payload and identifying its unresolved scope.
+- The legacy primary key remains account + forecast ID in this increment. It therefore does not yet permit the same forecast ID to be reused by one account across different sports.
+- New write APIs do not yet require sport identity, and cross-table sport consistency is not yet enforced. This migration is preparatory, not a multi-sport publication release gate.
 
 ## Required target contract
 
