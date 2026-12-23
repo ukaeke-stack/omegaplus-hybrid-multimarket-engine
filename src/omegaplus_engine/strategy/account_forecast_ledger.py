@@ -198,6 +198,8 @@ class AccountScopedForecastLedger:
             CREATE UNIQUE INDEX idx_published_forecasts_legacy_identity
                 ON published_forecasts(account_id, forecast_id)
                 WHERE sport_id IS NULL;
+            CREATE INDEX idx_published_forecasts_account_sport_market_candidate
+                ON published_forecasts(account_id, sport_id, market_id, candidate_id, forecast_id);
 
             CREATE TABLE fixture_bindings (
                 account_id TEXT NOT NULL,
@@ -223,6 +225,8 @@ class AccountScopedForecastLedger:
             CREATE UNIQUE INDEX idx_fixture_bindings_legacy_identity
                 ON fixture_bindings(account_id, forecast_id)
                 WHERE sport_id IS NULL;
+            CREATE INDEX idx_fixture_bindings_account_sport_forecast
+                ON fixture_bindings(account_id, sport_id, forecast_id);
 
             CREATE TABLE verified_settlements (
                 account_id TEXT NOT NULL,
@@ -253,6 +257,8 @@ class AccountScopedForecastLedger:
             CREATE UNIQUE INDEX idx_verified_settlements_legacy_forecast
                 ON verified_settlements(account_id, forecast_id)
                 WHERE sport_id IS NULL;
+            CREATE INDEX idx_verified_settlements_account_sport_forecast
+                ON verified_settlements(account_id, sport_id, forecast_id);
 
             DROP TABLE verified_settlements_legacy_scope;
             DROP TABLE fixture_bindings_legacy_scope;
@@ -417,8 +423,8 @@ class AccountScopedForecastLedger:
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
         digest = hashlib.sha256(encoded.encode()).hexdigest()
         existing = self._db.execute(
-            "SELECT sport_id,market_id,candidate_id,published_at_utc,payload_sha256 FROM published_forecasts WHERE account_id=? AND forecast_id=?",
-            (account_id, forecast_id),
+            "SELECT sport_id,market_id,candidate_id,published_at_utc,payload_sha256 FROM published_forecasts WHERE account_id=? AND forecast_id=? AND sport_id=?",
+            (account_id, forecast_id, sport_id),
         ).fetchone()
         if existing:
             if (existing["sport_id"], existing["market_id"], existing["candidate_id"], existing["published_at_utc"], existing["payload_sha256"]) != (sport_id, market_id, candidate_id, published_at_utc, digest):
@@ -536,11 +542,20 @@ class AccountScopedForecastLedger:
         item["payload"] = json.loads(item.pop("payload_json"))
         return item
 
-    def get_fixture_binding_for_account(self, account_id: str, forecast_id: str):
-        row = self._db.execute(
-            "SELECT * FROM fixture_bindings WHERE account_id=? AND forecast_id=?",
-            (account_id, forecast_id),
-        ).fetchone()
+    def get_fixture_binding_for_account(
+        self, account_id: str, forecast_id: str, *, sport_id: str | None = None
+    ):
+        if sport_id is None:
+            row = self._db.execute(
+                "SELECT * FROM fixture_bindings WHERE account_id=? AND forecast_id=?",
+                (account_id, forecast_id),
+            ).fetchone()
+        else:
+            sport_id = self._required_sport_id(sport_id)
+            row = self._db.execute(
+                "SELECT * FROM fixture_bindings WHERE account_id=? AND forecast_id=? AND sport_id=?",
+                (account_id, forecast_id, sport_id),
+            ).fetchone()
         return dict(row) if row else None
 
     def record_verified_settlement(
@@ -574,7 +589,9 @@ class AccountScopedForecastLedger:
             raise ValueError("settlement sport does not match published forecast")
         if (forecast["market_id"], forecast["candidate_id"]) != (market_id, candidate_id):
             raise ValueError("settlement market or candidate does not match published forecast")
-        binding = self.get_fixture_binding_for_account(account_id, forecast_id)
+        binding = self.get_fixture_binding_for_account(
+            account_id, forecast_id, sport_id=sport_id
+        )
         if not binding or binding["canonical_match_id"] != canonical_match_id:
             raise ValueError("settlement fixture does not match reviewed account binding")
         if binding["sport_id"] != sport_id:
