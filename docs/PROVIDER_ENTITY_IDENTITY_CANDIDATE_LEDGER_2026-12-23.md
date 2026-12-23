@@ -42,3 +42,29 @@ The implementation adds tests for importer integration, three-entity extraction,
 - Candidate capture does not mean a fixture is canonicalized or eligible for model training.
 - No live API-Football call was made during this implementation session.
 - Strict historical training eligibility remains zero until kickoff and independently evidenced first-result-availability requirements are satisfied.
+
+
+## Explicit human-review service
+
+The new `provider_entity_review.py` service exposes
+`approve_provider_entity_candidate`. It requires all of the following from
+the reviewer workflow:
+
+- an existing candidate ledger ID;
+- an explicit canonical ID (never inferred from the provider display name);
+- a non-empty reviewer identity;
+- a timezone-aware review timestamp;
+- a separate review-evidence reference.
+
+The service reconstructs the provider reference from the immutable candidate
+row and writes the decision to `EntityMappingStore`. It does not update or
+delete the candidate observation. Only a `verified` mapping is resolvable.
+If a provider reference already has a different verified canonical target,
+the mapping store quarantines the conflicting review decision and preserves
+the previously active mapping.
+
+This is a backend review primitive, not yet a user-facing admin console,
+role-based access-control system, or independent authentication boundary.
+The reviewer identity is supplied by the trusted caller; production use must
+bind that value to authenticated reviewer identity and permissions before
+exposing the service over an API.
