@@ -134,6 +134,28 @@ class ProviderEntityCandidateStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def has_candidates_after(
+        self, *, provider_id: str, sport_id: str, provider_namespace: str,
+        after_candidate_id: int,
+    ) -> bool:
+        """Check whether another candidate exists after a scoped cursor."""
+        for field, value in (("provider_id", provider_id), ("sport_id", sport_id),
+                             ("provider_namespace", provider_namespace)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{field} must be non-empty")
+        if (isinstance(after_candidate_id, bool) or not isinstance(after_candidate_id, int)
+                or after_candidate_id < 0):
+            raise ValueError("after_candidate_id must be a non-negative integer")
+        with self._lock:
+            row = self._db.execute(
+                """SELECT 1 FROM provider_entity_candidates
+                   WHERE provider_id=? AND sport_id=? AND provider_namespace=?
+                     AND candidate_id>? LIMIT 1""",
+                (provider_id.strip(), sport_id.strip(), provider_namespace.strip(),
+                 after_candidate_id),
+            ).fetchone()
+        return row is not None
+
     def candidates_for_provider(self, reference: ProviderEntityReference) -> list[dict[str, object]]:
         if not isinstance(reference, ProviderEntityReference):
             raise TypeError("reference must be a ProviderEntityReference")
