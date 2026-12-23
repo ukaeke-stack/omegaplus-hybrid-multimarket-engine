@@ -82,11 +82,11 @@ def test_adapter_rejects_naive_retrieval_timestamp():
 
 
 def test_adapter_keeps_distinct_gender_age_competitions_separate():
-    men's = api_football_competition_to_identity(
+    mens = api_football_competition_to_identity(
         sample(), retrieved_at_utc=NOW, gender="men", age_group="senior",
         scope="domestic",
     )
-    women's = api_football_competition_to_identity(
+    womens = api_football_competition_to_identity(
         sample(), retrieved_at_utc=NOW, gender="women", age_group="senior",
         scope="domestic",
     )
@@ -94,4 +94,4 @@ def test_adapter_keeps_distinct_gender_age_competitions_separate():
         sample(), retrieved_at_utc=NOW, gender="men", age_group="youth",
         scope="domestic",
     )
-    assert len({men's.competition_id, women's.competition_id, youth.competition_id}) == 3
+    assert len({mens.competition_id, womens.competition_id, youth.competition_id}) == 3
