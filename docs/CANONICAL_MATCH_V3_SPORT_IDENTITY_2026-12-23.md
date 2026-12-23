@@ -45,10 +45,12 @@ contract.
 
 ## Current limitations
 
-- The existing availability-evidence record is keyed by match ID rather than
-  the composite sport identity. Strict chronological feature generation fails
-  closed if match IDs collide across sports until availability evidence is
-  upgraded to carry sport scope.
+- Availability evidence now carries optional registered `sport_id`. Canonical v3
+  feature generation requires `(sport_id, match_id)` evidence keys. Legacy v2
+  evidence remains explicitly unscoped and cannot satisfy a v3 evidence lookup.
+- Binary-market settlement keys now use `(sport_id, match_id)` for canonical
+  v3 rows; legacy v2 rows retain match-ID-only keys. The current target builder
+  remains football-only, so this does not enable non-football labels.
 - Current Over 2.5 feature and binary target builders remain football-only.
 - This work does not enable any non-football forecast, provider integration,
   market settlement, or deployment.
