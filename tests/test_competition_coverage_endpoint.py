@@ -197,6 +197,8 @@ def test_admin_console_renders_nonce_protected_ui_and_same_origin_api():
     assert captured["headers"]["Cache-Control"] == "no-store"
     assert "Competition coverage" in html
     assert "/api/v1/admin/competition-coverage?" in html
+    assert "/api/v1/admin/competition-registry-health" in html
+    assert "Registry storage diagnostics" in html
     assert "script-src 'nonce-" in csp
     assert "style-src 'nonce-" in csp
     assert "connect-src 'self'" in csp
