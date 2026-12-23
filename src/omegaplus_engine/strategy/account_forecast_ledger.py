@@ -445,33 +445,62 @@ class AccountScopedForecastLedger:
     def list_forecasts_page_for_account(
         self, account_id: str, market_id: str, candidate_id: str,
         *, limit: int = 50, cursor: str | None = None,
+        sport_id: str | None = None,
     ) -> dict[str, Any]:
         account_id = self._required(account_id, "account_id")
         market_id = self._required(market_id, "market_id")
         candidate_id = self._required(candidate_id, "candidate_id")
+        if sport_id is not None:
+            sport_id = self._required_sport_id(sport_id)
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer between 1 and 100")
-        after = None
+
+        after_sport = None
+        after_forecast = None
         if cursor is not None:
             try:
-                decoded = json.loads(base64.urlsafe_b64decode(cursor.encode() + b"=" * (-len(cursor) % 4)))
-                if set(decoded) != {"account_id", "forecast_id"} or not all(isinstance(v, str) for v in decoded.values()):
+                decoded = json.loads(
+                    base64.urlsafe_b64decode(cursor.encode() + b"=" * (-len(cursor) % 4))
+                )
+                if set(decoded) != {"account_id", "sport_id", "forecast_id"}:
                     raise ValueError
                 if decoded["account_id"] != account_id:
                     raise ValueError("cursor does not belong to this account")
-                after = decoded["forecast_id"]
+                if decoded["sport_id"] is not None and not isinstance(decoded["sport_id"], str):
+                    raise ValueError
+                if not isinstance(decoded["forecast_id"], str):
+                    raise ValueError
+                if sport_id is not None and decoded["sport_id"] != sport_id:
+                    raise ValueError("cursor does not belong to this sport filter")
+                after_sport = decoded["sport_id"]
+                after_forecast = decoded["forecast_id"]
             except ValueError as exc:
                 if "does not belong" in str(exc):
                     raise
                 raise ValueError("invalid cursor") from exc
             except Exception as exc:
                 raise ValueError("invalid cursor") from exc
-        sql = "SELECT * FROM published_forecasts WHERE account_id=? AND market_id=? AND candidate_id=?"
+
+        sql = (
+            "SELECT * FROM published_forecasts "
+            "WHERE account_id=? AND market_id=? AND candidate_id=?"
+        )
         args: list[Any] = [account_id, market_id, candidate_id]
-        if after is not None:
-            sql += " AND forecast_id > ?"
-            args.append(after)
-        sql += " ORDER BY forecast_id LIMIT ?"
+        if sport_id is not None:
+            sql += " AND sport_id=?"
+            args.append(sport_id)
+        if after_forecast is not None:
+            if sport_id is not None:
+                sql += " AND forecast_id > ?"
+                args.append(after_forecast)
+            else:
+                sql += (
+                    " AND (COALESCE(sport_id, '') > ? OR "
+                    "(COALESCE(sport_id, '') = ? AND forecast_id > ?))"
+                )
+                after_key = after_sport or ""
+                args.extend((after_key, after_key, after_forecast))
+        sql += " ORDER BY COALESCE(sport_id, ''), forecast_id LIMIT ?"
         args.append(limit + 1)
         rows = self._db.execute(sql, args).fetchall()
         has_more = len(rows) > limit
@@ -483,7 +512,14 @@ class AccountScopedForecastLedger:
             items.append(item)
         next_cursor = None
         if has_more and rows:
-            token = json.dumps({"account_id": account_id, "forecast_id": rows[-1]["forecast_id"]}, separators=(",", ":")).encode()
+            token = json.dumps(
+                {
+                    "account_id": account_id,
+                    "sport_id": rows[-1]["sport_id"],
+                    "forecast_id": rows[-1]["forecast_id"],
+                },
+                separators=(",", ":"),
+            ).encode()
             next_cursor = base64.urlsafe_b64encode(token).decode().rstrip("=")
         return {"items": items, "has_more": has_more, "next_cursor": next_cursor}
 
