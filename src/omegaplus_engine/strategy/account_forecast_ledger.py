@@ -7,6 +7,7 @@ import json
 import sqlite3
 from typing import Any
 
+from omegaplus_engine.markets.compatibility import require_research_eligible_market
 from omegaplus_engine.sports.catalog import SPORTS
 
 
@@ -426,6 +427,7 @@ class AccountScopedForecastLedger:
         candidate_id = self._required(candidate_id, "candidate_id")
         forecast_id = self._required(forecast_id, "forecast_id")
         published_at_utc = self._required(published_at_utc, "published_at_utc")
+        require_research_eligible_market(sport_id, market_id)
         if not isinstance(payload, dict):
             raise ValueError("payload must be a dictionary")
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -625,6 +627,7 @@ class AccountScopedForecastLedger:
         candidate_id = self._required(candidate_id, "candidate_id")
         canonical_match_id = self._required(canonical_match_id, "canonical_match_id")
         settled_at_utc = self._required(settled_at_utc, "settled_at_utc")
+        require_research_eligible_market(sport_id, market_id)
         if market_id != "over_2_5":
             raise ValueError("verified settlement only supports over_2_5")
         for name, value in (("home_goals", home_goals), ("away_goals", away_goals)):
