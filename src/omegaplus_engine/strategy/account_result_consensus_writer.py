@@ -30,6 +30,11 @@ class AccountBoundResultConsensusWriter:
         forecast = self.ledger.get_published_forecast_for_account(account_id, forecast_id)
         if forecast is None:
             raise PermissionError("forecast not found in requested account scope")
+        sport_id = forecast["sport_id"]
+        if not sport_id:
+            raise PermissionError("forecast has unresolved sport identity")
+        if binding["sport_id"] != sport_id:
+            raise PermissionError("reviewed fixture binding sport does not match forecast")
         market = forecast["market_id"]
         if market != "over_2_5":
             raise PermissionError("settlement writer only supports over_2_5")
@@ -52,6 +57,6 @@ class AccountBoundResultConsensusWriter:
             market_id=market, candidate_id=forecast["candidate_id"],
             canonical_match_id=record.match_id, home_goals=record.home_goals,
             away_goals=record.away_goals, outcome=outcome, settled_at_utc=settled_at_utc,
-            source_provenance=provenance,
+            source_provenance=provenance, sport_id=sport_id,
         )
         return {"status":stored["status"],"settlement_id":settlement_id,"outcome":outcome}
