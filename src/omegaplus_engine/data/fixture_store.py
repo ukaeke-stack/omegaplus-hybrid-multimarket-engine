@@ -67,8 +67,6 @@ class CanonicalFixtureStore:
             );
             CREATE INDEX IF NOT EXISTS idx_fixture_observations_id
                 ON fixture_observations(fixture_id, retrieved_at_utc);
-            CREATE INDEX IF NOT EXISTS idx_fixture_observations_sport_fixture
-                ON fixture_observations(sport_id, fixture_id, retrieved_at_utc);
             CREATE TRIGGER IF NOT EXISTS fixture_observations_no_update
                 BEFORE UPDATE ON fixture_observations
                 BEGIN SELECT RAISE(ABORT, 'fixture observations are append-only'); END;
@@ -101,6 +99,10 @@ class CanonicalFixtureStore:
         for name in ("approval_reference", "rights_review_reference", "authorization_valid_from_utc", "authorization_valid_until_utc", "terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint", "approved_competitions_json", "permitted_purposes_json"):
             if name not in columns:
                 self._db.execute("ALTER TABLE fixture_observations ADD COLUMN " + name + " TEXT")
+        self._db.execute(
+            """CREATE INDEX IF NOT EXISTS idx_fixture_observations_sport_fixture
+               ON fixture_observations(sport_id, fixture_id, retrieved_at_utc)"""
+        )
 
     def record_observation(self, record: FixtureRecord, *, authorization: ProviderAuthorization | None = None, authorized_at_utc: datetime | None = None) -> dict[str, object]:
         if not isinstance(record, FixtureRecord):
