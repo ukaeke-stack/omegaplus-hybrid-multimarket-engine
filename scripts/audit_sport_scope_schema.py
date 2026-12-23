@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import json
 import sqlite3
 from pathlib import Path
@@ -19,7 +20,9 @@ def main() -> int:
     args = parser.parse_args()
     if not args.database.is_file():
         parser.error(f"database does not exist: {args.database}")
-    with sqlite3.connect(f"file:{args.database.resolve()}?mode=ro", uri=True) as connection:
+    # as_uri() percent-encodes URI-reserved characters in valid filesystem paths.
+    database_uri = args.database.resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(database_uri, uri=True)) as connection:
         report = audit_sport_scope(connection)
     print(json.dumps(report, indent=2, sort_keys=True))
     unsafe_scope = (
