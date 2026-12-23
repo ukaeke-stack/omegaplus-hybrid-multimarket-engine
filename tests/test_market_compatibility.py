@@ -40,3 +40,10 @@ def test_unknown_sport_and_market_fail_closed():
         resolve_sport_market("bad_sport", "over_2_5")
     with pytest.raises(KeyError, match="Unknown market_id"):
         resolve_sport_market("football", "not_a_market")
+
+def test_every_catalogued_football_market_has_a_declared_football_family():
+    from omegaplus_engine.markets.catalog import list_markets
+
+    for market in list_markets():
+        capability = resolve_sport_market("football", market.market_id)
+        assert capability.family_compatible, market.market_id
