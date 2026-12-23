@@ -139,6 +139,8 @@ def create_app(
                     for key in ("sport_id", "country_code", "gender", "age_group", "coverage_level")
                     if key in query
                 }
+                if any(not value.strip() for value in filters.values()):
+                    raise ValueError("filter values must be non-empty")
                 limit = int(query.get("limit", ["100"])[0])
                 offset = int(query.get("offset", ["0"])[0])
                 store = CompetitionRegistryStore(database)
