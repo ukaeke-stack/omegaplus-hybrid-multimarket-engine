@@ -197,6 +197,8 @@ def test_admin_console_renders_nonce_protected_ui_and_same_origin_api():
     assert captured["headers"]["Cache-Control"] == "no-store"
     assert "Competition coverage" in html
     assert "/api/v1/admin/competition-coverage?" in html
+    assert "/api/v1/admin/competition-registry-health" in html
+    assert "Registry storage diagnostics" in html
     assert "script-src 'nonce-" in csp
     assert "style-src 'nonce-" in csp
     assert "connect-src 'self'" in csp
@@ -239,3 +241,105 @@ def test_admin_console_uses_matching_fresh_nonce_for_each_response():
         nonces.append(script_nonces[0])
 
     assert nonces[0] != nonces[1]
+
+
+def test_competition_coverage_endpoint_does_not_create_configured_missing_database(tmp_path):
+    database = tmp_path / "configured-but-missing.sqlite"
+    app = create_app({
+        "OMEGAPLUS_ACCESS_USER": "admin",
+        "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password-123",
+        "OMEGAPLUS_COMPETITION_REGISTRY_DB": str(database),
+    })
+
+    status, _, body = _request(
+        app,
+        path="/api/v1/admin/competition-coverage",
+        authorization=_auth(),
+    )
+
+    assert status == "503 Service Unavailable"
+    assert body == {"error": "competition_registry_unavailable"}
+    assert not database.exists()
+
+
+def test_competition_coverage_endpoint_does_not_modify_registry_file(tmp_path):
+    database = tmp_path / "registry.sqlite"
+    _seed(database)
+    before = database.read_bytes()
+    app = create_app({
+        "OMEGAPLUS_ACCESS_USER": "admin",
+        "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password-123",
+        "OMEGAPLUS_COMPETITION_REGISTRY_DB": str(database),
+    })
+
+    status, _, body = _request(
+        app,
+        path="/api/v1/admin/competition-coverage",
+        query="sport_id=football",
+        authorization=_auth(),
+    )
+
+    assert status == "200 OK"
+    assert body["total_competitions"] == 1
+    assert database.read_bytes() == before
+
+
+def test_registry_health_endpoint_requires_authentication(tmp_path):
+    app = create_app({
+        "OMEGAPLUS_ACCESS_USER": "admin",
+        "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password-123",
+        "OMEGAPLUS_COMPETITION_REGISTRY_DB": str(tmp_path / "registry.sqlite"),
+    })
+
+    status, _, body = _request(
+        app, path="/api/v1/admin/competition-registry-health"
+    )
+
+    assert status == "401 Unauthorized"
+    assert body == {"error": "unauthorized"}
+
+
+def test_registry_health_endpoint_reports_read_only_store_diagnostics(tmp_path):
+    database = tmp_path / "registry.sqlite"
+    _seed(database)
+    before = database.read_bytes()
+    app = create_app({
+        "OMEGAPLUS_ACCESS_USER": "admin",
+        "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password-123",
+        "OMEGAPLUS_COMPETITION_REGISTRY_DB": str(database),
+    })
+
+    status, headers, body = _request(
+        app,
+        path="/api/v1/admin/competition-registry-health",
+        authorization=_auth(),
+    )
+
+    assert status == "200 OK"
+    assert headers["Cache-Control"] == "no-store"
+    assert body["status"] == "healthy"
+    assert body["checks"]["quick_check_ok"] is True
+    assert body["checks"]["foreign_keys_enabled"] is True
+    assert body["interpretation"] == (
+        "sqlite_store_diagnostics_only_not_production_readiness"
+    )
+    assert database.read_bytes() == before
+
+
+def test_registry_health_endpoint_does_not_create_missing_database(tmp_path):
+    database = tmp_path / "missing.sqlite"
+    app = create_app({
+        "OMEGAPLUS_ACCESS_USER": "admin",
+        "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password-123",
+        "OMEGAPLUS_COMPETITION_REGISTRY_DB": str(database),
+    })
+
+    status, _, body = _request(
+        app,
+        path="/api/v1/admin/competition-registry-health",
+        authorization=_auth(),
+    )
+
+    assert status == "503 Service Unavailable"
+    assert body == {"error": "competition_registry_unavailable"}
+    assert not database.exists()

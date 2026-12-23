@@ -133,6 +133,26 @@ def create_app(
         if path == "/admin/competition-coverage":
             return _html_response(start_response, secrets.token_urlsafe(24))
 
+        if path == "/api/v1/admin/competition-registry-health":
+            database = settings.get("OMEGAPLUS_COMPETITION_REGISTRY_DB", "")
+            if not database:
+                return _json_response(
+                    start_response, "503 Service Unavailable",
+                    {"error": "competition_registry_not_configured"},
+                )
+            try:
+                store = CompetitionRegistryStore(database, read_only=True)
+                try:
+                    payload = store.health_report()
+                finally:
+                    store.close()
+            except (OSError, sqlite3.Error):
+                return _json_response(
+                    start_response, "503 Service Unavailable",
+                    {"error": "competition_registry_unavailable"},
+                )
+            return _json_response(start_response, "200 OK", payload)
+
         if path == "/api/v1/admin/competition-coverage":
             database = settings.get("OMEGAPLUS_COMPETITION_REGISTRY_DB", "")
             if not database:
@@ -159,7 +179,7 @@ def create_app(
                     raise ValueError("filter values must be non-empty")
                 limit = int(query.get("limit", ["100"])[0])
                 offset = int(query.get("offset", ["0"])[0])
-                store = CompetitionRegistryStore(database)
+                store = CompetitionRegistryStore(database, read_only=True)
                 try:
                     payload = CompetitionCoverageAdminService(store).snapshot(
                         **filters, limit=limit, offset=offset
