@@ -11,6 +11,7 @@ New forecast, binding and settlement writes require a registered explicit sport 
 - Existing forecast, binding, settlement and match-observation rows without evidence-backed sport identity remain NULL.
 - Legacy NULL rows are retained for audit and compatibility; they are not automatically relabelled as football.
 - Fixture observations no longer receive an implicit football default. New fixture writes require an explicit registered `sport_id`.
+- Fixture retrieval without a sport filter returns all observations for the provider fixture ID, including unresolved legacy rows; callers can pass `sport_id` to obtain an explicit sport-scoped subset. This prevents unresolved historical records from disappearing behind a football-default read filter.
 - The API-Football adapter explicitly supplies `sport_id="football"` because the provider adapter is football-specific.
 - Historical fixture rows migrated from schemas without a sport column remain NULL. No inference is performed from provider name, team names, competition or product defaults.
 - Backfill is permitted only with independently reviewable source evidence and must preserve original IDs, timestamps, provenance and immutable history.
@@ -22,6 +23,7 @@ New forecast, binding and settlement writes require a registered explicit sport 
 - Legacy NULL identities retain partial unique indexes so historical IDs remain unambiguous.
 - Forecast pagination uses a deterministic composite cursor and supports an explicit sport filter.
 - The migration test suite covers legacy identity preservation, cross-sport ID reuse, pagination, referential integrity, append-only guards and mismatched settlement/binding rejection.
+- The latest CI attempt exposed two fixture-scope regressions: a CLI test double omitted the now-required explicit sport, and a legacy-row read used the former implicit football filter. Both causes have been corrected in the current branch; the corrected head still requires a fresh CI run.
 - The read-only schema audit remains an inventory aid: table-name heuristics are not semantic proof, and nullable or unresolved historical rows still fail the strict multi-sport release gate.
 
 ## Release gate
