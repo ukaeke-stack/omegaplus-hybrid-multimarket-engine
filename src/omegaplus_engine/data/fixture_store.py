@@ -23,7 +23,7 @@ class FixtureRecord:
     status: str
     source: str
     retrieved_at_utc: datetime
-    sport_id: str = "football"
+    sport_id: str | None = None
 
 
 def _timestamp(value: datetime, field: str) -> str:
@@ -45,7 +45,7 @@ class CanonicalFixtureStore:
             CREATE TABLE IF NOT EXISTS fixture_observations (
                 observation_id INTEGER PRIMARY KEY AUTOINCREMENT,
                 fixture_id TEXT NOT NULL,
-                sport_id TEXT NOT NULL DEFAULT 'football',
+                sport_id TEXT,
                 kickoff_utc TEXT NOT NULL,
                 competition TEXT NOT NULL,
                 home_team TEXT NOT NULL,
@@ -95,7 +95,7 @@ class CanonicalFixtureStore:
         """)
         columns = {row[1] for row in self._db.execute("PRAGMA table_info(fixture_observations)").fetchall()}
         if "sport_id" not in columns:
-            self._db.execute("ALTER TABLE fixture_observations ADD COLUMN sport_id TEXT NOT NULL DEFAULT 'football'")
+            self._db.execute("ALTER TABLE fixture_observations ADD COLUMN sport_id TEXT")
         for name in ("approval_reference", "rights_review_reference", "authorization_valid_from_utc", "authorization_valid_until_utc", "terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint", "approved_competitions_json", "permitted_purposes_json"):
             if name not in columns:
                 self._db.execute("ALTER TABLE fixture_observations ADD COLUMN " + name + " TEXT")
@@ -104,8 +104,10 @@ class CanonicalFixtureStore:
         if not isinstance(record, FixtureRecord):
             raise ValueError("record must be a FixtureRecord")
         fields = ("fixture_id", "competition", "home_team", "away_team", "status", "source")
+        if not isinstance(record.sport_id, str) or not record.sport_id.strip():
+            raise ValueError("sport_id is required for new fixture observations")
         get_sport(record.sport_id)
-        payload = {"sport_id": record.sport_id}
+        payload = {"sport_id": record.sport_id.strip()}
         for field in fields:
             value = getattr(record, field)
             if not isinstance(value, str) or not value.strip():
