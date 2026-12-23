@@ -13,6 +13,7 @@ def test_forecast_pages_are_isolated_by_account_and_stably_paginated():
                 account, "over_2_5", "champion", f"{prefix}-{index}",
                 f"2026-12-17T10:0{index}:00Z",
                 {"match_id": f"{prefix}-match-{index}", "market": "over_2_5"},
+                sport_id="football",
             )
 
     first = ledger.list_forecasts_page_for_account(
@@ -41,7 +42,7 @@ def test_account_scope_is_applied_even_when_forecast_ids_overlap():
     for account, team in (("acct-a", "Alpha"), ("acct-b", "Beta")):
         ledger.record_published_forecast(
             account, "over_2_5", "champion", "same-id",
-            "2026-12-17T10:00:00Z", {"home_team": team},
+            "2026-12-17T10:00:00Z", {"home_team": team}, sport_id="football",
         )
     a = ledger.list_forecasts_page_for_account("acct-a", "over_2_5", "champion")
     b = ledger.list_forecasts_page_for_account("acct-b", "over_2_5", "champion")
@@ -53,17 +54,17 @@ def test_publication_is_idempotent_but_conflicting_reuse_is_rejected():
     ledger = AccountScopedForecastLedger()
     args = ("acct-a", "over_2_5", "champion", "f-1", "2026-12-17T10:00:00Z")
     payload = {"match_id": "match-1"}
-    assert ledger.record_published_forecast(*args, payload)["status"] == "forecast_recorded"
-    assert ledger.record_published_forecast(*args, payload)["status"] == "existing_forecast_reused"
+    assert ledger.record_published_forecast(*args, payload, sport_id="football")["status"] == "forecast_recorded"
+    assert ledger.record_published_forecast(*args, payload, sport_id="football")["status"] == "existing_forecast_reused"
     with pytest.raises(ValueError, match="conflicting"):
-        ledger.record_published_forecast(*args, {"match_id": "tampered"})
+        ledger.record_published_forecast(*args, {"match_id": "tampered"}, sport_id="football")
 
 
 def test_published_forecasts_cannot_be_updated_or_deleted():
     ledger = AccountScopedForecastLedger()
     ledger.record_published_forecast(
         "acct-a", "over_2_5", "champion", "f-1",
-        "2026-12-17T10:00:00Z", {"match_id": "match-1"},
+        "2026-12-17T10:00:00Z", {"match_id": "match-1"}, sport_id="football",
     )
     with pytest.raises(sqlite3.IntegrityError, match="immutable"):
         ledger._db.execute(
@@ -167,6 +168,7 @@ def test_ledger_scope_audit_detects_cross_sport_fixture_binding():
             ("acct-a", "over_2_5", "champion", "scoped-1",
              "2026-12-17T08:00:00Z", "{}", "digest", "football"),
         )
+        ledger._db.execute("DROP TRIGGER fixture_bindings_sport_matches_forecast")
         ledger._db.execute(
             """INSERT INTO fixture_bindings
                (account_id, forecast_id, canonical_match_id, competition,
@@ -186,3 +188,33 @@ def test_ledger_scope_audit_detects_cross_sport_fixture_binding():
         assert audit["release_ready"] is False
     finally:
         ledger.close()
+
+
+def test_new_forecast_writes_require_registered_sport_identity():
+    ledger = AccountScopedForecastLedger()
+    args = ("acct-a", "over_2_5", "champion", "f-sport", "2026-12-17T10:00:00Z", {})
+    with pytest.raises(TypeError):
+        ledger.record_published_forecast(*args)
+    with pytest.raises(ValueError, match="unknown sport_id"):
+        ledger.record_published_forecast(*args, sport_id="rugby")
+    assert ledger.get_published_forecast_for_account("acct-a", "f-sport") is None
+
+
+def test_fixture_binding_database_trigger_rejects_missing_or_mismatched_scope():
+    ledger = AccountScopedForecastLedger()
+    ledger.record_published_forecast(
+        "acct-a", "over_2_5", "champion", "f-sport",
+        "2026-12-17T10:00:00Z", {}, sport_id="football",
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="sport_id must match"):
+        ledger._db.execute(
+            """INSERT INTO fixture_bindings
+               (account_id, forecast_id, canonical_match_id, competition,
+                home_team, away_team, kickoff_utc, mapping_provenance,
+                reviewed_by, bound_at_utc, sport_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            ("acct-a", "f-sport", "m1", "League", "A", "B",
+             "2026-12-17T10:00:00Z", "reviewed", "reviewer",
+             "2026-12-17T08:00:00Z", "basketball"),
+        )
+    ledger.close()
