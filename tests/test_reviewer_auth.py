@@ -292,6 +292,39 @@ def test_reviewer_sessions_are_invalidated_by_account_deactivation_and_role_chan
         store.close()
 
 
+
+def test_session_revocation_is_atomic_across_independent_store_instances(tmp_path):
+    database = tmp_path / "reviewer-sessions.sqlite3"
+    first, second = ReviewerAccountStore(database), ReviewerAccountStore(database)
+    barrier = threading.Barrier(2)
+    outcomes = []
+
+    try:
+        admin = first.bootstrap_admin("root-admin", "root-admin-unique-passphrase")
+        token = first.create_session(admin, now_epoch=5000)
+
+        def revoke(store):
+            barrier.wait()
+            outcomes.append(store.revoke_session(token, now_epoch=5010))
+
+        threads = [
+            threading.Thread(target=revoke, args=(first,)),
+            threading.Thread(target=revoke, args=(second,)),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+
+        assert all(not thread.is_alive() for thread in threads)
+        assert sorted(outcomes) == [False, True]
+        events = first.audit_events(admin, limit=100)
+        assert sum(event["event_type"] == "session_revoked" for event in events) == 1
+    finally:
+        first.close()
+        second.close()
+
+
 def test_reviewer_session_ttl_and_token_validation():
     store = ReviewerAccountStore()
     try:
