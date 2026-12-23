@@ -260,3 +260,23 @@ def test_unscoped_forecast_and_binding_reads_fail_closed_on_cross_sport_id_colli
         "acct-a", "reused-forecast", sport_id="basketball"
     )["sport_id"] == "basketball"
     ledger.close()
+
+
+def test_forecast_page_payload_cannot_override_canonical_sport_identity():
+    ledger = AccountScopedForecastLedger()
+    ledger.record_published_forecast(
+        "acct-a", "over_2_5", "champion", "canonical-football-id",
+        "2026-12-17T08:00:00Z",
+        {"sport_id": "basketball", "forecast_id": "payload-forgery",
+         "market_id": "match_winner", "account_id": "acct-attacker"},
+        sport_id="football",
+    )
+    page = ledger.list_forecasts_page_for_account(
+        "acct-a", "over_2_5", "champion", sport_id="football"
+    )
+    row = page["items"][0]
+    assert row["sport_id"] == "football"
+    assert row["forecast_id"] == "canonical-football-id"
+    assert row["market_id"] == "over_2_5"
+    assert row["account_id"] == "acct-a"
+    ledger.close()
