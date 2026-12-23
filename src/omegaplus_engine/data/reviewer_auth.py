@@ -53,6 +53,24 @@ class ReviewerAccountStore:
         self._db.row_factory = sqlite3.Row
         self._lock = threading.RLock()
         self._db.execute("""
+            CREATE TABLE IF NOT EXISTS reviewer_auth_audit (
+                event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_type TEXT NOT NULL,
+                actor_username TEXT,
+                subject_username TEXT,
+                outcome TEXT NOT NULL,
+                created_at_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+            )
+        """)
+        self._db.executescript("""
+            CREATE TRIGGER IF NOT EXISTS reviewer_auth_audit_no_update
+            BEFORE UPDATE ON reviewer_auth_audit
+            BEGIN SELECT RAISE(ABORT, 'reviewer auth audit is append-only'); END;
+            CREATE TRIGGER IF NOT EXISTS reviewer_auth_audit_no_delete
+            BEFORE DELETE ON reviewer_auth_audit
+            BEGIN SELECT RAISE(ABORT, 'reviewer auth audit is append-only'); END;
+        """)
+        self._db.execute("""
             CREATE TABLE IF NOT EXISTS reviewer_accounts (
                 username TEXT PRIMARY KEY,
                 password_salt BLOB NOT NULL,
@@ -75,6 +93,29 @@ class ReviewerAccountStore:
 
     def _principal(self, username: str, role: str) -> ReviewerPrincipal:
         return ReviewerPrincipal(username, role, self._issuer)
+
+    def _audit(
+        self, event_type: str, actor: str | None, subject: str | None, outcome: str
+    ) -> None:
+        self._db.execute(
+            "INSERT INTO reviewer_auth_audit(event_type,actor_username,subject_username,outcome) "
+            "VALUES (?,?,?,?)",
+            (event_type, actor, subject, outcome),
+        )
+
+    def audit_events(
+        self, actor: ReviewerPrincipal, *, limit: int = 100
+    ) -> tuple[dict[str, object], ...]:
+        self.require_permission(actor, "reviewer_audit:read")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise ValueError("limit must be an integer from 1 to 1000")
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT event_id,event_type,actor_username,subject_username,outcome,created_at_utc "
+                "FROM reviewer_auth_audit ORDER BY event_id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
 
     def bootstrap_admin(self, username: str, password: str) -> ReviewerPrincipal:
         """Create the first administrator exactly once; no caller identity is accepted."""
@@ -101,6 +142,7 @@ class ReviewerAccountStore:
                        VALUES (?,?,?,'admin','one-time-bootstrap')""",
                     (username, salt, digest),
                 )
+                self._audit("admin_bootstrap", None, username, "success")
                 self._db.execute("COMMIT")
             except Exception as exc:
                 self._db.execute("ROLLBACK")
@@ -144,15 +186,22 @@ class ReviewerAccountStore:
         salt = os.urandom(16)
         digest = self._derive(password, salt)
         with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
             try:
+                self._require_permission_locked(provisioned_by, "reviewers:manage")
                 self._db.execute(
                     """INSERT INTO reviewer_accounts
                        (username,password_salt,password_hash,role,created_by)
                        VALUES (?,?,?,?,?)""",
                     (username, salt, digest, role, provisioned_by.username),
                 )
-            except sqlite3.IntegrityError as exc:
-                raise ValueError("reviewer account already exists") from exc
+                self._audit("account_created", provisioned_by.username, username, "success")
+                self._db.execute("COMMIT")
+            except Exception as exc:
+                self._db.execute("ROLLBACK")
+                if isinstance(exc, sqlite3.IntegrityError):
+                    raise ValueError("reviewer account already exists") from exc
+                raise
         return self._principal(username, role)
 
     def authenticate(self, username: str, password: str) -> ReviewerPrincipal | None:
@@ -174,8 +223,23 @@ class ReviewerAccountStore:
         except (UnicodeError, ValueError):
             return None
         if row is None or not hmac.compare_digest(supplied, expected) or not bool(row["active"]):
+            with self._lock:
+                self._audit(
+                    "login", None, username if row is not None else None, "failure"
+                )
             return None
-        return self._principal(str(row["username"]), str(row["role"]))
+        with self._lock:
+            # Re-read to avoid issuing a principal for an account disabled
+            # between password verification and principal creation.
+            current = self._db.execute(
+                "SELECT role,active FROM reviewer_accounts WHERE username=?",
+                (username,),
+            ).fetchone()
+            if current is None or not bool(current["active"]) or current["role"] != row["role"]:
+                self._audit("login", None, username, "failure")
+                return None
+            self._audit("login", username, username, "success")
+            return self._principal(str(username), str(current["role"]))
 
     def set_active(
         self, username: str, active: bool, *, actor: ReviewerPrincipal
@@ -206,6 +270,10 @@ class ReviewerAccountStore:
                 self._db.execute(
                     "UPDATE reviewer_accounts SET active=? WHERE username=?",
                     (int(active), username),
+                )
+                self._audit(
+                    "account_activated" if active else "account_deactivated",
+                    actor.username, username, "success",
                 )
                 self._db.execute("COMMIT")
             except Exception:
