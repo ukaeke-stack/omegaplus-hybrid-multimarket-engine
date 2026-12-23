@@ -654,8 +654,8 @@ class AccountScopedForecastLedger:
             provenance_json, sport_id,
         )
         existing = self._db.execute(
-            "SELECT * FROM verified_settlements WHERE account_id=? AND settlement_id=?",
-            (account_id, settlement_id),
+            "SELECT * FROM verified_settlements WHERE account_id=? AND sport_id=? AND settlement_id=?",
+            (account_id, sport_id, settlement_id),
         ).fetchone()
         if existing is not None:
             existing_values = tuple(existing[key] for key in (
