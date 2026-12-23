@@ -159,3 +159,17 @@ def test_registry_filters_apply_combined_sql_predicates_without_cross_sport_leak
         sport_id="basketball", country_code="NG"
     )[0]["competition_id"] == "basketball:ng:league"
     store.close()
+
+def test_registry_filter_expression_indexes_are_created():
+    store = CompetitionRegistryStore()
+    indexes = {
+        row["name"] for row in store._db.execute(
+            "PRAGMA index_list('global_competitions')"
+        ).fetchall()
+    }
+    assert {
+        "idx_global_competitions_country",
+        "idx_global_competitions_gender",
+        "idx_global_competitions_age_group",
+    }.issubset(indexes)
+    store.close()
