@@ -63,3 +63,5 @@ contract.
   market settlement, or deployment.
 - MODEL-12 remains blocked until exact kickoff and independently evidenced
   result-availability timestamps pass the chronological eligibility gate.
+
+- Forecast-page payload JSON cannot override authoritative ledger identity columns (account, sport, market or forecast ID). Unscoped single-record reads fail closed when a forecast or binding ID collides across sports.
