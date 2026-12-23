@@ -239,3 +239,44 @@ def test_admin_console_uses_matching_fresh_nonce_for_each_response():
         nonces.append(script_nonces[0])
 
     assert nonces[0] != nonces[1]
+
+
+def test_competition_coverage_endpoint_does_not_create_configured_missing_database(tmp_path):
+    database = tmp_path / "configured-but-missing.sqlite"
+    app = create_app({
+        "OMEGAPLUS_ACCESS_USER": "admin",
+        "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password-123",
+        "OMEGAPLUS_COMPETITION_REGISTRY_DB": str(database),
+    })
+
+    status, _, body = _request(
+        app,
+        path="/api/v1/admin/competition-coverage",
+        authorization=_auth(),
+    )
+
+    assert status == "503 Service Unavailable"
+    assert body == {"error": "competition_registry_unavailable"}
+    assert not database.exists()
+
+
+def test_competition_coverage_endpoint_does_not_modify_registry_file(tmp_path):
+    database = tmp_path / "registry.sqlite"
+    _seed(database)
+    before = database.read_bytes()
+    app = create_app({
+        "OMEGAPLUS_ACCESS_USER": "admin",
+        "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password-123",
+        "OMEGAPLUS_COMPETITION_REGISTRY_DB": str(database),
+    })
+
+    status, _, body = _request(
+        app,
+        path="/api/v1/admin/competition-coverage",
+        query="sport_id=football",
+        authorization=_auth(),
+    )
+
+    assert status == "200 OK"
+    assert body["total_competitions"] == 1
+    assert database.read_bytes() == before
