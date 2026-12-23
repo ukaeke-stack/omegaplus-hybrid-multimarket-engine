@@ -152,7 +152,7 @@ class CanonicalMatchStore:
             })
         fingerprint = _fingerprint(payload)
         values = (
-            payload["match_id"], payload["sport_id"], payload["kickoff_utc"], payload["competition"],
+            payload["match_id"], payload.get("sport_id"), payload["kickoff_utc"], payload["competition"],
             payload["home_team"], payload["away_team"], payload["home_goals"],
             payload["away_goals"], payload["source"], payload["retrieved_at_utc"],
             fingerprint, payload.get("approval_reference"),
