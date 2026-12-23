@@ -393,7 +393,7 @@ def test_fixture_store_rejects_unknown_sport():
         store.close()
 
 
-def test_legacy_fixture_database_migrates_sport_scope_to_football(tmp_path):
+def test_legacy_fixture_database_migrates_sport_scope_as_unresolved(tmp_path):
     path = tmp_path / "legacy-sport-fixtures.sqlite"
     db = __import__("sqlite3").connect(path)
     db.execute("""CREATE TABLE fixture_observations (
@@ -410,8 +410,8 @@ def test_legacy_fixture_database_migrates_sport_scope_to_football(tmp_path):
     db.close()
     store = CanonicalFixtureStore(path)
     try:
-        row = store.observations_for_fixture("legacy")[0]
-        assert row["sport_id"] == "football"
+        row = store.all_observations()[0]
+        assert row["sport_id"] is None
     finally:
         store.close()
 
@@ -566,3 +566,15 @@ def test_fixture_importer_reports_fully_verified_identity_coverage():
         fixture_store.close()
         candidate_store.close()
         mapping_store.close()
+
+def test_fixture_store_rejects_missing_sport_for_new_observations():
+    from dataclasses import replace
+
+    record = replace(fixture_to_record(payload(), retrieved_at_utc=NOW), sport_id=None)
+    store = CanonicalFixtureStore()
+    try:
+        with pytest.raises(ValueError, match="sport_id is required"):
+            store.record_observation(record)
+        assert store.observation_count() == 0
+    finally:
+        store.close()
