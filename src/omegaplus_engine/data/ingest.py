@@ -33,6 +33,8 @@ class MatchRecord:
     source: str
     retrieved_at_utc: datetime
     season: str | None = None
+    # None is retained only for unscoped legacy/import records; persistence rejects it.
+    sport_id: str | None = None
 
     @property
     def over_2_5(self) -> bool:
