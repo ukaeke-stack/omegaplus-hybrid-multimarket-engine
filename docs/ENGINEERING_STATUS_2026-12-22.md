@@ -346,3 +346,17 @@ Run 'cat /mnt/files/.composio/output/bash_pair_stdout.txt' to view the full outp
 - Remote verification on exact branch head `eefbc33e0e13644806bb813a06ab86d2c48c390c`: focused sport-catalogue tests passed; full repository `pytest -q` passed; `git diff --check` passed; working tree clean. The quiet full-suite output did not emit a numeric test count, so none is asserted here.
 - Exact-head GitHub Python CI run `51244654290` and MODEL-12 audit run `51244654167` were queued and then observed in progress at the time of this entry; their final outcomes must be checked independently.
 - This increment is architecture and domain-contract groundwork, not completion of multi-sport forecasting. Football's strict historical training eligibility remains zero. No merge, deployment or production activation occurred.
+
+
+## Sport-scoped market binding increment — 2026-12-23
+
+- Added `src/omegaplus_engine/sports/market_binding.py`, exporting `SportMarketBinding` and `bind_sport_market`.
+- A binding validates that the selected sport declares the requested market family. Exact market IDs are currently restricted to the football catalogue and must match the requested family; they cannot be reused across sports.
+- Forecast enablement is fail-closed: only a football sport binding to an exact research-status market is research-enabled. Planned sports and family-only future-market bindings remain planned.
+- Added explicit offer-level numeric line handling for shot-market families. Decimal, integer and decimal-string inputs are supported; floats, booleans, non-finite values and missing lines are rejected. Non-line markets reject unexpected line fields.
+- Expanded football's declared market families to include team shots, team shots on target and half-specific team shots, matching the dormant football market catalogue.
+- Added 12 direct/parameterized regression cases in `tests/test_sport_market_binding.py`, including all six planned sports, cross-sport identifier rejection, family mismatch and line validation.
+- Remote verification at implementation head `0a3a249d17f533be2b10372c05e62ac87ce79fc1`: 43 focused tests passed; full suite passed; 1,064 tests collected; `git diff --check` passed; working tree clean.
+- Python CI run `51246010529` and MODEL-12 audit run `51246010479` were queued at the time of the first post-implementation check; final results must be checked before claiming CI success.
+- The first focused test attempt exposed a package-export newline syntax error; it was corrected in commit `0e677802af8eec5f54efc40daf66f7c97760251c`. A subsequent test exposed an assertion expecting the wrong validation precedence; the implementation was corrected in `0a3a249d17f533be2b10372c05e62ac87ce79fc1`. The final focused and full suites passed.
+- This is a domain-contract foundation, not a multi-sport prediction engine. No non-football forecast is enabled, and football strict historical training eligibility remains zero.
