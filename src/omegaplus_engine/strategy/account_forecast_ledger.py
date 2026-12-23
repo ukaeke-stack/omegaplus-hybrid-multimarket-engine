@@ -127,9 +127,39 @@ class AccountScopedForecastLedger:
                 "unresolved_rows": unresolved,
                 "unknown_sport_rows": unknown,
             }
-        report["release_ready"] = all(
-            item["unresolved_rows"] == 0 and not item["unknown_sport_rows"]
-            for item in report["tables"].values()
+        mismatch_queries = {
+            "fixture_binding_vs_forecast": """
+                SELECT COUNT(*) FROM fixture_bindings b
+                JOIN published_forecasts f
+                  ON f.account_id=b.account_id AND f.forecast_id=b.forecast_id
+                WHERE b.sport_id IS NOT NULL AND f.sport_id IS NOT NULL
+                  AND b.sport_id <> f.sport_id
+            """,
+            "settlement_vs_forecast": """
+                SELECT COUNT(*) FROM verified_settlements s
+                JOIN published_forecasts f
+                  ON f.account_id=s.account_id AND f.forecast_id=s.forecast_id
+                WHERE s.sport_id IS NOT NULL AND f.sport_id IS NOT NULL
+                  AND s.sport_id <> f.sport_id
+            """,
+            "settlement_vs_binding": """
+                SELECT COUNT(*) FROM verified_settlements s
+                JOIN fixture_bindings b
+                  ON b.account_id=s.account_id AND b.forecast_id=s.forecast_id
+                WHERE s.sport_id IS NOT NULL AND b.sport_id IS NOT NULL
+                  AND s.sport_id <> b.sport_id
+            """,
+        }
+        report["cross_table_scope_mismatches"] = {
+            name: int(self._db.execute(query).fetchone()[0])
+            for name, query in mismatch_queries.items()
+        }
+        report["release_ready"] = (
+            all(
+                item["unresolved_rows"] == 0 and not item["unknown_sport_rows"]
+                for item in report["tables"].values()
+            )
+            and all(value == 0 for value in report["cross_table_scope_mismatches"].values())
         )
         return report
 
