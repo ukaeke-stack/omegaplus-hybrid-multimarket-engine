@@ -81,6 +81,14 @@ class CompetitionCoverageAdminService:
         competitions = self._store.list_competitions(
             **filters, limit=limit, offset=offset
         )
+        bulk_season_reader = getattr(self._store, "list_seasons_for_competitions", None)
+        if callable(bulk_season_reader):
+            season_map = bulk_season_reader([
+                (str(item["sport_id"]), str(item["competition_id"]))
+                for item in competitions
+            ])
+        else:
+            season_map = None
         rows = []
         by_level: dict[str, int] = {}
         by_country: dict[str, int] = {}
@@ -108,7 +116,12 @@ class CompetitionCoverageAdminService:
             for reference in item.get("provider_references") or []:
                 provider = str(reference.get("provider") or "unspecified")
                 by_provider[provider] = by_provider.get(provider, 0) + 1
-            seasons = self._store.list_seasons(sport, str(item["competition_id"]))
+            identity = (sport, str(item["competition_id"]))
+            seasons = (
+                season_map[identity]
+                if season_map is not None
+                else self._store.list_seasons(*identity)
+            )
             season_statuses: dict[str, int] = {}
             for season in seasons:
                 status = str(season.get("status", "unknown"))
