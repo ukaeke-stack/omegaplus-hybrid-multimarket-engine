@@ -39,7 +39,8 @@ Do not expose the lower-level `reviewer_id`-accepting review helper to a network
 
 ## Verification
 
-- Provider identity approval now has a transport-neutral session entry point: it resolves the opaque token, rejects expired/revoked/deactivated sessions, and derives the reviewer identity from the current stored account. HTTP cookie parsing, CSRF validation, rate limiting and route exposure are still not implemented.
+- - Session timestamp inputs are validated consistently: booleans, strings, negative values, NaN and infinities are rejected; invalid authentication timestamps fail closed rather than raising into the caller.
+Provider identity approval now has a transport-neutral session entry point: it resolves the opaque token, rejects expired/revoked/deactivated sessions, and derives the reviewer identity from the current stored account. HTTP cookie parsing, CSRF validation, rate limiting and route exposure are still not implemented.
 The reviewer authentication test suite covers one-time and concurrent bootstrap, password validation, role permissions, forged/foreign principals, disabled-account denial, stale-principal revocation, last-administrator protection, audit access control, append-only audit triggers, and opaque session expiry/revocation/account invalidation.
 
 The feature remains a backend foundation. It must pass a dedicated application security review before public deployment.
