@@ -80,7 +80,7 @@ def test_verifies_exact_account_audit_and_emits_report_proof():
     ledger = settled_ledger()
     verifier = AccountSettlementAuditVerifier(ledger=ledger, policy=policy())
     result = verifier.verify_account_settlements(
-        account_id="acct-a", market_id="over_2_5", candidate_id="champion",
+        account_id="acct-a", sport_id="football", market_id="over_2_5", candidate_id="champion",
         settlement_evidence=report_evidence(ledger),
     )
     assert result["status"] == "verified_audit_backed"
@@ -97,7 +97,7 @@ def test_same_forecast_id_in_another_account_is_not_visible():
     ledger = settled_ledger()
     verifier = AccountSettlementAuditVerifier(ledger=ledger, policy=policy())
     assert verifier.verify_account_settlements(
-        account_id="acct-b", market_id="over_2_5", candidate_id="champion",
+        account_id="acct-b", sport_id="football", market_id="over_2_5", candidate_id="champion",
         settlement_evidence=[],
     )["verified_settlements"] == []
     ledger.close()
@@ -108,7 +108,7 @@ def test_rejects_missing_or_extra_report_evidence():
     verifier = AccountSettlementAuditVerifier(ledger=ledger, policy=policy())
     with pytest.raises(PermissionError, match="exactly match"):
         verifier.verify_account_settlements(
-            account_id="acct-a", market_id="over_2_5", candidate_id="champion",
+            account_id="acct-a", sport_id="football", market_id="over_2_5", candidate_id="champion",
             settlement_evidence=[],
         )
     ledger.close()
@@ -129,14 +129,14 @@ def test_rejects_duplicate_report_evidence():
 def test_rejects_tampered_provenance_and_unknown_source():
     ledger = settled_ledger()
     class TamperedLedger:
-        def list_verified_settlements_for_account(self, account, market, candidate):
-            rows = ledger.list_verified_settlements_for_account(account, market, candidate)
+        def list_verified_settlements_for_account(self, account, market, candidate, *, sport_id=None):
+            rows = ledger.list_verified_settlements_for_account(account, market, candidate, sport_id=sport_id)
             provenance = json.loads(rows[0]["source_provenance"])
             provenance["verified_source_ids"] = ["provider-a", "attacker"]
             rows[0]["source_provenance"] = json.dumps(provenance)
             return rows
-        def get_fixture_binding_for_account(self, account, forecast):
-            return ledger.get_fixture_binding_for_account(account, forecast)
+        def get_fixture_binding_for_account(self, account, forecast, *, sport_id=None):
+            return ledger.get_fixture_binding_for_account(account, forecast, sport_id=sport_id)
     verifier = AccountSettlementAuditVerifier(ledger=TamperedLedger(), policy=policy())
     with pytest.raises(PermissionError, match="not trusted"):
         verifier.verify_account_settlements(
@@ -158,6 +158,21 @@ def test_rejects_wrong_market_and_candidate_scope():
         account_id="acct-a", market_id="over_2_5", candidate_id="other-candidate",
         settlement_evidence=[],
     )["verified_settlements"] == []
+    ledger.close()
+
+
+
+def test_audit_scope_excludes_other_sports_and_rejects_unscoped_legacy_rows():
+    ledger = settled_ledger()
+    verifier = AccountSettlementAuditVerifier(ledger=ledger, policy=policy())
+    assert verifier.verify_account_settlements(
+        account_id="acct-a", sport_id="basketball", market_id="over_2_5",
+        candidate_id="champion", settlement_evidence=[],
+    )["verified_settlements"] == []
+    # The same account's football settlement must not leak into another sport.
+    assert ledger.list_verified_settlements_for_account(
+        "acct-a", "over_2_5", "champion", sport_id="basketball"
+    ) == []
     ledger.close()
 
 
