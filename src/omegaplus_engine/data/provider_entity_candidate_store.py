@@ -91,6 +91,24 @@ class ProviderEntityCandidateStore:
             ).fetchone()
         return dict(row) if row else None
 
+    def candidates_for_scope(
+        self, *, provider_id: str, sport_id: str,
+        provider_namespace: str,
+    ) -> list[dict[str, object]]:
+        """Return immutable candidate observations for one provider namespace."""
+        for field, value in (("provider_id", provider_id), ("sport_id", sport_id),
+                             ("provider_namespace", provider_namespace)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{field} must be non-empty")
+        with self._lock:
+            rows = self._db.execute(
+                """SELECT * FROM provider_entity_candidates
+                   WHERE provider_id=? AND sport_id=? AND provider_namespace=?
+                   ORDER BY candidate_id""",
+                (provider_id.strip(), sport_id.strip(), provider_namespace.strip()),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def candidates_for_provider(self, reference: ProviderEntityReference) -> list[dict[str, object]]:
         if not isinstance(reference, ProviderEntityReference):
             raise TypeError("reference must be a ProviderEntityReference")
