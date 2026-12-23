@@ -540,7 +540,7 @@ def test_fixture_importer_reports_fully_verified_identity_coverage():
             provider_namespace="api-football-v3",
         )
         canonical_ids = {
-            ("competition", "7"): "test-league",
+            ("competition", "999"): "test-league",
             ("participant", "1001"): "test-home",
             ("participant", "1002"): "test-away",
         }
