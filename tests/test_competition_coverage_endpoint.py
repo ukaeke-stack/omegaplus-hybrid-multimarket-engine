@@ -1,5 +1,6 @@
 import base64
 import json
+import re
 from datetime import datetime, timezone
 
 from omegaplus_engine.data.competition_registry_store import CompetitionRegistryStore
@@ -200,3 +201,41 @@ def test_admin_console_renders_nonce_protected_ui_and_same_origin_api():
     assert "style-src 'nonce-" in csp
     assert "connect-src 'self'" in csp
     assert "unsafe-inline" not in csp
+
+
+def test_admin_console_uses_matching_fresh_nonce_for_each_response():
+    app = create_app({
+        "OMEGAPLUS_ACCESS_USER": "admin",
+        "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password-123",
+    })
+
+    responses = []
+    for _ in range(2):
+        captured = {}
+
+        def start_response(status, headers):
+            captured["status"] = status
+            captured["headers"] = dict(headers)
+
+        body = b"".join(app({
+            "REQUEST_METHOD": "GET",
+            "PATH_INFO": "/admin/competition-coverage",
+            "HTTP_AUTHORIZATION": _auth(),
+        }, start_response)).decode("utf-8")
+        responses.append((captured, body))
+
+    nonces = []
+    for captured, html in responses:
+        csp = captured["headers"]["Content-Security-Policy"]
+        script_nonces = re.findall(r'<script nonce="([^"]+)"', html)
+        style_nonces = re.findall(r'<style nonce="([^"]+)"', html)
+        csp_nonces = re.findall(r"'nonce-([^']+)'", csp)
+
+        assert captured["status"] == "200 OK"
+        assert len(script_nonces) == 1
+        assert len(style_nonces) == 1
+        assert len(csp_nonces) == 2
+        assert script_nonces[0] == style_nonces[0] == csp_nonces[0] == csp_nonces[1]
+        nonces.append(script_nonces[0])
+
+    assert nonces[0] != nonces[1]
