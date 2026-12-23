@@ -272,13 +272,21 @@ class ReviewerAccountStore:
         token = secrets.token_urlsafe(32)
         digest = hashlib.sha256(token.encode("ascii")).hexdigest()
         with self._lock:
-            self._require_permission_locked(principal, "identity_candidates:read")
-            self._db.execute(
-                "INSERT INTO reviewer_sessions(token_hash,username,created_at_epoch,expires_at_epoch) "
-                "VALUES (?,?,?,?)",
-                (digest, principal.username, now, now + ttl_seconds),
-            )
-            self._audit("session_created", principal.username, principal.username, "success")
+            # Recheck under a database write lock so another store instance
+            # cannot deactivate the account between authorization and issuance.
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                self._require_permission_locked(principal, "identity_candidates:read")
+                self._db.execute(
+                    "INSERT INTO reviewer_sessions(token_hash,username,created_at_epoch,expires_at_epoch) "
+                    "VALUES (?,?,?,?)",
+                    (digest, principal.username, now, now + ttl_seconds),
+                )
+                self._audit("session_created", principal.username, principal.username, "success")
+                self._db.execute("COMMIT")
+            except Exception:
+                self._db.execute("ROLLBACK")
+                raise
         return token
 
     def authenticate_session(
