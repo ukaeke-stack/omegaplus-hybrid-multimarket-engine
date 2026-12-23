@@ -154,3 +154,35 @@ def test_new_ledger_schema_includes_sport_scope_indexes():
         assert audit["release_ready"] is True
     finally:
         ledger.close()
+
+
+def test_ledger_scope_audit_detects_cross_sport_fixture_binding():
+    ledger = AccountScopedForecastLedger()
+    try:
+        ledger._db.execute(
+            """INSERT INTO published_forecasts
+               (account_id, market_id, candidate_id, forecast_id,
+                published_at_utc, payload_json, payload_sha256, sport_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            ("acct-a", "over_2_5", "champion", "scoped-1",
+             "2026-12-17T08:00:00Z", "{}", "digest", "football"),
+        )
+        ledger._db.execute(
+            """INSERT INTO fixture_bindings
+               (account_id, forecast_id, canonical_match_id, competition,
+                home_team, away_team, kickoff_utc, mapping_provenance,
+                reviewed_by, bound_at_utc, sport_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            ("acct-a", "scoped-1", "match-1", "League One", "Alpha", "Beta",
+             "2026-12-17T10:00:00Z", "reviewed", "reviewer",
+             "2026-12-17T08:01:00Z", "basketball"),
+        )
+        ledger._db.commit()
+
+        audit = ledger.sport_scope_audit()
+        assert audit["cross_table_scope_mismatches"][
+            "fixture_binding_vs_forecast"
+        ] == 1
+        assert audit["release_ready"] is False
+    finally:
+        ledger.close()
