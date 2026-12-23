@@ -132,3 +132,44 @@ def approve_provider_entity_candidate_with_session(
         reviewed_at_utc=reviewed_at_utc,
         review_evidence_reference=review_evidence_reference,
     )
+
+def list_provider_entity_candidates_with_session(
+    candidate_store: ProviderEntityCandidateStore,
+    account_store,
+    session_token: str,
+    *,
+    provider_id: str,
+    sport_id: str,
+    provider_namespace: str,
+    after_candidate_id: int = 0,
+    limit: int = 50,
+    now_epoch: float | None = None,
+) -> dict[str, object]:
+    """Read a bounded candidate page after resolving a live reviewer session.
+
+    This application-service boundary does not implement HTTP cookie parsing,
+    CSRF protection, request throttling, or transport-level response filtering.
+    """
+    from omegaplus_engine.data.reviewer_auth import ReviewerAccountStore
+
+    if not isinstance(candidate_store, ProviderEntityCandidateStore):
+        raise TypeError("candidate_store must be a ProviderEntityCandidateStore")
+    if not isinstance(account_store, ReviewerAccountStore):
+        raise TypeError("account_store must be a ReviewerAccountStore")
+    principal = account_store.authenticate_session(session_token, now_epoch=now_epoch)
+    if principal is None:
+        raise PermissionError("reviewer session is invalid, expired or revoked")
+    account_store.require_permission(principal, "identity_candidates:read")
+    items = candidate_store.candidates_page(
+        provider_id=provider_id,
+        sport_id=sport_id,
+        provider_namespace=provider_namespace,
+        after_candidate_id=after_candidate_id,
+        limit=limit,
+    )
+    next_after = items[-1]["candidate_id"] if len(items) == limit and items else None
+    return {
+        "items": items,
+        "count": len(items),
+        "next_after_candidate_id": next_after,
+    }
