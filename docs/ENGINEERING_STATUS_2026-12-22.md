@@ -360,3 +360,11 @@ Run 'cat /mnt/files/.composio/output/bash_pair_stdout.txt' to view the full outp
 - Python CI run `51246010529` and MODEL-12 audit run `51246010479` were queued at the time of the first post-implementation check; final results must be checked before claiming CI success.
 - The first focused test attempt exposed a package-export newline syntax error; it was corrected in commit `0e677802af8eec5f54efc40daf66f7c97760251c`. A subsequent test exposed an assertion expecting the wrong validation precedence; the implementation was corrected in `0a3a249d17f533be2b10372c05e62ac87ce79fc1`. The final focused and full suites passed.
 - This is a domain-contract foundation, not a multi-sport prediction engine. No non-football forecast is enabled, and football strict historical training eligibility remains zero.
+
+
+### Final GitHub Actions verification for sport-market binding — 2026-12-23
+
+- Python CI run `51246010529` (run number 3893) completed successfully; the test step and job both completed with success on implementation commit `0a3a249d17f533be2b10372c05e62ac87ce79fc1`.
+- MODEL-12 WFD data-readiness audit run `51246010479` (run number 1943) completed successfully; checksum-pinned acquisition, strict readiness audit, repository tests and report upload all succeeded on the same implementation commit.
+- These workflow successes establish that the code and audit jobs ran successfully. They do not establish that WFD has become training-eligible; strict eligibility remains zero.
+- The subsequent commits `865719273a3ad4dac9c7033835759f0e025b8adf` and `5c05a3bdb34bd159c19c2ebb7895373e62da910e` update documentation only. They were not separately tested by these two runs.
