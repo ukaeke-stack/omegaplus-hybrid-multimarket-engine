@@ -283,7 +283,7 @@ def test_sport_scoped_snapshot_verifier_rejects_duplicate_composite_identity():
         Example(
             "same-id", datetime(2025, 8, 2, 15, tzinfo=timezone.utc),
             "league-1", "Home B", "Away B", {"form": {"matches": 3}},
-            sport_id="football",
+            sport_id="basketball",
         ),
     ])
     payload = snapshot.as_dict()
