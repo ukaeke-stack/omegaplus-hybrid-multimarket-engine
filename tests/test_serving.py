@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import base64
 import json
+
+import pytest
 from wsgiref.util import setup_testing_defaults
 
 from omegaplus_engine.serve import create_app
