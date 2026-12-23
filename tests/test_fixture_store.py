@@ -462,3 +462,58 @@ def test_provider_entity_candidate_store_is_append_only_and_deduplicates():
             store._db.execute("DELETE FROM provider_entity_candidates")
     finally:
         store.close()
+
+
+def test_fixture_importer_reports_unresolved_identity_coverage():
+    from omegaplus_engine.data.api_football import import_fixture_observations
+    from omegaplus_engine.data.provider_entity_candidate_store import ProviderEntityCandidateStore
+    from omegaplus_engine.data.entity_mapping_store import EntityMappingStore
+
+    class Client:
+        def fetch_fixtures(self, date, *, timezone_name):
+            return [payload("NS")]
+
+    fixture_store = CanonicalFixtureStore()
+    candidate_store = ProviderEntityCandidateStore()
+    mapping_store = EntityMappingStore()
+    try:
+        result = import_fixture_observations(
+            Client(), fixture_store, "2026-12-18", clock=lambda: NOW,
+            authorization=rights_authorization(), entity_candidate_store=candidate_store,
+            entity_mapping_store=mapping_store,
+        )
+        assert result["identity_resolution_evaluated"] is True
+        assert result["identity_fixtures_fully_resolved"] == 0
+        assert result["identity_fixtures_unresolved"] == 1
+        assert result["ingestion_run"]["report"]["identity_fixtures_unresolved"] == 1
+        # Raw provider observations remain available; unresolved identity does
+        # not destroy or silently canonicalize the source record.
+        assert fixture_store.observation_count() == 1
+    finally:
+        fixture_store.close()
+        candidate_store.close()
+        mapping_store.close()
+
+
+def test_fixture_importer_requires_candidate_and_mapping_stores_as_pair():
+    from omegaplus_engine.data.api_football import import_fixture_observations
+    from omegaplus_engine.data.provider_entity_candidate_store import ProviderEntityCandidateStore
+    from omegaplus_engine.data.entity_mapping_store import EntityMappingStore
+
+    class Client:
+        def fetch_fixtures(self, date, *, timezone_name):
+            return [payload("NS")]
+
+    store = CanonicalFixtureStore()
+    candidates = ProviderEntityCandidateStore()
+    mappings = EntityMappingStore()
+    try:
+        with pytest.raises(ValueError, match="must be supplied together"):
+            import_fixture_observations(
+                Client(), store, "2026-12-18", authorization=rights_authorization(),
+                entity_candidate_store=candidates,
+            )
+    finally:
+        store.close()
+        candidates.close()
+        mappings.close()
