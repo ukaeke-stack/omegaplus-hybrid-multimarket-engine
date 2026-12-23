@@ -1,11 +1,11 @@
 """Per-reviewer authentication and least-privilege authorization primitives.
 
-This module is deliberately transport-neutral. It does not create HTTP routes,
-sessions, or a public user-management interface.
+Transport-neutral foundation only: no HTTP routes, sessions, or public
+account-management endpoint is exposed by this module.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 import hmac
 import os
@@ -21,8 +21,7 @@ _PERMISSIONS = {
     "viewer": frozenset({"identity_candidates:read"}),
     "reviewer": frozenset({"identity_candidates:read", "identity_candidates:approve"}),
     "admin": frozenset({
-        "identity_candidates:read", "identity_candidates:approve",
-        "reviewers:manage",
+        "identity_candidates:read", "identity_candidates:approve", "reviewers:manage",
     }),
 }
 _USERNAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$")
@@ -32,6 +31,7 @@ _USERNAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$")
 class ReviewerPrincipal:
     username: str
     role: str
+    _issuer: object = field(repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.username, str) or not _USERNAME.fullmatch(self.username):
@@ -41,16 +41,15 @@ class ReviewerPrincipal:
 
 
 class ReviewerAuthenticationError(Exception):
-    """Raised when reviewer credentials or provisioning authorization fail."""
+    """Raised when authentication or reviewer authorization fails."""
 
 
 class ReviewerAccountStore:
-    """SQLite reviewer accounts with salted PBKDF2 password verifiers."""
+    """SQLite accounts with salted PBKDF2 verifiers and store-issued principals."""
 
     def __init__(self, database: str | Path = ":memory:") -> None:
-        self._db = sqlite3.connect(
-            str(database), check_same_thread=False, isolation_level=None
-        )
+        self._issuer = object()
+        self._db = sqlite3.connect(str(database), check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         self._lock = threading.RLock()
         self._db.execute("""
@@ -72,17 +71,44 @@ class ReviewerAccountStore:
 
     @staticmethod
     def _derive(password: str, salt: bytes) -> bytes:
-        return hashlib.pbkdf2_hmac(
-            "sha256", password.encode("utf-8"), salt, _ITERATIONS, dklen=32
-        )
+        return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, _ITERATIONS, dklen=32)
+
+    def _principal(self, username: str, role: str) -> ReviewerPrincipal:
+        return ReviewerPrincipal(username, role, self._issuer)
+
+    def bootstrap_admin(self, username: str, password: str) -> ReviewerPrincipal:
+        """Create the first administrator exactly once; no caller identity is accepted."""
+        if not isinstance(username, str) or not _USERNAME.fullmatch(username):
+            raise ValueError("username must be 2-64 safe identifier characters")
+        self._validate_password(password)
+        salt = os.urandom(16)
+        digest = self._derive(password, salt)
+        with self._lock:
+            count = int(self._db.execute("SELECT COUNT(*) FROM reviewer_accounts").fetchone()[0])
+            if count:
+                raise ReviewerAuthenticationError("administrator bootstrap is already closed")
+            try:
+                self._db.execute(
+                    """INSERT INTO reviewer_accounts
+                       (username,password_salt,password_hash,role,created_by)
+                       VALUES (?,?,?,'admin','one-time-bootstrap')""",
+                    (username, salt, digest),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise ReviewerAuthenticationError("administrator bootstrap failed") from exc
+        return self._principal(username, "admin")
+
+    def require_permission(self, principal: ReviewerPrincipal, permission: str) -> None:
+        if not isinstance(principal, ReviewerPrincipal) or principal._issuer is not self._issuer:
+            raise ReviewerAuthenticationError("principal was not authenticated by this account store")
+        if permission not in _PERMISSIONS.get(principal.role, frozenset()):
+            raise ReviewerAuthenticationError("reviewer permission denied")
 
     def create_account(
         self, username: str, password: str, role: str, *,
         provisioned_by: ReviewerPrincipal,
     ) -> ReviewerPrincipal:
-        if not isinstance(provisioned_by, ReviewerPrincipal):
-            raise ReviewerAuthenticationError("authenticated administrator required")
-        require_reviewer_permission(provisioned_by, "reviewers:manage")
+        self.require_permission(provisioned_by, "reviewers:manage")
         if not isinstance(username, str) or not _USERNAME.fullmatch(username):
             raise ValueError("username must be 2-64 safe identifier characters")
         self._validate_password(password)
@@ -100,7 +126,7 @@ class ReviewerAccountStore:
                 )
             except sqlite3.IntegrityError as exc:
                 raise ValueError("reviewer account already exists") from exc
-        return ReviewerPrincipal(username, role)
+        return self._principal(username, role)
 
     def authenticate(self, username: str, password: str) -> ReviewerPrincipal | None:
         if not isinstance(username, str) or not isinstance(password, str):
@@ -109,24 +135,20 @@ class ReviewerAccountStore:
             row = self._db.execute(
                 "SELECT * FROM reviewer_accounts WHERE username=?", (username,)
             ).fetchone()
-        # A fixed dummy salt/hash keeps unknown-user attempts on the KDF path.
         salt = bytes(row["password_salt"]) if row else b"omegaplus-dummy!!"
-        expected = bytes(row["password_hash"]) if row else self._derive(
-            "not-a-real-password", salt
-        )
+        expected = bytes(row["password_hash"]) if row else self._derive("not-a-real-password", salt)
         try:
             supplied = self._derive(password, salt)
         except (UnicodeError, ValueError):
             return None
-        valid = hmac.compare_digest(supplied, expected)
-        if row is None or not valid or not bool(row["active"]):
+        if row is None or not hmac.compare_digest(supplied, expected) or not bool(row["active"]):
             return None
-        return ReviewerPrincipal(str(row["username"]), str(row["role"]))
+        return self._principal(str(row["username"]), str(row["role"]))
 
     def set_active(
         self, username: str, active: bool, *, actor: ReviewerPrincipal
     ) -> None:
-        require_reviewer_permission(actor, "reviewers:manage")
+        self.require_permission(actor, "reviewers:manage")
         if not isinstance(active, bool):
             raise ValueError("active must be boolean")
         with self._lock:
@@ -140,13 +162,3 @@ class ReviewerAccountStore:
     def close(self) -> None:
         with self._lock:
             self._db.close()
-
-
-def require_reviewer_permission(
-    principal: ReviewerPrincipal, permission: str
-) -> None:
-    """Fail closed unless the authenticated principal has the exact permission."""
-    if not isinstance(principal, ReviewerPrincipal):
-        raise ReviewerAuthenticationError("authenticated reviewer required")
-    if permission not in _PERMISSIONS.get(principal.role, frozenset()):
-        raise ReviewerAuthenticationError("reviewer permission denied")
