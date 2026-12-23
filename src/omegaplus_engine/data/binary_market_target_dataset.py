@@ -10,11 +10,13 @@ from datetime import datetime, timezone
 from typing import Sequence
 
 from omegaplus_engine.data.schema_v2 import CanonicalMatchV2
+from omegaplus_engine.data.schema_v3 import CanonicalMatchV3
 from omegaplus_engine.models.binary_market_targets import derive_binary_market_outcome
 
 
 @dataclass(frozen=True, slots=True)
 class BinaryMarketTargetRow:
+    sport_id: str | None
     match_id: str
     market_id: str
     kickoff_utc: datetime
@@ -35,7 +37,7 @@ class BinaryMarketTargetDataset:
 
 
 def build_binary_market_target_dataset(
-    records: Sequence[CanonicalMatchV2],
+    records: Sequence[CanonicalMatchV2 | CanonicalMatchV3],
     *,
     market_ids: Sequence[str],
     independently_settled_match_ids: Sequence[str],
@@ -50,10 +52,13 @@ def build_binary_market_target_dataset(
     """
     if not records:
         raise ValueError("records must not be empty")
-    if any(not isinstance(record, CanonicalMatchV2) for record in records):
-        raise ValueError("records must contain only CanonicalMatchV2 values")
-    if len({record.match_id for record in records}) != len(records):
-        raise ValueError("duplicate match_id values are not allowed")
+    if any(not isinstance(record, (CanonicalMatchV2, CanonicalMatchV3)) for record in records):
+        raise ValueError("records must contain only canonical v2 or v3 values")
+    identities = [(getattr(record, "sport_id", None), record.match_id) for record in records]
+    if len(set(identities)) != len(identities):
+        raise ValueError("duplicate (sport_id, match_id) identities are not allowed")
+    if any(getattr(record, "sport_id", None) not in (None, "football") for record in records):
+        raise ValueError("current binary market target labels are football-only")
 
     requested = tuple(market_ids)
     if not requested or any(not isinstance(item, str) or not item.strip() for item in requested):
@@ -95,6 +100,7 @@ def build_binary_market_target_dataset(
                 market_id, record.home_goals, record.away_goals
             )
             rows.append(BinaryMarketTargetRow(
+                sport_id=getattr(record, "sport_id", None),
                 match_id=record.match_id,
                 market_id=market_id,
                 kickoff_utc=kickoff,
