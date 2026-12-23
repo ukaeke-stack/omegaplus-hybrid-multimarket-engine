@@ -27,9 +27,12 @@ def test_planned_football_market_is_not_research_eligible():
 
 
 def test_planned_sport_cannot_become_research_eligible_by_family_match():
-    # Tennis and match-winner are both planned, so this pair remains dormant.
-    with pytest.raises(ValueError, match="Unknown market_id"):
-        resolve_sport_market("tennis", "match_winner")
+    # Tennis and the existing handicap market share a family, but tennis is planned.
+    capability = resolve_sport_market("tennis", "asian_handicap")
+    assert capability.family_compatible
+    assert not capability.research_eligible
+    with pytest.raises(ValueError, match="not research-eligible"):
+        require_research_eligible_market("tennis", "asian_handicap")
 
 
 def test_unknown_sport_and_market_fail_closed():
