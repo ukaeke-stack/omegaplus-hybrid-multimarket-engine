@@ -39,3 +39,10 @@ Example query:
 ```
 
 The response reports the total number of matching competitions and the number returned on the current page. Dimension and evidence-gap summaries are explicitly scoped to the returned page (`page.summary_scope=current_page`); clients must not mistake those page summaries for global totals. The endpoint returns no-store and standard security headers. It does not expose credentials, database paths, fixture-level records or prediction controls.
+
+
+## Browser administration console
+
+Authenticated administrators can open `GET /admin/competition-coverage`. The page is a dependency-free, read-only interface over the JSON endpoint above. It provides filters for sport, country, gender, age group and coverage level; bounded pagination; matching/returned counts; provider-reference and evidence-gap summaries; coverage-level chips; and a competition table with market compatibility status.
+
+The HTML response uses a fresh request-scoped nonce for its inline stylesheet and script. Its Content Security Policy permits only those nonce-bearing assets and same-origin API requests. The page and API are served with `Cache-Control: no-store`. The console does not create or configure a registry database, synchronize providers, modify competition records, or grant market/live-serving eligibility. A configured registry file is still required for data to load.
