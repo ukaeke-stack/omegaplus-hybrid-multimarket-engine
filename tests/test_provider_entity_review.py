@@ -97,3 +97,72 @@ def test_unknown_candidate_and_naive_review_time_fail_closed():
             reviewer_id="reviewer-1", reviewed_at_utc=datetime(2026, 12, 23),
             review_evidence_reference="review-42",
         )
+
+
+def test_authenticated_review_uses_authenticated_username_not_caller_input():
+    from omegaplus_engine.data.reviewer_auth import ReviewerAccountStore
+    from omegaplus_engine.data.provider_entity_review import (
+        approve_provider_entity_candidate_as_reviewer,
+    )
+
+    candidates, mappings, accounts = (
+        ProviderEntityCandidateStore(), EntityMappingStore(), ReviewerAccountStore()
+    )
+    try:
+        admin = accounts.bootstrap_admin("root-admin", "root-admin-unique-passphrase")
+        accounts.create_account(
+            "reviewer-01", "long-and-unique-passphrase", "reviewer",
+            provisioned_by=admin,
+        )
+        principal = accounts.authenticate("reviewer-01", "long-and-unique-passphrase")
+        item = candidate(candidates)
+        result = approve_provider_entity_candidate_as_reviewer(
+            candidates, mappings, accounts, principal, item["candidate_id"],
+            canonical_id="arsenal", reviewed_at_utc=NOW,
+            review_evidence_reference="independent-review:ticket-42",
+        )
+        assert result["reviewer_id"] == "reviewer-01"
+        assert result["verified"] is True
+    finally:
+        candidates.close()
+        mappings.close()
+        accounts.close()
+
+
+def test_viewer_and_foreign_store_principal_cannot_approve():
+    from omegaplus_engine.data.reviewer_auth import (
+        ReviewerAccountStore, ReviewerAuthenticationError,
+    )
+    from omegaplus_engine.data.provider_entity_review import (
+        approve_provider_entity_candidate_as_reviewer,
+    )
+
+    candidates, mappings = ProviderEntityCandidateStore(), EntityMappingStore()
+    accounts, foreign_accounts = ReviewerAccountStore(), ReviewerAccountStore()
+    try:
+        admin = accounts.bootstrap_admin("root-admin", "root-admin-unique-passphrase")
+        accounts.create_account(
+            "viewer-01", "long-and-unique-passphrase", "viewer", provisioned_by=admin
+        )
+        viewer = accounts.authenticate("viewer-01", "long-and-unique-passphrase")
+        item = candidate(candidates)
+        with pytest.raises(ReviewerAuthenticationError):
+            approve_provider_entity_candidate_as_reviewer(
+                candidates, mappings, accounts, viewer, item["candidate_id"],
+                canonical_id="arsenal", reviewed_at_utc=NOW,
+                review_evidence_reference="independent-review:ticket-42",
+            )
+        foreign_admin = foreign_accounts.bootstrap_admin(
+            "foreign-admin", "foreign-admin-unique-passphrase"
+        )
+        with pytest.raises(ReviewerAuthenticationError):
+            approve_provider_entity_candidate_as_reviewer(
+                candidates, mappings, accounts, foreign_admin, item["candidate_id"],
+                canonical_id="arsenal", reviewed_at_utc=NOW,
+                review_evidence_reference="independent-review:ticket-42",
+            )
+    finally:
+        candidates.close()
+        mappings.close()
+        accounts.close()
+        foreign_accounts.close()
