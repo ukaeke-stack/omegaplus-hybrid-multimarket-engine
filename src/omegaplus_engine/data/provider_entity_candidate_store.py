@@ -109,6 +109,31 @@ class ProviderEntityCandidateStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def candidates_page(
+        self, *, provider_id: str, sport_id: str, provider_namespace: str,
+        after_candidate_id: int = 0, limit: int = 50,
+    ) -> list[dict[str, object]]:
+        """Return a bounded, stable page within one provider/sport namespace."""
+        for field, value in (("provider_id", provider_id), ("sport_id", sport_id),
+                             ("provider_namespace", provider_namespace)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{field} must be non-empty")
+        if (isinstance(after_candidate_id, bool) or not isinstance(after_candidate_id, int)
+                or after_candidate_id < 0):
+            raise ValueError("after_candidate_id must be a non-negative integer")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer from 1 to 100")
+        with self._lock:
+            rows = self._db.execute(
+                """SELECT * FROM provider_entity_candidates
+                   WHERE provider_id=? AND sport_id=? AND provider_namespace=?
+                     AND candidate_id>?
+                   ORDER BY candidate_id LIMIT ?""",
+                (provider_id.strip(), sport_id.strip(), provider_namespace.strip(),
+                 after_candidate_id, limit),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def candidates_for_provider(self, reference: ProviderEntityReference) -> list[dict[str, object]]:
         if not isinstance(reference, ProviderEntityReference):
             raise TypeError("reference must be a ProviderEntityReference")
