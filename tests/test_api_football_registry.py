@@ -146,3 +146,63 @@ def test_catalogue_ingestion_prevalidates_all_classifications_before_writing():
         )
     assert store.list_competitions() == []
     store.close()
+
+
+
+def test_catalogue_ingestion_rolls_back_entire_batch_on_late_crosswalk_conflict():
+    from omegaplus_engine.data.api_football_registry import ingest_api_football_catalogue
+
+    store = CompetitionRegistryStore()
+    existing = api_football_competition_to_identity(
+        sample(), retrieved_at_utc=NOW, gender="men", age_group="senior",
+        scope="domestic",
+    )
+    store.register(existing)
+
+    new_competition = Competition(
+        provider_league_id=1001, name="New Cup", competition_type="Cup",
+        country="Nigeria", country_code="NG", seasons=(2025,), current_season=2025,
+    )
+    conflicting_competition = Competition(
+        provider_league_id=999, name="Renamed Premier League", competition_type="League",
+        country="Nigeria", country_code="NG", seasons=(2025,), current_season=2025,
+    )
+    classifications = {
+        1001: {"gender": "men", "age_group": "senior", "scope": "domestic"},
+        999: {"gender": "men", "age_group": "senior", "scope": "domestic"},
+    }
+    with pytest.raises(ValueError, match="already maps to another canonical"):
+        ingest_api_football_catalogue(
+            [new_competition, conflicting_competition],
+            store=store,
+            retrieved_at_utc=NOW,
+            classifications_by_provider_id=classifications,
+        )
+
+    # The first record must not leak into storage when a later row fails.
+    assert len(store.list_competitions(sport_id="football")) == 1
+    assert store.get_by_provider("football", "api-football", "1001") is None
+    store.close()
+
+
+def test_catalogue_ingestion_reports_new_and_existing_seasons_on_replay():
+    from omegaplus_engine.data.api_football_registry import ingest_api_football_catalogue
+
+    store = CompetitionRegistryStore()
+    provider = sample()
+    classifications = {
+        999: {"gender": "men", "age_group": "senior", "scope": "domestic"},
+    }
+    first = ingest_api_football_catalogue(
+        [provider], store=store, retrieved_at_utc=NOW,
+        classifications_by_provider_id=classifications,
+    )
+    replay = ingest_api_football_catalogue(
+        [provider], store=store, retrieved_at_utc=NOW,
+        classifications_by_provider_id=classifications,
+    )
+    assert first["season_records_processed"] == 2
+    assert replay["season_records_processed"] == 2
+    assert replay["competitions_registered"] == 0
+    assert replay["competitions_already_present"] == 1
+    store.close()
