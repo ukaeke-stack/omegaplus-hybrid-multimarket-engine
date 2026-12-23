@@ -18,10 +18,21 @@ StartResponse = Callable[[str, list[tuple[str, str]]], object]
 Environ = Mapping[str, object]
 
 
+_SECURITY_HEADERS = [
+    ("Cache-Control", "no-store"),
+    ("X-Content-Type-Options", "nosniff"),
+    ("X-Frame-Options", "DENY"),
+    ("Referrer-Policy", "no-referrer"),
+    ("Permissions-Policy", "camera=(), microphone=(), geolocation=()"),
+    ("Content-Security-Policy", "default-src 'none'; base-uri 'none'; frame-ancestors 'none'"),
+]
+
+
 def _json_response(
     start_response: StartResponse,
     status: str,
     payload: dict[str, object],
+    extra_headers: list[tuple[str, str]] | None = None,
 ) -> list[bytes]:
     body = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
     start_response(
@@ -29,8 +40,8 @@ def _json_response(
         [
             ("Content-Type", "application/json; charset=utf-8"),
             ("Content-Length", str(len(body))),
-            ("Cache-Control", "no-store"),
-            ("X-Content-Type-Options", "nosniff"),
+            *_SECURITY_HEADERS,
+            *(extra_headers or []),
         ],
     )
     return [body]
@@ -67,7 +78,10 @@ def create_app(
 
         if method != "GET":
             return _json_response(
-                start_response, "405 Method Not Allowed", {"error": "method_not_allowed"}
+                start_response,
+                "405 Method Not Allowed",
+                {"error": "method_not_allowed"},
+                [("Allow", "GET")],
             )
 
         if path in {"/healthz", "/api/v1/health"}:
@@ -95,7 +109,7 @@ def create_app(
                 [
                     ("Content-Type", "application/json; charset=utf-8"),
                     ("WWW-Authenticate", 'Basic realm="OMEGAPLUS API", charset="UTF-8"'),
-                    ("Cache-Control", "no-store"),
+                    *_SECURITY_HEADERS,
                 ],
             )
             return [b'{"error":"unauthorized"}']
