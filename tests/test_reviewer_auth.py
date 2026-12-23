@@ -153,3 +153,38 @@ def test_authentication_rejects_oversized_password_without_derivation():
         assert store.authenticate("x" * 65, "root-admin-unique-passphrase") is None
     finally:
         store.close()
+
+
+def test_previously_issued_principal_is_revoked_after_deactivation():
+    store = ReviewerAccountStore()
+    try:
+        admin = store.bootstrap_admin("root-admin", "root-admin-unique-passphrase")
+        store.create_account(
+            "reviewer-01", "long-and-unique-passphrase", "reviewer",
+            provisioned_by=admin,
+        )
+        reviewer = store.authenticate("reviewer-01", "long-and-unique-passphrase")
+        store.require_permission(reviewer, "identity_candidates:approve")
+        store.set_active("reviewer-01", False, actor=admin)
+        with pytest.raises(ReviewerAuthenticationError, match="inactive"):
+            store.require_permission(reviewer, "identity_candidates:approve")
+    finally:
+        store.close()
+
+
+def test_stale_admin_principal_cannot_manage_accounts_after_deactivation():
+    store = ReviewerAccountStore()
+    try:
+        first = store.bootstrap_admin("root-admin", "root-admin-unique-passphrase")
+        second = store.create_account(
+            "second-admin", "second-admin-unique-passphrase", "admin",
+            provisioned_by=first,
+        )
+        store.set_active("root-admin", False, actor=second)
+        with pytest.raises(ReviewerAuthenticationError, match="inactive"):
+            store.create_account(
+                "new-reviewer", "new-reviewer-unique-passphrase", "reviewer",
+                provisioned_by=first,
+            )
+    finally:
+        store.close()
