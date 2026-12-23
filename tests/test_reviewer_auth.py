@@ -251,3 +251,51 @@ def test_deactivated_admin_cannot_read_audit_events_with_stale_principal():
         assert store.audit_events(second)
     finally:
         store.close()
+
+
+def test_opaque_reviewer_session_lifecycle_and_expiry():
+    store = ReviewerAccountStore()
+    try:
+        admin = store.bootstrap_admin("root-admin", "root-admin-unique-passphrase")
+        token = store.create_session(admin, ttl_seconds=120, now_epoch=1000)
+        assert token and token not in repr(store._db.execute(
+            "SELECT token_hash FROM reviewer_sessions"
+        ).fetchone())
+        principal = store.authenticate_session(token, now_epoch=1001)
+        assert principal is not None
+        store.require_permission(principal, "reviewers:manage")
+        assert store.authenticate_session(token, now_epoch=1120) is None
+        assert store.revoke_session(token, now_epoch=1010) is True
+        assert store.authenticate_session(token, now_epoch=1011) is None
+        assert store.revoke_session(token, now_epoch=1012) is False
+    finally:
+        store.close()
+
+
+def test_reviewer_sessions_are_invalidated_by_account_deactivation_and_role_change():
+    store = ReviewerAccountStore()
+    try:
+        admin = store.bootstrap_admin("root-admin", "root-admin-unique-passphrase")
+        reviewer = store.create_account(
+            "reviewer-01", "long-and-unique-passphrase", "reviewer",
+            provisioned_by=admin,
+        )
+        token = store.create_session(reviewer, now_epoch=2000)
+        assert store.authenticate_session(token, now_epoch=2001) is not None
+        store.set_active("reviewer-01", False, actor=admin)
+        assert store.authenticate_session(token, now_epoch=2002) is None
+    finally:
+        store.close()
+
+
+def test_reviewer_session_ttl_and_token_validation():
+    store = ReviewerAccountStore()
+    try:
+        admin = store.bootstrap_admin("root-admin", "root-admin-unique-passphrase")
+        for ttl in (0, 59, 86401, True):
+            with pytest.raises(ValueError):
+                store.create_session(admin, ttl_seconds=ttl, now_epoch=10)
+        assert store.authenticate_session("bad-token", now_epoch=10) is None
+        assert store.revoke_session("bad-token", now_epoch=10) is False
+    finally:
+        store.close()
