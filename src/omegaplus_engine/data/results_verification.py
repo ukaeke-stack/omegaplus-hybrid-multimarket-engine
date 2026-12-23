@@ -14,6 +14,7 @@ import json
 from typing import Iterable, Mapping
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.sports.catalog import SPORTS
 
 
 def _utc(value: datetime, name: str) -> datetime:
