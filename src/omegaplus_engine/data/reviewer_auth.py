@@ -107,10 +107,12 @@ class ReviewerAccountStore:
     def audit_events(
         self, actor: ReviewerPrincipal, *, limit: int = 100
     ) -> tuple[dict[str, object], ...]:
-        self.require_permission(actor, "reviewer_audit:read")
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
             raise ValueError("limit must be an integer from 1 to 1000")
         with self._lock:
+            # Authorization and data retrieval share one lock so a concurrent
+            # deactivation cannot leave a stale admin reading the audit trail.
+            self._require_permission_locked(actor, "reviewer_audit:read")
             rows = self._db.execute(
                 "SELECT event_id,event_type,actor_username,subject_username,outcome,created_at_utc "
                 "FROM reviewer_auth_audit ORDER BY event_id DESC LIMIT ?",
