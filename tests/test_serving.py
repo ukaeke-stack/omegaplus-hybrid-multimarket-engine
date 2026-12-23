@@ -101,3 +101,31 @@ def test_health_response_disables_caching():
     response, _ = request(create_app({}), "/healthz")
     assert response["headers"]["Cache-Control"] == "no-store"
     assert response["headers"]["X-Content-Type-Options"] == "nosniff"
+
+
+def test_all_json_responses_include_baseline_security_headers():
+    app = create_app(
+        {"OMEGAPLUS_ACCESS_USER": "operator", "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password"}
+    )
+    responses = [
+        request(create_app({}), "/healthz")[0],
+        request(app, "/api/v1/predictions")[0],
+        request(app, "/api/v1/predictions", authorization=basic_auth())[0],
+        request(app, "/api/v1/unknown", authorization=basic_auth())[0],
+        request(create_app({}), "/api/v1/health", method="POST")[0],
+    ]
+    for response in responses:
+        headers = response["headers"]
+        assert headers["Cache-Control"] == "no-store"
+        assert headers["X-Content-Type-Options"] == "nosniff"
+        assert headers["X-Frame-Options"] == "DENY"
+        assert headers["Referrer-Policy"] == "no-referrer"
+        assert headers["Permissions-Policy"] == "camera=(), microphone=(), geolocation=()"
+        assert headers["Content-Security-Policy"] == (
+            "default-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+        )
+
+
+def test_non_get_response_advertises_allowed_method():
+    response, _ = request(create_app({}), "/healthz", method="POST")
+    assert response["headers"]["Allow"] == "GET"
