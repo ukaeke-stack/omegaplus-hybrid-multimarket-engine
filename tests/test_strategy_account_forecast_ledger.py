@@ -244,3 +244,17 @@ def test_settlement_database_trigger_rejects_sport_mismatch():
              2, 1, 1, "2026-12-17T12:00:00Z", '{"source":"test"}', "basketball"),
         )
     ledger.close()
+
+
+def test_database_rejects_unregistered_sport_on_direct_forecast_insert():
+    ledger = AccountScopedForecastLedger()
+    with pytest.raises(sqlite3.IntegrityError, match="sport_id must be registered"):
+        ledger._db.execute(
+            """INSERT INTO published_forecasts
+               (account_id, sport_id, market_id, candidate_id, forecast_id,
+                published_at_utc, payload_json, payload_sha256)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            ("acct-a", "rugby", "market", "candidate", "f-unknown",
+             "2026-12-17T10:00:00Z", "{}", "digest"),
+        )
+    ledger.close()
