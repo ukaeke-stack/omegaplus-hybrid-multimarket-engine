@@ -1,12 +1,12 @@
-# OMEGAPLUS Next-Generation Architecture
+# OMEGAPLUS Global Sports Intelligence Platform — Next-Generation Architecture
 
 **Status:** Architecture proposal and implementation mandate  
-**Target:** OMEGAPLUS Hybrid Multi-Market Football Prediction Engine  
+**Target:** OMEGAPLUS Global Sports Intelligence and Analytics Platform (football-first)  
 **Repository:** ukaeke-stack/omegaplus-hybrid-multimarket-engine
 
 ## 1. Product objective
 
-Build OMEGAPLUS as an evidence-first football forecasting research and intelligence platform, not a tip-generation or betting-automation product. It must estimate outcomes across independently modelled football markets, quantify uncertainty, explain evidence, measure performance prospectively, and improve through controlled research.
+Build OMEGAPLUS as an evidence-first global sports intelligence and analytics platform, not merely a prediction app, tip-generation service or betting-automation product. The platform must discover and track competitions worldwide, integrate data progressively according to provenance and rights, and provide sport-specific analytics and independently validated forecasting capabilities. Football is the first research-enabled sport; additional sports use the same shared platform boundary but require independent data, market, settlement and model validation. Predictions must quantify uncertainty, explain evidence, measure performance prospectively and improve through controlled research.
 
 The architecture may replace existing implementation choices where a better design is justified. No legacy component is preserved merely because it already exists. Reuse is permitted only after code, data contracts, tests, licences, provenance and operational fitness are audited.
 
@@ -25,7 +25,12 @@ The architecture may replace existing implementation choices where a better desi
 
 ## 3. Target system architecture
 
-### A. Data acquisition and Football Data Truth Engine
+### A. Data acquisition and Global Sports Data Truth Engine
+
+- Global competition registry covering countries, associations, domestic and international competitions, divisions, genders and age groups.
+- Sport-scoped canonical competition identity and provider crosswalks; no fixed country or selected-league allowlist.
+- Progressive coverage states distinguish registration, discovery, tracking, integration and research eligibility.
+- Competition visibility never implies provider entitlement, historical completeness, licensing rights or prediction readiness.
 - Provider adapters with explicit contracts and health monitoring.
 - Canonical entities for competitions, seasons, teams, players, fixtures, events, lineups, injuries, odds and results.
 - Immutable raw-source archive and content hashes.
@@ -151,7 +156,7 @@ Use only: proposed, planned, in progress, implemented, tested, validated, shadow
 The development agent may choose architecture, replace components, implement code, run tests, create experiments, train models and perform controlled research deployments without asking for approval at each engineering step. This authority does not grant permission to incur paid costs, accept new legal/licensing terms, access unconnected accounts, expose secrets, place bets or conduct financial transactions. Infrastructure, credentials and external permissions remain subject to actual availability and platform controls.
 
 
-## Multi-sport extensibility requirement
+## Global coverage and multi-sport extensibility requirement
 
 OMEGAPLUS is being built with a sport-neutral platform core and independently
 governed sport engines. Football remains the first and only research-enabled
