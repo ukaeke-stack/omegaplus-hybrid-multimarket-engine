@@ -15,6 +15,7 @@ from typing import Mapping, Sequence
 import re
 
 from omegaplus_engine.data.schema_v2 import CanonicalMatchV2, to_feature_match_record
+from omegaplus_engine.data.schema_v3 import CanonicalMatchV3
 from omegaplus_engine.data.availability_evidence import AvailabilityEvidence
 from omegaplus_engine.data.feature_snapshot import (
     FeatureValueSnapshot, build_feature_value_snapshot,
@@ -23,7 +24,7 @@ from omegaplus_engine.data.team_mapping import TeamMapping
 
 
 def _verified_result_matches_record(
-    evidence: AvailabilityEvidence, record: CanonicalMatchV2
+    evidence: AvailabilityEvidence, record: CanonicalMatchV2 | CanonicalMatchV3
 ) -> bool:
     """Require reviewed evidence to identify the exact canonical fixture and score.
 
@@ -116,7 +117,7 @@ def _features_from_team_history(
 
 
 def build_v2_feature_dataset(
-    records: Sequence[CanonicalMatchV2],
+    records: Sequence[CanonicalMatchV2 | CanonicalMatchV3],
     *,
     team_mapping: TeamMapping | None = None,
     window: int = 5,
@@ -175,7 +176,7 @@ def build_v2_feature_dataset(
             mapping.resolve(source.away_team, provider=source.source, competition=source.competition_id),
         ))
 
-    def valid_result_evidence(source: CanonicalMatchV2) -> AvailabilityEvidence | None:
+    def valid_result_evidence(source: CanonicalMatchV2 | CanonicalMatchV3) -> AvailabilityEvidence | None:
         if not strict_mode:
             return None
         item = availability_evidence.get(source.match_id)
@@ -197,7 +198,7 @@ def build_v2_feature_dataset(
         }
 
     state_by_sport = defaultdict(new_sport_history)
-    pending: list[tuple[datetime, int, CanonicalMatchV2, str, str]] = []
+    pending: list[tuple[datetime, int, CanonicalMatchV2 | CanonicalMatchV3, str, str]] = []
     examples = []
     availability_excluded_targets = 0
     availability_excluded_history_observations = 0
