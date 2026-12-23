@@ -11,8 +11,10 @@ import hmac
 import os
 from pathlib import Path
 import re
+import secrets
 import sqlite3
 import threading
+import time
 
 
 _ITERATIONS = 310_000
@@ -82,6 +84,19 @@ class ReviewerAccountStore:
                 created_at_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
             )
         """)
+        self._db.execute("""
+            CREATE TABLE IF NOT EXISTS reviewer_sessions (
+                token_hash TEXT PRIMARY KEY,
+                username TEXT NOT NULL REFERENCES reviewer_accounts(username),
+                created_at_epoch REAL NOT NULL,
+                expires_at_epoch REAL NOT NULL,
+                revoked_at_epoch REAL
+            )
+        """)
+        self._db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_reviewer_sessions_username "
+            "ON reviewer_sessions(username, revoked_at_epoch)"
+        )
 
     @staticmethod
     def _validate_password(password: str) -> None:
@@ -243,6 +258,81 @@ class ReviewerAccountStore:
                 return None
             self._audit("login", username, username, "success")
             return self._principal(str(username), str(current["role"]))
+
+    def create_session(
+        self, principal: ReviewerPrincipal, *, ttl_seconds: int = 3600,
+        now_epoch: float | None = None,
+    ) -> str:
+        """Issue a random opaque bearer token; only its SHA-256 digest is stored."""
+        if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int) or not 60 <= ttl_seconds <= 86400:
+            raise ValueError("ttl_seconds must be an integer from 60 to 86400")
+        now = time.time() if now_epoch is None else float(now_epoch)
+        if not (now >= 0 and now < float("inf")):
+            raise ValueError("now_epoch must be a finite non-negative timestamp")
+        token = secrets.token_urlsafe(32)
+        digest = hashlib.sha256(token.encode("ascii")).hexdigest()
+        with self._lock:
+            self._require_permission_locked(principal, "identity_candidates:read")
+            self._db.execute(
+                "INSERT INTO reviewer_sessions(token_hash,username,created_at_epoch,expires_at_epoch) "
+                "VALUES (?,?,?,?)",
+                (digest, principal.username, now, now + ttl_seconds),
+            )
+            self._audit("session_created", principal.username, principal.username, "success")
+        return token
+
+    def authenticate_session(
+        self, token: str, *, now_epoch: float | None = None,
+    ) -> ReviewerPrincipal | None:
+        """Resolve an opaque session token and re-check current account status/role."""
+        if not isinstance(token, str) or not 40 <= len(token) <= 128:
+            return None
+        try:
+            digest = hashlib.sha256(token.encode("ascii")).hexdigest()
+        except UnicodeEncodeError:
+            return None
+        now = time.time() if now_epoch is None else float(now_epoch)
+        if not (now >= 0 and now < float("inf")):
+            return None
+        with self._lock:
+            row = self._db.execute(
+                """SELECT s.expires_at_epoch,s.revoked_at_epoch,a.username,a.role,a.active
+                   FROM reviewer_sessions s
+                   JOIN reviewer_accounts a ON a.username=s.username
+                   WHERE s.token_hash=?""",
+                (digest,),
+            ).fetchone()
+            if (
+                row is None or row["revoked_at_epoch"] is not None
+                or float(row["expires_at_epoch"]) <= now or not bool(row["active"])
+            ):
+                return None
+            return self._principal(str(row["username"]), str(row["role"]))
+
+    def revoke_session(self, token: str, *, now_epoch: float | None = None) -> bool:
+        """Revoke one opaque session token without retaining the bearer secret."""
+        if not isinstance(token, str) or not 40 <= len(token) <= 128:
+            return False
+        try:
+            digest = hashlib.sha256(token.encode("ascii")).hexdigest()
+        except UnicodeEncodeError:
+            return False
+        now = time.time() if now_epoch is None else float(now_epoch)
+        if not (now >= 0 and now < float("inf")):
+            raise ValueError("now_epoch must be a finite non-negative timestamp")
+        with self._lock:
+            row = self._db.execute(
+                "SELECT username,revoked_at_epoch FROM reviewer_sessions WHERE token_hash=?",
+                (digest,),
+            ).fetchone()
+            if row is None or row["revoked_at_epoch"] is not None:
+                return False
+            self._db.execute(
+                "UPDATE reviewer_sessions SET revoked_at_epoch=? WHERE token_hash=?",
+                (now, digest),
+            )
+            self._audit("session_revoked", str(row["username"]), str(row["username"]), "success")
+            return True
 
     def set_active(
         self, username: str, active: bool, *, actor: ReviewerPrincipal
