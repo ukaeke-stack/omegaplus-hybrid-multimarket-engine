@@ -1,3 +1,5 @@
+import hashlib
+import json
 import sqlite3
 
 import pytest
@@ -265,18 +267,30 @@ def test_database_rejects_unregistered_sport_on_direct_forecast_insert():
 def test_composite_sport_identity_allows_same_account_forecast_id_in_two_sports():
     ledger = AccountScopedForecastLedger()
     try:
+        # Seed both sport scopes directly: this test exercises composite database
+        # identity, not the production publication gate (basketball is planned).
         for sport, team in (("football", "Alpha FC"), ("basketball", "Alpha BC")):
-            ledger.record_published_forecast(
-                "acct-a", "over_2_5", "candidate", "shared-id",
-                "2026-12-17T08:00:00Z", {"home_team": team}, sport_id=sport,
+            payload = json.dumps({"home_team": team}, sort_keys=True, separators=(",", ":"))
+            digest = hashlib.sha256(payload.encode()).hexdigest()
+            ledger._db.execute(
+                """INSERT INTO published_forecasts
+                   (account_id, sport_id, market_id, candidate_id, forecast_id,
+                    published_at_utc, payload_json, payload_sha256)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                ("acct-a", sport, "over_2_5", "candidate", "shared-id",
+                 "2026-12-17T08:00:00Z", payload, digest),
             )
-            ledger.record_fixture_binding(
-                "acct-a", "shared-id", canonical_match_id=f"{sport}-match",
-                competition=f"{sport} league", home_team=team, away_team="Opponent",
-                kickoff_utc="2026-12-17T10:00:00Z",
-                mapping_provenance="reviewed", reviewed_by="reviewer",
-                bound_at_utc="2026-12-17T08:01:00Z", sport_id=sport,
+            ledger._db.execute(
+                """INSERT INTO fixture_bindings
+                   (account_id, sport_id, forecast_id, canonical_match_id, competition,
+                    home_team, away_team, kickoff_utc, mapping_provenance, reviewed_by,
+                    bound_at_utc)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                ("acct-a", sport, "shared-id", f"{sport}-match", f"{sport} league",
+                 team, "Opponent", "2026-12-17T10:00:00Z", "reviewed", "reviewer",
+                 "2026-12-17T08:01:00Z"),
             )
+        ledger._db.commit()
 
         football = ledger.get_published_forecast_for_account(
             "acct-a", "shared-id", sport_id="football"
@@ -375,3 +389,48 @@ def test_cross_sport_forecast_pagination_uses_composite_cursor():
             )
     finally:
         ledger.close()
+
+
+
+def test_publication_rejects_incompatible_and_planned_sport_market_pairs():
+    ledger = AccountScopedForecastLedger()
+    with pytest.raises(ValueError, match="not supported by sport"):
+        ledger.record_published_forecast(
+            "acct-a", "over_2_5", "candidate", "basketball-over",
+            "2026-12-17T08:00:00Z", {}, sport_id="basketball",
+        )
+    with pytest.raises(ValueError, match="not research-eligible"):
+        ledger.record_published_forecast(
+            "acct-a", "over_1_5", "candidate", "planned-market",
+            "2026-12-17T08:00:00Z", {}, sport_id="football",
+        )
+    assert ledger.list_forecasts_page_for_account(
+        "acct-a", "over_2_5", "candidate"
+    )["items"] == []
+    ledger.close()
+
+
+def test_settlement_rejects_planned_or_incompatible_sport_market_pair():
+    ledger = AccountScopedForecastLedger()
+    # Seed a planned-sport record at the storage layer to isolate the settlement
+    # boundary from the publication boundary.
+    payload = json.dumps({}, sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(payload.encode()).hexdigest()
+    ledger._db.execute(
+        """INSERT INTO published_forecasts
+           (account_id, sport_id, market_id, candidate_id, forecast_id,
+            published_at_utc, payload_json, payload_sha256)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        ("acct-a", "basketball", "over_2_5", "candidate", "planned-f",
+         "2026-12-17T08:00:00Z", payload, digest),
+    )
+    ledger._db.commit()
+    with pytest.raises(ValueError, match="not supported by sport"):
+        ledger.record_verified_settlement(
+            account_id="acct-a", settlement_id="settle-1", forecast_id="planned-f",
+            market_id="over_2_5", candidate_id="candidate",
+            canonical_match_id="basketball-match", home_goals=2, away_goals=1,
+            outcome=1, settled_at_utc="2026-12-17T12:00:00Z",
+            source_provenance={"source": "test"}, sport_id="basketball",
+        )
+    ledger.close()
