@@ -54,6 +54,8 @@ END;
 
 
 def _utc(value: datetime, field: str) -> str:
+    if not isinstance(value, datetime):
+        raise TypeError(f"{field} must be a datetime")
     if value.tzinfo is None or value.utcoffset() is None:
         raise ValueError(f"{field} must be timezone-aware")
     return value.astimezone(timezone.utc).isoformat()
@@ -61,9 +63,20 @@ def _utc(value: datetime, field: str) -> str:
 
 def _endpoint(value: str) -> None:
     from urllib.parse import urlparse
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("source_endpoint must be a non-empty HTTPS URL")
     parsed = urlparse(value)
     if parsed.scheme != "https" or not parsed.netloc:
         raise ValueError("source_endpoint must be an HTTPS URL")
+
+
+def _clock_timestamp(clock: Callable[[], datetime], field: str) -> datetime:
+    value = clock()
+    if not isinstance(value, datetime):
+        raise TypeError(f"{field} clock must return a datetime")
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"{field} clock must return a timezone-aware datetime")
+    return value
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,16 +165,29 @@ class ResultPollLedger:
                 raise ValueError("transport failures without an HTTP response cannot have a payload")
         elif error_code is not None or http_status is None or not 200 <= http_status < 300 or not raw_payload:
             raise ValueError("successful observations require a 2xx status and non-empty raw payload")
-        if canonical_fixture_id is not None and not canonical_fixture_id.strip():
-            raise ValueError("canonical_fixture_id must be non-empty when supplied")
+        if canonical_fixture_id is not None and (
+            not isinstance(canonical_fixture_id, str) or not canonical_fixture_id.strip()
+        ):
+            raise ValueError("canonical_fixture_id must be a non-empty string when supplied")
         if not isinstance(provenance, Mapping) or any(
-            not isinstance(k, str) or not isinstance(v, str) or not k.strip()
+            not isinstance(k, str) or not k.strip()
+            or not isinstance(v, str) or not v.strip()
             for k, v in provenance.items()
         ):
-            raise ValueError("provenance must be a string-to-string mapping")
+            raise ValueError("provenance must be a non-empty string-to-string mapping")
+        if not isinstance(collection_kind, str) or collection_kind not in {
+            "prospective", "historical_backfill"
+        }:
+            raise ValueError("collection_kind must be prospective or historical_backfill")
+        if error_code is not None and (
+            not isinstance(error_code, str) or not error_code.strip()
+        ):
+            raise ValueError("error_code must be a non-empty string when supplied")
         payload = raw_payload
         digest = hashlib.sha256(payload).hexdigest() if payload is not None else None
-        identifier = poll_id or str(uuid.uuid4())
+        identifier = str(uuid.uuid4()) if poll_id is None else poll_id
+        if not isinstance(identifier, str):
+            raise ValueError("poll_id must be a UUID string")
         try:
             uuid.UUID(identifier)
         except (ValueError, TypeError, AttributeError) as exc:
@@ -237,9 +263,7 @@ def execute_result_poll(
     The append-start timestamp is sampled before SQLite append, not at durable
     commit. Wall-clock anomalies are retained as failed attempts, never outcomes.
     """
-    started = clock()
-    if not isinstance(started, datetime) or started.tzinfo is None or started.utcoffset() is None:
-        raise ValueError("request clock must return timezone-aware timestamps")
+    started = _clock_timestamp(clock, "request start")
     mono_start = monotonic_clock()
     if isinstance(mono_start, bool) or not isinstance(mono_start, int) or mono_start < 0:
         raise ValueError("monotonic clock must return a non-negative integer nanosecond value")
@@ -247,8 +271,8 @@ def execute_result_poll(
     try:
         response = transport()
     except Exception as exc:
-        received = clock()
-        append_started = clock()
+        received = _clock_timestamp(clock, "response receipt")
+        append_started = _clock_timestamp(clock, "ledger append start")
         mono_end = monotonic_clock()
         elapsed = mono_end - mono_start if (
             isinstance(mono_end, int) and not isinstance(mono_end, bool) and mono_end >= mono_start
@@ -264,8 +288,8 @@ def execute_result_poll(
         )
         raise
 
-    received = clock()
-    append_started = clock()
+    received = _clock_timestamp(clock, "response receipt")
+    append_started = _clock_timestamp(clock, "ledger append start")
     mono_end = monotonic_clock()
     mono_valid = isinstance(mono_end, int) and not isinstance(mono_end, bool) and mono_end >= mono_start
     elapsed = mono_end - mono_start if mono_valid else None
