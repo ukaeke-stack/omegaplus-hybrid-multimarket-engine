@@ -58,6 +58,15 @@ def build_binary_market_target_dataset(
     identities = [(getattr(record, "sport_id", None), record.match_id) for record in records]
     if len(set(identities)) != len(identities):
         raise ValueError("duplicate (sport_id, match_id) identities are not allowed")
+    scopes_by_match_id: dict[str, str | None] = {}
+    for sport_id, match_id in identities:
+        if match_id in scopes_by_match_id and (
+            sport_id is None or scopes_by_match_id[match_id] is None
+        ):
+            raise ValueError(
+                "ambiguous match_id collision between scoped and unscoped records"
+            )
+        scopes_by_match_id.setdefault(match_id, sport_id)
     if any(getattr(record, "sport_id", None) not in (None, "football") for record in records):
         raise ValueError("current binary market target labels are football-only")
 
