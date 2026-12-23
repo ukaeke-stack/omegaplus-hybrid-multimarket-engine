@@ -12,12 +12,12 @@ The current prediction request and prediction value contracts identify a match a
 
 ## Implemented migration increment
 
-- Added nullable `sport_id` columns to published forecasts, fixture bindings and verified settlements.
+- Added nullable `sport_id` columns to published forecasts, fixture bindings and verified settlements to preserve historical rows; new forecast, binding and settlement writes now require explicit registered sport identity.
 - Existing records are preserved with `sport_id = NULL`; no football inference or payload rewrite occurs.
-- Added account/sport/forecast lookup indexes and a read-only audit reporting unresolved and unregistered sport identifiers, plus cross-table forecast/binding/settlement sport mismatches.
-- Added regression coverage for opening a pre-migration database, preserving its forecast payload, identifying unresolved scope and detecting a fixture binding whose sport differs from its forecast.
+- Added a local registered-sports catalogue table, account/sport/forecast lookup indexes and database triggers rejecting unregistered forecast scope, missing/mismatched fixture-binding scope and missing/mismatched settlement scope. The read-only audit reports unresolved/unknown historical identities and cross-table mismatches.
+- Added regression coverage for opening a pre-migration database, preserving its forecast payload, identifying unresolved scope, rejecting cross-sport fixture bindings and rejecting cross-sport settlements.
 - The legacy primary key remains account + forecast ID in this increment. It therefore does not yet permit the same forecast ID to be reused by one account across different sports.
-- New write APIs do not yet require sport identity, and cross-table sport consistency is not yet enforced. This migration is preparatory, not a multi-sport publication release gate.
+- New write APIs require registered sport identity and database triggers enforce matching scope for forecasts, bindings and settlements. The legacy primary key remains account + forecast ID, so same-account cross-sport forecast-ID reuse is not yet supported. This remains a preparatory increment, not a multi-sport publication release gate.
 
 ## Required target contract
 
