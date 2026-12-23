@@ -141,10 +141,17 @@ def test_v3_market_target_row_retains_explicit_sport_scope():
     dataset = build_binary_market_target_dataset(
         [row],
         market_ids=["over_2_5"],
-        independently_settled_match_ids=["v3-match"],
+        independently_settled_match_ids=[("football", "v3-match")],
     )
     assert dataset.rows[0].sport_id == "football"
     assert dataset.rows[0].match_id == "v3-match"
+
+    with pytest.raises(ValueError, match="lacks independent settlement evidence"):
+        build_binary_market_target_dataset(
+            [row],
+            market_ids=["over_2_5"],
+            independently_settled_match_ids=["v3-match"],
+        )
 
 
 def test_binary_market_target_dataset_rejects_nonfootball_v3_records():
