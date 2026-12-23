@@ -41,7 +41,7 @@ def api_football_competition_to_identity(
     if scope == "domestic":
         if not item.country_code:
             raise ValueError("domestic conversion requires provider country_code")
-        territory = item.country_code.upper()
+        territory = item.country_code.casefold()
         country_name = item.country
         canonical_scope = "domestic"
         canonical_region = None
