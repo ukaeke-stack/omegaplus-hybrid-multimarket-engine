@@ -15,9 +15,9 @@ class CompetitionCoverageAdminService:
     """Build a deterministic, read-only coverage view from the registry store."""
 
     def __init__(self, store: Any) -> None:
-        required = ("list_competitions", "list_seasons")
+        required = ("list_competitions", "count_competitions", "list_seasons")
         if any(not callable(getattr(store, name, None)) for name in required):
-            raise TypeError("store must provide list_competitions and list_seasons")
+            raise TypeError("store must provide list_competitions, count_competitions and list_seasons")
         self._store = store
 
     @staticmethod
