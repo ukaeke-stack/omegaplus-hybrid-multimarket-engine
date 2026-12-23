@@ -40,7 +40,7 @@ def build_binary_market_target_dataset(
     records: Sequence[CanonicalMatchV2 | CanonicalMatchV3],
     *,
     market_ids: Sequence[str],
-    independently_settled_match_ids: Sequence[str],
+    independently_settled_match_ids: Sequence[str | tuple[str, str]],
 ) -> BinaryMarketTargetDataset:
     """Build labelled rows only for externally adjudicated, timestamped results.
 
@@ -57,8 +57,6 @@ def build_binary_market_target_dataset(
     identities = [(getattr(record, "sport_id", None), record.match_id) for record in records]
     if len(set(identities)) != len(identities):
         raise ValueError("duplicate (sport_id, match_id) identities are not allowed")
-    if len({record.match_id for record in records}) != len(records):
-        raise ValueError("ambiguous match_id: independent settlement evidence is not sport-scoped")
     if any(getattr(record, "sport_id", None) not in (None, "football") for record in records):
         raise ValueError("current binary market target labels are football-only")
 
@@ -68,24 +66,38 @@ def build_binary_market_target_dataset(
     if len(set(requested)) != len(requested):
         raise ValueError("market_ids must be unique")
 
-    settled_ids = tuple(independently_settled_match_ids)
-    if any(not isinstance(item, str) or not item.strip() for item in settled_ids):
-        raise ValueError("independently_settled_match_ids must contain non-empty identifiers")
-    if len(set(settled_ids)) != len(settled_ids):
+    settled_keys = tuple(independently_settled_match_ids)
+    for key in settled_keys:
+        if isinstance(key, tuple):
+            if len(key) != 2 or any(not isinstance(part, str) or not part.strip() for part in key):
+                raise ValueError("composite settlement keys must be (sport_id, match_id) non-empty strings")
+        elif not isinstance(key, str) or not key.strip():
+            raise ValueError("settlement keys must be non-empty match IDs or (sport_id, match_id) tuples")
+    if len(set(settled_keys)) != len(settled_keys):
         raise ValueError("independently_settled_match_ids must be unique")
-    input_ids = {record.match_id for record in records}
-    unknown_settled_ids = set(settled_ids) - input_ids
-    if unknown_settled_ids:
-        raise ValueError("settlement evidence references unknown match IDs")
+    input_keys = {
+        (record.sport_id, record.match_id)
+        if isinstance(record, CanonicalMatchV3) else record.match_id
+        for record in records
+    }
+    unknown_settled_keys = set(settled_keys) - input_keys
+    if unknown_settled_keys:
+        raise ValueError("settlement evidence references unknown match identities")
+    for record in records:
+        expected_key = (
+            (record.sport_id, record.match_id)
+            if isinstance(record, CanonicalMatchV3) else record.match_id
+        )
+        if expected_key not in settled_keys and record.date_precision == "timestamp":
+            raise ValueError(
+                f"match {record.match_id} lacks independent settlement evidence "
+                "for its canonical identity"
+            )
 
     timestamped = []
     for record in records:
         if record.date_precision != "timestamp" or record.kickoff_utc is None:
             continue
-        if record.match_id not in set(settled_ids):
-            raise ValueError(
-                f"match {record.match_id} lacks independent settlement evidence"
-            )
         kickoff = record.kickoff_utc.astimezone(timezone.utc)
         retrieved = record.retrieved_at_utc.astimezone(timezone.utc)
         if retrieved < kickoff:
