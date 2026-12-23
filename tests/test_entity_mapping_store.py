@@ -32,17 +32,13 @@ def test_verified_mapping_requires_review_evidence():
 
 def test_verified_mapping_is_resolvable_after_review():
     ref, mapping = sample()
-    result = EntityMappingStore().record(
+    store = EntityMappingStore()
+    result = store.record(
         mapping, status="verified", evidence_reference="ticket-42",
         reviewer_id="reviewer-1", reviewed_at_utc=datetime(2026, 12, 23, tzinfo=timezone.utc),
     )
     assert result["status"] == "verified"
-    assert store_value(EntityMappingStore(), ref) is None
-
-
-def store_value(store, ref):
-    return store.verified_mapping(ref)
-
+    assert store.verified_mapping(ref) == "football:participant:club-1"
 
 def test_conflicting_verified_target_is_quarantined_and_original_remains_active():
     ref, first = sample("club-1", "v1")
