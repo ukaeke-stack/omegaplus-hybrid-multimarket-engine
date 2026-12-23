@@ -53,6 +53,11 @@ contract.
 - Binary-market settlement keys now use `(sport_id, match_id)` for canonical
   v3 rows; legacy v2 rows retain match-ID-only keys. The current target builder
   remains football-only, so this does not enable non-football labels.
+- Account settlement audit calls require an explicit registered `sport_id`; both
+  settlement reads and fixture-binding reads are filtered by that scope. Rows
+  with legacy NULL scope are excluded from scoped audits and cannot be silently
+  attributed to a sport. Settlement identifier reuse is isolated by sport as
+  well as account, matching the composite ledger key.
 - Current Over 2.5 feature and binary target builders remain football-only.
 - This work does not enable any non-football forecast, provider integration,
   market settlement, or deployment.
