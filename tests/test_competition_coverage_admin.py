@@ -115,7 +115,14 @@ def test_admin_snapshot_aggregates_provider_and_evidence_gaps():
 def test_admin_snapshot_uses_bounded_pages_and_reports_total_count():
     store = CompetitionRegistryStore()
     first = _competition()
-    second = replace(first, competition_id="eng.championship", name="Championship")
+    second_ref = ProviderCompetitionReference("catalogue", "eng-champ", datetime(2026, 1, 1, tzinfo=timezone.utc))
+    second = replace(
+        first,
+        competition_id="eng.championship",
+        name="Championship",
+        provider_references=(second_ref,),
+        coverage=replace(first.coverage, provider_references=(second_ref,)),
+    )
     store.register(first)
     store.register(second)
     service = CompetitionCoverageAdminService(store)
