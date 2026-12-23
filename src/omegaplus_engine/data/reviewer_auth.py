@@ -84,18 +84,33 @@ class ReviewerAccountStore:
         salt = os.urandom(16)
         digest = self._derive(password, salt)
         with self._lock:
-            count = int(self._db.execute("SELECT COUNT(*) FROM reviewer_accounts").fetchone()[0])
-            if count:
-                raise ReviewerAuthenticationError("administrator bootstrap is already closed")
+            # The database write lock, not a process-local Python lock, makes
+            # the one-time bootstrap safe across multiple store instances.
+            self._db.execute("BEGIN IMMEDIATE")
             try:
+                count = int(
+                    self._db.execute("SELECT COUNT(*) FROM reviewer_accounts").fetchone()[0]
+                )
+                if count:
+                    raise ReviewerAuthenticationError(
+                        "administrator bootstrap is already closed"
+                    )
                 self._db.execute(
                     """INSERT INTO reviewer_accounts
                        (username,password_salt,password_hash,role,created_by)
                        VALUES (?,?,?,'admin','one-time-bootstrap')""",
                     (username, salt, digest),
                 )
-            except sqlite3.IntegrityError as exc:
-                raise ReviewerAuthenticationError("administrator bootstrap failed") from exc
+                self._db.execute("COMMIT")
+            except Exception as exc:
+                self._db.execute("ROLLBACK")
+                if isinstance(exc, ReviewerAuthenticationError):
+                    raise
+                if isinstance(exc, sqlite3.IntegrityError):
+                    raise ReviewerAuthenticationError(
+                        "administrator bootstrap failed"
+                    ) from exc
+                raise
         return self._principal(username, "admin")
 
     def require_permission(self, principal: ReviewerPrincipal, permission: str) -> None:
@@ -112,7 +127,7 @@ class ReviewerAccountStore:
         if not isinstance(username, str) or not _USERNAME.fullmatch(username):
             raise ValueError("username must be 2-64 safe identifier characters")
         self._validate_password(password)
-        if role not in _ROLES:
+        if not isinstance(role, str) or role not in _ROLES:
             raise ValueError("unsupported reviewer role")
         salt = os.urandom(16)
         digest = self._derive(password, salt)
@@ -129,7 +144,12 @@ class ReviewerAccountStore:
         return self._principal(username, role)
 
     def authenticate(self, username: str, password: str) -> ReviewerPrincipal | None:
-        if not isinstance(username, str) or not isinstance(password, str):
+        if (
+            not isinstance(username, str)
+            or not isinstance(password, str)
+            or len(username) > 64
+            or len(password) > 1024
+        ):
             return None
         with self._lock:
             row = self._db.execute(
@@ -152,6 +172,20 @@ class ReviewerAccountStore:
         if not isinstance(active, bool):
             raise ValueError("active must be boolean")
         with self._lock:
+            if not active:
+                row = self._db.execute(
+                    "SELECT role, active FROM reviewer_accounts WHERE username=?",
+                    (username,),
+                ).fetchone()
+                if row is not None and row["role"] == "admin" and bool(row["active"]):
+                    active_admins = int(self._db.execute(
+                        "SELECT COUNT(*) FROM reviewer_accounts "
+                        "WHERE role='admin' AND active=1"
+                    ).fetchone()[0])
+                    if active_admins <= 1:
+                        raise ReviewerAuthenticationError(
+                            "cannot deactivate the last active administrator"
+                        )
             cursor = self._db.execute(
                 "UPDATE reviewer_accounts SET active=? WHERE username=?",
                 (int(active), username),
@@ -162,3 +196,4 @@ class ReviewerAccountStore:
     def close(self) -> None:
         with self._lock:
             self._db.close()
+
