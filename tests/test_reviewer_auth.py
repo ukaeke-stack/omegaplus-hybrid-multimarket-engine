@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import threading
+
 import pytest
 
 from omegaplus_engine.data.reviewer_auth import (
@@ -93,5 +95,61 @@ def test_non_admin_cannot_provision_and_weak_password_is_rejected():
             )
         with pytest.raises(ValueError, match="14 to 1024"):
             store.create_account("weak-user", "weak", "viewer", provisioned_by=admin)
+    finally:
+        store.close()
+
+
+def test_admin_bootstrap_is_atomic_across_independent_store_instances(tmp_path):
+    database = tmp_path / "reviewers.sqlite3"
+    stores = [ReviewerAccountStore(database), ReviewerAccountStore(database)]
+    barrier = threading.Barrier(2)
+    outcomes = []
+
+    def bootstrap(index):
+        barrier.wait()
+        try:
+            outcomes.append(("success", stores[index].bootstrap_admin(
+                f"root-admin-{index}", "root-admin-unique-passphrase"
+            )))
+        except ReviewerAuthenticationError:
+            outcomes.append(("closed", None))
+
+    threads = [threading.Thread(target=bootstrap, args=(i,)) for i in range(2)]
+    try:
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+        assert all(not thread.is_alive() for thread in threads)
+        assert sorted(kind for kind, _ in outcomes) == ["closed", "success"]
+        check = ReviewerAccountStore(database)
+        try:
+            assert check._db.execute(
+                "SELECT COUNT(*) FROM reviewer_accounts WHERE role='admin'"
+            ).fetchone()[0] == 1
+        finally:
+            check.close()
+    finally:
+        for store in stores:
+            store.close()
+
+
+def test_last_active_admin_cannot_be_deactivated():
+    store = ReviewerAccountStore()
+    try:
+        admin = store.bootstrap_admin("root-admin", "root-admin-unique-passphrase")
+        with pytest.raises(ReviewerAuthenticationError, match="last active administrator"):
+            store.set_active("root-admin", False, actor=admin)
+        assert store.authenticate("root-admin", "root-admin-unique-passphrase") is not None
+    finally:
+        store.close()
+
+
+def test_authentication_rejects_oversized_password_without_derivation():
+    store = ReviewerAccountStore()
+    try:
+        store.bootstrap_admin("root-admin", "root-admin-unique-passphrase")
+        assert store.authenticate("root-admin", "x" * 1025) is None
+        assert store.authenticate("x" * 65, "root-admin-unique-passphrase") is None
     finally:
         store.close()
