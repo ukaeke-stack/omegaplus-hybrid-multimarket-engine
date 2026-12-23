@@ -62,7 +62,7 @@ def settled_ledger():
             sport_id="football",
         )
     AccountBoundResultConsensusWriter(ledger=ledger, policy=policy()).settle_forecast(
-        account_id="acct-a", forecast_id="same-forecast",
+        account_id="acct-a", forecast_id="same-forecast", sport_id="football",
         results=[result("provider-a"), result("provider-b")],
         settled_at_utc=NOW.isoformat(),
     )
@@ -178,7 +178,7 @@ def test_consensus_writer_rejects_result_from_another_sport():
     writer = AccountBoundResultConsensusWriter(ledger=ledger, policy=policy())
     with pytest.raises(PermissionError, match="result sport does not match"):
         writer.settle_forecast(
-            account_id="acct-a", forecast_id="sport-mismatch",
+            account_id="acct-a", forecast_id="sport-mismatch", sport_id="football",
             results=[result("provider-a", "basketball"), result("provider-b", "basketball")],
             settled_at_utc=NOW.isoformat(),
         )
