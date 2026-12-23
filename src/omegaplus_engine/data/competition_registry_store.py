@@ -283,7 +283,7 @@ class CompetitionRegistryStore:
             )
             try:
                 json_extract_available = (
-                    self._db.execute("SELECT json_extract('{\\"probe\\":1}', '$.probe')").fetchone()[0]
+                    self._db.execute("SELECT json_extract(?, '$.probe')", ('{"probe":1}',)).fetchone()[0]
                     == 1
                 )
             except sqlite3.DatabaseError:
