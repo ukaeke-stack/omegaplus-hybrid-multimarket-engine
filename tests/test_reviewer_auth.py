@@ -235,3 +235,19 @@ def test_stale_admin_cannot_create_account_after_deactivation():
         assert store.authenticate("late-reviewer", "late-reviewer-unique-passphrase") is None
     finally:
         store.close()
+
+
+def test_deactivated_admin_cannot_read_audit_events_with_stale_principal():
+    store = ReviewerAccountStore()
+    try:
+        first = store.bootstrap_admin("root-admin", "root-admin-unique-passphrase")
+        second = store.create_account(
+            "second-admin", "second-admin-unique-passphrase", "admin",
+            provisioned_by=first,
+        )
+        store.set_active("root-admin", False, actor=second)
+        with pytest.raises(ReviewerAuthenticationError, match="inactive"):
+            store.audit_events(first)
+        assert store.audit_events(second)
+    finally:
+        store.close()
