@@ -149,7 +149,9 @@ class ResultPollLedger:
             raise ValueError("transport_elapsed_ns must be a non-negative integer or None")
         if not isinstance(result_state, str) or (result_state not in _STATES and result_state != "poll_error"):
             raise ValueError("unsupported result_state")
-        if collection_kind not in {"prospective", "historical_backfill"}:
+        if not isinstance(collection_kind, str) or collection_kind not in {
+            "prospective", "historical_backfill"
+        }:
             raise ValueError("collection_kind must be prospective or historical_backfill")
         if http_status is not None and (
             isinstance(http_status, bool) or not isinstance(http_status, int)
@@ -169,16 +171,12 @@ class ResultPollLedger:
             not isinstance(canonical_fixture_id, str) or not canonical_fixture_id.strip()
         ):
             raise ValueError("canonical_fixture_id must be a non-empty string when supplied")
-        if not isinstance(provenance, Mapping) or any(
+        if not isinstance(provenance, Mapping) or not provenance or any(
             not isinstance(k, str) or not k.strip()
             or not isinstance(v, str) or not v.strip()
             for k, v in provenance.items()
         ):
             raise ValueError("provenance must be a non-empty string-to-string mapping")
-        if not isinstance(collection_kind, str) or collection_kind not in {
-            "prospective", "historical_backfill"
-        }:
-            raise ValueError("collection_kind must be prospective or historical_backfill")
         if error_code is not None and (
             not isinstance(error_code, str) or not error_code.strip()
         ):
