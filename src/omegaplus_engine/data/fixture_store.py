@@ -67,6 +67,8 @@ class CanonicalFixtureStore:
             );
             CREATE INDEX IF NOT EXISTS idx_fixture_observations_id
                 ON fixture_observations(fixture_id, retrieved_at_utc);
+            CREATE INDEX IF NOT EXISTS idx_fixture_observations_sport_fixture
+                ON fixture_observations(sport_id, fixture_id, retrieved_at_utc);
             CREATE TRIGGER IF NOT EXISTS fixture_observations_no_update
                 BEFORE UPDATE ON fixture_observations
                 BEGIN SELECT RAISE(ABORT, 'fixture observations are append-only'); END;
