@@ -361,24 +361,30 @@ class AccountScopedForecastLedger:
         mismatch_queries = {
             "fixture_binding_vs_forecast": """
                 SELECT COUNT(*) FROM fixture_bindings b
-                JOIN published_forecasts f
-                  ON f.account_id=b.account_id AND f.forecast_id=b.forecast_id
-                WHERE b.sport_id IS NOT NULL AND f.sport_id IS NOT NULL
-                  AND b.sport_id <> f.sport_id
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM published_forecasts f
+                    WHERE f.account_id=b.account_id
+                      AND f.forecast_id=b.forecast_id
+                      AND f.sport_id IS b.sport_id
+                )
             """,
             "settlement_vs_forecast": """
                 SELECT COUNT(*) FROM verified_settlements s
-                JOIN published_forecasts f
-                  ON f.account_id=s.account_id AND f.forecast_id=s.forecast_id
-                WHERE s.sport_id IS NOT NULL AND f.sport_id IS NOT NULL
-                  AND s.sport_id <> f.sport_id
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM published_forecasts f
+                    WHERE f.account_id=s.account_id
+                      AND f.forecast_id=s.forecast_id
+                      AND f.sport_id IS s.sport_id
+                )
             """,
             "settlement_vs_binding": """
                 SELECT COUNT(*) FROM verified_settlements s
-                JOIN fixture_bindings b
-                  ON b.account_id=s.account_id AND b.forecast_id=s.forecast_id
-                WHERE s.sport_id IS NOT NULL AND b.sport_id IS NOT NULL
-                  AND s.sport_id <> b.sport_id
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM fixture_bindings b
+                    WHERE b.account_id=s.account_id
+                      AND b.forecast_id=s.forecast_id
+                      AND b.sport_id IS s.sport_id
+                )
             """,
         }
         report["cross_table_scope_mismatches"] = {
