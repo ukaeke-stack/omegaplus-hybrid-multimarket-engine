@@ -114,3 +114,20 @@ def test_filters_separate_sports_and_competition_demographics():
     ))
     assert len(store.list_competitions(sport_id="football", country_code="NG")) == 2
     assert len(store.list_competitions(sport_id="football", gender="women")) == 1
+
+
+def test_coverage_report_counts_registry_dimensions_without_claiming_readiness():
+    store = CompetitionRegistryStore()
+    store.register(_competition())
+    store.register(CompetitionIdentity(
+        competition_id="football:ng:women-league", sport_id="football",
+        name="Women's League", competition_type="league", scope="domestic",
+        country_code="NG", country_name="Nigeria", gender="women",
+    ))
+    report = store.coverage_report(sport_id="football")
+    assert report["total_competitions"] == 2
+    assert report["by_country"] == {"NG": 2}
+    assert report["by_gender"] == {"men": 1, "women": 1}
+    assert report["by_coverage_level"] == {"discovered": 1, "registered": 1}
+    assert report["interpretation"] == "catalogue_counts_only_not_prediction_readiness"
+    assert store.coverage_report(sport_id="basketball")["total_competitions"] == 0
