@@ -386,7 +386,7 @@ def test_fixture_store_rejects_unknown_sport():
     record = replace(fixture_to_record(payload(), retrieved_at_utc=NOW), sport_id="rugby_unknown")
     store = CanonicalFixtureStore()
     try:
-        with pytest.raises(ValueError, match="unknown|unsupported|sport"):
+        with pytest.raises(KeyError, match="Unknown sport_id"):
             store.record_observation(record)
         assert store.observation_count() == 0
     finally:
