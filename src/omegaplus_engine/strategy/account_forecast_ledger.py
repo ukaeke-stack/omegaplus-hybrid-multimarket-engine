@@ -89,8 +89,7 @@ class AccountScopedForecastLedger:
         END;
         """)
         # Additive migration: historical rows remain NULL and are never inferred.
-        # The nullable columns preserve old records while the new write contract is
-        # introduced in a subsequent increment.
+        # New writes are required to use a registered sport identifier.
         for table in ("published_forecasts", "fixture_bindings", "verified_settlements"):
             columns = {row["name"] for row in self._db.execute(
                 f"PRAGMA table_info({table})"
@@ -105,7 +104,24 @@ class AccountScopedForecastLedger:
         CREATE INDEX IF NOT EXISTS idx_verified_settlements_account_sport_forecast
             ON verified_settlements(account_id, sport_id, forecast_id);
         """)
+        self._db.execute("""
+            CREATE TABLE IF NOT EXISTS registered_sports (
+                sport_id TEXT PRIMARY KEY
+            )
+        """)
+        self._db.executemany(
+            "INSERT OR IGNORE INTO registered_sports (sport_id) VALUES (?)",
+            [(item.sport_id,) for item in SPORTS.list()],
+        )
         self._db.executescript("""
+        CREATE TRIGGER IF NOT EXISTS published_forecasts_sport_registered
+        BEFORE INSERT ON published_forecasts
+        WHEN NEW.sport_id IS NULL OR NOT EXISTS (
+            SELECT 1 FROM registered_sports r WHERE r.sport_id=NEW.sport_id
+        )
+        BEGIN
+            SELECT RAISE(ABORT, 'published forecast sport_id must be registered');
+        END;
         CREATE TRIGGER IF NOT EXISTS fixture_bindings_sport_matches_forecast
         BEFORE INSERT ON fixture_bindings
         WHEN NEW.sport_id IS NULL OR NOT EXISTS (
@@ -405,7 +421,7 @@ class AccountScopedForecastLedger:
         values = (
             account_id, settlement_id, forecast_id, market_id, candidate_id,
             canonical_match_id, home_goals, away_goals, expected_outcome, settled_at_utc,
-            provenance_json,
+            provenance_json, sport_id,
         )
         existing = self._db.execute(
             "SELECT * FROM verified_settlements WHERE account_id=? AND settlement_id=?",
@@ -415,7 +431,7 @@ class AccountScopedForecastLedger:
             existing_values = tuple(existing[key] for key in (
                 "account_id", "settlement_id", "forecast_id", "market_id", "candidate_id",
                 "canonical_match_id", "home_goals", "away_goals", "outcome",
-                "settled_at_utc", "source_provenance",
+                "settled_at_utc", "source_provenance", "sport_id",
             ))
             if existing_values != values:
                 raise ValueError("conflicting reuse of verified settlement identifier")
@@ -426,7 +442,7 @@ class AccountScopedForecastLedger:
                 canonical_match_id, home_goals, away_goals, outcome, settled_at_utc,
                 source_provenance, sport_id)
                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (*values, sport_id),
+            values,
         )
         self._db.commit()
         return {"status": "settlement_recorded", "settlement_id": settlement_id}
