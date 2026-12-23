@@ -154,14 +154,23 @@ class ReviewerAccountStore:
         now_epoch: float | None = None,
     ) -> tuple[dict[str, object], ...]:
         """Read audit events through a live session with current admin permission."""
-        principal = self.authenticate_session(token, now_epoch=now_epoch)
-        if principal is None:
-            raise ReviewerAuthenticationError(
-                "reviewer session is invalid, expired or revoked"
-            )
-        # audit_events rechecks current account role and active status while
-        # holding the store lock, so a stale session cannot retain admin access.
-        return self.audit_events(principal, limit=limit)
+        # Keep session resolution and audit authorization/read in one SQLite
+        # read transaction. A concurrent revocation or role change on another
+        # connection cannot slip between the session check and audit query.
+        with self._lock:
+            self._db.execute("BEGIN")
+            try:
+                principal = self.authenticate_session(token, now_epoch=now_epoch)
+                if principal is None:
+                    raise ReviewerAuthenticationError(
+                        "reviewer session is invalid, expired or revoked"
+                    )
+                events = self.audit_events(principal, limit=limit)
+                self._db.execute("COMMIT")
+                return events
+            except Exception:
+                self._db.execute("ROLLBACK")
+                raise
 
     def bootstrap_admin(self, username: str, password: str) -> ReviewerPrincipal:
         """Create the first administrator exactly once; no caller identity is accepted."""
