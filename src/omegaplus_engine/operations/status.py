@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from types import MappingProxyType
 from typing import Mapping
 
 
@@ -56,7 +57,7 @@ class StatusObservation:
             for key, value in self.scope.items()
         ):
             raise ValueError("scope keys and values must be non-empty strings")
-        if self.status not in OPERATIONAL_STATUSES:
+        if not isinstance(self.status, str) or self.status not in OPERATIONAL_STATUSES:
             raise ValueError("unsupported operational status")
         if (
             isinstance(self.freshness_seconds, bool)
@@ -75,6 +76,9 @@ class StatusObservation:
             not isinstance(self.evidence_ref, str) or not self.evidence_ref.strip()
         ):
             raise ValueError("evidence_ref must be a non-empty string when supplied")
+        # A frozen dataclass does not freeze a caller-owned mapping. Copy and wrap
+        # it so later mutations cannot silently change the observation's scope.
+        object.__setattr__(self, "scope", MappingProxyType(dict(self.scope)))
 
 
 def render_status_observation(
@@ -88,6 +92,8 @@ def render_status_observation(
     freshness policy. Configuration states such as disabled/not_configured are
     not converted to stale because they do not claim current runtime health.
     """
+    if not isinstance(observation, StatusObservation):
+        raise TypeError("observation must be a StatusObservation")
     now = _utc_timestamp(now_utc, "now_utc")
     observed = _utc_timestamp(observation.observed_at_utc, "observed_at_utc")
     age = (now - observed).total_seconds()
