@@ -159,7 +159,7 @@ def create_app(
                     raise ValueError("filter values must be non-empty")
                 limit = int(query.get("limit", ["100"])[0])
                 offset = int(query.get("offset", ["0"])[0])
-                store = CompetitionRegistryStore(database)
+                store = CompetitionRegistryStore(database, read_only=True)
                 try:
                     payload = CompetitionCoverageAdminService(store).snapshot(
                         **filters, limit=limit, offset=offset
