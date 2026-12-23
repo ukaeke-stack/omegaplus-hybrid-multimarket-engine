@@ -1,5 +1,6 @@
 import sqlite3
-from scripts.audit_sport_scope_schema import audit_sport_scope
+
+from omegaplus_engine.data.sport_scope_audit import audit_sport_scope
 
 
 def test_audit_classifies_scoped_legacy_and_non_domain_tables():
