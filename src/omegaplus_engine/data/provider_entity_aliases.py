@@ -39,15 +39,10 @@ def build_verified_provider_name_mappings(
 
     teams = TeamMapping()
     competitions = CompetitionMapping()
-    # Candidate rows are append-only; fetch the provider-specific snapshot and
-    # deduplicate identical display aliases only after canonical verification.
-    with candidate_store._lock:
-        rows = candidate_store._db.execute(
-            """SELECT * FROM provider_entity_candidates
-               WHERE provider_id=? AND sport_id=? AND provider_namespace=?
-               ORDER BY candidate_id""",
-            (provider_id.strip(), sport_id.strip(), provider_namespace.strip()),
-        ).fetchall()
+    rows = candidate_store.candidates_for_scope(
+        provider_id=provider_id, sport_id=sport_id,
+        provider_namespace=provider_namespace,
+    )
 
     verified_aliases: dict[tuple[str, str], str] = {}
     for row in rows:
