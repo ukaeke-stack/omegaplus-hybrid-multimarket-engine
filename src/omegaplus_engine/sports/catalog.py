@@ -78,7 +78,7 @@ SPORTS = SportRegistry((
         "football", "Association football", "team", 2, "goals",
         ("first_half", "second_half", "extra_time_first_half", "extra_time_second_half", "penalties"),
         2, "research",
-        ("result", "goals_total", "goals_team", "half_time", "scoreline", "corners", "cards", "shots_total", "shots_on_target", "handicap"),
+        ("result", "goals_total", "goals_team", "half_time", "scoreline", "corners", "cards", "shots_total", "shots_on_target", "team_shots", "team_shots_on_target", "team_shots_half", "handicap"),
     ),
     SportDefinition(
         "basketball", "Basketball", "team", 2, "points",
