@@ -19,3 +19,10 @@ The store supports filtering by sport, country code, gender, age group and cover
 This store can use a durable SQLite file and is suitable for local integration tests and a single-process deployment prototype. It is not a substitute for the production persistence decision, concurrent multi-instance database strategy, backups, migrations, admin review controls or provider entitlement checks. The production service must select and validate its durable database before global discovery is enabled.
 
 Competition registration does not prove data access. Season catalogue metadata does not prove historical fixture or result completeness. Market research eligibility remains separately evidence-gated.
+
+
+## Coverage reporting
+
+The store exposes a deterministic `coverage_report(sport_id=...)` summary with counts by country, gender, age group, domestic/international scope, competition type and evidence coverage level. The report is a catalogue inventory aid for administrators. It deliberately labels its interpretation as catalogue counts only; it must not be used as a proxy for fixture availability, result completeness, data rights, chronological training eligibility or market readiness.
+
+A country or competition missing from the report means it is not currently registered in this store. It does not establish that the competition does not exist or that a provider cannot supply it.
