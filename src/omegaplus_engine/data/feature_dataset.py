@@ -136,6 +136,15 @@ def build_v2_feature_dataset(
     identities = [(getattr(row, "sport_id", None), row.match_id) for row in records]
     if len(set(identities)) != len(identities):
         raise ValueError("duplicate (sport_id, match_id) identities are not allowed")
+    scopes_by_match_id: dict[str, str | None] = {}
+    for sport_id, match_id in identities:
+        if match_id in scopes_by_match_id and (
+            sport_id is None or scopes_by_match_id[match_id] is None
+        ):
+            raise ValueError(
+                "ambiguous match_id collision between scoped and unscoped records"
+            )
+        scopes_by_match_id.setdefault(match_id, sport_id)
     if any(getattr(row, "sport_id", None) not in (None, "football") for row in records):
         raise ValueError("Over 2.5 feature datasets accept football records only")
     if isinstance(window, bool) or not isinstance(window, int) or window < 1:
