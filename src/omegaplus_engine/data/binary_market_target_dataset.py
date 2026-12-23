@@ -75,6 +75,19 @@ def build_binary_market_target_dataset(
             raise ValueError("settlement keys must be non-empty match IDs or (sport_id, match_id) tuples")
     if len(set(settled_keys)) != len(settled_keys):
         raise ValueError("independently_settled_match_ids must be unique")
+    v3_match_ids = {
+        record.match_id for record in records
+        if isinstance(record, CanonicalMatchV3)
+    }
+    unscoped_v3_keys = {
+        key for key in settled_keys
+        if isinstance(key, str) and key in v3_match_ids
+    }
+    if unscoped_v3_keys:
+        raise ValueError(
+            "canonical v3 matches require composite settlement identity "
+            "(sport_id, match_id); match-ID-only evidence is legacy-only"
+        )
     input_keys = {
         (record.sport_id, record.match_id)
         if isinstance(record, CanonicalMatchV3) else record.match_id
@@ -82,7 +95,7 @@ def build_binary_market_target_dataset(
     }
     unknown_settled_keys = set(settled_keys) - input_keys
     if unknown_settled_keys:
-        raise ValueError("settlement evidence references unknown match identities")
+        raise ValueError("settlement evidence references unknown match IDs or identities")
     for record in records:
         expected_key = (
             (record.sport_id, record.match_id)
