@@ -120,7 +120,7 @@ def test_rejects_duplicate_report_evidence():
     verifier = AccountSettlementAuditVerifier(ledger=ledger, policy=policy())
     with pytest.raises(PermissionError, match="duplicate"):
         verifier.verify_account_settlements(
-            account_id="acct-a", market_id="over_2_5", candidate_id="champion",
+            account_id="acct-a", sport_id="football", market_id="over_2_5", candidate_id="champion",
             settlement_evidence=evidence * 2,
         )
     ledger.close()
@@ -140,7 +140,7 @@ def test_rejects_tampered_provenance_and_unknown_source():
     verifier = AccountSettlementAuditVerifier(ledger=TamperedLedger(), policy=policy())
     with pytest.raises(PermissionError, match="not trusted"):
         verifier.verify_account_settlements(
-            account_id="acct-a", market_id="over_2_5", candidate_id="champion",
+            account_id="acct-a", sport_id="football", market_id="over_2_5", candidate_id="champion",
             settlement_evidence=report_evidence(ledger),
         )
     ledger.close()
@@ -151,11 +151,11 @@ def test_rejects_wrong_market_and_candidate_scope():
     verifier = AccountSettlementAuditVerifier(ledger=ledger, policy=policy())
     with pytest.raises(PermissionError, match="only supports"):
         verifier.verify_account_settlements(
-            account_id="acct-a", market_id="match_winner", candidate_id="champion",
+            account_id="acct-a", sport_id="football", market_id="match_winner", candidate_id="champion",
             settlement_evidence=[],
         )
     assert verifier.verify_account_settlements(
-        account_id="acct-a", market_id="over_2_5", candidate_id="other-candidate",
+        account_id="acct-a", sport_id="football", market_id="over_2_5", candidate_id="other-candidate",
         settlement_evidence=[],
     )["verified_settlements"] == []
     ledger.close()
