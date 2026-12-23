@@ -14,6 +14,7 @@ import json
 from typing import Iterable, Mapping
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.sports.catalog import SPORTS
 
 
 def _utc(value: datetime, name: str) -> datetime:
@@ -85,9 +86,23 @@ def reconcile_result_sources(
 
     normalized = []
     seen_sources: set[str] = set()
+    resolved_sport_id: str | None = None
     for index, record in enumerate(rows):
         if not isinstance(record, MatchRecord):
             raise ValueError(f"records[{index}] must be a MatchRecord")
+        sport_id = record.sport_id
+        if not isinstance(sport_id, str) or not sport_id.strip():
+            raise ValueError(f"records[{index}].sport_id must be explicitly set")
+        sport_id = sport_id.strip()
+        try:
+            SPORTS.get(sport_id)
+        except KeyError as exc:
+            raise ValueError(f"records[{index}].sport_id is not registered") from exc
+        if resolved_sport_id is None:
+            resolved_sport_id = sport_id
+        elif resolved_sport_id != sport_id:
+            raise ValueError("result sources disagree on sport identity")
+
         source = record.source
         if not isinstance(source, str) or not source.strip():
             raise ValueError(f"records[{index}].source must be non-empty")
@@ -140,6 +155,7 @@ def reconcile_result_sources(
     payload = {
         "policy_version": policy.policy_version,
         "fixture": {
+            "sport_id": resolved_sport_id,
             "match_id": fixture_identity[0],
             "competition": fixture_identity[1],
             "home_team": fixture_identity[2],
@@ -169,6 +185,7 @@ def reconcile_result_sources(
         away_goals=score[1],
         source=f"consensus:{fingerprint}",
         retrieved_at_utc=latest_retrieval,
+        sport_id=resolved_sport_id,
     )
     return VerifiedResultConsensus(
         match_record=canonical,

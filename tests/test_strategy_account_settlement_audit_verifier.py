@@ -25,7 +25,7 @@ def policy():
     )
 
 
-def result(source):
+def result(source, sport_id="football"):
     secret = (source + "-secret-material-32-bytes-minimum").encode()
     raw = json.dumps({"fixture": "fixture-1", "status": "FT", "score": (2, 1)}).encode()
     timestamp = str(int(NOW.timestamp()))
@@ -37,7 +37,7 @@ def result(source):
     record = MatchRecord(
         match_id="fixture-1", kickoff_utc=KICKOFF, competition="League One",
         home_team="Alpha", away_team="Beta", home_goals=2, away_goals=1,
-        source=source, retrieved_at_utc=NOW,
+        source=source, retrieved_at_utc=NOW, sport_id=sport_id,
     )
     return AccountAuthenticatedFinalResult(
         canonical_match_id="fixture-1", competition="League One",
@@ -52,15 +52,17 @@ def settled_ledger():
         ledger.record_published_forecast(
             account, "over_2_5", "champion", "same-forecast",
             "2026-12-17T08:00:00Z", {"market_id": "over_2_5"},
+            sport_id="football",
         )
         ledger.record_fixture_binding(
             account, "same-forecast", canonical_match_id="fixture-1",
             competition="League One", home_team="Alpha", away_team="Beta",
             kickoff_utc=KICKOFF.isoformat(), mapping_provenance="reviewed",
             reviewed_by="reviewer", bound_at_utc="2026-12-17T08:01:00Z",
+            sport_id="football",
         )
     AccountBoundResultConsensusWriter(ledger=ledger, policy=policy()).settle_forecast(
-        account_id="acct-a", forecast_id="same-forecast",
+        account_id="acct-a", forecast_id="same-forecast", sport_id="football",
         results=[result("provider-a"), result("provider-b")],
         settled_at_utc=NOW.isoformat(),
     )
@@ -156,4 +158,28 @@ def test_rejects_wrong_market_and_candidate_scope():
         account_id="acct-a", market_id="over_2_5", candidate_id="other-candidate",
         settlement_evidence=[],
     )["verified_settlements"] == []
+    ledger.close()
+
+
+def test_consensus_writer_rejects_result_from_another_sport():
+    ledger = AccountScopedForecastLedger()
+    ledger.record_published_forecast(
+        "acct-a", "over_2_5", "champion", "sport-mismatch",
+        "2026-12-17T08:00:00Z", {"market_id": "over_2_5"},
+        sport_id="football",
+    )
+    ledger.record_fixture_binding(
+        "acct-a", "sport-mismatch", canonical_match_id="fixture-1",
+        competition="League One", home_team="Alpha", away_team="Beta",
+        kickoff_utc=KICKOFF.isoformat(), mapping_provenance="reviewed",
+        reviewed_by="reviewer", bound_at_utc="2026-12-17T08:01:00Z",
+        sport_id="football",
+    )
+    writer = AccountBoundResultConsensusWriter(ledger=ledger, policy=policy())
+    with pytest.raises(PermissionError, match="result sport does not match"):
+        writer.settle_forecast(
+            account_id="acct-a", forecast_id="sport-mismatch", sport_id="football",
+            results=[result("provider-a", "basketball"), result("provider-b", "basketball")],
+            settled_at_utc=NOW.isoformat(),
+        )
     ledger.close()

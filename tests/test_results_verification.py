@@ -13,11 +13,13 @@ KICKOFF = datetime(2026, 12, 1, 15, 0, tzinfo=UTC)
 
 
 def result(source, *, home_goals=2, away_goals=1, match_id="fixture-1",
-           home="Home FC", away="Away FC", kickoff=KICKOFF, retrieved=None):
+           home="Home FC", away="Away FC", kickoff=KICKOFF, retrieved=None,
+           sport_id="football"):
     return MatchRecord(
         match_id=match_id, kickoff_utc=kickoff, competition="Premier Division",
         home_team=home, away_team=away, home_goals=home_goals, away_goals=away_goals,
         source=source, retrieved_at_utc=retrieved or kickoff + timedelta(hours=3),
+        sport_id=sport_id,
     )
 
 
@@ -97,4 +99,22 @@ def test_trust_policy_rejects_incomplete_independence_group_mapping():
             trusted_source_ids=frozenset({"provider-a", "provider-b"}),
             minimum_independent_sources=2,
             source_independence_groups={"provider-a": "group-a"},
+        )
+
+
+def test_reconcile_rejects_missing_or_mixed_sport_identity():
+    missing = result("provider-a", sport_id=None)
+    with pytest.raises(ValueError, match="sport_id must be explicitly set"):
+        reconcile_result_sources([missing, result("provider-b")], policy())
+
+    with pytest.raises(ValueError, match="disagree on sport identity"):
+        reconcile_result_sources(
+            [result("provider-a"), result("provider-b", sport_id="basketball")],
+            policy(),
+        )
+
+    with pytest.raises(ValueError, match="sport_id is not registered"):
+        reconcile_result_sources(
+            [result("provider-a"), result("provider-b", sport_id="rugby")],
+            policy(),
         )
