@@ -1,0 +1,116 @@
+from datetime import date, datetime, timezone
+
+import pytest
+
+from omegaplus_engine.data.competition_seasons import CompetitionSeason
+from omegaplus_engine.data.competition_registry_store import CompetitionRegistryStore
+from omegaplus_engine.data.global_competition_registry import (
+    CompetitionCoverageEvidence,
+    CompetitionIdentity,
+    ProviderCompetitionReference,
+)
+
+
+NOW = datetime(2026, 12, 23, 12, tzinfo=timezone.utc)
+
+
+def _competition(*, sport_id="football", competition_id="football:ng:npfl",
+                 provider_id="npfl-1", country_code="NG", country_name="Nigeria"):
+    refs = (ProviderCompetitionReference("provider-a", provider_id, NOW),) if provider_id else ()
+    return CompetitionIdentity(
+        competition_id=competition_id, sport_id=sport_id, name="Premier League",
+        competition_type="league", scope="domestic", country_code=country_code,
+        country_name=country_name, provider_references=refs,
+        coverage=CompetitionCoverageEvidence(provider_references=refs),
+    )
+
+
+def test_persistent_competition_and_provider_crosswalk_round_trip(tmp_path):
+    db_path = tmp_path / "global.db"
+    store = CompetitionRegistryStore(db_path)
+    item = _competition()
+    assert store.register(item)["status"] == "registered"
+    assert store.register(item)["status"] == "existing"
+    resolved = store.get_by_provider("football", "provider-a", "npfl-1")
+    assert resolved["competition_id"] == "football:ng:npfl"
+    assert store.list_competitions(country_code="NG")[0]["competition_id"] == item.competition_id
+    store.close()
+
+    reopened = CompetitionRegistryStore(db_path)
+    assert reopened.get_by_provider("football", "provider-a", "npfl-1")["sport_id"] == "football"
+    reopened.close()
+
+
+def test_provider_crosswalk_collision_rolls_back_competition_registration():
+    store = CompetitionRegistryStore()
+    store.register(_competition())
+    conflicting = _competition(competition_id="football:ng:other", provider_id="npfl-1")
+    with pytest.raises(ValueError, match="already maps"):
+        store.register(conflicting)
+    assert len(store.list_competitions()) == 1
+
+
+def test_competition_identity_cannot_be_rewritten_in_place():
+    store = CompetitionRegistryStore()
+    store.register(_competition())
+    changed = CompetitionIdentity(
+        competition_id="football:ng:npfl", sport_id="football", name="Renamed League",
+        competition_type="league", scope="domestic", country_code="NG",
+        country_name="Nigeria",
+    )
+    with pytest.raises(ValueError, match="different metadata"):
+        store.register(changed)
+
+
+def test_seasons_require_registered_competition_and_are_durable(tmp_path):
+    path = tmp_path / "seasons.db"
+    store = CompetitionRegistryStore(path)
+    season = CompetitionSeason(
+        sport_id="football", competition_id="football:ng:npfl",
+        season_id="2026", label="2026", start_date=date(2026, 1, 1),
+        end_date=date(2026, 12, 31), status="in_progress",
+        source_reference="provider-a:season:2026",
+    )
+    with pytest.raises(KeyError, match="registered"):
+        store.add_season(season)
+    store.register(_competition())
+    assert store.add_season(season)["status"] == "registered"
+    assert store.add_season(season)["status"] == "existing"
+    store.close()
+    reopened = CompetitionRegistryStore(path)
+    seasons = reopened.list_seasons("football", "football:ng:npfl")
+    assert seasons[0]["season_id"] == "2026"
+    assert seasons[0]["status"] == "in_progress"
+    reopened.close()
+
+
+def test_season_identity_rejects_conflicting_metadata_and_invalid_dates():
+    store = CompetitionRegistryStore()
+    store.register(_competition())
+    first = CompetitionSeason("football", "football:ng:npfl", "2026", "2026")
+    store.add_season(first)
+    with pytest.raises(ValueError, match="different metadata"):
+        store.add_season(CompetitionSeason(
+            "football", "football:ng:npfl", "2026", "Season 2026"
+        ))
+    with pytest.raises(ValueError, match="end_date"):
+        CompetitionSeason(
+            "football", "football:ng:npfl", "2027", "2027",
+            start_date=date(2027, 12, 31), end_date=date(2027, 1, 1),
+        )
+
+
+def test_filters_separate_sports_and_competition_demographics():
+    store = CompetitionRegistryStore()
+    store.register(_competition())
+    store.register(_competition(
+        sport_id="basketball", competition_id="basketball:ng:league",
+        provider_id="league-1",
+    ))
+    store.register(CompetitionIdentity(
+        competition_id="football:ng:women-league", sport_id="football",
+        name="Women's League", competition_type="league", scope="domestic",
+        country_code="NG", country_name="Nigeria", gender="women",
+    ))
+    assert len(store.list_competitions(sport_id="football", country_code="NG")) == 2
+    assert len(store.list_competitions(sport_id="football", gender="women")) == 1
