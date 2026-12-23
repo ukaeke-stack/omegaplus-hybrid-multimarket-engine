@@ -514,8 +514,11 @@ class AccountScopedForecastLedger:
         items = []
         for row in rows:
             item = dict(row)
-            item.update(json.loads(item.pop("payload_json")))
-            items.append(item)
+            payload = json.loads(item.pop("payload_json"))
+            # Payload fields are descriptive only; immutable ledger columns win
+            # so caller-controlled JSON cannot spoof sport or forecast identity.
+            payload.update(item)
+            items.append(payload)
         next_cursor = None
         if has_more and rows:
             token = json.dumps(
