@@ -57,6 +57,8 @@ def build_binary_market_target_dataset(
     identities = [(getattr(record, "sport_id", None), record.match_id) for record in records]
     if len(set(identities)) != len(identities):
         raise ValueError("duplicate (sport_id, match_id) identities are not allowed")
+    if len({record.match_id for record in records}) != len(records):
+        raise ValueError("ambiguous match_id: independent settlement evidence is not sport-scoped")
     if any(getattr(record, "sport_id", None) not in (None, "football") for record in records):
         raise ValueError("current binary market target labels are football-only")
 
@@ -111,7 +113,7 @@ def build_binary_market_target_dataset(
                 retrieved_at_utc=retrieved,
             ))
 
-    rows.sort(key=lambda row: (row.market_id, row.kickoff_utc, row.match_id))
+    rows.sort(key=lambda row: (row.market_id, row.kickoff_utc, row.sport_id or "", row.match_id))
     return BinaryMarketTargetDataset(
         rows=tuple(rows),
         input_match_count=len(records),
