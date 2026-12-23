@@ -104,15 +104,12 @@ def create_app(
             )
 
         if not _authorized(wsgi_environ, username, password):
-            start_response(
+            return _json_response(
+                start_response,
                 "401 Unauthorized",
-                [
-                    ("Content-Type", "application/json; charset=utf-8"),
-                    ("WWW-Authenticate", 'Basic realm="OMEGAPLUS API", charset="UTF-8"'),
-                    *_SECURITY_HEADERS,
-                ],
+                {"error": "unauthorized"},
+                [("WWW-Authenticate", 'Basic realm="OMEGAPLUS API", charset="UTF-8"')],
             )
-            return [b'{"error":"unauthorized"}']
 
         if path == "/api/v1/predictions":
             return _json_response(
