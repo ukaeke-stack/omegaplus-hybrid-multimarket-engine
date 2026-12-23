@@ -96,3 +96,35 @@ def test_v3_nonfootball_record_cannot_be_used_as_over25_target():
     row = record("basketball")
     with pytest.raises(ValueError, match="football-specific"):
         _ = row.over_2_5
+
+
+
+def test_wfd_conversion_sets_football_at_source_boundary():
+    from omegaplus_engine.data.adapters_wfd import WorldFootballDatabaseRecord
+    from omegaplus_engine.data.schema_v3 import from_wfd_record
+
+    source = WorldFootballDatabaseRecord(
+        match_id="wfd-1",
+        competition_id="eng1",
+        competition_name="Example League",
+        country="England",
+        season="2024-25",
+        round="1",
+        match_date=date(2024, 8, 1),
+        kickoff_utc=None,
+        date_precision="date",
+        home_team="Home FC",
+        away_team="Away FC",
+        home_goals=2,
+        away_goals=1,
+        upstream_source="World Football Database",
+        upstream_source_url="https://example.org/wfd",
+        upstream_licence="CC0",
+        source_row_number=2,
+    )
+    converted = from_wfd_record(
+        source, retrieved_at_utc=datetime(2026, 12, 23, tzinfo=timezone.utc)
+    )
+    assert converted.sport_id == "football"
+    assert converted.kickoff_utc is None
+    assert converted.date_precision == "date"
