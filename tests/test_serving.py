@@ -129,3 +129,17 @@ def test_all_json_responses_include_baseline_security_headers():
 def test_non_get_response_advertises_allowed_method():
     response, _ = request(create_app({}), "/healthz", method="POST")
     assert response["headers"]["Allow"] == "GET"
+
+
+def test_service_credentials_require_nontrivial_lengths():
+    from omegaplus_engine.serve import _validate_service_credentials
+
+    _validate_service_credentials("operator", "long-test-password")
+    for username, password in [
+        ("", "long-test-password"),
+        ("x", "long-test-password"),
+        ("operator", "too-short"),
+        ("operator", "x" * 1025),
+    ]:
+        with pytest.raises(SystemExit):
+            _validate_service_credentials(username, password)
