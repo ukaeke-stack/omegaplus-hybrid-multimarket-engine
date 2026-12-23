@@ -49,6 +49,7 @@ def seed_completed_match(path, fixture_id=123):
         away_goals=1,
         source="api-football",
         retrieved_at_utc=START,
+        sport_id="football",
     ))
     store.close()
 
