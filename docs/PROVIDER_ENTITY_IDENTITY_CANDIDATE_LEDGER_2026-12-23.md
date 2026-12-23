@@ -123,3 +123,20 @@ closed. Competition display labels that resolve to more than one canonical
 competition are omitted from the competition-name alias map; they are not
 arbitrarily assigned. This avoids confusing a same-name competition label
 with a unique global identity.
+
+
+## Reviewer authentication foundation
+
+A transport-neutral reviewer account store now provides individual reviewer
+accounts, salted PBKDF2-HMAC-SHA256 password verifiers, viewer/reviewer/admin
+roles, least-privilege permissions, account deactivation, and a one-time
+first-administrator bootstrap. Reviewer principals are issued by the account
+store that authenticated them; principals from another store or manually
+constructed principals are rejected by that store's permission checks.
+
+This is a backend security primitive, not a production authentication system
+or admin console. It is not yet connected to HTTP routes or the provider entity
+approval service. Before exposing it remotely, add transport-level rate
+limiting, secure session/token handling, CSRF protection where applicable,
+TLS enforcement, audit events, recovery procedures, and operational secret
+management. No reviewer approval endpoint is enabled by this change.
