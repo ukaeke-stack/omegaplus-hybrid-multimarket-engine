@@ -8,6 +8,7 @@ import sqlite3
 from typing import Any
 
 from omegaplus_engine.sports.catalog import SPORTS
+from omegaplus_engine.markets.compatibility import require_research_eligible_market
 
 
 class AccountScopedForecastLedger:
@@ -423,6 +424,7 @@ class AccountScopedForecastLedger:
         account_id = self._required(account_id, "account_id")
         sport_id = self._required_sport_id(sport_id)
         market_id = self._required(market_id, "market_id")
+        require_research_eligible_market(sport_id, market_id)
         candidate_id = self._required(candidate_id, "candidate_id")
         forecast_id = self._required(forecast_id, "forecast_id")
         published_at_utc = self._required(published_at_utc, "published_at_utc")
@@ -622,6 +624,7 @@ class AccountScopedForecastLedger:
         settlement_id = self._required(settlement_id, "settlement_id")
         forecast_id = self._required(forecast_id, "forecast_id")
         market_id = self._required(market_id, "market_id")
+        require_research_eligible_market(sport_id, market_id)
         candidate_id = self._required(candidate_id, "candidate_id")
         canonical_match_id = self._required(canonical_match_id, "canonical_match_id")
         settled_at_utc = self._required(settled_at_utc, "settled_at_utc")
