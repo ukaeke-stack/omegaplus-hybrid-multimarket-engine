@@ -75,6 +75,12 @@ class CompetitionCoverageAdminService:
         by_level: dict[str, int] = {}
         by_country: dict[str, int] = {}
         by_sport: dict[str, int] = {}
+        by_gender: dict[str, int] = {}
+        by_age_group: dict[str, int] = {}
+        by_scope: dict[str, int] = {}
+        by_competition_type: dict[str, int] = {}
+        by_provider: dict[str, int] = {}
+        evidence_gap_counts: dict[str, int] = {}
         for item in competitions:
             level = str(item.get("coverage_level", "unknown"))
             country = str(item.get("country_code") or "international_or_unspecified")
@@ -82,12 +88,25 @@ class CompetitionCoverageAdminService:
             by_level[level] = by_level.get(level, 0) + 1
             by_country[country] = by_country.get(country, 0) + 1
             by_sport[sport] = by_sport.get(sport, 0) + 1
+            for counts, key in (
+                (by_gender, str(item.get("gender") or "unspecified")),
+                (by_age_group, str(item.get("age_group") or "unspecified")),
+                (by_scope, str(item.get("scope") or "unspecified")),
+                (by_competition_type, str(item.get("competition_type") or "unspecified")),
+            ):
+                counts[key] = counts.get(key, 0) + 1
+            for reference in item.get("provider_references") or []:
+                provider = str(reference.get("provider") or "unspecified")
+                by_provider[provider] = by_provider.get(provider, 0) + 1
             seasons = self._store.list_seasons(sport, str(item["competition_id"]))
             season_statuses: dict[str, int] = {}
             for season in seasons:
                 status = str(season.get("status", "unknown"))
                 season_statuses[status] = season_statuses.get(status, 0) + 1
             coverage = item.get("coverage") or {}
+            gaps = self._evidence_gaps(item)
+            for gap in gaps:
+                evidence_gap_counts[gap] = evidence_gap_counts.get(gap, 0) + 1
             rows.append({
                 "sport_id": sport,
                 "competition_id": str(item["competition_id"]),
@@ -103,7 +122,7 @@ class CompetitionCoverageAdminService:
                 "season_count": len(seasons),
                 "season_status_counts": dict(sorted(season_statuses.items())),
                 "market_status": self._market_status(sport, coverage),
-                "evidence_gaps": self._evidence_gaps(item),
+                "evidence_gaps": gaps,
             })
         return {
             "filters": {
@@ -115,6 +134,12 @@ class CompetitionCoverageAdminService:
             },
             "total_competitions": len(rows),
             "by_sport": dict(sorted(by_sport.items())),
+            "by_gender": dict(sorted(by_gender.items())),
+            "by_age_group": dict(sorted(by_age_group.items())),
+            "by_scope": dict(sorted(by_scope.items())),
+            "by_competition_type": dict(sorted(by_competition_type.items())),
+            "provider_reference_counts": dict(sorted(by_provider.items())),
+            "evidence_gap_counts": dict(sorted(evidence_gap_counts.items())),
             "by_country": dict(sorted(by_country.items())),
             "by_coverage_level": dict(sorted(by_level.items())),
             "competitions": rows,
