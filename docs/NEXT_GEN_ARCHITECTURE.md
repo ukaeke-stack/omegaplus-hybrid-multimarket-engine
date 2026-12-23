@@ -149,3 +149,59 @@ Use only: proposed, planned, in progress, implemented, tested, validated, shadow
 ## 8. Autonomy and safeguards
 
 The development agent may choose architecture, replace components, implement code, run tests, create experiments, train models and perform controlled research deployments without asking for approval at each engineering step. This authority does not grant permission to incur paid costs, accept new legal/licensing terms, access unconnected accounts, expose secrets, place bets or conduct financial transactions. Infrastructure, credentials and external permissions remain subject to actual availability and platform controls.
+
+
+## Multi-sport extensibility requirement
+
+OMEGAPLUS is being built with a sport-neutral platform core and independently
+governed sport engines. Football remains the first and only research-enabled
+sport at initial rollout. Basketball, tennis, baseball, cricket, ice hockey and
+American football are catalogue entries marked `planned`; these entries are
+not active data collectors, prediction services or supported markets.
+
+### Domain boundary
+
+- The shared platform owns identity, access control, competition/season
+  references, provider and licence provenance, observation storage, audit
+  history, prediction publication, settlement ledger, monitoring and admin
+  workflows.
+- Each sport owns its event structure, participants, scoring units, periods,
+  overtime/tiebreak rules, market definitions, settlement logic, features,
+  model families and sport-specific evaluation.
+- A market contract is scoped to a sport. A market name or outcome shape must
+  never be assumed to mean the same thing across sports.
+- Sport adapters implement explicit contracts. They cannot write directly to
+  another sport's canonical event store or bypass provenance and temporal gates.
+- New sports are registered explicitly. Duplicate identifiers and malformed
+  event definitions fail closed; registration does not activate a sport.
+
+### Lifecycle and launch policy
+
+1. `planned`: domain catalogue only; no production collection or forecasts.
+2. `research`: implementation and evidence gathering may occur behind research
+   gates; not a public production claim.
+3. Future release states such as validated, shadow and production must be
+   earned independently through the existing release gates. They are not
+   inferred from catalogue presence.
+
+Football's current strict point-in-time data gate remains unchanged. No
+non-football sport is activated by this architecture increment. Before adding a
+sport, OMEGAPLUS must establish lawful data access, event identity, temporal
+availability, settlement definitions, chronological baselines and independent
+validation for that sport.
+
+### Extension sequence
+
+Add a sport by delivering its domain adapter and canonical event schema,
+source/rights register, competition and participant reconciliation, market
+contracts, settlement tests, sport-specific baselines, walk-forward and
+untouched-holdout evaluation, prospective ledger integration, monitoring and
+admin visibility. Shared services should consume versioned contracts rather
+than branching on hard-coded sport names.
+
+### Explicit exclusions
+
+The sport catalogue is not a provider integration, data acquisition licence,
+trained model, forecast, market recommendation or promise of launch timing.
+No basketball, tennis or other non-football forecast may be issued merely
+because its sport appears in the catalogue.
