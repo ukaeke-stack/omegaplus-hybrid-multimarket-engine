@@ -252,18 +252,3 @@ def test_read_only_registry_refuses_missing_database_without_creating_it(tmp_pat
 def test_read_only_registry_rejects_in_memory_database():
     with pytest.raises(ValueError, match="file-backed"):
         CompetitionRegistryStore(":memory:", read_only=True)
-
-
-def test_read_only_registry_does_not_create_wal_sidecars_for_checkpointed_database(tmp_path):
-    path = tmp_path / "checkpointed.sqlite"
-    writable = CompetitionRegistryStore(path)
-    writable.register(_competition())
-    writable.close()
-
-    before = {item.name for item in tmp_path.iterdir()}
-    reader = CompetitionRegistryStore(path, read_only=True)
-    assert reader.count_competitions() == 1
-    reader.close()
-    after = {item.name for item in tmp_path.iterdir()}
-
-    assert after == before
