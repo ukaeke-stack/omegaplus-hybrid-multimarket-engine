@@ -14,6 +14,14 @@ The read-only SQLite schema audit reports domain tables with explicit sport scop
 - The audit flags nullable sport columns as incomplete even if their current rows happen to be populated. It counts null or blank identifiers and reports distinct unknown sport identifiers against the registered catalogue.
 - Classification of domain tables uses table-name signals and therefore remains an inventory aid, not a complete semantic schema proof. Review its output against each target database.
 
+## Canonical match storage change
+
+The canonical match ingestion path now carries an optional `sport_id` field and validates supplied values against the registered sport catalogue. CSV ingestion accepts an explicit `sport_id` column without requiring it for historical source files that predate the field. Provider match IDs are deduplicated within a sport namespace rather than globally.
+
+The append-only `match_observations` store adds a nullable `sport_id` column for compatibility with existing databases. Existing rows remain NULL and are not reclassified. New persisted observations require a registered explicit sport ID. Existing unscoped observation fingerprints remain readable and idempotently reusable, but cannot be used to insert new unscoped observations. Reads expose the sport ID and can filter by it.
+
+This is a compatibility migration, not a declaration that the table has passed the strict multi-sport release gate: its nullable column and unresolved historical rows remain visible to the audit. No existing match is automatically labelled football.
+
 ## Migration rules
 
 1. Run the audit against a read-only copy of each target database before planning migrations.
