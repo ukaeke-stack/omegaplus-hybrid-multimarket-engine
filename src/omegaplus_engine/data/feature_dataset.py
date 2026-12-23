@@ -6,7 +6,7 @@ strictly earlier kickoffs and reviewed team aliases only.
 """
 from __future__ import annotations
 
-from bisect import bisect_left, bisect_right, insort
+from bisect import bisect_right, insort
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
@@ -167,7 +167,6 @@ def build_v2_feature_dataset(
     ]
     timestamped.sort(key=lambda row: (row.kickoff_utc, getattr(row, "sport_id", None) or "", row.match_id))
     mapping = team_mapping or TeamMapping()
-    kickoff_times = [row.kickoff_utc for row in timestamped]
     normalized = []
     for source in timestamped:
         normalized.append((
@@ -189,12 +188,6 @@ def build_v2_feature_dataset(
         ):
             return None
         return item
-
-    valid_bounds = sorted(
-        item.availability_bound_at_utc
-        for source in timestamped
-        if (item := valid_result_evidence(source)) is not None
-    ) if strict_mode else []
 
     def new_sport_history():
         return {
