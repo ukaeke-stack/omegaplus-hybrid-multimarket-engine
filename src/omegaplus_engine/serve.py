@@ -129,15 +129,20 @@ def create_app(
     return app
 
 
+def _validate_service_credentials(username: str, password: str) -> None:
+    """Reject missing or trivially short service credentials before binding."""
+    if not isinstance(username, str) or not 2 <= len(username) <= 64:
+        raise SystemExit("OMEGAPLUS_ACCESS_USER must contain 2 to 64 characters.")
+    if not isinstance(password, str) or not 14 <= len(password) <= 1024:
+        raise SystemExit("OMEGAPLUS_ACCESS_PASSWORD must contain 14 to 1024 characters.")
+
+
 def main() -> int:
     host = os.environ.get("OMEGAPLUS_HOST", "0.0.0.0")
     port_text = os.environ.get("PORT", "8000")
     username = os.environ.get("OMEGAPLUS_ACCESS_USER", "")
     password = os.environ.get("OMEGAPLUS_ACCESS_PASSWORD", "")
-    if not username or not password:
-        raise SystemExit(
-            "OMEGAPLUS_ACCESS_USER and OMEGAPLUS_ACCESS_PASSWORD must be configured."
-        )
+    _validate_service_credentials(username, password)
     try:
         port = int(port_text)
     except ValueError as exc:
