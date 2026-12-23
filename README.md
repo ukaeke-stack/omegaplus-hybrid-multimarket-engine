@@ -56,3 +56,7 @@ Timestamps must be ISO-8601 and include a timezone. Scores must be non-negative 
 - Store credentials in deployment secrets, never in Git.
 
 See [the architecture and validation plan](docs/ENGINE_ARCHITECTURE.md), the [multimarket catalogue and release gates](docs/MULTIMARKET_CATALOG_AND_GATES.md), and the [market definitions in code](src/omegaplus_engine/markets/catalog.py).
+
+## Multi-sport architecture
+
+The platform core is designed to support independently governed sport engines. Football is the first research-enabled sport. Basketball, tennis, baseball, cricket, ice hockey and American football are currently **planned catalogue entries only**; they have no activated data feeds, prediction models or production markets. See [the multi-sport architecture requirement](docs/NEXT_GEN_ARCHITECTURE.md#multi-sport-extensibility-requirement). Each sport must pass its own data, settlement, chronological validation and release gates.
