@@ -80,6 +80,17 @@ class ProviderEntityCandidateStore:
             row = self._db.execute("SELECT candidate_id FROM provider_entity_candidates WHERE fingerprint=?", (fingerprint,)).fetchone()
         return {"status": "candidate_recorded" if cur.rowcount else "existing_candidate_reused", "candidate_id": row["candidate_id"], "fingerprint": fingerprint}
 
+    def get_candidate(self, candidate_id: int) -> dict[str, object] | None:
+        """Return one immutable candidate observation by its local ledger ID."""
+        if isinstance(candidate_id, bool) or not isinstance(candidate_id, int) or candidate_id <= 0:
+            raise ValueError("candidate_id must be a positive integer")
+        with self._lock:
+            row = self._db.execute(
+                "SELECT * FROM provider_entity_candidates WHERE candidate_id=?",
+                (candidate_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
     def candidates_for_provider(self, reference: ProviderEntityReference) -> list[dict[str, object]]:
         if not isinstance(reference, ProviderEntityReference):
             raise TypeError("reference must be a ProviderEntityReference")
