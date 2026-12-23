@@ -10,6 +10,8 @@ Status: backend security foundation; not a production-ready web authentication s
 - First-administrator bootstrap is one-time and serialized by a SQLite `BEGIN IMMEDIATE` transaction.
 - Roles are `viewer`, `reviewer`, and `admin`, with explicit permission sets.
 - Authenticated principals are issuer-bound to the account-store instance. A principal from another store or a manually constructed principal is rejected.
+- Opaque reviewer sessions can be issued with a 60-second to 24-hour bounded lifetime. A cryptographically random bearer token is returned once; only its SHA-256 digest is stored.
+- Session lookup checks expiry, revocation, current account activation and current role on every resolution. Explicit revocation is recorded without retaining the bearer token.
 - Permission checks re-read the current account row, active flag, and role. Deactivation or role change invalidates previously issued principals on their next authorization check.
 - Account creation revalidates the administrator inside the same SQLite write transaction as the insert, preventing a stale administrator principal from provisioning accounts after deactivation.
 - The final active administrator cannot be deactivated.
@@ -26,7 +28,7 @@ The SQLite triggers protect against ordinary application-level mutation. They ar
 
 This module is transport-neutral. It does not implement or authorize:
 - HTTP login/logout routes or authenticated admin endpoints;
-- signed, expiring sessions or access/refresh tokens;
+- HTTP cookie issuance/parsing, secure cookie attributes, session rotation and browser logout routes (the backend now provides opaque expiring/revocable session primitives only);
 - CSRF protections, secure cookies, TLS termination or trusted proxy handling;
 - network-aware login throttling, lockout policy, or distributed rate limiting;
 - password reset, recovery, MFA, invitation, or account deletion workflows;
@@ -37,6 +39,6 @@ Do not expose the lower-level `reviewer_id`-accepting review helper to a network
 
 ## Verification
 
-The reviewer authentication test suite covers one-time and concurrent bootstrap, password validation, role permissions, forged/foreign principals, disabled-account denial, stale-principal revocation, last-administrator protection, audit access control, and append-only audit triggers.
+The reviewer authentication test suite covers one-time and concurrent bootstrap, password validation, role permissions, forged/foreign principals, disabled-account denial, stale-principal revocation, last-administrator protection, audit access control, append-only audit triggers, and opaque session expiry/revocation/account invalidation.
 
 The feature remains a backend foundation. It must pass a dedicated application security review before public deployment.
