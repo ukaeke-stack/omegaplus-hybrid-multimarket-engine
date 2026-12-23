@@ -514,3 +514,55 @@ def test_fixture_importer_requires_candidate_store_for_identity_resolution():
     finally:
         store.close()
         mappings.close()
+
+
+def test_fixture_importer_reports_fully_verified_identity_coverage():
+    from omegaplus_engine.data.api_football import import_fixture_observations
+    from omegaplus_engine.data.api_football_identity import record_api_football_fixture_candidates
+    from omegaplus_engine.data.provider_entity_candidate_store import ProviderEntityCandidateStore
+    from omegaplus_engine.data.entity_mapping_store import EntityMappingStore
+    from omegaplus_engine.data.provider_entity_review import approve_provider_entity_candidate
+
+    class Client:
+        def fetch_fixtures(self, date, *, timezone_name):
+            return [payload("NS")]
+
+    fixture = payload("NS")
+    fixture_store = CanonicalFixtureStore()
+    candidate_store = ProviderEntityCandidateStore()
+    mapping_store = EntityMappingStore()
+    try:
+        record_api_football_fixture_candidates(
+            fixture, candidate_store, observed_at_utc=NOW
+        )
+        rows = candidate_store.candidates_for_scope(
+            provider_id="api-football", sport_id="football",
+            provider_namespace="api-football-v3",
+        )
+        canonical_ids = {
+            ("competition", "7"): "test-league",
+            ("participant", "1001"): "test-home",
+            ("participant", "1002"): "test-away",
+        }
+        for row in rows:
+            approve_provider_entity_candidate(
+                candidate_store, mapping_store, row["candidate_id"],
+                canonical_id=canonical_ids[(row["entity_type"], row["external_id"])],
+                reviewer_id="reviewer-test", reviewed_at_utc=NOW,
+                review_evidence_reference="review-evidence:test-fixture",
+            )
+
+        result = import_fixture_observations(
+            Client(), fixture_store, "2026-12-18", clock=lambda: NOW,
+            authorization=rights_authorization(), entity_candidate_store=candidate_store,
+            entity_mapping_store=mapping_store,
+        )
+        assert result["provider_entity_candidates_new"] == 0
+        assert result["provider_entity_candidates_reused"] == 3
+        assert result["identity_resolution_evaluated"] is True
+        assert result["identity_fixtures_fully_resolved"] == 1
+        assert result["identity_fixtures_unresolved"] == 0
+    finally:
+        fixture_store.close()
+        candidate_store.close()
+        mapping_store.close()
