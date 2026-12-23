@@ -377,3 +377,60 @@ def test_concurrent_duplicate_attempt_id_has_one_durable_winner(tmp_path):
             outcomes.append("duplicate")
     assert outcomes.count("duplicate") == 1
     assert len(ledger.attempts("provider-a", "fixture-a")) == 1
+
+
+@pytest.mark.parametrize("field,value", [
+    ("request_started_at_utc", None),
+    ("response_received_at_utc", "not-a-datetime"),
+    ("ledger_append_started_at_utc", 123),
+])
+def test_timestamp_fields_reject_non_datetime_values(tmp_path, field, value):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    values = dict(
+        provider_id="provider-a", provider_fixture_id="fixture-a",
+        canonical_fixture_id=None, request_started_at_utc=BASE,
+        response_received_at_utc=BASE + timedelta(seconds=1),
+        ledger_append_started_at_utc=BASE + timedelta(seconds=2),
+        source_endpoint=ENDPOINT, http_status=200, raw_payload=b"{}",
+        result_state="unknown", provenance=PROVENANCE,
+    )
+    values[field] = value
+    with pytest.raises(TypeError, match="datetime"):
+        ledger.append(**values)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("source_endpoint", None),
+    ("source_endpoint", 12),
+    ("canonical_fixture_id", []),
+    ("collection_kind", []),
+    ("poll_id", {}),
+    ("error_code", []),
+    ("provenance", {}),
+])
+def test_malformed_identity_and_provenance_inputs_fail_closed(tmp_path, field, value):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    values = dict(
+        provider_id="provider-a", provider_fixture_id="fixture-a",
+        canonical_fixture_id=None, request_started_at_utc=BASE,
+        response_received_at_utc=BASE + timedelta(seconds=1),
+        ledger_append_started_at_utc=BASE + timedelta(seconds=2),
+        source_endpoint=ENDPOINT, http_status=200, raw_payload=b"{}",
+        result_state="unknown", provenance=PROVENANCE,
+    )
+    values[field] = value
+    with pytest.raises((TypeError, ValueError)):
+        ledger.append(**values)
+
+
+def test_execute_poll_rejects_non_datetime_receipt_clock_without_fabricating_event(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    calls = iter([BASE, "invalid-receipt"])
+    with pytest.raises(TypeError, match="response receipt"):
+        execute_result_poll(
+            ledger, provider_id="provider-a", provider_fixture_id="fixture-a",
+            canonical_fixture_id=None, source_endpoint=ENDPOINT,
+            transport=lambda: ResultPollResponse(200, b"{}", "completed"),
+            clock=lambda: next(calls), provenance=PROVENANCE,
+        )
+    assert ledger.attempts("provider-a", "fixture-a") == ()
