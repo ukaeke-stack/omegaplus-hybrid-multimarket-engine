@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from dataclasses import replace
 
 from omegaplus_engine.data.competition_registry_store import CompetitionRegistryStore
 from omegaplus_engine.data.competition_seasons import CompetitionSeason
@@ -108,4 +109,42 @@ def test_admin_snapshot_aggregates_provider_and_evidence_gaps():
         "chronological_validation_missing": 1,
         "validated_market_missing": 1,
     }
+    store.close()
+
+
+def test_admin_snapshot_uses_bounded_pages_and_reports_total_count():
+    store = CompetitionRegistryStore()
+    first = _competition()
+    second = replace(first, competition_id="eng.championship", name="Championship")
+    store.register(first)
+    store.register(second)
+    service = CompetitionCoverageAdminService(store)
+
+    page_one = service.snapshot(limit=1, offset=0)
+    page_two = service.snapshot(limit=1, offset=1)
+
+    assert page_one["total_competitions"] == 2
+    assert page_one["returned_competitions"] == 1
+    assert page_one["page"] == {
+        "limit": 1, "offset": 0, "has_more": True,
+        "next_offset": 1, "summary_scope": "current_page",
+    }
+    assert page_two["total_competitions"] == 2
+    assert page_two["returned_competitions"] == 1
+    assert page_two["page"]["has_more"] is False
+    assert page_two["page"]["next_offset"] is None
+    assert page_one["competitions"][0]["competition_id"] != page_two["competitions"][0]["competition_id"]
+    store.close()
+
+
+def test_admin_snapshot_rejects_invalid_pagination():
+    store = CompetitionRegistryStore()
+    service = CompetitionCoverageAdminService(store)
+    for kwargs in ({"limit": 0}, {"limit": 501}, {"limit": True}, {"offset": -1}, {"offset": False}):
+        try:
+            service.snapshot(**kwargs)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"invalid pagination accepted: {kwargs}")
     store.close()
