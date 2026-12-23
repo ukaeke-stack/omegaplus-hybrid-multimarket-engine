@@ -64,5 +64,10 @@ prediction readiness. The endpoint returns service-unavailable when the
 registry is not configured or cannot be opened; it never creates a missing
 database.
 
-The read-only regression suite also checks that opening a checkpointed WAL-mode
-database does not create additional WAL sidecar files in the registry directory.
+SQLite may create transient or persistent `-wal`/`-shm` coordination sidecar
+files when a read-only connection accesses a database in WAL mode, depending on
+SQLite version and filesystem permissions. Their presence is not evidence that
+registry records were modified. The regression suite therefore verifies that
+read-only access leaves the database file bytes unchanged and rejects write
+operations; it does not promise that SQLite will never create WAL coordination
+sidecars.
