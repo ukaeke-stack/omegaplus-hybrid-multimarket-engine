@@ -496,3 +496,23 @@ def test_v3_strict_feature_builder_requires_scoped_evidence_key():
     # Unscoped legacy evidence cannot satisfy a v3 composite lookup; fail closed.
     assert dataset.examples == ()
     assert dataset.availability_excluded_targets == 1
+
+
+
+def test_feature_builder_rejects_legacy_v2_and_scoped_v3_id_collision():
+    from omegaplus_engine.data.schema_v3 import CanonicalMatchV3
+
+    legacy = match("shared-id", 1, "A", "B", 1, 0)
+    scoped = CanonicalMatchV3(
+        sport_id="football", match_id="shared-id", competition_id="league-1",
+        competition_name="Example League", country="Example", season="2025",
+        round=None, match_date=date(2025, 8, 1),
+        kickoff_utc=datetime(2025, 8, 1, 15, tzinfo=timezone.utc),
+        date_precision="timestamp", home_team="A", away_team="B",
+        home_goals=1, away_goals=0, source="provider",
+        retrieved_at_utc=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        upstream_source="provider", upstream_source_url="https://example.org/match",
+        upstream_licence="CC0",
+    )
+    with pytest.raises(ValueError, match="scoped and unscoped"):
+        build_v2_feature_dataset([legacy, scoped])
