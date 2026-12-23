@@ -37,7 +37,7 @@ def result(source):
     record = MatchRecord(
         match_id="fixture-1", kickoff_utc=KICKOFF, competition="League One",
         home_team="Alpha", away_team="Beta", home_goals=2, away_goals=1,
-        source=source, retrieved_at_utc=NOW,
+        source=source, retrieved_at_utc=NOW, sport_id="football",
     )
     return AccountAuthenticatedFinalResult(
         canonical_match_id="fixture-1", competition="League One",
