@@ -354,23 +354,18 @@ def test_legacy_fixture_database_migration_preserves_null_rights_provenance(tmp_
     db.commit()
     db.close()
 
-
     store = CanonicalFixtureStore(path)
     try:
         assert store.observation_count() == 1
-        legacy = store.all_observations()[0]
-        assert legacy["sport_id"] is None
-        indexes = {
-            row[1] for row in store._db.execute("PRAGMA index_list(fixture_observations)")
-        }
-        assert "idx_fixture_observations_sport_fixture" in indexes
-    finally:
-        store.close()
-    try:
         row = store.observations_for_fixture("legacy-fixture")[0]
         assert row["status"] == "NS"
+        assert row["sport_id"] is None
         for field in ("terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint", "approved_competitions_json", "permitted_purposes_json"):
             assert row[field] is None
+        indexes = {
+            item[1] for item in store._db.execute("PRAGMA index_list(fixture_observations)")
+        }
+        assert "idx_fixture_observations_sport_fixture" in indexes
     finally:
         store.close()
 
