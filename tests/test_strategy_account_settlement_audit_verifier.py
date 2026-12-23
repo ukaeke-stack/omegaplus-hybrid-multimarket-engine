@@ -198,3 +198,37 @@ def test_consensus_writer_rejects_result_from_another_sport():
             settled_at_utc=NOW.isoformat(),
         )
     ledger.close()
+
+
+def test_same_settlement_id_can_be_reused_in_a_different_sport():
+    ledger = settled_ledger()
+    football_row = ledger.list_verified_settlements_for_account(
+        "acct-a", "over_2_5", "champion", sport_id="football"
+    )[0]
+    ledger.record_published_forecast(
+        "acct-a", "over_2_5", "champion", "basketball-forecast",
+        "2026-12-17T08:00:00Z", {"market_id": "over_2_5"},
+        sport_id="basketball",
+    )
+    ledger.record_fixture_binding(
+        "acct-a", "basketball-forecast", canonical_match_id="fixture-1",
+        competition="League One", home_team="Alpha", away_team="Beta",
+        kickoff_utc=KICKOFF.isoformat(), mapping_provenance="reviewed",
+        reviewed_by="reviewer", bound_at_utc="2026-12-17T08:01:00Z",
+        sport_id="basketball",
+    )
+    ledger.record_verified_settlement(
+        account_id="acct-a", settlement_id=football_row["settlement_id"],
+        forecast_id="basketball-forecast", market_id="over_2_5",
+        candidate_id="champion", canonical_match_id="fixture-1",
+        home_goals=2, away_goals=1, outcome=1, settled_at_utc=NOW.isoformat(),
+        source_provenance={"verified_source_ids": ["provider-a", "provider-b"]},
+        sport_id="basketball",
+    )
+    assert len(ledger.list_verified_settlements_for_account(
+        "acct-a", "over_2_5", "champion", sport_id="football"
+    )) == 1
+    assert len(ledger.list_verified_settlements_for_account(
+        "acct-a", "over_2_5", "champion", sport_id="basketball"
+    )) == 1
+    ledger.close()
