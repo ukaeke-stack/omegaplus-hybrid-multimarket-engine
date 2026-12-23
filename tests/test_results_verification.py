@@ -112,3 +112,9 @@ def test_reconcile_rejects_missing_or_mixed_sport_identity():
             [result("provider-a"), result("provider-b", sport_id="basketball")],
             policy(),
         )
+
+    with pytest.raises(ValueError, match="sport_id is not registered"):
+        reconcile_result_sources(
+            [result("provider-a"), result("provider-b", sport_id="rugby")],
+            policy(),
+        )
