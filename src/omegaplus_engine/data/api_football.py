@@ -487,8 +487,11 @@ def import_fixture_observations(
     authorization: ProviderAuthorization | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     entity_candidate_store=None,
+    entity_mapping_store=None,
 ) -> dict[str, int]:
-    """Persist fixture observations and optional unresolved provider identities under explicit rights."""
+    """Persist authorized observations and report verified fixture identity coverage."""
+    if (entity_mapping_store is not None) != (entity_candidate_store is not None):
+        raise ValueError("entity candidate and mapping stores must be supplied together")
     if not isinstance(authorization, ProviderAuthorization):
         raise PermissionError("provider rights authorization is required")
     started = _read_utc_clock(clock)
@@ -513,14 +516,25 @@ def import_fixture_observations(
         prepared.append(record)
     new_count = reused_count = 0
     candidate_new = candidate_reused = 0
+    identity_fully_resolved = identity_unresolved = 0
+    identity_evaluated = entity_mapping_store is not None
     if entity_candidate_store is not None:
         from omegaplus_engine.data.api_football_identity import record_api_football_fixture_candidates
+        from omegaplus_engine.data.api_football_identity_resolution import resolve_api_football_fixture_identity
         for fixture in fixtures:
             candidate_counts = record_api_football_fixture_candidates(
                 fixture, entity_candidate_store, observed_at_utc=fetched_at
             )
             candidate_new += candidate_counts["provider_entity_candidates_new"]
             candidate_reused += candidate_counts["provider_entity_candidates_reused"]
+            if entity_mapping_store is not None:
+                identity = resolve_api_football_fixture_identity(
+                    fixture, entity_candidate_store, entity_mapping_store
+                )
+                if identity["canonical_identity_eligible"]:
+                    identity_fully_resolved += 1
+                else:
+                    identity_unresolved += 1
     for record in prepared:
         result = store.record_observation(
             record, authorization=authorization, authorized_at_utc=fetched_at,
@@ -560,6 +574,9 @@ def import_fixture_observations(
             "quality_finding_codes": sorted({
                 item["code"] for item in quality["findings"]
             }),
+            "identity_resolution_evaluated": identity_evaluated,
+            "identity_fixtures_fully_resolved": identity_fully_resolved,
+            "identity_fixtures_unresolved": identity_unresolved,
         },
     }
     ledger_result = store.record_ingestion_run(run)
@@ -570,6 +587,9 @@ def import_fixture_observations(
         "fixture_observations_reused": reused_count,
         "provider_entity_candidates_new": candidate_new,
         "provider_entity_candidates_reused": candidate_reused,
+        "identity_resolution_evaluated": identity_evaluated,
+        "identity_fixtures_fully_resolved": identity_fully_resolved,
+        "identity_fixtures_unresolved": identity_unresolved,
         "quality_findings": int(quality["finding_count"]),
         "ingestion_run": {**run, **ledger_result},
     }
