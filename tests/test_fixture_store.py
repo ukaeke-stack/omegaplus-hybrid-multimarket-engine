@@ -495,9 +495,8 @@ def test_fixture_importer_reports_unresolved_identity_coverage():
         mapping_store.close()
 
 
-def test_fixture_importer_requires_candidate_and_mapping_stores_as_pair():
+def test_fixture_importer_requires_candidate_store_for_identity_resolution():
     from omegaplus_engine.data.api_football import import_fixture_observations
-    from omegaplus_engine.data.provider_entity_candidate_store import ProviderEntityCandidateStore
     from omegaplus_engine.data.entity_mapping_store import EntityMappingStore
 
     class Client:
@@ -505,15 +504,13 @@ def test_fixture_importer_requires_candidate_and_mapping_stores_as_pair():
             return [payload("NS")]
 
     store = CanonicalFixtureStore()
-    candidates = ProviderEntityCandidateStore()
     mappings = EntityMappingStore()
     try:
-        with pytest.raises(ValueError, match="must be supplied together"):
+        with pytest.raises(ValueError, match="candidate store is required"):
             import_fixture_observations(
                 Client(), store, "2026-12-18", authorization=rights_authorization(),
-                entity_candidate_store=candidates,
+                entity_mapping_store=mappings,
             )
     finally:
         store.close()
-        candidates.close()
         mappings.close()
