@@ -108,3 +108,31 @@ def test_observation_timestamp_is_emitted_in_utc():
         observation(observed_at_utc=local), now_utc=NOW
     )
     assert result["observed_at_utc"] == "2026-12-23T12:00:00Z"
+
+
+@pytest.mark.parametrize("status", [None, [], {}, 7])
+def test_status_must_be_a_string_before_membership_validation(status):
+    with pytest.raises(ValueError, match="unsupported operational status"):
+        observation(status=status)
+
+
+def test_scope_is_snapshotted_and_immutable():
+    original = {"sport_id": "football", "worker_id": "fixtures-eu-1"}
+    item = observation(scope=original)
+    original["sport_id"] = "basketball"
+    assert item.scope["sport_id"] == "football"
+    with pytest.raises(TypeError):
+        item.scope["sport_id"] = "basketball"
+
+
+def test_rendered_scope_is_independent_of_observation_scope():
+    item = observation()
+    rendered = render_status_observation(item, now_utc=NOW)
+    rendered["scope"]["sport_id"] = "basketball"
+    assert item.scope["sport_id"] == "football"
+
+
+@pytest.mark.parametrize("value", [None, {}, "not-an-observation"])
+def test_render_rejects_non_observation_input(value):
+    with pytest.raises(TypeError, match="StatusObservation"):
+        render_status_observation(value, now_utc=NOW)
