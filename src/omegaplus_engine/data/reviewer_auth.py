@@ -22,6 +22,7 @@ _PERMISSIONS = {
     "reviewer": frozenset({"identity_candidates:read", "identity_candidates:approve"}),
     "admin": frozenset({
         "identity_candidates:read", "identity_candidates:approve", "reviewers:manage",
+        "reviewer_audit:read",
     }),
 }
 _USERNAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$")
