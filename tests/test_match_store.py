@@ -231,7 +231,7 @@ def test_legacy_migration_preserves_idempotent_fingerprint_reuse(tmp_path):
     from omegaplus_engine.data.match_store import _fingerprint, _payload
 
     path = tmp_path / "legacy-idempotent.sqlite"
-    original = record()
+    original = record(sport_id=None)
     payload = _payload(original)
     legacy_fingerprint = _fingerprint(payload)
     db = sqlite3.connect(path)
@@ -266,5 +266,69 @@ def test_legacy_migration_preserves_idempotent_fingerprint_reuse(tmp_path):
         assert store.observation_count() == 1
         row = store.all_observations()[0]
         assert row["authorization_fingerprint"] is None
+    finally:
+        store.close()
+
+
+
+def test_new_observations_require_registered_sport_scope():
+    store = CanonicalMatchStore()
+    try:
+        with pytest.raises(ValueError, match="sport_id is required"):
+            store.record_observation(record(sport_id=None))
+        with pytest.raises(ValueError, match="unknown sport_id"):
+            store.record_observation(record(sport_id="rugby_union"))
+        assert store.observation_count() == 0
+    finally:
+        store.close()
+
+
+def test_provider_match_ids_are_isolated_by_sport_scope():
+    store = CanonicalMatchStore()
+    try:
+        store.record_observation(record(sport_id="football"))
+        store.record_observation(record(
+            sport_id="basketball", competition="Example Basketball League",
+            home_team="Home Hoops", away_team="Away Hoops",
+        ))
+        assert store.observation_count() == 2
+        assert len(store.observations_for_match("provider-42", sport_id="football")) == 1
+        assert len(store.observations_for_match("provider-42", sport_id="basketball")) == 1
+        assert {row["sport_id"] for row in store.all_observations()} == {
+            "football", "basketball"
+        }
+    finally:
+        store.close()
+
+
+def test_legacy_unscoped_rows_are_readable_but_not_reclassified(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "legacy-unscoped.sqlite"
+    db = sqlite3.connect(path)
+    db.execute("""CREATE TABLE match_observations (
+        observation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        match_id TEXT NOT NULL, kickoff_utc TEXT NOT NULL, competition TEXT NOT NULL,
+        home_team TEXT NOT NULL, away_team TEXT NOT NULL,
+        home_goals INTEGER NOT NULL, away_goals INTEGER NOT NULL,
+        source TEXT NOT NULL, retrieved_at_utc TEXT NOT NULL,
+        observation_fingerprint TEXT NOT NULL UNIQUE,
+        inserted_at_utc TEXT NOT NULL DEFAULT '2026-12-01T00:00:00Z'
+    )""")
+    db.execute("""INSERT INTO match_observations
+        (match_id,kickoff_utc,competition,home_team,away_team,home_goals,away_goals,
+         source,retrieved_at_utc,observation_fingerprint)
+        VALUES ('legacy-42','2026-12-01T10:00:00Z','League','A','B',1,0,
+                'legacy-source','2026-12-01T11:00:00Z','legacy-fingerprint')""")
+    db.commit()
+    db.close()
+
+    store = CanonicalMatchStore(path)
+    try:
+        rows = store.observations_for_match("legacy-42")
+        assert len(rows) == 1
+        assert rows[0]["sport_id"] is None
+        with pytest.raises(ValueError, match="sport_id is required"):
+            store.record_observation(record(match_id="new-unscoped", sport_id=None))
     finally:
         store.close()
