@@ -149,6 +149,20 @@ class ReviewerAccountStore:
             ).fetchall()
         return tuple(dict(row) for row in rows)
 
+    def audit_events_with_session(
+        self, token: str, *, limit: int = 100,
+        now_epoch: float | None = None,
+    ) -> tuple[dict[str, object], ...]:
+        """Read audit events through a live session with current admin permission."""
+        principal = self.authenticate_session(token, now_epoch=now_epoch)
+        if principal is None:
+            raise ReviewerAuthenticationError(
+                "reviewer session is invalid, expired or revoked"
+            )
+        # audit_events rechecks current account role and active status while
+        # holding the store lock, so a stale session cannot retain admin access.
+        return self.audit_events(principal, limit=limit)
+
     def bootstrap_admin(self, username: str, password: str) -> ReviewerPrincipal:
         """Create the first administrator exactly once; no caller identity is accepted."""
         if not isinstance(username, str) or not _USERNAME.fullmatch(username):
