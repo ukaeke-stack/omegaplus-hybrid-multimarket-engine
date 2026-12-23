@@ -372,34 +372,35 @@ class CompetitionRegistryStore:
                           gender: str | None = None,
                           age_group: str | None = None,
                           coverage_level: str | None = None) -> list[dict[str, object]]:
-        filters = []
+        """List matching records using indexed SQL predicates where available."""
+        clauses: list[str] = []
         values: list[object] = []
-        if sport_id is not None:
-            filters.append("sport_id=?")
-            values.append(sport_id)
-        if coverage_level is not None:
-            filters.append("coverage_level=?")
-            values.append(coverage_level)
-        rows = self._db.execute(
+        for column, value in (("sport_id", sport_id), ("coverage_level", coverage_level)):
+            if value is not None:
+                clauses.append(f"{column}=?")
+                values.append(value)
+        for field, value in (("country_code", country_code), ("gender", gender),
+                             ("age_group", age_group)):
+            if value is not None:
+                clauses.append(f"json_extract(payload_json, '$.{field}')=?")
+                values.append(value)
+        query = (
             "SELECT sport_id,competition_id,payload_json,payload_sha256,coverage_level "
-            "FROM global_competitions ORDER BY sport_id,competition_id"
-        ).fetchall()
-        results = []
-        for row in rows:
-            payload = json.loads(row["payload_json"])
-            if sport_id is not None and row["sport_id"] != sport_id:
-                continue
-            if coverage_level is not None and row["coverage_level"] != coverage_level:
-                continue
-            if country_code is not None and payload.get("country_code") != country_code:
-                continue
-            if gender is not None and payload.get("gender") != gender:
-                continue
-            if age_group is not None and payload.get("age_group") != age_group:
-                continue
-            results.append({**payload, "payload_sha256": row["payload_sha256"],
-                            "coverage_level": row["coverage_level"]})
-        return results
+            "FROM global_competitions"
+        )
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY sport_id,competition_id"
+        with self._lock:
+            rows = self._db.execute(query, values).fetchall()
+        return [
+            {
+                **json.loads(row["payload_json"]),
+                "payload_sha256": row["payload_sha256"],
+                "coverage_level": row["coverage_level"],
+            }
+            for row in rows
+        ]
 
     def coverage_report(self, *, sport_id: str | None = None) -> dict[str, object]:
         """Return deterministic catalogue counts by evidence and geography dimensions.
