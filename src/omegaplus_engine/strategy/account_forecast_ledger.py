@@ -259,6 +259,8 @@ class AccountScopedForecastLedger:
             DROP TABLE verified_settlements_legacy_scope;
             DROP TABLE fixture_bindings_legacy_scope;
             DROP TABLE published_forecasts_legacy_scope;
+            CREATE INDEX idx_published_forecasts_account_sport_forecast
+                ON published_forecasts(account_id, sport_id, forecast_id);
             CREATE INDEX idx_fixture_bindings_account_sport_forecast
                 ON fixture_bindings(account_id, sport_id, forecast_id);
             CREATE INDEX idx_verified_settlements_account_sport_forecast
