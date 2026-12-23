@@ -490,8 +490,8 @@ def import_fixture_observations(
     entity_mapping_store=None,
 ) -> dict[str, int]:
     """Persist authorized observations and report verified fixture identity coverage."""
-    if (entity_mapping_store is not None) != (entity_candidate_store is not None):
-        raise ValueError("entity candidate and mapping stores must be supplied together")
+    if entity_mapping_store is not None and entity_candidate_store is None:
+        raise ValueError("entity candidate store is required for identity resolution")
     if not isinstance(authorization, ProviderAuthorization):
         raise PermissionError("provider rights authorization is required")
     started = _read_utc_clock(clock)
