@@ -46,3 +46,23 @@ The response reports the total number of matching competitions and the number re
 Authenticated administrators can open `GET /admin/competition-coverage`. The page is a dependency-free, read-only interface over the JSON endpoint above. It provides filters for sport, country, gender, age group and coverage level; bounded pagination; matching/returned counts; provider-reference and evidence-gap summaries; coverage-level chips; and a competition table with market compatibility status.
 
 The HTML response uses a fresh request-scoped nonce for its inline stylesheet and script. Its Content Security Policy permits only those nonce-bearing assets and same-origin API requests. The page and API are served with `Cache-Control: no-store`. The console does not create or configure a registry database, synchronize providers, modify competition records, or grant market/live-serving eligibility. A configured registry file is still required for data to load.
+
+
+## Read-only registry diagnostics
+
+The authenticated administration API also exposes
+`GET /api/v1/admin/competition-registry-health`. It opens the explicitly
+configured registry in SQLite read-only mode and reports SQLite-level checks:
+foreign-key enforcement, JSON query support, quick integrity check, required
+indexes and journal mode. The browser console displays these diagnostics.
+
+A healthy result means only that the configured SQLite file passes those
+specific checks. It does not establish provider connectivity, source freshness,
+backup recoverability, multi-instance safety, deployment durability, legal
+rights, fixture/result completeness, chronological training eligibility or
+prediction readiness. The endpoint returns service-unavailable when the
+registry is not configured or cannot be opened; it never creates a missing
+database.
+
+The read-only regression suite also checks that opening a checkpointed WAL-mode
+database does not create additional WAL sidecar files in the registry directory.
