@@ -41,3 +41,28 @@ def test_cli_supports_uri_reserved_characters_and_strict_mode(tmp_path):
         assert connection.execute(
             "SELECT match_id FROM match_observations"
         ).fetchall() == [("legacy-match",)]
+
+
+def test_cli_strict_mode_rejects_unknown_registered_sport_id(tmp_path):
+    database = tmp_path / "unknown-sport.sqlite"
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "CREATE TABLE event_observations "
+            "(event_id TEXT PRIMARY KEY, sport_id TEXT NOT NULL)"
+        )
+        connection.execute(
+            "INSERT INTO event_observations VALUES ('event-1', 'football')"
+        )
+        connection.execute(
+            "INSERT INTO event_observations VALUES ('event-2', 'unregistered_sport')"
+        )
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), str(database), "--strict"],
+        cwd=ROOT, capture_output=True, text=True, check=False,
+    )
+
+    assert result.returncode == 1, result.stderr
+    report = json.loads(result.stdout)
+    assert report["incomplete_sport_scope_tables"] == ["event_observations"]
+    assert report["tables"][0]["invalid_sport_ids"] == ["unregistered_sport"]
