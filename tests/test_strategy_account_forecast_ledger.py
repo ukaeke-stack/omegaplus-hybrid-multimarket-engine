@@ -169,6 +169,7 @@ def test_ledger_scope_audit_detects_cross_sport_fixture_binding():
              "2026-12-17T08:00:00Z", "{}", "digest", "football"),
         )
         ledger._db.execute("DROP TRIGGER fixture_bindings_sport_matches_forecast")
+        ledger._db.commit()
         ledger._db.execute("PRAGMA foreign_keys = OFF")
         ledger._db.execute(
             """INSERT INTO fixture_bindings
