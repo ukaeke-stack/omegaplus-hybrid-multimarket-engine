@@ -155,3 +155,43 @@ def test_admin_snapshot_rejects_invalid_pagination():
         else:
             raise AssertionError(f"invalid pagination accepted: {kwargs}")
     store.close()
+
+
+def test_admin_snapshot_uses_batched_season_reads(tmp_path):
+    store = CompetitionRegistryStore(tmp_path / "batched-seasons.sqlite")
+    first = _competition()
+    second_ref = ProviderCompetitionReference(
+        "catalogue", "eng-champ", datetime(2026, 1, 1, tzinfo=timezone.utc)
+    )
+    second = replace(
+        first,
+        competition_id="eng.championship",
+        name="Championship",
+        provider_references=(second_ref,),
+        coverage=replace(first.coverage, provider_references=(second_ref,)),
+    )
+    store.register(first)
+    store.register(second)
+    store.add_season(CompetitionSeason(
+        "football", first.competition_id, "2026", "Premier League 2026",
+        status="in_progress",
+    ))
+    store.add_season(CompetitionSeason(
+        "football", second.competition_id, "2026", "Championship 2026",
+        status="completed",
+    ))
+
+    def fail_if_per_competition_query(*args, **kwargs):
+        raise AssertionError("admin snapshot should use the batched season reader")
+
+    store.list_seasons = fail_if_per_competition_query
+    snapshot = CompetitionCoverageAdminService(store).snapshot(limit=500)
+
+    assert {
+        row["competition_id"]: row["season_status_counts"]
+        for row in snapshot["competitions"]
+    } == {
+        first.competition_id: {"in_progress": 1},
+        second.competition_id: {"completed": 1},
+    }
+    store.close()
