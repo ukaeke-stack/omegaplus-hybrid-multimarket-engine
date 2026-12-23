@@ -174,3 +174,23 @@ def test_availability_cutoff_respects_dst_fallback_fold_as_distinct_instants():
 
     assert evidence.is_usable_by(second_0130)
     assert not evidence.is_usable_by(first_0130 - timedelta(microseconds=1))
+
+
+
+def test_sport_scope_is_validated_and_round_trips():
+    evidence = base(sport_id="football")
+    restored = AvailabilityEvidence.from_dict(evidence.to_dict())
+    assert restored.sport_id == "football"
+    assert restored == evidence
+
+
+def test_unknown_sport_scope_is_rejected():
+    with pytest.raises(ValueError, match="unknown sport_id"):
+        base(sport_id="not-a-registered-sport")
+
+
+def test_legacy_serialized_evidence_remains_explicitly_unscoped():
+    payload = base().to_dict()
+    payload.pop("sport_id")
+    restored = AvailabilityEvidence.from_dict(payload)
+    assert restored.sport_id is None
