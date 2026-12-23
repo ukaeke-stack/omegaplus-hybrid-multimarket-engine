@@ -71,3 +71,33 @@ def approve_provider_entity_candidate(
         "decision": decision,
         "verified": decision["status"] == "verified",
     }
+
+
+def approve_provider_entity_candidate_as_reviewer(
+    candidate_store: ProviderEntityCandidateStore,
+    mapping_store: EntityMappingStore,
+    account_store,
+    principal,
+    candidate_id: int,
+    *,
+    canonical_id: str,
+    reviewed_at_utc: datetime,
+    review_evidence_reference: str,
+) -> dict[str, object]:
+    """Authorize a review from a store-issued principal; derive reviewer ID.
+
+    This is the authenticated application-service entry point. Do not expose
+    the lower-level reviewer_id-taking helper directly over a network API.
+    """
+    from omegaplus_engine.data.reviewer_auth import ReviewerAccountStore
+
+    if not isinstance(account_store, ReviewerAccountStore):
+        raise TypeError("account_store must be a ReviewerAccountStore")
+    account_store.require_permission(principal, "identity_candidates:approve")
+    return approve_provider_entity_candidate(
+        candidate_store, mapping_store, candidate_id,
+        canonical_id=canonical_id,
+        reviewer_id=principal.username,
+        reviewed_at_utc=reviewed_at_utc,
+        review_evidence_reference=review_evidence_reference,
+    )
