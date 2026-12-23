@@ -107,3 +107,19 @@ identity. Callers must check `canonical_identity_eligible` before admitting
 the fixture to a canonical identity dataset. This helper is not yet wired into
 the main fixture CLI's publication path; that integration must preserve raw
 observations and expose unresolved counts in ingestion reporting.
+
+
+## Competition-scoped participant aliases
+
+Verified participant aliases are now built with fixture-linked competition
+context. The alias builder joins a participant candidate to a competition
+candidate only when both were observed under the same source fixture ID and
+the competition candidate has an active verified canonical mapping. The
+participant alias is then scoped to that canonical competition ID.
+
+If no verified competition mapping exists for the fixture, the participant
+alias remains provider-scoped. Conflicting aliases in that broader scope fail
+closed. Competition display labels that resolve to more than one canonical
+competition are omitted from the competition-name alias map; they are not
+arbitrarily assigned. This avoids confusing a same-name competition label
+with a unique global identity.
