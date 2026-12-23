@@ -9,7 +9,7 @@ The read-only SQLite schema audit reports domain tables with explicit sport scop
 ## Current code-level findings
 
 - `fixture_observations` stores `sport_id`, but its schema defaults missing values to football. This is backward-compatible for current football ingestion but is not a safe default for a multi-sport ingestion boundary.
-- `match_observations` is football-shaped and does not currently store `sport_id`.
+- `match_observations` previously lacked `sport_id`; the compatibility migration now adds a nullable column and leaves all historical rows unresolved (NULL).
 - `entity_mapping_decisions` is sport-scoped and stores provider/canonical identity keys with explicit `sport_id`.
 - The audit flags nullable sport columns as incomplete even if their current rows happen to be populated. It counts null or blank identifiers and reports distinct unknown sport identifiers against the registered catalogue.
 - Classification of domain tables uses table-name signals and therefore remains an inventory aid, not a complete semantic schema proof. Review its output against each target database.
