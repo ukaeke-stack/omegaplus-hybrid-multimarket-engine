@@ -258,3 +258,82 @@ def test_database_rejects_unregistered_sport_on_direct_forecast_insert():
              "2026-12-17T10:00:00Z", "{}", "digest"),
         )
     ledger.close()
+
+
+def test_composite_sport_identity_allows_same_account_forecast_id_in_two_sports():
+    ledger = AccountScopedForecastLedger()
+    try:
+        for sport, team in (("football", "Alpha FC"), ("basketball", "Alpha BC")):
+            ledger.record_published_forecast(
+                "acct-a", "over_2_5", "candidate", "shared-id",
+                "2026-12-17T08:00:00Z", {"home_team": team}, sport_id=sport,
+            )
+            ledger.record_fixture_binding(
+                "acct-a", "shared-id", canonical_match_id=f"{sport}-match",
+                competition=f"{sport} league", home_team=team, away_team="Opponent",
+                kickoff_utc="2026-12-17T10:00:00Z",
+                mapping_provenance="reviewed", reviewed_by="reviewer",
+                bound_at_utc="2026-12-17T08:01:00Z", sport_id=sport,
+            )
+
+        football = ledger.get_published_forecast_for_account(
+            "acct-a", "shared-id", sport_id="football"
+        )
+        basketball = ledger.get_published_forecast_for_account(
+            "acct-a", "shared-id", sport_id="basketball"
+        )
+        assert football["payload"]["home_team"] == "Alpha FC"
+        assert basketball["payload"]["home_team"] == "Alpha BC"
+        assert ledger.get_fixture_binding_for_account(
+            "acct-a", "shared-id", sport_id="football"
+        )["canonical_match_id"] == "football-match"
+        assert ledger.get_fixture_binding_for_account(
+            "acct-a", "shared-id", sport_id="basketball"
+        )["canonical_match_id"] == "basketball-match"
+
+        primary_key = [
+            row["name"] for row in sorted(
+                (row for row in ledger._db.execute(
+                    "PRAGMA table_info(published_forecasts)"
+                ).fetchall() if row["pk"]),
+                key=lambda row: row["pk"],
+            )
+        ]
+        assert primary_key == ["account_id", "sport_id", "forecast_id"]
+        assert ledger.sport_scope_audit()["release_ready"] is True
+    finally:
+        ledger.close()
+
+
+def test_legacy_unscoped_forecast_identity_remains_unique_after_key_migration(tmp_path):
+    database = tmp_path / "legacy-identity.sqlite"
+    connection = sqlite3.connect(database)
+    connection.execute(
+        """CREATE TABLE published_forecasts (
+            account_id TEXT NOT NULL, market_id TEXT NOT NULL,
+            candidate_id TEXT NOT NULL, forecast_id TEXT NOT NULL,
+            published_at_utc TEXT NOT NULL, payload_json TEXT NOT NULL,
+            payload_sha256 TEXT NOT NULL, PRIMARY KEY(account_id, forecast_id)
+        )"""
+    )
+    connection.execute(
+        "INSERT INTO published_forecasts VALUES (?,?,?,?,?,?,?)",
+        ("acct-a", "over_2_5", "candidate", "legacy-id",
+         "2026-12-17T08:00:00Z", "{}", "digest"),
+    )
+    connection.commit()
+    connection.close()
+
+    ledger = AccountScopedForecastLedger(str(database))
+    try:
+        with pytest.raises(sqlite3.IntegrityError):
+            ledger._db.execute(
+                """INSERT INTO published_forecasts
+                   (account_id, sport_id, market_id, candidate_id, forecast_id,
+                    published_at_utc, payload_json, payload_sha256)
+                   VALUES (?, NULL, ?, ?, ?, ?, ?, ?)""",
+                ("acct-a", "over_2_5", "candidate", "legacy-id",
+                 "2026-12-17T08:01:00Z", "{}", "different"),
+            )
+    finally:
+        ledger.close()
