@@ -18,7 +18,15 @@ class AccountBoundResultConsensusWriter:
         if not rows or any(not isinstance(x, AccountAuthenticatedFinalResult) for x in rows):
             raise PermissionError("all settlement inputs must be authenticated final results")
         consensus = reconcile_result_sources([x.match_record for x in rows], self.policy)
-        binding = self.ledger.get_fixture_binding_for_account(account_id, forecast_id)
+        forecast = self.ledger.get_published_forecast_for_account(account_id, forecast_id)
+        if forecast is None:
+            raise PermissionError("forecast not found in requested account scope")
+        sport_id = forecast["sport_id"]
+        if not sport_id:
+            raise PermissionError("forecast has unresolved sport identity")
+        binding = self.ledger.get_fixture_binding_for_account(
+            account_id, forecast_id, sport_id=sport_id
+        )
         if not binding:
             raise PermissionError("forecast has no reviewed account-scoped fixture binding")
         record = consensus.match_record
@@ -27,12 +35,6 @@ class AccountBoundResultConsensusWriter:
         expected = (*expected[:4], datetime.fromisoformat(expected[4].replace("Z", "+00:00")).astimezone(timezone.utc).isoformat().replace("+00:00", "Z"))
         if expected != actual:
             raise PermissionError("authenticated result does not match reviewed fixture binding")
-        forecast = self.ledger.get_published_forecast_for_account(account_id, forecast_id)
-        if forecast is None:
-            raise PermissionError("forecast not found in requested account scope")
-        sport_id = forecast["sport_id"]
-        if not sport_id:
-            raise PermissionError("forecast has unresolved sport identity")
         if binding["sport_id"] != sport_id:
             raise PermissionError("reviewed fixture binding sport does not match forecast")
         if getattr(record, "sport_id", None) != sport_id:
