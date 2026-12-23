@@ -7,6 +7,8 @@ import json
 import sqlite3
 from typing import Any
 
+from omegaplus_engine.sports.catalog import SPORTS
+
 
 class AccountScopedForecastLedger:
     """SQLite ledger whose primary keys and every read are account-scoped."""
@@ -83,7 +85,53 @@ class AccountScopedForecastLedger:
             SELECT RAISE(ABORT, 'verified settlement is immutable');
         END;
         """)
+        # Additive migration: historical rows remain NULL and are never inferred.
+        # The nullable columns preserve old records while the new write contract is
+        # introduced in a subsequent increment.
+        for table in ("published_forecasts", "fixture_bindings", "verified_settlements"):
+            columns = {row["name"] for row in self._db.execute(
+                f"PRAGMA table_info({table})"
+            ).fetchall()}
+            if "sport_id" not in columns:
+                self._db.execute(f"ALTER TABLE {table} ADD COLUMN sport_id TEXT")
+        self._db.executescript("""
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_published_forecasts_account_sport_forecast
+            ON published_forecasts(account_id, sport_id, forecast_id);
+        CREATE INDEX IF NOT EXISTS idx_fixture_bindings_account_sport_forecast
+            ON fixture_bindings(account_id, sport_id, forecast_id);
+        CREATE INDEX IF NOT EXISTS idx_verified_settlements_account_sport_forecast
+            ON verified_settlements(account_id, sport_id, forecast_id);
+        """)
         self._db.commit()
+
+    def sport_scope_audit(self) -> dict[str, Any]:
+        """Report explicit, unresolved and unknown sport scopes without changing rows."""
+        known = {item.sport_id for item in SPORTS.list()}
+        report: dict[str, Any] = {"known_sport_ids": sorted(known), "tables": {}}
+        for table in ("published_forecasts", "fixture_bindings", "verified_settlements"):
+            rows = self._db.execute(
+                f"SELECT sport_id, COUNT(*) AS row_count FROM {table} "
+                "GROUP BY sport_id ORDER BY sport_id"
+            ).fetchall()
+            unresolved = sum(int(row["row_count"]) for row in rows if row["sport_id"] is None or not str(row["sport_id"]).strip())
+            unknown = {
+                str(row["sport_id"]): int(row["row_count"])
+                for row in rows
+                if row["sport_id"] is not None and str(row["sport_id"]).strip()
+                and str(row["sport_id"]) not in known
+            }
+            scoped = sum(int(row["row_count"]) for row in rows if row["sport_id"] in known)
+            report["tables"][table] = {
+                "total_rows": sum(int(row["row_count"]) for row in rows),
+                "explicit_registered_rows": scoped,
+                "unresolved_rows": unresolved,
+                "unknown_sport_rows": unknown,
+            }
+        report["release_ready"] = all(
+            item["unresolved_rows"] == 0 and not item["unknown_sport_rows"]
+            for item in report["tables"].values()
+        )
+        return report
 
     @staticmethod
     def _required(value: str, field: str) -> str:
