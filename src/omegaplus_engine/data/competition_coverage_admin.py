@@ -62,14 +62,24 @@ class CompetitionCoverageAdminService:
         gender: str | None = None,
         age_group: str | None = None,
         coverage_level: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
     ) -> dict[str, Any]:
-        """Return catalogue counts and per-competition evidence/season summaries."""
+        """Return a bounded page of catalogue records and page-scoped summaries."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+            raise ValueError("limit must be an integer between 1 and 500")
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+            raise ValueError("offset must be a non-negative integer")
+        filters = {
+            "sport_id": sport_id,
+            "country_code": country_code,
+            "gender": gender,
+            "age_group": age_group,
+            "coverage_level": coverage_level,
+        }
+        total = self._store.count_competitions(**filters)
         competitions = self._store.list_competitions(
-            sport_id=sport_id,
-            country_code=country_code,
-            gender=gender,
-            age_group=age_group,
-            coverage_level=coverage_level,
+            **filters, limit=limit, offset=offset
         )
         rows = []
         by_level: dict[str, int] = {}
@@ -132,7 +142,15 @@ class CompetitionCoverageAdminService:
                 "age_group": age_group,
                 "coverage_level": coverage_level,
             },
-            "total_competitions": len(rows),
+            "total_competitions": total,
+            "returned_competitions": len(rows),
+            "page": {
+                "limit": limit,
+                "offset": offset,
+                "has_more": offset + len(rows) < total,
+                "next_offset": offset + len(rows) if offset + len(rows) < total else None,
+                "summary_scope": "current_page",
+            },
             "by_sport": dict(sorted(by_sport.items())),
             "by_gender": dict(sorted(by_gender.items())),
             "by_age_group": dict(sorted(by_age_group.items())),
