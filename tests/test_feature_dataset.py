@@ -466,15 +466,8 @@ def test_sport_scoped_availability_evidence_handles_reused_match_ids():
         ("football", "shared-id"): scoped_evidence("football", "2-1"),
         ("basketball", "shared-id"): scoped_evidence("basketball", "80-75"),
     }
-    dataset = build_v2_feature_dataset(
-        [football, basketball], availability_evidence=evidence_map,
-        training_cutoff_utc=datetime(2025, 8, 2, tzinfo=timezone.utc),
-    )
-    # The football Over 2.5 builder deliberately rejects basketball before
-    # constructing targets; scope-aware evidence is independently validated
-    # below through the football-only input.
     football_dataset = build_v2_feature_dataset(
-        [football], availability_evidence={("football", "shared-id"): evidence_map[("football", "shared-id")]},
+        [football], availability_evidence=evidence_map,
         training_cutoff_utc=datetime(2025, 8, 2, tzinfo=timezone.utc),
     )
     assert [row.match_id for row in football_dataset.examples] == ["shared-id"]
@@ -496,8 +489,10 @@ def test_v3_strict_feature_builder_requires_scoped_evidence_key():
         upstream_licence="CC0",
     )
     unscoped = evidence("v3-match", 1, 18, home="A", away="B", score="1-0")
-    with pytest.raises(ValueError, match="legacy availability key"):
-        build_v2_feature_dataset(
-            [row], availability_evidence={"v3-match": unscoped},
-            training_cutoff_utc=datetime(2025, 8, 2, tzinfo=timezone.utc),
-        )
+    dataset = build_v2_feature_dataset(
+        [row], availability_evidence={"v3-match": unscoped},
+        training_cutoff_utc=datetime(2025, 8, 2, tzinfo=timezone.utc),
+    )
+    # Unscoped legacy evidence cannot satisfy a v3 composite lookup; fail closed.
+    assert dataset.examples == ()
+    assert dataset.availability_excluded_targets == 1
