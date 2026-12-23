@@ -476,6 +476,7 @@ def fixture_to_record(
         status=status.strip(),
         source="api-football",
         retrieved_at_utc=retrieved,
+        sport_id="football",
     )
 
 
