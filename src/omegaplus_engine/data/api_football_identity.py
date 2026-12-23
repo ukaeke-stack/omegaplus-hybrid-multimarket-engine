@@ -106,3 +106,54 @@ def stage_api_football_fixture_identity_candidates(
         "unresolved": unresolved,
         "auto_verified": 0,
     }
+
+
+def record_api_football_fixture_candidates(
+    fixture: dict,
+    candidate_store,
+    *,
+    observed_at_utc,
+) -> dict[str, int]:
+    """Persist raw provider entity references without inventing canonical IDs."""
+    from omegaplus_engine.data.provider_entity_candidate_store import ProviderEntityCandidateStore
+    if not isinstance(candidate_store, ProviderEntityCandidateStore):
+        raise TypeError("candidate_store must be a ProviderEntityCandidateStore")
+    try:
+        fixture_id = _provider_id(fixture["fixture"]["id"], "fixture_id")
+        league = fixture["league"]
+        teams = fixture["teams"]
+        entities = (
+            ("competition", league["id"], league["name"]),
+            ("participant", teams["home"]["id"], teams["home"]["name"]),
+            ("participant", teams["away"]["id"], teams["away"]["name"]),
+        )
+    except (KeyError, TypeError) as exc:
+        raise ValueError("fixture is missing provider entity identifiers") from exc
+    normalized = []
+    seen = set()
+    for entity_type, raw_id, name in entities:
+        external_id = _provider_id(raw_id, f"{entity_type}_id")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"{entity_type} name must be non-empty")
+        if (entity_type, external_id) in seen:
+            raise ValueError("fixture contains duplicate provider entity identity")
+        seen.add((entity_type, external_id))
+        normalized.append((entity_type, external_id, name.strip()))
+    recorded = reused = 0
+    for entity_type, external_id, name in normalized:
+        reference = ProviderEntityReference(
+            provider_id=PROVIDER_ID, sport_id=SPORT_ID, entity_type=entity_type,
+            external_id=external_id, provider_namespace=PROVIDER_NAMESPACE,
+        )
+        result = candidate_store.record(
+            reference, display_name=name, source_fixture_id=f"api-football:{fixture_id}",
+            evidence_reference=f"api-football:fixture:{fixture_id}",
+            observed_at_utc=observed_at_utc,
+        )
+        if result["status"] == "candidate_recorded":
+            recorded += 1
+        elif result["status"] == "existing_candidate_reused":
+            reused += 1
+        else:
+            raise ValueError("candidate store returned an unknown persistence status")
+    return {"provider_entity_candidates_new": recorded, "provider_entity_candidates_reused": reused}
