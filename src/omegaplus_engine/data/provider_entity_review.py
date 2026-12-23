@@ -160,18 +160,12 @@ def list_provider_entity_candidates_with_session(
     if principal is None:
         raise PermissionError("reviewer session is invalid, expired or revoked")
     account_store.require_permission(principal, "identity_candidates:read")
-    items = candidate_store.candidates_page(
+    items, has_more = candidate_store.candidates_page_with_more(
         provider_id=provider_id,
         sport_id=sport_id,
         provider_namespace=provider_namespace,
         after_candidate_id=after_candidate_id,
         limit=limit,
-    )
-    has_more = bool(items) and candidate_store.has_candidates_after(
-        provider_id=provider_id,
-        sport_id=sport_id,
-        provider_namespace=provider_namespace,
-        after_candidate_id=int(items[-1]["candidate_id"]),
     )
     next_after = int(items[-1]["candidate_id"]) if has_more else None
     return {
