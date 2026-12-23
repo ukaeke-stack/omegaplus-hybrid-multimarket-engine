@@ -62,6 +62,7 @@ class AvailabilityEvidence:
     retrieved_at_utc: datetime
     content_sha256: str
     parser_version: str
+    sport_id: str | None = None
     review_status: ReviewStatus = "pending"
     source_published_at_utc: datetime | None = None
     archive_capture_at_utc: datetime | None = None
@@ -76,6 +77,13 @@ class AvailabilityEvidence:
     def __post_init__(self) -> None:
         for field in ("evidence_id", "match_id", "source_name", "source_url", "parser_version"):
             _text(getattr(self, field), field)
+        if self.sport_id is not None:
+            _text(self.sport_id, "sport_id")
+            from omegaplus_engine.sports.catalog import SPORTS
+            try:
+                SPORTS.get(self.sport_id)
+            except KeyError as exc:
+                raise ValueError(f"unknown sport_id {self.sport_id!r}") from exc
         if self.subject not in {"result", "feature_snapshot"}:
             raise ValueError("subject must be 'result' or 'feature_snapshot'")
         if self.evidence_class not in _EVIDENCE_CLASSES:
@@ -166,6 +174,10 @@ class AvailabilityEvidence:
         if not isinstance(payload, dict):
             raise ValueError("evidence payload must be an object")
         allowed = set(cls.__dataclass_fields__)
+        # Older serialized evidence had no sport_id. Keep it explicitly unscoped;
+        # callers may use it for legacy v2 records, never to infer a v3 sport.
+        if set(payload) == allowed - {"sport_id"}:
+            payload = {**payload, "sport_id": None}
         if set(payload) != allowed:
             raise ValueError("evidence payload has missing or unexpected fields")
         values = dict(payload)
