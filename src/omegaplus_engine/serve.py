@@ -10,8 +10,13 @@ import binascii
 import hmac
 import json
 import os
+import sqlite3
 from typing import Callable, Iterable, Mapping
+from urllib.parse import parse_qs
 from wsgiref.simple_server import make_server
+
+from omegaplus_engine.data.competition_coverage_admin import CompetitionCoverageAdminService
+from omegaplus_engine.data.competition_registry_store import CompetitionRegistryStore
 
 
 StartResponse = Callable[[str, list[tuple[str, str]]], object]
@@ -110,6 +115,50 @@ def create_app(
                 {"error": "unauthorized"},
                 [("WWW-Authenticate", 'Basic realm="OMEGAPLUS API", charset="UTF-8"')],
             )
+
+        if path == "/api/v1/admin/competition-coverage":
+            database = settings.get("OMEGAPLUS_COMPETITION_REGISTRY_DB", "")
+            if not database:
+                return _json_response(
+                    start_response,
+                    "503 Service Unavailable",
+                    {"error": "competition_registry_not_configured"},
+                )
+            try:
+                query = parse_qs(
+                    str(wsgi_environ.get("QUERY_STRING", "")),
+                    keep_blank_values=True,
+                    strict_parsing=True,
+                )
+                allowed = {"sport_id", "country_code", "gender", "age_group",
+                           "coverage_level", "limit", "offset"}
+                if set(query) - allowed or any(len(values) != 1 for values in query.values()):
+                    raise ValueError("unsupported or repeated query parameter")
+                filters = {
+                    key: query[key][0]
+                    for key in ("sport_id", "country_code", "gender", "age_group", "coverage_level")
+                    if key in query
+                }
+                limit = int(query.get("limit", ["100"])[0])
+                offset = int(query.get("offset", ["0"])[0])
+                store = CompetitionRegistryStore(database)
+                try:
+                    payload = CompetitionCoverageAdminService(store).snapshot(
+                        **filters, limit=limit, offset=offset
+                    )
+                finally:
+                    store.close()
+            except (ValueError, TypeError):
+                return _json_response(
+                    start_response, "400 Bad Request",
+                    {"error": "invalid_competition_coverage_query"},
+                )
+            except (OSError, sqlite3.Error):
+                return _json_response(
+                    start_response, "503 Service Unavailable",
+                    {"error": "competition_registry_unavailable"},
+                )
+            return _json_response(start_response, "200 OK", payload)
 
         if path == "/api/v1/predictions":
             return _json_response(
