@@ -173,7 +173,7 @@ def write_v3_snapshot(records: list[CanonicalMatchV3], path: str | Path) -> Path
     destination = Path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
     with destination.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=V3_COLUMNS, lineterminator="\\n")
+        writer = csv.DictWriter(handle, fieldnames=V3_COLUMNS, lineterminator="\n")
         writer.writeheader()
         for record in sorted(records, key=lambda item: item.identity):
             writer.writerow(_row(record))
