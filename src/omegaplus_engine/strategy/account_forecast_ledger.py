@@ -225,8 +225,6 @@ class AccountScopedForecastLedger:
             CREATE UNIQUE INDEX idx_fixture_bindings_legacy_identity
                 ON fixture_bindings(account_id, forecast_id)
                 WHERE sport_id IS NULL;
-            CREATE INDEX idx_fixture_bindings_account_sport_forecast
-                ON fixture_bindings(account_id, sport_id, forecast_id);
 
             CREATE TABLE verified_settlements (
                 account_id TEXT NOT NULL,
@@ -257,12 +255,14 @@ class AccountScopedForecastLedger:
             CREATE UNIQUE INDEX idx_verified_settlements_legacy_forecast
                 ON verified_settlements(account_id, forecast_id)
                 WHERE sport_id IS NULL;
-            CREATE INDEX idx_verified_settlements_account_sport_forecast
-                ON verified_settlements(account_id, sport_id, forecast_id);
 
             DROP TABLE verified_settlements_legacy_scope;
             DROP TABLE fixture_bindings_legacy_scope;
             DROP TABLE published_forecasts_legacy_scope;
+            CREATE INDEX idx_fixture_bindings_account_sport_forecast
+                ON fixture_bindings(account_id, sport_id, forecast_id);
+            CREATE INDEX idx_verified_settlements_account_sport_forecast
+                ON verified_settlements(account_id, sport_id, forecast_id);
             COMMIT;
             """)
         finally:
