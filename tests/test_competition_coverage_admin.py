@@ -85,3 +85,27 @@ def test_admin_service_rejects_incompatible_store_contract():
         assert "list_competitions and list_seasons" in str(exc)
     else:
         raise AssertionError("invalid store must be rejected")
+
+
+def test_admin_snapshot_aggregates_provider_and_evidence_gaps():
+    store = CompetitionRegistryStore()
+    item = _competition()
+    store.register(item)
+
+    snapshot = CompetitionCoverageAdminService(store).snapshot()
+
+    assert snapshot["by_gender"] == {"men": 1}
+    assert snapshot["by_age_group"] == {"senior": 1}
+    assert snapshot["by_scope"] == {"domestic": 1}
+    assert snapshot["by_competition_type"] == {"league": 1}
+    assert snapshot["provider_reference_counts"] == {"catalogue": 1}
+    assert snapshot["evidence_gap_counts"] == {
+        "fixture_availability_unverified": 1,
+        "result_availability_unverified": 1,
+        "kickoff_timestamp_evidence_missing": 1,
+        "result_availability_timestamp_evidence_missing": 1,
+        "rights_review_reference_missing": 1,
+        "chronological_validation_missing": 1,
+        "validated_market_missing": 1,
+    }
+    store.close()
