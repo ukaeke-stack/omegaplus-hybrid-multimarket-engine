@@ -8,7 +8,7 @@ The read-only SQLite schema audit reports domain tables with explicit sport scop
 
 ## Current code-level findings
 
-- `fixture_observations` stores `sport_id`, but its schema defaults missing values to football. This is backward-compatible for current football ingestion but is not a safe default for a multi-sport ingestion boundary.
+- `fixture_observations` stores nullable `sport_id` without a football default. New writes require an explicit registered sport; historical rows from pre-scope databases remain NULL and unresolved. The football-specific API-Football adapter explicitly sets `sport_id="football"`.
 - `match_observations` previously lacked `sport_id`; the compatibility migration now adds a nullable column and leaves all historical rows unresolved (NULL).
 - `entity_mapping_decisions` is sport-scoped and stores provider/canonical identity keys with explicit `sport_id`.
 - The audit flags nullable sport columns as incomplete even if their current rows happen to be populated. It counts null or blank identifiers and reports distinct unknown sport identifiers against the registered catalogue.
@@ -21,6 +21,10 @@ The canonical match ingestion path now carries an optional `sport_id` field and 
 The append-only `match_observations` store adds a nullable `sport_id` column for compatibility with existing databases. Existing rows remain NULL and are not reclassified. New persisted observations require a registered explicit sport ID. Existing unscoped observation fingerprints remain readable and idempotently reusable, but cannot be used to insert new unscoped observations. Reads expose the sport ID and can filter by it.
 
 This is a compatibility migration, not a declaration that the table has passed the strict multi-sport release gate: its nullable column and unresolved historical rows remain visible to the audit. No existing match is automatically labelled football.
+
+## Fixture observation identity and quality audit
+
+Fixture observation fingerprints include the explicit sport identifier. The store exposes a sport-aware lookup and a composite `(sport_id, fixture_id, retrieved_at_utc)` index so repeated provider IDs are isolated by sport. The read-only fixture quality audit now groups observations by `(sport_id, fixture_id)`, preventing kickoff or team/competition corrections in one sport from being misreported as conflicts in another sport. Historical NULL-scope fixture observations form their own unresolved namespace and are not merged with scoped records.
 
 ## Migration rules
 
