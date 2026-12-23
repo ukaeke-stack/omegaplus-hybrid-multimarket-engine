@@ -57,15 +57,15 @@ class SportMarketBinding:
         if self.market_family not in _LINE_REQUIRED_FAMILIES and normalised_line is not None:
             raise ValueError(f"market family {self.market_family!r} does not accept a line field")
         if self.market_id is not None:
+            if self.sport_id != "football":
+                raise ValueError(
+                    "Exact market IDs currently exist only in the football market catalogue"
+                )
             market = get_market(self.market_id)
             if market.family != self.market_family:
                 raise ValueError(
                     f"Market {self.market_id!r} belongs to family {market.family!r}, "
                     f"not {self.market_family!r}"
-                )
-            if self.sport_id != "football":
-                raise ValueError(
-                    "Exact market IDs currently exist only in the football market catalogue"
                 )
         object.__setattr__(self, "line", normalised_line)
 
