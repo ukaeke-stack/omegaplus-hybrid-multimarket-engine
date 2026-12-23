@@ -557,6 +557,49 @@ class CompetitionRegistryStore:
             "interpretation": "catalogue_counts_only_not_prediction_readiness",
         }
 
+    def list_seasons_for_competitions(
+        self, identities: list[tuple[str, str]]
+    ) -> dict[tuple[str, str], list[dict[str, object]]]:
+        """Fetch seasons for a page of competitions with bounded SQL round-trips."""
+        if not isinstance(identities, list):
+            raise TypeError("identities must be a list")
+        if any(
+            not isinstance(identity, tuple) or len(identity) != 2
+            or not all(isinstance(value, str) and value for value in identity)
+            for identity in identities
+        ):
+            raise ValueError("each identity must be a (sport_id, competition_id) string pair")
+        unique = list(dict.fromkeys(identities))
+        result: dict[tuple[str, str], list[dict[str, object]]] = {
+            identity: [] for identity in unique
+        }
+        # Stay below SQLite builds with the historical 999 bind-variable limit.
+        with self._lock:
+            for start in range(0, len(unique), 400):
+                chunk = unique[start:start + 400]
+                if not chunk:
+                    continue
+                values_sql = ",".join("(?,?)" for _ in chunk)
+                values = [value for identity in chunk for value in identity]
+                rows = self._db.execute(
+                    f"""WITH requested(sport_id,competition_id) AS (VALUES {values_sql})
+                        SELECT s.sport_id,s.competition_id,s.season_id,s.label,
+                               s.start_date,s.end_date,s.status,s.source_reference,s.season_sha256
+                        FROM competition_seasons s
+                        JOIN requested r USING (sport_id,competition_id)
+                        ORDER BY s.sport_id,s.competition_id,s.start_date,s.season_id""",
+                    values,
+                ).fetchall()
+                for row in rows:
+                    identity = (str(row["sport_id"]), str(row["competition_id"]))
+                    result[identity].append({
+                        key: row[key] for key in (
+                            "season_id", "label", "start_date", "end_date",
+                            "status", "source_reference", "season_sha256",
+                        )
+                    })
+        return result
+
     def list_seasons(self, sport_id: str, competition_id: str) -> list[dict[str, object]]:
         with self._lock:
             rows = self._db.execute(
