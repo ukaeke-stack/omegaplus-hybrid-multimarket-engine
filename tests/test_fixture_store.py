@@ -361,3 +361,57 @@ def test_legacy_fixture_database_migration_preserves_null_rights_provenance(tmp_
             assert row[field] is None
     finally:
         store.close()
+
+def test_fixture_store_scopes_same_external_fixture_id_by_sport():
+    from dataclasses import replace
+
+    football = fixture_to_record(payload(), retrieved_at_utc=NOW)
+    basketball = replace(football, sport_id="basketball")
+    store = CanonicalFixtureStore()
+    try:
+        first = store.record_observation(football)
+        second = store.record_observation(basketball)
+        assert first["status"] == "observation_recorded"
+        assert second["status"] == "observation_recorded"
+        assert store.observation_count() == 2
+        assert store.observations_for_fixture(football.fixture_id, sport_id="football")[0]["sport_id"] == "football"
+        assert store.observations_for_fixture(football.fixture_id, sport_id="basketball")[0]["sport_id"] == "basketball"
+    finally:
+        store.close()
+
+
+def test_fixture_store_rejects_unknown_sport():
+    from dataclasses import replace
+
+    record = replace(fixture_to_record(payload(), retrieved_at_utc=NOW), sport_id="rugby_unknown")
+    store = CanonicalFixtureStore()
+    try:
+        with pytest.raises(ValueError, match="unknown|unsupported|sport"):
+            store.record_observation(record)
+        assert store.observation_count() == 0
+    finally:
+        store.close()
+
+
+def test_legacy_fixture_database_migrates_sport_scope_to_football(tmp_path):
+    path = tmp_path / "legacy-sport-fixtures.sqlite"
+    db = __import__("sqlite3").connect(path)
+    db.execute("""CREATE TABLE fixture_observations (
+        observation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        fixture_id TEXT NOT NULL, kickoff_utc TEXT NOT NULL, competition TEXT NOT NULL,
+        home_team TEXT NOT NULL, away_team TEXT NOT NULL, status TEXT NOT NULL,
+        source TEXT NOT NULL, retrieved_at_utc TEXT NOT NULL, fingerprint TEXT NOT NULL UNIQUE
+    )""")
+    db.execute("""INSERT INTO fixture_observations
+        (fixture_id,kickoff_utc,competition,home_team,away_team,status,source,retrieved_at_utc,fingerprint)
+        VALUES ('legacy','2026-12-01T10:00:00Z','League','A','B','NS','api-football',
+                '2026-12-01T09:00:00Z','legacy-fingerprint')""")
+    db.commit()
+    db.close()
+    store = CanonicalFixtureStore(path)
+    try:
+        row = store.observations_for_fixture("legacy")[0]
+        assert row["sport_id"] == "football"
+    finally:
+        store.close()
+
