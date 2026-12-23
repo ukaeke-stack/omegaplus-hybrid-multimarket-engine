@@ -13,6 +13,7 @@ from omegaplus_engine.data.api_football import (
     import_fixture_observations,
 )
 from omegaplus_engine.data.fixture_store import CanonicalFixtureStore
+from omegaplus_engine.data.provider_entity_candidate_store import ProviderEntityCandidateStore
 from omegaplus_engine.data.provider_authorization import load_provider_authorization
 
 
@@ -39,6 +40,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     store = None
+    candidate_store = None
     try:
         if not args.authorization_file:
             raise ValueError("authorization-file is required for provider collection")
@@ -50,9 +52,10 @@ def main(argv: list[str] | None = None) -> int:
         authorization.authorize(source_name="api-football", competition="*", purpose="retention", at_utc=now)
         client = ApiFootballClient()
         store = CanonicalFixtureStore(args.database)
+        candidate_store = ProviderEntityCandidateStore(args.database)
         ingestion = import_fixture_observations(
             client, store, args.date, timezone_name=args.timezone,
-            authorization=authorization,
+            authorization=authorization, entity_candidate_store=candidate_store,
         )
         report = {
             "ingestion": ingestion,
@@ -64,6 +67,8 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         if store is not None:
             store.close()
+        if candidate_store is not None:
+            candidate_store.close()
     print(json.dumps(report, sort_keys=True))
     return 0
 
