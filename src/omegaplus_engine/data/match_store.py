@@ -129,8 +129,6 @@ class CanonicalMatchStore:
 
     def record_observation(self, record: MatchRecord, *, authorization: ProviderAuthorization | None = None, authorized_at_utc=None) -> dict[str, object]:
         payload = _payload(record)
-        if not payload.get("sport_id"):
-            raise ValueError("sport_id is required for new persisted observations")
         if authorization is not None:
             if not isinstance(authorization, ProviderAuthorization):
                 raise PermissionError("provider rights authorization is required")
@@ -180,6 +178,8 @@ class CanonicalMatchStore:
                         "observation_id": existing["observation_id"],
                         "observation_fingerprint": fingerprint,
                     }
+                if not payload.get("sport_id"):
+                    raise ValueError("sport_id is required for new persisted observations")
                 cursor = self._connection.execute(
                     """INSERT INTO match_observations (
                         match_id, sport_id, kickoff_utc, competition, home_team, away_team,
@@ -202,9 +202,34 @@ class CanonicalMatchStore:
                 self._connection.execute("ROLLBACK")
                 raise
 
-    def observations_for_match(self, match_id: str) -> list[dict[str, object]]:
+    def observations_for_match(self, match_id: str, *, sport_id: str | None = None) -> list[dict[str, object]]:
         if not isinstance(match_id, str) or not match_id.strip():
             raise ValueError("match_id must be non-empty")
+        if sport_id is not None:
+            try:
+                SPORTS.get(sport_id)
+            except KeyError as exc:
+                raise ValueError(f"unknown sport_id: {sport_id!r}") from exc
+        with self._lock:
+            query = """SELECT match_id, sport_id, kickoff_utc, competition, home_team, away_team,
+                          home_goals, away_goals, source, retrieved_at_utc,
+                          observation_fingerprint, inserted_at_utc, approval_reference,
+                          rights_review_reference, authorization_valid_from_utc,
+                          authorization_valid_until_utc, terms_version, reviewer_id,
+                          reviewed_at_utc, authorization_fingerprint,
+                          approved_competitions_json, permitted_purposes_json
+                   FROM match_observations
+                   WHERE match_id = ?"""
+            parameters: tuple[object, ...] = (match_id.strip(),)
+            if sport_id is not None:
+                query += " AND sport_id = ?"
+                parameters += (sport_id,)
+            query += " ORDER BY sport_id, retrieved_at_utc, observation_id"
+            rows = self._connection.execute(query, parameters).fetchall()
+        return [dict(row) for row in rows]
+
+    def all_observations(self) -> list[dict[str, object]]:
+        """Return a stable snapshot for read-only results quality auditing."""
         with self._lock:
             rows = self._connection.execute(
                 """SELECT match_id, sport_id, kickoff_utc, competition, home_team, away_team,
@@ -215,25 +240,7 @@ class CanonicalMatchStore:
                           reviewed_at_utc, authorization_fingerprint,
                           approved_competitions_json, permitted_purposes_json
                    FROM match_observations
-                   WHERE match_id = ?
-                   ORDER BY sport_id, retrieved_at_utc, observation_id""",
-                (match_id.strip(),),
-            ).fetchall()
-        return [dict(row) for row in rows]
-
-    def all_observations(self) -> list[dict[str, object]]:
-        """Return a stable snapshot for read-only results quality auditing."""
-        with self._lock:
-            rows = self._connection.execute(
-                """SELECT match_id, kickoff_utc, competition, home_team, away_team,
-                          home_goals, away_goals, source, retrieved_at_utc,
-                          observation_fingerprint, inserted_at_utc, approval_reference,
-                          rights_review_reference, authorization_valid_from_utc,
-                          authorization_valid_until_utc, terms_version, reviewer_id,
-                          reviewed_at_utc, authorization_fingerprint,
-                          approved_competitions_json, permitted_purposes_json
-                   FROM match_observations
-                   ORDER BY match_id, retrieved_at_utc, observation_id"""
+                   ORDER BY sport_id, match_id, retrieved_at_utc, observation_id"""
             ).fetchall()
         return [dict(row) for row in rows]
 
