@@ -278,6 +278,7 @@ def test_session_candidate_listing_is_read_authorized_and_paginated():
             provider_namespace="api-football-v3", limit=2, now_epoch=1001,
         )
         assert [item["candidate_id"] for item in first["items"]] == ids[:2]
+        assert first["has_more"] is True
         assert first["next_after_candidate_id"] == ids[1]
 
         second = list_provider_entity_candidates_with_session(
@@ -288,6 +289,7 @@ def test_session_candidate_listing_is_read_authorized_and_paginated():
             limit=2, now_epoch=1001,
         )
         assert [item["candidate_id"] for item in second["items"]] == ids[2:]
+        assert second["has_more"] is False
         assert second["next_after_candidate_id"] is None
 
         accounts.revoke_session(token, now_epoch=1002)
@@ -322,3 +324,31 @@ def test_candidate_page_rejects_invalid_bounds_and_isolates_namespace():
         ) == []
     finally:
         candidates.close()
+
+def test_candidate_listing_does_not_advertise_empty_followup_page():
+    from omegaplus_engine.data.reviewer_auth import ReviewerAccountStore
+    from omegaplus_engine.data.provider_entity_review import (
+        list_provider_entity_candidates_with_session,
+    )
+
+    candidates, accounts = ProviderEntityCandidateStore(), ReviewerAccountStore()
+    try:
+        admin = accounts.bootstrap_admin("root-admin", "root-admin-unique-passphrase")
+        viewer = accounts.create_account(
+            "viewer-01", "viewer-unique-long-passphrase", "viewer",
+            provisioned_by=admin,
+        )
+        token = accounts.create_session(viewer, now_epoch=7000)
+        candidate(candidates, external_id="single", label="Single team")
+
+        page = list_provider_entity_candidates_with_session(
+            candidates, accounts, token,
+            provider_id="api-football", sport_id="football",
+            provider_namespace="api-football-v3", limit=1, now_epoch=7001,
+        )
+        assert page["count"] == 1
+        assert page["has_more"] is False
+        assert page["next_after_candidate_id"] is None
+    finally:
+        candidates.close()
+        accounts.close()
