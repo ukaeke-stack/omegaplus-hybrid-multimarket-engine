@@ -130,6 +130,132 @@ class CompetitionRegistryStore:
                 BEGIN SELECT RAISE(ABORT, 'competition seasons are immutable'); END;
         """)
 
+    def register_catalogue_batch(
+        self,
+        records: list[tuple[CompetitionIdentity, tuple[CompetitionSeason, ...]]],
+    ) -> dict[str, int]:
+        """Atomically register a prevalidated catalogue and its season records.
+
+        The whole batch commits or rolls back as one SQLite transaction. Exact
+        replays are idempotent; conflicting canonical identities, provider
+        crosswalks, or season metadata abort the entire batch.
+        """
+        if not isinstance(records, list):
+            raise TypeError("records must be a list")
+        prepared = []
+        seen_competitions: set[tuple[str, str]] = set()
+        seen_provider_refs: set[tuple[str, str, str]] = set()
+        seen_seasons: set[tuple[str, str, str]] = set()
+        for identity, seasons in records:
+            if not isinstance(identity, CompetitionIdentity):
+                raise TypeError("each record identity must be a CompetitionIdentity")
+            if not isinstance(seasons, tuple) or any(
+                not isinstance(season, CompetitionSeason) for season in seasons
+            ):
+                raise TypeError("each record seasons value must be a tuple of CompetitionSeason")
+            if identity.identity in seen_competitions:
+                raise ValueError("catalogue batch contains duplicate canonical competition identities")
+            seen_competitions.add(identity.identity)
+            for ref in identity.provider_references:
+                ref_key = (identity.sport_id, ref.provider, ref.provider_competition_id)
+                if ref_key in seen_provider_refs:
+                    raise ValueError("catalogue batch contains duplicate provider references")
+                seen_provider_refs.add(ref_key)
+            for season in seasons:
+                if (season.sport_id, season.competition_id) != identity.identity:
+                    raise ValueError("season identity does not match its parent competition")
+                if season.identity in seen_seasons:
+                    raise ValueError("catalogue batch contains duplicate season identities")
+                seen_seasons.add(season.identity)
+            payload = _json(_competition_payload(identity))
+            prepared.append((identity, seasons, payload, _digest(payload)))
+
+        registered = existing = seasons_registered = seasons_existing = 0
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                for identity, seasons, payload, fingerprint in prepared:
+                    row = self._db.execute(
+                        "SELECT payload_sha256 FROM global_competitions "
+                        "WHERE sport_id=? AND competition_id=?",
+                        identity.identity,
+                    ).fetchone()
+                    if row:
+                        if row["payload_sha256"] != fingerprint:
+                            raise ValueError(
+                                "canonical competition identity already exists with different metadata"
+                            )
+                        existing += 1
+                    else:
+                        for ref in identity.provider_references:
+                            collision = self._db.execute(
+                                """SELECT competition_id FROM competition_provider_crosswalk
+                                   WHERE sport_id=? AND provider=? AND provider_competition_id=?""",
+                                (identity.sport_id, ref.provider, ref.provider_competition_id),
+                            ).fetchone()
+                            if collision and collision["competition_id"] != identity.competition_id:
+                                raise ValueError(
+                                    "provider competition reference already maps to another canonical competition"
+                                )
+                        self._db.execute(
+                            """INSERT INTO global_competitions
+                               (sport_id,competition_id,payload_json,payload_sha256,coverage_level)
+                               VALUES (?,?,?,?,?)""",
+                            (*identity.identity, payload, fingerprint, identity.coverage_level),
+                        )
+                        for ref in identity.provider_references:
+                            self._db.execute(
+                                """INSERT INTO competition_provider_crosswalk
+                                   (sport_id,provider,provider_competition_id,competition_id,retrieved_at_utc)
+                                   VALUES (?,?,?,?,?)""",
+                                (identity.sport_id, ref.provider, ref.provider_competition_id,
+                                 identity.competition_id, ref.retrieved_at_utc.isoformat()),
+                            )
+                        registered += 1
+
+                    for season in seasons:
+                        season_payload = {
+                            "sport_id": season.sport_id, "competition_id": season.competition_id,
+                            "season_id": season.season_id, "label": season.label,
+                            "start_date": season.start_date.isoformat() if season.start_date else None,
+                            "end_date": season.end_date.isoformat() if season.end_date else None,
+                            "status": season.status, "source_reference": season.source_reference,
+                        }
+                        season_hash = _digest(_json(season_payload))
+                        current = self._db.execute(
+                            """SELECT season_sha256 FROM competition_seasons
+                               WHERE sport_id=? AND competition_id=? AND season_id=?""",
+                            season.identity,
+                        ).fetchone()
+                        if current:
+                            if current["season_sha256"] != season_hash:
+                                raise ValueError(
+                                    "season identity already exists with different metadata"
+                                )
+                            seasons_existing += 1
+                        else:
+                            self._db.execute(
+                                """INSERT INTO competition_seasons
+                                   (sport_id,competition_id,season_id,label,start_date,end_date,status,
+                                    source_reference,season_sha256)
+                                   VALUES (?,?,?,?,?,?,?,?,?)""",
+                                (*season.identity, season.label,
+                                 season.start_date.isoformat() if season.start_date else None,
+                                 season.end_date.isoformat() if season.end_date else None,
+                                 season.status, season.source_reference, season_hash),
+                            )
+                            seasons_registered += 1
+                self._db.execute("COMMIT")
+            except Exception:
+                self._db.execute("ROLLBACK")
+                raise
+        return {
+            "competitions_registered": registered,
+            "competitions_already_present": existing,
+            "season_records_registered": seasons_registered,
+            "season_records_already_present": seasons_existing,
+        }
+
     def close(self) -> None:
         with self._lock:
             self._db.close()
