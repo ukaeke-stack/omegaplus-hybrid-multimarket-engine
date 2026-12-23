@@ -677,11 +677,22 @@ class AccountScopedForecastLedger:
         self._db.commit()
         return {"status": "settlement_recorded", "settlement_id": settlement_id}
 
-    def list_verified_settlements_for_account(self, account_id: str, market_id: str, candidate_id: str):
-        rows = self._db.execute(
-            "SELECT * FROM verified_settlements WHERE account_id=? AND market_id=? AND candidate_id=? ORDER BY settlement_id",
-            (account_id, market_id, candidate_id),
-        ).fetchall()
+    def list_verified_settlements_for_account(
+        self, account_id: str, market_id: str, candidate_id: str,
+        *, sport_id: str | None = None,
+    ):
+        """List settlements, optionally restricted to one registered sport."""
+        query = (
+            "SELECT * FROM verified_settlements "
+            "WHERE account_id=? AND market_id=? AND candidate_id=?"
+        )
+        args: list[Any] = [account_id, market_id, candidate_id]
+        if sport_id is not None:
+            sport_id = self._required_sport_id(sport_id)
+            query += " AND sport_id=?"
+            args.append(sport_id)
+        query += " ORDER BY settlement_id"
+        rows = self._db.execute(query, args).fetchall()
         return [dict(row) for row in rows]
 
     def close(self) -> None:
