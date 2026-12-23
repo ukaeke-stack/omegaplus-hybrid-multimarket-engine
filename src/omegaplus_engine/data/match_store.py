@@ -119,6 +119,10 @@ class CanonicalMatchStore:
         columns = {row[1] for row in self._connection.execute("PRAGMA table_info(match_observations)").fetchall()}
         if "sport_id" not in columns:
             self._connection.execute("ALTER TABLE match_observations ADD COLUMN sport_id TEXT")
+        self._connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_match_observations_sport_match "
+            "ON match_observations(sport_id, match_id, source, retrieved_at_utc)"
+        )
         for name in ("approval_reference", "rights_review_reference", "authorization_valid_from_utc", "authorization_valid_until_utc", "terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint", "approved_competitions_json", "permitted_purposes_json"):
             if name not in columns:
                 self._connection.execute("ALTER TABLE match_observations ADD COLUMN " + name + " TEXT")
