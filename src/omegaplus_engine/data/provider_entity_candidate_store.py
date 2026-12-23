@@ -109,11 +109,11 @@ class ProviderEntityCandidateStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
-    def candidates_page(
+    def candidates_page_with_more(
         self, *, provider_id: str, sport_id: str, provider_namespace: str,
         after_candidate_id: int = 0, limit: int = 50,
-    ) -> list[dict[str, object]]:
-        """Return a bounded, stable page within one provider/sport namespace."""
+    ) -> tuple[list[dict[str, object]], bool]:
+        """Return one bounded page and its continuation flag from one SQL snapshot."""
         for field, value in (("provider_id", provider_id), ("sport_id", sport_id),
                              ("provider_namespace", provider_namespace)):
             if not isinstance(value, str) or not value.strip():
@@ -130,9 +130,22 @@ class ProviderEntityCandidateStore:
                      AND candidate_id>?
                    ORDER BY candidate_id LIMIT ?""",
                 (provider_id.strip(), sport_id.strip(), provider_namespace.strip(),
-                 after_candidate_id, limit),
+                 after_candidate_id, limit + 1),
             ).fetchall()
-        return [dict(row) for row in rows]
+        has_more = len(rows) > limit
+        return [dict(row) for row in rows[:limit]], has_more
+
+    def candidates_page(
+        self, *, provider_id: str, sport_id: str, provider_namespace: str,
+        after_candidate_id: int = 0, limit: int = 50,
+    ) -> list[dict[str, object]]:
+        """Return a bounded, stable page within one provider/sport namespace."""
+        rows, _ = self.candidates_page_with_more(
+            provider_id=provider_id, sport_id=sport_id,
+            provider_namespace=provider_namespace,
+            after_candidate_id=after_candidate_id, limit=limit,
+        )
+        return rows
 
     def has_candidates_after(
         self, *, provider_id: str, sport_id: str, provider_namespace: str,
