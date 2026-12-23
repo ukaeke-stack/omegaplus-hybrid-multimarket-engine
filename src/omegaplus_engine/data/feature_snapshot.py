@@ -15,6 +15,7 @@ import math
 import re
 
 SNAPSHOT_SCHEMA = "omegaplus-feature-values-v1"
+SNAPSHOT_SCHEMA_V2 = "omegaplus-feature-values-v2"
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -112,8 +113,9 @@ def build_feature_value_snapshot(
     if not isinstance(examples, Sequence) or isinstance(examples, (str, bytes, bytearray)) or not examples:
         raise ValueError("examples must be a non-empty sequence")
 
+    scope_enabled = any(getattr(example, "sport_id", None) is not None for example in examples)
     frozen_examples: list[dict[str, object]] = []
-    seen_ids: set[str] = set()
+    seen_ids: set[tuple[str, ...]] = set()
     for index, example in enumerate(examples):
         try:
             match_id = _required_text(example.match_id, f"examples[{index}].match_id")
@@ -125,24 +127,41 @@ def build_feature_value_snapshot(
             features = example.features
         except AttributeError as exc:
             raise ValueError(f"examples[{index}] is missing a required feature-example field") from exc
-        if match_id in seen_ids:
-            raise ValueError(f"duplicate match_id in feature snapshot: {match_id}")
-        seen_ids.add(match_id)
+        sport_id = getattr(example, "sport_id", None)
+        if scope_enabled:
+            if not isinstance(sport_id, str) or not sport_id.strip():
+                raise ValueError("sport_id must be explicit on every example in a sport-scoped snapshot")
+            from omegaplus_engine.sports.catalog import SPORTS
+            try:
+                SPORTS.get(sport_id)
+            except KeyError as exc:
+                raise ValueError(f"unknown sport_id {sport_id!r} in feature snapshot") from exc
+            identity = (sport_id, match_id)
+        else:
+            identity = (match_id,)
+        if identity in seen_ids:
+            raise ValueError(f"duplicate feature snapshot identity: {identity}")
+        seen_ids.add(identity)
         if not isinstance(features, Mapping) or not features:
             raise ValueError(f"examples[{index}].features must be a non-empty mapping")
         _reject_outcome_fields(features, f"examples[{index}].features")
-        frozen_examples.append({
+        frozen_row = {
             "match_id": match_id,
             "kickoff_utc": kickoff,
             "competition_id": competition_id,
             "home_team": home_team,
             "away_team": away_team,
             "features": _canonical_value(features, f"examples[{index}].features"),
-        })
+        }
+        if scope_enabled:
+            frozen_row["sport_id"] = sport_id
+        frozen_examples.append(frozen_row)
 
-    frozen_examples.sort(key=lambda item: (item["kickoff_utc"], item["match_id"]))
+    frozen_examples.sort(key=lambda item: (
+        item["kickoff_utc"], item.get("sport_id", ""), item["match_id"]
+    ))
     payload = {
-        "snapshot_schema": SNAPSHOT_SCHEMA,
+        "snapshot_schema": SNAPSHOT_SCHEMA_V2 if scope_enabled else SNAPSHOT_SCHEMA,
         "dataset_id": dataset_id,
         "feature_generation_version": generation,
         "source_dataset_sha256": source_dataset_sha256,
@@ -171,8 +190,9 @@ def verify_feature_value_snapshot(
         payload = json.loads(snapshot.payload_json)
     except json.JSONDecodeError as exc:
         raise ValueError("feature snapshot payload is not valid JSON") from exc
-    if not isinstance(payload, dict) or payload.get("snapshot_schema") != SNAPSHOT_SCHEMA:
+    if not isinstance(payload, dict) or payload.get("snapshot_schema") not in {SNAPSHOT_SCHEMA, SNAPSHOT_SCHEMA_V2}:
         raise ValueError("unsupported feature snapshot schema")
+    scoped_schema = payload.get("snapshot_schema") == SNAPSHOT_SCHEMA_V2
     if expected_sha256 is not None:
         if not isinstance(expected_sha256, str) or not _SHA256_RE.fullmatch(expected_sha256):
             raise ValueError("expected_sha256 must be a lowercase SHA-256 hex digest")
@@ -201,18 +221,30 @@ def verify_feature_value_snapshot(
     if not isinstance(rows, list) or not rows or count != len(rows):
         raise ValueError("example_count must match a non-empty examples list")
 
-    seen_ids: set[str] = set()
-    sort_keys: list[tuple[str, str]] = []
+    seen_ids: set[tuple[str, ...]] = set()
+    sort_keys: list[tuple[str, ...]] = []
     required_example_keys = {
         "match_id", "kickoff_utc", "competition_id", "home_team", "away_team", "features",
     }
+    if scoped_schema:
+        required_example_keys.add("sport_id")
     for index, row in enumerate(rows):
         if not isinstance(row, dict) or set(row) != required_example_keys:
             raise ValueError(f"examples[{index}] has missing or unexpected fields")
         match_id = _required_text(row["match_id"], f"examples[{index}].match_id")
-        if match_id in seen_ids:
-            raise ValueError(f"duplicate match_id in feature snapshot: {match_id}")
-        seen_ids.add(match_id)
+        if scoped_schema:
+            sport_id = _required_text(row["sport_id"], f"examples[{index}].sport_id")
+            from omegaplus_engine.sports.catalog import SPORTS
+            try:
+                SPORTS.get(sport_id)
+            except KeyError as exc:
+                raise ValueError(f"unknown sport_id {sport_id!r} in feature snapshot") from exc
+            identity = (sport_id, match_id)
+        else:
+            identity = (match_id,)
+        if identity in seen_ids:
+            raise ValueError(f"duplicate feature snapshot identity: {identity}")
+        seen_ids.add(identity)
         kickoff_text = row["kickoff_utc"]
         if not isinstance(kickoff_text, str):
             raise ValueError(f"examples[{index}].kickoff_utc must be a string")
@@ -231,6 +263,6 @@ def verify_feature_value_snapshot(
             raise ValueError(f"examples[{index}].features must be a non-empty object")
         _reject_outcome_fields(row["features"], f"examples[{index}].features")
         _canonical_value(row["features"], f"examples[{index}].features")
-        sort_keys.append((kickoff_text, match_id))
+        sort_keys.append((kickoff_text, row.get("sport_id", ""), match_id))
     if sort_keys != sorted(sort_keys):
         raise ValueError("feature snapshot examples are not in canonical kickoff order")
