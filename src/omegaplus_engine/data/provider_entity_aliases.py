@@ -1,8 +1,8 @@
-"""Build conservative name aliases from reviewed provider entity identities.
+"""Build conservative aliases from reviewed provider entity identities.
 
-Only candidate observations whose exact provider reference has an active
-verified mapping are eligible. Conflicting labels fail closed rather than
-being silently assigned to one canonical entity.
+Participant aliases are scoped to the canonical competition observed in the
+same fixture whenever that competition has a verified mapping. Labels are
+never used as canonical IDs; unresolved competition context cannot be guessed.
 """
 from __future__ import annotations
 
@@ -13,6 +13,16 @@ from omegaplus_engine.data.team_mapping import TeamMapping
 from omegaplus_engine.sports.identity import ProviderEntityReference
 
 
+def _reference(row: dict[str, object]) -> ProviderEntityReference:
+    return ProviderEntityReference(
+        provider_id=str(row["provider_id"]),
+        sport_id=str(row["sport_id"]),
+        entity_type=str(row["entity_type"]),
+        external_id=str(row["external_id"]),
+        provider_namespace=str(row["provider_namespace"]),
+    )
+
+
 def build_verified_provider_name_mappings(
     candidate_store: ProviderEntityCandidateStore,
     mapping_store: EntityMappingStore,
@@ -21,12 +31,11 @@ def build_verified_provider_name_mappings(
     sport_id: str = "football",
     provider_namespace: str = "api-football-v3",
 ) -> tuple[TeamMapping, CompetitionMapping]:
-    """Return name aliases backed by explicit verified canonical decisions.
+    """Return aliases backed by verified mappings and fixture-linked context.
 
-    Candidate labels are never used as canonical IDs. Every alias is scoped
-    to the provider and competition label observed with it. A single normalized
-    label resolving to multiple canonical IDs raises, leaving reconciliation
-    unavailable until a reviewer resolves the collision.
+    Teams observed in fixtures with a verified competition mapping receive a
+    competition-scoped alias. If that fixture's competition is not verified,
+    the team alias remains provider-scoped and collisions fail closed.
     """
     if not isinstance(candidate_store, ProviderEntityCandidateStore):
         raise TypeError("candidate_store must be a ProviderEntityCandidateStore")
@@ -37,6 +46,9 @@ def build_verified_provider_name_mappings(
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"{field} must be non-empty")
 
+    provider_id = provider_id.strip()
+    sport_id = sport_id.strip()
+    provider_namespace = provider_namespace.strip()
     teams = TeamMapping()
     competitions = CompetitionMapping()
     rows = candidate_store.candidates_for_scope(
@@ -44,33 +56,37 @@ def build_verified_provider_name_mappings(
         provider_namespace=provider_namespace,
     )
 
-    verified_aliases: dict[tuple[str, str], str] = {}
+    verified_by_fixture: dict[tuple[str, str], dict[str, str]] = {}
+    verified_rows: list[tuple[dict[str, object], str]] = []
     for row in rows:
-        reference = ProviderEntityReference(
-            provider_id=str(row["provider_id"]),
-            sport_id=str(row["sport_id"]),
-            entity_type=str(row["entity_type"]),
-            external_id=str(row["external_id"]),
-            provider_namespace=str(row["provider_namespace"]),
-        )
+        reference = _reference(row)
         canonical_key = mapping_store.verified_mapping(reference)
         if canonical_key is None:
             continue
-        canonical_prefix = f"{sport_id.strip()}:{reference.entity_type}:"
-        if not canonical_key.startswith(canonical_prefix):
+        prefix = f"{sport_id}:{reference.entity_type}:"
+        if not canonical_key.startswith(prefix):
             raise ValueError("verified mapping has an unexpected sport/entity scope")
-        canonical_id = canonical_key[len(canonical_prefix):]
+        canonical_id = canonical_key[len(prefix):]
+        verified_rows.append((row, canonical_id))
+        if reference.entity_type == "competition":
+            verified_by_fixture[(str(row["source_fixture_id"]), reference.entity_type)] = {
+                "canonical_id": canonical_id,
+                "label": str(row["display_name"]),
+            }
+
+    # A normalized label may safely map to different clubs in different
+    # competitions; same-scope disagreement remains a hard error in TeamMapping.
+    for row, canonical_id in verified_rows:
+        reference = _reference(row)
         alias = str(row["display_name"])
-        alias_key = (reference.entity_type, "".join(ch for ch in alias.casefold() if ch.isalnum()))
-        existing = verified_aliases.get(alias_key)
-        if existing is not None and existing != canonical_id:
-            raise ValueError(
-                f"verified provider label collision for {alias!r}; "
-                "manual alias disambiguation is required"
-            )
-        verified_aliases[alias_key] = canonical_id
         if reference.entity_type == "participant":
-            teams.add(alias, canonical_id, provider=provider_id.strip())
+            competition = verified_by_fixture.get(
+                (str(row["source_fixture_id"]), "competition")
+            )
+            teams.add(
+                alias, canonical_id, provider=provider_id,
+                competition=competition["canonical_id"] if competition else None,
+            )
         elif reference.entity_type == "competition":
-            competitions.add(alias, canonical_id, provider=provider_id.strip())
+            competitions.add(alias, canonical_id, provider=provider_id)
     return teams, competitions
