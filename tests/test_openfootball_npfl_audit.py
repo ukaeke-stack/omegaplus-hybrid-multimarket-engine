@@ -49,9 +49,9 @@ def test_malformed_match_like_line_is_reported(tmp_path: Path):
     source.write_text(
         "# Matches 1\n"
         "  Sat Feb 1 2003\n"
-        "           Home FC v Away FC score unknown\n",
+        "           Home FC v Away FC 1-0 unexpected suffix\n",
         encoding="utf-8",
     )
     report = audit_file(source)
     assert report["parsed_matches"] == 0
-    assert report["malformed_match_like_lines"] == []
+    assert len(report["malformed_match_like_lines"]) == 1
