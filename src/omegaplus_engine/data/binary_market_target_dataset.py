@@ -45,10 +45,11 @@ def build_binary_market_target_dataset(
     """Build labelled rows only for externally adjudicated, timestamped results.
 
     Date-only rows are excluded because they cannot be placed safely into
-    chronological evaluation folds. The explicit settlement-ID set must come
-    from the independently governed settlement/adjudication pipeline; this
-    builder does not infer finality from a score or retrieval timestamp.
-    Source/licence metadata is carried through, not independently verified.
+    chronological evaluation folds. V2 rows use legacy match-ID settlement
+    keys; v3 rows require composite (sport_id, match_id) keys from the
+    independently governed settlement/adjudication pipeline. This builder
+    does not infer finality from a score or retrieval timestamp. Source/licence
+    metadata is carried through, not independently verified.
     """
     if not records:
         raise ValueError("records must not be empty")
