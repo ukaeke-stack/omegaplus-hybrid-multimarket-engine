@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
 
+from omegaplus_engine.sports.catalog import SPORTS
+
 REQUIRED_COLUMNS = (
     "match_id",
     "kickoff_utc",
@@ -67,7 +69,7 @@ def _parse_score(value: str, field: str, line_number: int) -> int:
 def parse_match_rows(rows: Iterable[dict[str, str]]) -> list[MatchRecord]:
     """Validate rows and return canonical records; fail rather than silently repair."""
     records: list[MatchRecord] = []
-    seen_ids: set[str] = set()
+    seen_ids: set[tuple[str | None, str]] = set()
 
     for line_number, row in enumerate(rows, start=2):
         values = {key: (row.get(key) or "").strip() for key in REQUIRED_COLUMNS}
@@ -78,9 +80,18 @@ def parse_match_rows(rows: Iterable[dict[str, str]]) -> list[MatchRecord]:
             )
 
         match_id = values["match_id"]
-        if match_id in seen_ids:
-            raise ValueError(f"line {line_number}: duplicate match_id {match_id!r}")
-        seen_ids.add(match_id)
+        sport_id = (row.get("sport_id") or "").strip() or None
+        if sport_id is not None:
+            try:
+                SPORTS.get(sport_id)
+            except KeyError as exc:
+                raise ValueError(f"line {line_number}: unknown sport_id {sport_id!r}") from exc
+        scoped_match_key = (sport_id, match_id)
+        if scoped_match_key in seen_ids:
+            raise ValueError(
+                f"line {line_number}: duplicate match_id {match_id!r} for sport {sport_id!r}"
+            )
+        seen_ids.add(scoped_match_key)
 
         kickoff = _parse_timestamp(values["kickoff_utc"], "kickoff_utc", line_number)
         retrieved = _parse_timestamp(
@@ -104,6 +115,7 @@ def parse_match_rows(rows: Iterable[dict[str, str]]) -> list[MatchRecord]:
                 source=values["source"],
                 retrieved_at_utc=retrieved,
                 season=(row.get("season") or "").strip() or None,
+                sport_id=sport_id,
             )
         )
     return records
