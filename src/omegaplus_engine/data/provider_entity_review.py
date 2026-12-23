@@ -101,3 +101,34 @@ def approve_provider_entity_candidate_as_reviewer(
         reviewed_at_utc=reviewed_at_utc,
         review_evidence_reference=review_evidence_reference,
     )
+
+def approve_provider_entity_candidate_with_session(
+    candidate_store: ProviderEntityCandidateStore,
+    mapping_store: EntityMappingStore,
+    account_store,
+    session_token: str,
+    candidate_id: int,
+    *,
+    canonical_id: str,
+    reviewed_at_utc: datetime,
+    review_evidence_reference: str,
+    now_epoch: float | None = None,
+) -> dict[str, object]:
+    """Approve a candidate only after resolving a live, unrevoked reviewer session.
+
+    This is a transport-neutral session boundary for an eventual HTTP handler.
+    Cookie parsing, CSRF validation and rate limiting remain transport duties.
+    """
+    from omegaplus_engine.data.reviewer_auth import ReviewerAccountStore
+
+    if not isinstance(account_store, ReviewerAccountStore):
+        raise TypeError("account_store must be a ReviewerAccountStore")
+    principal = account_store.authenticate_session(session_token, now_epoch=now_epoch)
+    if principal is None:
+        raise PermissionError("reviewer session is invalid, expired or revoked")
+    return approve_provider_entity_candidate_as_reviewer(
+        candidate_store, mapping_store, account_store, principal, candidate_id,
+        canonical_id=canonical_id,
+        reviewed_at_utc=reviewed_at_utc,
+        review_evidence_reference=review_evidence_reference,
+    )
