@@ -66,3 +66,31 @@ def test_cli_strict_mode_rejects_unknown_registered_sport_id(tmp_path):
     report = json.loads(result.stdout)
     assert report["incomplete_sport_scope_tables"] == ["event_observations"]
     assert report["tables"][0]["invalid_sport_ids"] == ["unregistered_sport"]
+
+
+def test_cli_strict_mode_rejects_football_default_scope(tmp_path):
+    database = tmp_path / "football-default.sqlite"
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "CREATE TABLE fixture_observations "
+            "(fixture_id TEXT PRIMARY KEY, sport_id TEXT NOT NULL DEFAULT 'football')"
+        )
+        connection.execute(
+            "INSERT INTO fixture_observations (fixture_id) VALUES ('fixture-1')"
+        )
+
+    ordinary = subprocess.run(
+        [sys.executable, str(SCRIPT), str(database)],
+        cwd=ROOT, capture_output=True, text=True, check=False,
+    )
+    assert ordinary.returncode == 0, ordinary.stderr
+    report = json.loads(ordinary.stdout)
+    assert report["football_default_tables"] == ["fixture_observations"]
+
+    strict = subprocess.run(
+        [sys.executable, str(SCRIPT), str(database), "--strict"],
+        cwd=ROOT, capture_output=True, text=True, check=False,
+    )
+    assert strict.returncode == 1, strict.stderr
+    strict_report = json.loads(strict.stdout)
+    assert strict_report["football_default_tables"] == ["fixture_observations"]
