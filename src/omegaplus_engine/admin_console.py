@@ -1,0 +1,117 @@
+"""Authenticated, dependency-free competition coverage admin interface."""
+
+from __future__ import annotations
+
+
+def render_competition_admin_console(nonce: str) -> str:
+    """Render the read-only admin console with a request-scoped CSP nonce."""
+    return """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>OMEGAPLUS · Competition Coverage</title>
+<style nonce="__NONCE__">
+:root{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;color:#e8edf5;background:#0b1220;font-synthesis:none}
+*{box-sizing:border-box}body{margin:0;min-width:320px}header{padding:26px clamp(18px,4vw,48px);border-bottom:1px solid #243047;background:#101a2b}
+.brand{font-size:12px;letter-spacing:.16em;color:#91a6c5;font-weight:700}h1{font-size:clamp(23px,3vw,34px);margin:10px 0 5px}header p,.muted{color:#9aabc3;margin:0;font-size:14px}
+main{max-width:1500px;margin:auto;padding:24px clamp(14px,3vw,36px) 48px}
+.toolbar,.panel,.metric{background:#111c2e;border:1px solid #263650;border-radius:12px}
+.toolbar{padding:16px;display:grid;grid-template-columns:repeat(6,minmax(120px,1fr));gap:10px;align-items:end}
+label{display:grid;gap:6px;color:#a9bad2;font-size:12px}input,select,button{font:inherit;border-radius:8px;border:1px solid #344761;background:#0b1525;color:#e8edf5;padding:10px;min-width:0}
+button{cursor:pointer;background:#214b82;border-color:#3567a5;font-weight:650}button.secondary{background:#17263b;border-color:#344761}
+button:disabled{opacity:.45;cursor:not-allowed}
+.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:16px 0}
+.metric{padding:16px}.metric span{display:block;color:#9aabc3;font-size:12px}.metric strong{display:block;font-size:27px;margin-top:7px;font-variant-numeric:tabular-nums}
+.columns{display:grid;grid-template-columns:1fr 1fr;gap:12px}.panel{padding:17px;margin-bottom:14px;min-width:0}
+h2{font-size:16px;margin:0 0 13px}.chips{display:flex;flex-wrap:wrap;gap:8px}.chip{padding:7px 9px;border:1px solid #334761;border-radius:8px;color:#b9c9dd;font-size:12px}
+.warning{border-color:#775a2b;background:#2a2115;color:#f3d49b}
+.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;font-size:13px;white-space:nowrap}th,td{text-align:left;padding:11px 10px;border-bottom:1px solid #263650}th{color:#9aabc3;font-weight:600}td{color:#dce5f1}.status{color:#f2c879}.good{color:#8bd5ad}
+.pagination{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px}.error{color:#ffaaa5}.notice{color:#a9bad2;font-size:12px;margin-top:12px}
+@media(max-width:900px){.toolbar{grid-template-columns:repeat(3,minmax(0,1fr))}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.toolbar{grid-template-columns:repeat(2,minmax(0,1fr))}.columns{grid-template-columns:1fr}.pagination{align-items:flex-start;flex-direction:column}}
+</style>
+</head>
+<body>
+<header><div class="brand">OMEGAPLUS · CONTROL PLANE</div><h1>Competition coverage</h1><p>Global catalogue inventory and declared evidence status. This is not a prediction-readiness dashboard.</p></header>
+<main>
+<section class="toolbar" aria-label="Competition filters">
+<label>Sport ID<input id="sport" placeholder="e.g. football"></label>
+<label>Country code<input id="country" maxlength="3" placeholder="e.g. GB"></label>
+<label>Gender<select id="gender"><option value="">All</option><option value="men">Men</option><option value="women">Women</option><option value="mixed">Mixed</option><option value="unspecified">Unspecified</option></select></label>
+<label>Age group<select id="age"><option value="">All</option><option value="senior">Senior</option><option value="youth">Youth</option><option value="unspecified">Unspecified</option></select></label>
+<label>Coverage<select id="coverage"><option value="">All</option><option value="registered">Registered</option><option value="discovered">Discovered</option><option value="tracked">Tracked</option><option value="integrated">Integrated</option><option value="research_eligible">Research eligible</option></select></label>
+<label>Rows per page<select id="limit"><option>25</option><option selected>50</option><option>100</option><option>250</option><option>500</option></select></label>
+<div><button id="apply">Apply filters</button></div><div><button class="secondary" id="reset">Reset</button></div>
+</section>
+<p id="message" class="notice" role="status" aria-live="polite">Loading competition registry…</p>
+<section class="metrics" aria-label="Summary metrics">
+<div class="metric"><span>Matching competitions</span><strong id="total">—</strong></div>
+<div class="metric"><span>Returned this page</span><strong id="returned">—</strong></div>
+<div class="metric"><span>Provider references</span><strong id="providers">—</strong></div>
+<div class="metric"><span>Evidence gaps (this page)</span><strong id="gaps">—</strong></div>
+</section>
+<div class="columns">
+<section class="panel"><h2>Coverage levels · current page</h2><div id="levels" class="chips"><span class="muted">—</span></div></section>
+<section class="panel"><h2>Evidence gaps · current page</h2><div id="gap-list" class="chips"><span class="muted">—</span></div></section>
+</div>
+<section class="panel"><h2>Competition registry</h2><div class="table-wrap"><table><thead><tr><th>Competition</th><th>Sport</th><th>Country</th><th>Gender</th><th>Age</th><th>Scope</th><th>Coverage</th><th>Providers</th><th>Seasons</th><th>Markets</th><th>Evidence gaps</th></tr></thead><tbody id="rows"><tr><td colspan="11" class="muted">Waiting for registry data…</td></tr></tbody></table></div>
+<div class="pagination"><span id="page-label" class="muted">Page —</span><div><button class="secondary" id="prev">Previous</button> <button id="next">Next</button></div></div>
+<p class="notice">All dimension and evidence-gap summaries are scoped to the returned page. Catalogue registration does not prove fixture completeness, provider entitlement, data rights, chronological eligibility or prediction readiness.</p></section>
+</main>
+<script nonce="__NONCE__">
+"use strict";
+const byId=id=>document.getElementById(id);
+let offset=0,total=0,limit=50;
+const number=n=>Number(n||0).toLocaleString();
+function setText(id,value){byId(id).textContent=value}
+function chips(id,values,warning=false){
+ const root=byId(id);root.replaceChildren();
+ const entries=Object.entries(values||{});
+ if(!entries.length){const span=document.createElement("span");span.className="muted";span.textContent="No entries";root.append(span);return}
+ for(const [name,count] of entries){const span=document.createElement("span");span.className="chip"+(warning?" warning":"");span.textContent=name.replaceAll("_"," ")+": "+number(count);root.append(span)}
+}
+function filters(){
+ const result={};
+ for(const [id,key] of [["sport","sport_id"],["country","country_code"],["gender","gender"],["age","age_group"],["coverage","coverage_level"]]){
+  const value=byId(id).value.trim();if(value)result[key]=value;
+ }
+ return result;
+}
+async function load(){
+ limit=Number(byId("limit").value);
+ const params=new URLSearchParams({...filters(),limit:String(limit),offset:String(offset)});
+ setText("message","Loading registry page…");byId("apply").disabled=true;
+ try{
+  const response=await fetch("/api/v1/admin/competition-coverage?"+params.toString(),{method:"GET",credentials:"same-origin",headers:{Accept:"application/json"},cache:"no-store"});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.error||("HTTP "+response.status));
+  total=data.total_competitions||0;
+  setText("total",number(total));setText("returned",number(data.returned_competitions));
+  setText("providers",number(Object.values(data.provider_reference_counts||{}).reduce((a,b)=>a+b,0)));
+  setText("gaps",number(Object.values(data.evidence_gap_counts||{}).reduce((a,b)=>a+b,0)));
+  chips("levels",data.by_coverage_level);chips("gap-list",data.evidence_gap_counts,true);
+  const body=byId("rows");body.replaceChildren();
+  for(const item of data.competitions||[]){
+   const tr=document.createElement("tr");
+   const markets=(item.market_status||[]).map(m=>m.market_id+" ("+m.status+")").join(", ")||"—";
+   const values=[item.name,item.sport_id,item.country_code||"—",item.gender,item.age_group,item.scope,item.coverage_level,item.provider_reference_count,item.season_count,markets,(item.evidence_gaps||[]).length];
+   for(let i=0;i<values.length;i++){const td=document.createElement("td");td.textContent=String(values[i]);if(i===6)td.className=item.coverage_level==="research_eligible"?"good":"status";tr.append(td)}
+   body.append(tr);
+  }
+  if(!body.children.length){const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=11;td.className="muted";td.textContent="No competitions match these filters.";tr.append(td);body.append(tr)}
+  const page=Math.floor(offset/limit)+1;const pages=Math.max(1,Math.ceil(total/limit));
+  setText("page-label","Page "+page+" of "+pages+" · summaries cover this page only");
+  byId("prev").disabled=offset===0;byId("next").disabled=offset+Number(data.returned_competitions||0)>=total;
+  setText("message","Registry data loaded. "+number(total)+" matching competitions.");
+ }catch(error){setText("message","Unable to load registry: "+error.message);byId("message").className="notice error";byId("rows").replaceChildren();for(const id of ["total","returned","providers","gaps"])setText(id,"—");chips("levels",{});chips("gap-list",{})}
+ finally{byId("apply").disabled=false}
+}
+byId("apply").addEventListener("click",()=>{offset=0;byId("message").className="notice";load()});
+byId("reset").addEventListener("click",()=>{for(const id of ["sport","country","gender","age","coverage"])byId(id).value="";byId("limit").value="50";offset=0;byId("message").className="notice";load()});
+byId("prev").addEventListener("click",()=>{offset=Math.max(0,offset-limit);load()});
+byId("next").addEventListener("click",()=>{offset+=limit;load()});
+load();
+</script>
+</body></html>""".replace("__NONCE__", nonce)
