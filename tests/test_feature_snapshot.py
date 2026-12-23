@@ -19,6 +19,7 @@ class Example:
     home_team: str
     away_team: str
     features: dict
+    sport_id: str | None = None
 
 
 def examples():
@@ -234,4 +235,58 @@ def test_verifier_rejects_normalized_outcome_key_aliases(forbidden_key):
     payload = build().as_dict()
     payload["examples"][0]["features"]["nested"] = {forbidden_key: 2}
     with pytest.raises(ValueError, match="forbidden outcome or label"):
+        verify_feature_value_snapshot(_rehash_payload(payload))
+
+
+
+def test_sport_scoped_snapshot_preserves_scope_and_allows_reused_match_ids():
+    rows = [
+        Example(
+            "same-id", datetime(2025, 8, 1, 15, tzinfo=timezone.utc),
+            "league-football", "Home FC", "Away FC", {"form": {"matches": 2}},
+            sport_id="football",
+        ),
+        Example(
+            "same-id", datetime(2025, 8, 1, 15, tzinfo=timezone.utc),
+            "league-basketball", "Home BC", "Away BC", {"form": {"matches": 4}},
+            sport_id="basketball",
+        ),
+    ]
+    snapshot = build(rows)
+    payload = snapshot.as_dict()
+    assert payload["snapshot_schema"] == "omegaplus-feature-values-v2"
+    assert [(row["sport_id"], row["match_id"]) for row in payload["examples"]] == [
+        ("basketball", "same-id"), ("football", "same-id")
+    ]
+    verify_feature_value_snapshot(snapshot, expected_sha256=snapshot.sha256)
+
+
+def test_sport_scoped_snapshot_rejects_missing_or_unknown_scope():
+    rows = examples()
+    rows[0].sport_id = "football"
+    with pytest.raises(ValueError, match="explicit on every example"):
+        build(rows)
+    rows = examples()
+    rows[0].sport_id = "unknown_sport"
+    rows[1].sport_id = "football"
+    with pytest.raises(ValueError, match="unknown sport_id"):
+        build(rows)
+
+
+def test_sport_scoped_snapshot_verifier_rejects_duplicate_composite_identity():
+    snapshot = build([
+        Example(
+            "same-id", datetime(2025, 8, 1, 15, tzinfo=timezone.utc),
+            "league-1", "Home A", "Away A", {"form": {"matches": 2}},
+            sport_id="football",
+        ),
+        Example(
+            "same-id", datetime(2025, 8, 2, 15, tzinfo=timezone.utc),
+            "league-1", "Home B", "Away B", {"form": {"matches": 3}},
+            sport_id="football",
+        ),
+    ])
+    payload = snapshot.as_dict()
+    payload["examples"][1]["sport_id"] = payload["examples"][0]["sport_id"]
+    with pytest.raises(ValueError, match="duplicate"):
         verify_feature_value_snapshot(_rehash_payload(payload))
