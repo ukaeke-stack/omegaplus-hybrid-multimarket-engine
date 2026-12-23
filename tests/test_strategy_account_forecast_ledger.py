@@ -88,3 +88,69 @@ def test_malformed_cursor_is_rejected():
         ledger.list_forecasts_page_for_account(
             "acct-a", "over_2_5", "champion", cursor="not-a-valid-cursor"
         )
+
+
+def test_ledger_adds_nullable_sport_scope_columns_and_reports_unresolved_rows(tmp_path):
+    database = tmp_path / "legacy-ledger.sqlite"
+    connection = sqlite3.connect(database)
+    connection.execute(
+        """CREATE TABLE published_forecasts (
+            account_id TEXT NOT NULL,
+            market_id TEXT NOT NULL,
+            candidate_id TEXT NOT NULL,
+            forecast_id TEXT NOT NULL,
+            published_at_utc TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            payload_sha256 TEXT NOT NULL,
+            PRIMARY KEY (account_id, forecast_id)
+        )"""
+    )
+    connection.execute(
+        "INSERT INTO published_forecasts VALUES (?,?,?,?,?,?,?)",
+        ("acct-a", "over_2_5", "champion", "legacy-1",
+         "2026-12-17T08:00:00Z", '{"match_id":"legacy-match"}', "legacy-digest"),
+    )
+    connection.commit()
+    connection.close()
+
+    ledger = AccountScopedForecastLedger(str(database))
+    try:
+        columns = {
+            table: {
+                row["name"] for row in ledger._db.execute(
+                    f"PRAGMA table_info({table})"
+                ).fetchall()
+            }
+            for table in (
+                "published_forecasts", "fixture_bindings", "verified_settlements"
+            )
+        }
+        assert all("sport_id" in names for names in columns.values())
+        legacy = ledger.get_published_forecast_for_account("acct-a", "legacy-1")
+        assert legacy["payload"] == {"match_id": "legacy-match"}
+        assert legacy["sport_id"] is None
+
+        audit = ledger.sport_scope_audit()
+        assert audit["tables"]["published_forecasts"]["unresolved_rows"] == 1
+        assert audit["tables"]["fixture_bindings"]["unresolved_rows"] == 0
+        assert audit["tables"]["verified_settlements"]["unresolved_rows"] == 0
+        assert audit["release_ready"] is False
+    finally:
+        ledger.close()
+
+
+def test_new_ledger_schema_includes_sport_scope_indexes():
+    ledger = AccountScopedForecastLedger()
+    try:
+        indexes = {
+            row["name"] for row in ledger._db.execute(
+                "SELECT name FROM sqlite_master WHERE type='index'"
+            ).fetchall()
+        }
+        assert "idx_published_forecasts_account_sport_forecast" in indexes
+        assert "idx_fixture_bindings_account_sport_forecast" in indexes
+        assert "idx_verified_settlements_account_sport_forecast" in indexes
+        audit = ledger.sport_scope_audit()
+        assert audit["release_ready"] is True
+    finally:
+        ledger.close()
