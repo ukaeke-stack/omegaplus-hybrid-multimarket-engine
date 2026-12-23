@@ -1,0 +1,96 @@
+"""Append-only storage for unresolved provider entity identity observations.
+
+This ledger preserves provider IDs and labels without asserting canonical
+identity. It is separate from reviewed EntityMappingStore decisions.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+import threading
+
+from omegaplus_engine.sports.identity import ProviderEntityReference
+
+
+class ProviderEntityCandidateStore:
+    """Persist provider identity observations until a reviewer maps them."""
+
+    def __init__(self, database: str | Path = ":memory:") -> None:
+        self._db = sqlite3.connect(str(database), check_same_thread=False, isolation_level=None)
+        self._db.row_factory = sqlite3.Row
+        self._lock = threading.RLock()
+        if str(database) != ":memory:":
+            self._db.execute("PRAGMA journal_mode=WAL")
+        self._db.executescript("""
+            CREATE TABLE IF NOT EXISTS provider_entity_candidates (
+                candidate_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                provider_key TEXT NOT NULL,
+                provider_id TEXT NOT NULL,
+                sport_id TEXT NOT NULL,
+                entity_type TEXT NOT NULL,
+                provider_namespace TEXT NOT NULL,
+                external_id TEXT NOT NULL,
+                display_name TEXT NOT NULL,
+                source_fixture_id TEXT NOT NULL,
+                evidence_reference TEXT NOT NULL,
+                observed_at_utc TEXT NOT NULL,
+                fingerprint TEXT NOT NULL UNIQUE
+            );
+            CREATE INDEX IF NOT EXISTS idx_provider_entity_candidates_key
+                ON provider_entity_candidates(provider_key, candidate_id);
+            CREATE TRIGGER IF NOT EXISTS provider_entity_candidates_no_update
+                BEFORE UPDATE ON provider_entity_candidates
+                BEGIN SELECT RAISE(ABORT, 'provider entity candidates are append-only'); END;
+            CREATE TRIGGER IF NOT EXISTS provider_entity_candidates_no_delete
+                BEFORE DELETE ON provider_entity_candidates
+                BEGIN SELECT RAISE(ABORT, 'provider entity candidates are append-only'); END;
+        """)
+
+    def record(
+        self, reference: ProviderEntityReference, *, display_name: str,
+        source_fixture_id: str, evidence_reference: str,
+        observed_at_utc: datetime,
+    ) -> dict[str, object]:
+        if not isinstance(reference, ProviderEntityReference):
+            raise TypeError("reference must be a ProviderEntityReference")
+        for field, value in (("display_name", display_name), ("source_fixture_id", source_fixture_id), ("evidence_reference", evidence_reference)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{field} must be non-empty")
+        if not isinstance(observed_at_utc, datetime) or observed_at_utc.tzinfo is None or observed_at_utc.utcoffset() is None:
+            raise ValueError("observed_at_utc must be timezone-aware")
+        observed = observed_at_utc.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        payload = {
+            "provider_key": reference.key, "display_name": display_name.strip(),
+            "source_fixture_id": source_fixture_id.strip(),
+            "evidence_reference": evidence_reference.strip(), "observed_at_utc": observed,
+        }
+        fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        with self._lock:
+            cur = self._db.execute("""INSERT OR IGNORE INTO provider_entity_candidates
+                (provider_key,provider_id,sport_id,entity_type,provider_namespace,external_id,
+                 display_name,source_fixture_id,evidence_reference,observed_at_utc,fingerprint)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?)""", (
+                reference.key, reference.provider_id, reference.sport_id, reference.entity_type,
+                reference.provider_namespace, reference.external_id, display_name.strip(),
+                source_fixture_id.strip(), evidence_reference.strip(), observed, fingerprint,
+            ))
+            row = self._db.execute("SELECT candidate_id FROM provider_entity_candidates WHERE fingerprint=?", (fingerprint,)).fetchone()
+        return {"status": "candidate_recorded" if cur.rowcount else "existing_candidate_reused", "candidate_id": row["candidate_id"], "fingerprint": fingerprint}
+
+    def candidates_for_provider(self, reference: ProviderEntityReference) -> list[dict[str, object]]:
+        if not isinstance(reference, ProviderEntityReference):
+            raise TypeError("reference must be a ProviderEntityReference")
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM provider_entity_candidates WHERE provider_key=? ORDER BY candidate_id", (reference.key,)).fetchall()
+        return [dict(row) for row in rows]
+
+    def candidate_count(self) -> int:
+        with self._lock:
+            return int(self._db.execute("SELECT COUNT(*) FROM provider_entity_candidates").fetchone()[0])
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
