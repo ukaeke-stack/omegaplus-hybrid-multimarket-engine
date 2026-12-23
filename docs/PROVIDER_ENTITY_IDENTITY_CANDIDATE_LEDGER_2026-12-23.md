@@ -86,3 +86,24 @@ provider labels. It does not itself change fixture records, rewrite historical
 observations, or automatically authorize any provider data use. Provider scope
 is explicit; additional competition-specific alias scoping and authenticated
 reviewer enforcement remain requirements before production exposure.
+
+
+## Fixture-level canonical identity resolution
+
+`api_football_identity_resolution.py` now provides
+`resolve_api_football_fixture_identity`. It resolves a fixture's competition
+and both participants by exact provider IDs, using the candidate ledger and
+the active verified mapping decisions. It returns one of two states:
+
+- `fully_resolved`: all three provider references have verified canonical
+  mappings and the fixture is marked `canonical_identity_eligible`.
+- `unresolved`: one or more references are missing or not verified; each
+  unresolved reference includes a reason. No name-based fallback is attempted.
+
+This resolver is an explicit gate for downstream canonical identity consumers.
+The raw fixture observation store remains a provenance-preserving source
+observation store and is intentionally not rewritten or blocked by unresolved
+identity. Callers must check `canonical_identity_eligible` before admitting
+the fixture to a canonical identity dataset. This helper is not yet wired into
+the main fixture CLI's publication path; that integration must preserve raw
+observations and expose unresolved counts in ingestion reporting.
