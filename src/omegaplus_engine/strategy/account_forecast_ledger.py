@@ -156,7 +156,176 @@ class AccountScopedForecastLedger:
             SELECT RAISE(ABORT, 'settlement sport_id must match its reviewed fixture binding');
         END;
         """)
+        self._migrate_composite_sport_identity()
         self._db.commit()
+
+    def _migrate_composite_sport_identity(self) -> None:
+        """Rebuild ledger keys to include sport while preserving legacy NULL rows."""
+        forecast_pk = [
+            row["name"] for row in sorted(
+                (row for row in self._db.execute(
+                    "PRAGMA table_info(published_forecasts)"
+                ).fetchall() if row["pk"]),
+                key=lambda row: row["pk"],
+            )
+        ]
+        if forecast_pk == ["account_id", "sport_id", "forecast_id"]:
+            return
+
+        self._db.execute("PRAGMA foreign_keys = OFF")
+        try:
+            self._db.executescript("""
+            BEGIN;
+            ALTER TABLE verified_settlements RENAME TO verified_settlements_legacy_scope;
+            ALTER TABLE fixture_bindings RENAME TO fixture_bindings_legacy_scope;
+            ALTER TABLE published_forecasts RENAME TO published_forecasts_legacy_scope;
+
+            CREATE TABLE published_forecasts (
+                account_id TEXT NOT NULL,
+                sport_id TEXT,
+                market_id TEXT NOT NULL,
+                candidate_id TEXT NOT NULL,
+                forecast_id TEXT NOT NULL,
+                published_at_utc TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                payload_sha256 TEXT NOT NULL,
+                PRIMARY KEY (account_id, sport_id, forecast_id)
+            );
+            INSERT INTO published_forecasts
+            SELECT account_id, sport_id, market_id, candidate_id, forecast_id,
+                   published_at_utc, payload_json, payload_sha256
+            FROM published_forecasts_legacy_scope;
+            CREATE UNIQUE INDEX idx_published_forecasts_legacy_identity
+                ON published_forecasts(account_id, forecast_id)
+                WHERE sport_id IS NULL;
+
+            CREATE TABLE fixture_bindings (
+                account_id TEXT NOT NULL,
+                sport_id TEXT,
+                forecast_id TEXT NOT NULL,
+                canonical_match_id TEXT NOT NULL,
+                competition TEXT NOT NULL,
+                home_team TEXT NOT NULL,
+                away_team TEXT NOT NULL,
+                kickoff_utc TEXT NOT NULL,
+                mapping_provenance TEXT NOT NULL,
+                reviewed_by TEXT NOT NULL,
+                bound_at_utc TEXT NOT NULL,
+                PRIMARY KEY (account_id, sport_id, forecast_id),
+                FOREIGN KEY (account_id, sport_id, forecast_id)
+                    REFERENCES published_forecasts(account_id, sport_id, forecast_id)
+            );
+            INSERT INTO fixture_bindings
+            SELECT account_id, sport_id, forecast_id, canonical_match_id,
+                   competition, home_team, away_team, kickoff_utc,
+                   mapping_provenance, reviewed_by, bound_at_utc
+            FROM fixture_bindings_legacy_scope;
+            CREATE UNIQUE INDEX idx_fixture_bindings_legacy_identity
+                ON fixture_bindings(account_id, forecast_id)
+                WHERE sport_id IS NULL;
+
+            CREATE TABLE verified_settlements (
+                account_id TEXT NOT NULL,
+                sport_id TEXT,
+                settlement_id TEXT NOT NULL,
+                forecast_id TEXT NOT NULL,
+                market_id TEXT NOT NULL,
+                candidate_id TEXT NOT NULL,
+                canonical_match_id TEXT NOT NULL,
+                home_goals INTEGER NOT NULL,
+                away_goals INTEGER NOT NULL,
+                outcome INTEGER NOT NULL CHECK(outcome IN (0,1)),
+                settled_at_utc TEXT NOT NULL,
+                source_provenance TEXT NOT NULL,
+                PRIMARY KEY (account_id, sport_id, settlement_id),
+                UNIQUE (account_id, sport_id, forecast_id),
+                FOREIGN KEY (account_id, sport_id, forecast_id)
+                    REFERENCES published_forecasts(account_id, sport_id, forecast_id)
+            );
+            INSERT INTO verified_settlements
+            SELECT account_id, sport_id, settlement_id, forecast_id, market_id,
+                   candidate_id, canonical_match_id, home_goals, away_goals,
+                   outcome, settled_at_utc, source_provenance
+            FROM verified_settlements_legacy_scope;
+            CREATE UNIQUE INDEX idx_verified_settlements_legacy_id
+                ON verified_settlements(account_id, settlement_id)
+                WHERE sport_id IS NULL;
+            CREATE UNIQUE INDEX idx_verified_settlements_legacy_forecast
+                ON verified_settlements(account_id, forecast_id)
+                WHERE sport_id IS NULL;
+
+            DROP TABLE verified_settlements_legacy_scope;
+            DROP TABLE fixture_bindings_legacy_scope;
+            DROP TABLE published_forecasts_legacy_scope;
+            COMMIT;
+            """)
+        finally:
+            self._db.execute("PRAGMA foreign_keys = ON")
+
+        self._db.executescript("""
+        CREATE TRIGGER published_forecasts_no_update
+        BEFORE UPDATE ON published_forecasts BEGIN
+            SELECT RAISE(ABORT, 'published forecast is immutable');
+        END;
+        CREATE TRIGGER published_forecasts_no_delete
+        BEFORE DELETE ON published_forecasts BEGIN
+            SELECT RAISE(ABORT, 'published forecast is immutable');
+        END;
+        CREATE TRIGGER fixture_bindings_no_update
+        BEFORE UPDATE ON fixture_bindings BEGIN
+            SELECT RAISE(ABORT, 'reviewed fixture binding is immutable');
+        END;
+        CREATE TRIGGER fixture_bindings_no_delete
+        BEFORE DELETE ON fixture_bindings BEGIN
+            SELECT RAISE(ABORT, 'reviewed fixture binding is immutable');
+        END;
+        CREATE TRIGGER verified_settlements_no_update
+        BEFORE UPDATE ON verified_settlements BEGIN
+            SELECT RAISE(ABORT, 'verified settlement is immutable');
+        END;
+        CREATE TRIGGER verified_settlements_no_delete
+        BEFORE DELETE ON verified_settlements BEGIN
+            SELECT RAISE(ABORT, 'verified settlement is immutable');
+        END;
+        CREATE TRIGGER published_forecasts_sport_registered
+        BEFORE INSERT ON published_forecasts
+        WHEN NEW.sport_id IS NULL OR NOT EXISTS (
+            SELECT 1 FROM registered_sports r WHERE r.sport_id=NEW.sport_id
+        )
+        BEGIN
+            SELECT RAISE(ABORT, 'published forecast sport_id must be registered');
+        END;
+        CREATE TRIGGER fixture_bindings_sport_matches_forecast
+        BEFORE INSERT ON fixture_bindings
+        WHEN NEW.sport_id IS NULL OR NOT EXISTS (
+            SELECT 1 FROM published_forecasts f
+            WHERE f.account_id=NEW.account_id
+              AND f.forecast_id=NEW.forecast_id AND f.sport_id=NEW.sport_id
+        )
+        BEGIN
+            SELECT RAISE(ABORT, 'fixture binding sport_id must match its published forecast');
+        END;
+        CREATE TRIGGER verified_settlements_sport_matches_forecast
+        BEFORE INSERT ON verified_settlements
+        WHEN NEW.sport_id IS NULL OR NOT EXISTS (
+            SELECT 1 FROM published_forecasts f
+            WHERE f.account_id=NEW.account_id
+              AND f.forecast_id=NEW.forecast_id AND f.sport_id=NEW.sport_id
+        )
+        BEGIN
+            SELECT RAISE(ABORT, 'settlement sport_id must match its published forecast');
+        END;
+        CREATE TRIGGER verified_settlements_sport_matches_binding
+        BEFORE INSERT ON verified_settlements
+        WHEN NEW.sport_id IS NULL OR NOT EXISTS (
+            SELECT 1 FROM fixture_bindings b
+            WHERE b.account_id=NEW.account_id
+              AND b.forecast_id=NEW.forecast_id AND b.sport_id=NEW.sport_id
+        )
+        BEGIN
+            SELECT RAISE(ABORT, 'settlement sport_id must match its reviewed fixture binding');
+        END;
+        """)
 
     def sport_scope_audit(self) -> dict[str, Any]:
         """Report explicit, unresolved and unknown sport scopes without changing rows."""
