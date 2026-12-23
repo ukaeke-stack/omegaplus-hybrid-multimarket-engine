@@ -173,3 +173,24 @@ def test_registry_filter_expression_indexes_are_created():
         "idx_global_competitions_age_group",
     }.issubset(indexes)
     store.close()
+
+@pytest.mark.parametrize(
+    ("field", "value", "index_name"),
+    [
+        ("country_code", "NG", "idx_global_competitions_country"),
+        ("gender", "men", "idx_global_competitions_gender"),
+        ("age_group", "senior", "idx_global_competitions_age_group"),
+    ],
+)
+def test_registry_filter_query_plan_uses_expression_index(field, value, index_name):
+    store = CompetitionRegistryStore()
+    query = (
+        "EXPLAIN QUERY PLAN SELECT competition_id FROM global_competitions "
+        f"WHERE json_extract(payload_json, '$.{field}')=?"
+    )
+    plan = " ".join(
+        str(row["detail"])
+        for row in store._db.execute(query, (value,)).fetchall()
+    )
+    assert index_name in plan
+    store.close()
