@@ -3,67 +3,73 @@ from __future__ import annotations
 import pytest
 
 from omegaplus_engine.data.reviewer_auth import (
-    ReviewerAccountStore,
-    ReviewerAuthenticationError,
-    ReviewerPrincipal,
-    require_reviewer_permission,
+    ReviewerAccountStore, ReviewerAuthenticationError, ReviewerPrincipal,
 )
 
 
-def test_admin_can_provision_reviewer_and_reviewer_can_approve():
+def test_one_time_admin_bootstrap_and_reviewer_permissions():
     store = ReviewerAccountStore()
-    admin = ReviewerPrincipal("root-admin", "admin")
     try:
-        created = store.create_account(
+        admin = store.bootstrap_admin("root-admin", "root-admin-unique-passphrase")
+        assert store.authenticate("root-admin", "root-admin-unique-passphrase") == admin
+        with pytest.raises(ReviewerAuthenticationError, match="bootstrap is already closed"):
+            store.bootstrap_admin("second-admin", "another-unique-passphrase")
+        reviewer = store.create_account(
             "reviewer-01", "long-and-unique-passphrase", "reviewer",
             provisioned_by=admin,
         )
         principal = store.authenticate("reviewer-01", "long-and-unique-passphrase")
-        assert principal == created
-        require_reviewer_permission(principal, "identity_candidates:approve")
+        assert principal == reviewer
+        store.require_permission(principal, "identity_candidates:approve")
         with pytest.raises(ReviewerAuthenticationError):
-            require_reviewer_permission(principal, "reviewers:manage")
+            store.require_permission(principal, "reviewers:manage")
     finally:
         store.close()
 
 
 def test_viewer_cannot_approve_identity_candidates():
     store = ReviewerAccountStore()
-    admin = ReviewerPrincipal("root-admin", "admin")
     try:
+        admin = store.bootstrap_admin("root-admin", "root-admin-unique-passphrase")
         store.create_account(
-            "viewer-01", "long-and-unique-passphrase", "viewer",
-            provisioned_by=admin,
+            "viewer-01", "long-and-unique-passphrase", "viewer", provisioned_by=admin
         )
         viewer = store.authenticate("viewer-01", "long-and-unique-passphrase")
-        assert viewer is not None
-        require_reviewer_permission(viewer, "identity_candidates:read")
+        store.require_permission(viewer, "identity_candidates:read")
         with pytest.raises(ReviewerAuthenticationError):
-            require_reviewer_permission(viewer, "identity_candidates:approve")
+            store.require_permission(viewer, "identity_candidates:approve")
     finally:
         store.close()
 
 
-def test_non_admin_cannot_provision_accounts():
-    store = ReviewerAccountStore()
-    reviewer = ReviewerPrincipal("reviewer-01", "reviewer")
+def test_forged_or_foreign_store_principal_cannot_manage_accounts():
+    first, second = ReviewerAccountStore(), ReviewerAccountStore()
     try:
+        admin = first.bootstrap_admin("root-admin", "root-admin-unique-passphrase")
+        foreign = second.bootstrap_admin("other-admin", "other-admin-unique-passphrase")
+        forged = ReviewerPrincipal("root-admin", "admin", object())
+        for principal in (foreign, forged):
+            with pytest.raises(ReviewerAuthenticationError):
+                first.create_account(
+                    "reviewer-01", "long-and-unique-passphrase", "reviewer",
+                    provisioned_by=principal,
+                )
         with pytest.raises(ReviewerAuthenticationError):
-            store.create_account(
-                "other-reviewer", "long-and-unique-passphrase", "reviewer",
-                provisioned_by=reviewer,
+            first.create_account(
+                "reviewer-01", "long-and-unique-passphrase", "reviewer",
+                provisioned_by=ReviewerPrincipal("root-admin", "admin", object()),
             )
     finally:
-        store.close()
+        first.close()
+        second.close()
 
 
 def test_bad_password_unknown_user_and_disabled_account_fail_closed():
     store = ReviewerAccountStore()
-    admin = ReviewerPrincipal("root-admin", "admin")
     try:
+        admin = store.bootstrap_admin("root-admin", "root-admin-unique-passphrase")
         store.create_account(
-            "reviewer-01", "long-and-unique-passphrase", "reviewer",
-            provisioned_by=admin,
+            "reviewer-01", "long-and-unique-passphrase", "reviewer", provisioned_by=admin
         )
         assert store.authenticate("reviewer-01", "wrong-passphrase") is None
         assert store.authenticate("unknown-user", "wrong-passphrase") is None
@@ -73,20 +79,19 @@ def test_bad_password_unknown_user_and_disabled_account_fail_closed():
         store.close()
 
 
-def test_account_creation_rejects_weak_password_and_duplicate_username():
+def test_non_admin_cannot_provision_and_weak_password_is_rejected():
     store = ReviewerAccountStore()
-    admin = ReviewerPrincipal("root-admin", "admin")
     try:
-        with pytest.raises(ValueError, match="14 to 1024"):
-            store.create_account("reviewer-01", "weak", "reviewer", provisioned_by=admin)
-        store.create_account(
-            "reviewer-01", "long-and-unique-passphrase", "reviewer",
-            provisioned_by=admin,
+        admin = store.bootstrap_admin("root-admin", "root-admin-unique-passphrase")
+        reviewer = store.create_account(
+            "reviewer-01", "long-and-unique-passphrase", "reviewer", provisioned_by=admin
         )
-        with pytest.raises(ValueError, match="already exists"):
+        with pytest.raises(ReviewerAuthenticationError):
             store.create_account(
-                "reviewer-01", "another-long-unique-passphrase", "viewer",
-                provisioned_by=admin,
+                "other-reviewer", "long-and-unique-passphrase", "reviewer",
+                provisioned_by=reviewer,
             )
+        with pytest.raises(ValueError, match="14 to 1024"):
+            store.create_account("weak-user", "weak", "viewer", provisioned_by=admin)
     finally:
         store.close()
