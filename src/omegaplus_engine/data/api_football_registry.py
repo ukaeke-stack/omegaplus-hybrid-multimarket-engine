@@ -152,21 +152,16 @@ def ingest_api_football_catalogue(
         seasons = api_football_seasons_to_canonical(item, identity)
         prepared.append((identity, seasons))
 
-    registered = existing = season_count = 0
-    for identity, seasons in prepared:
-        result = store.register(identity)
-        if result["status"] == "registered":
-            registered += 1
-        else:
-            existing += 1
-        for season in seasons:
-            store.add_season(season)
-            season_count += 1
+    batch_result = store.register_catalogue_batch(prepared)
+    season_count = (
+        batch_result["season_records_registered"]
+        + batch_result["season_records_already_present"]
+    )
 
     return {
         "catalogue_entries_received": len(items),
-        "competitions_registered": registered,
-        "competitions_already_present": existing,
+        "competitions_registered": batch_result["competitions_registered"],
+        "competitions_already_present": batch_result["competitions_already_present"],
         "season_records_processed": season_count,
         "coverage_level": "discovered",
         "provider": "api-football",
