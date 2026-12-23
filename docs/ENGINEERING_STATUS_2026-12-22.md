@@ -368,3 +368,19 @@ Run 'cat /mnt/files/.composio/output/bash_pair_stdout.txt' to view the full outp
 - MODEL-12 WFD data-readiness audit run `51246010479` (run number 1943) completed successfully; checksum-pinned acquisition, strict readiness audit, repository tests and report upload all succeeded on the same implementation commit.
 - These workflow successes establish that the code and audit jobs ran successfully. They do not establish that WFD has become training-eligible; strict eligibility remains zero.
 - The subsequent commits `865719273a3ad4dac9c7033835759f0e025b8adf` and `5c05a3bdb34bd159c19c2ebb7895373e62da910e` update documentation only. They were not separately tested by these two runs.
+
+
+## Provider coverage and rights reassessment — 2026-12-23
+
+- Queried the connected Football Charts catalogue and public provider documentation. The returned catalogue has 101 entries including a cup entry; no Nigeria/NPFL entry was present. African country entries were Algeria, Egypt and Morocco.
+- The provider documents a free no-key tier and a free-key tier for personal use, with commercial access separate. The connected assistant tool is not a licence grant for repository ingestion, retention, training or redistribution.
+- Added `docs/FOOTBALL_CHARTS_PROVIDER_REASSESSMENT_2026-12-23.md`. Provider probabilities remain a reference benchmark only. Production ingestion is deferred until explicit rights cover internal model training, retention, transformation and commercial software use.
+- No account/key was created and no paid access activated. The open Zenodo CC BY 4.0 dataset remains a distinct resource with its own licence; its licence does not extend to the API.
+- This reassessment does not change the strict historical training-eligibility count: **zero**.
+
+## Exact-head verification snapshot — 2026-12-23
+
+- Python CI run 51263296083 on commit `132975b0a77e94f9223c5acda1ff9c79a75433cf`: **1,124 passed in 5.83s**.
+- MODEL-12 WFD readiness run 51263296772 on the same commit completed successfully. It downloaded the checksum-pinned WFD acquisition, ran the strict chronological audit and repository tests (**1,124 passed in 6.75s**), and uploaded report artifact 17633462465 (4,712 bytes; expires 2027-03-23).
+- The new provider reassessment documentation commit is `445c852b18cf0604046aca69b58c7396ebdb16d1`. Its Python CI and MODEL-12 readiness runs were queued/in progress at the time this entry was written; no pass is claimed for that documentation commit.
+- PR #765 remains open, draft and unmerged. No model training, promotion or production deployment is authorized by these data-readiness workflow successes.
