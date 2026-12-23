@@ -83,7 +83,7 @@ def test_admin_service_rejects_incompatible_store_contract():
     try:
         CompetitionCoverageAdminService(object())
     except TypeError as exc:
-        assert "list_competitions and list_seasons" in str(exc)
+        assert "list_competitions, count_competitions and list_seasons" in str(exc)
     else:
         raise AssertionError("invalid store must be rejected")
 
