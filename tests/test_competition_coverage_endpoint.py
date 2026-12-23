@@ -150,3 +150,53 @@ def test_competition_coverage_endpoint_rejects_unknown_repeated_and_blank_filter
         )
         assert status == "400 Bad Request"
         assert body == {"error": "invalid_competition_coverage_query"}
+
+
+def test_admin_console_requires_authentication():
+    app = create_app({
+        "OMEGAPLUS_ACCESS_USER": "admin",
+        "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password-123",
+    })
+    captured = {}
+
+    def start_response(status, headers):
+        captured["status"] = status
+        captured["headers"] = dict(headers)
+
+    body = b"".join(app({
+        "REQUEST_METHOD": "GET",
+        "PATH_INFO": "/admin/competition-coverage",
+    }, start_response))
+
+    assert captured["status"] == "401 Unauthorized"
+    assert b"Competition coverage" not in body
+
+
+def test_admin_console_renders_nonce_protected_ui_and_same_origin_api():
+    app = create_app({
+        "OMEGAPLUS_ACCESS_USER": "admin",
+        "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password-123",
+    })
+    captured = {}
+
+    def start_response(status, headers):
+        captured["status"] = status
+        captured["headers"] = dict(headers)
+
+    body = b"".join(app({
+        "REQUEST_METHOD": "GET",
+        "PATH_INFO": "/admin/competition-coverage",
+        "HTTP_AUTHORIZATION": _auth(),
+    }, start_response))
+    html = body.decode("utf-8")
+    csp = captured["headers"]["Content-Security-Policy"]
+
+    assert captured["status"] == "200 OK"
+    assert captured["headers"]["Content-Type"] == "text/html; charset=utf-8"
+    assert captured["headers"]["Cache-Control"] == "no-store"
+    assert "Competition coverage" in html
+    assert "/api/v1/admin/competition-coverage?" in html
+    assert "script-src 'nonce-" in csp
+    assert "style-src 'nonce-" in csp
+    assert "connect-src 'self'" in csp
+    assert "unsafe-inline" not in csp
