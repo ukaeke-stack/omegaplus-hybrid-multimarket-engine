@@ -288,19 +288,28 @@ class CompetitionRegistryStore:
                 )
             except sqlite3.DatabaseError:
                 json_extract_available = False
-            indexes = {
+            competition_indexes = {
                 str(row["name"])
                 for row in self._db.execute(
                     "PRAGMA index_list('global_competitions')"
                 ).fetchall()
             }
-        required_indexes = {
+            crosswalk_indexes = {
+                str(row["name"])
+                for row in self._db.execute(
+                    "PRAGMA index_list('competition_provider_crosswalk')"
+                ).fetchall()
+            }
+        required_competition_indexes = {
             "idx_global_competitions_country",
             "idx_global_competitions_gender",
             "idx_global_competitions_age_group",
-            "idx_competition_crosswalk_canonical",
         }
-        missing_indexes = sorted(required_indexes - indexes)
+        required_crosswalk_indexes = {"idx_competition_crosswalk_canonical"}
+        missing_indexes = sorted(
+            (required_competition_indexes - competition_indexes)
+            | (required_crosswalk_indexes - crosswalk_indexes)
+        )
         checks = {
             "foreign_keys_enabled": foreign_keys_enabled,
             "json_extract_available": json_extract_available,
