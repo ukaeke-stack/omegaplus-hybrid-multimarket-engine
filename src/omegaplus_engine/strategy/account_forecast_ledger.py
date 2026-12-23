@@ -20,6 +20,7 @@ class AccountScopedForecastLedger:
         self._db.executescript("""
         CREATE TABLE IF NOT EXISTS published_forecasts (
             account_id TEXT NOT NULL,
+            sport_id TEXT,
             market_id TEXT NOT NULL,
             candidate_id TEXT NOT NULL,
             forecast_id TEXT NOT NULL,
@@ -38,6 +39,7 @@ class AccountScopedForecastLedger:
         END;
         CREATE TABLE IF NOT EXISTS fixture_bindings (
             account_id TEXT NOT NULL,
+            sport_id TEXT,
             forecast_id TEXT NOT NULL,
             canonical_match_id TEXT NOT NULL,
             competition TEXT NOT NULL,
@@ -61,6 +63,7 @@ class AccountScopedForecastLedger:
         END;
         CREATE TABLE IF NOT EXISTS verified_settlements (
             account_id TEXT NOT NULL,
+            sport_id TEXT,
             settlement_id TEXT NOT NULL,
             forecast_id TEXT NOT NULL,
             market_id TEXT NOT NULL,
@@ -101,6 +104,41 @@ class AccountScopedForecastLedger:
             ON fixture_bindings(account_id, sport_id, forecast_id);
         CREATE INDEX IF NOT EXISTS idx_verified_settlements_account_sport_forecast
             ON verified_settlements(account_id, sport_id, forecast_id);
+        """)
+        self._db.executescript("""
+        CREATE TRIGGER IF NOT EXISTS fixture_bindings_sport_matches_forecast
+        BEFORE INSERT ON fixture_bindings
+        WHEN NEW.sport_id IS NULL OR NOT EXISTS (
+            SELECT 1 FROM published_forecasts f
+            WHERE f.account_id=NEW.account_id
+              AND f.forecast_id=NEW.forecast_id
+              AND f.sport_id=NEW.sport_id
+        )
+        BEGIN
+            SELECT RAISE(ABORT, 'fixture binding sport_id must match its published forecast');
+        END;
+        CREATE TRIGGER IF NOT EXISTS verified_settlements_sport_matches_forecast
+        BEFORE INSERT ON verified_settlements
+        WHEN NEW.sport_id IS NULL OR NOT EXISTS (
+            SELECT 1 FROM published_forecasts f
+            WHERE f.account_id=NEW.account_id
+              AND f.forecast_id=NEW.forecast_id
+              AND f.sport_id=NEW.sport_id
+        )
+        BEGIN
+            SELECT RAISE(ABORT, 'settlement sport_id must match its published forecast');
+        END;
+        CREATE TRIGGER IF NOT EXISTS verified_settlements_sport_matches_binding
+        BEFORE INSERT ON verified_settlements
+        WHEN NEW.sport_id IS NULL OR NOT EXISTS (
+            SELECT 1 FROM fixture_bindings b
+            WHERE b.account_id=NEW.account_id
+              AND b.forecast_id=NEW.forecast_id
+              AND b.sport_id=NEW.sport_id
+        )
+        BEGIN
+            SELECT RAISE(ABORT, 'settlement sport_id must match its reviewed fixture binding');
+        END;
         """)
         self._db.commit()
 
@@ -164,6 +202,15 @@ class AccountScopedForecastLedger:
         return report
 
     @staticmethod
+    def _required_sport_id(value: str) -> str:
+        sport_id = AccountScopedForecastLedger._required(value, "sport_id")
+        try:
+            SPORTS.get(sport_id)
+        except KeyError as exc:
+            raise ValueError(f"unknown sport_id: {sport_id}") from exc
+        return sport_id
+
+    @staticmethod
     def _required(value: str, field: str) -> str:
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"{field} must be non-empty")
@@ -172,8 +219,10 @@ class AccountScopedForecastLedger:
     def record_published_forecast(
         self, account_id: str, market_id: str, candidate_id: str,
         forecast_id: str, published_at_utc: str, payload: dict[str, Any],
+        *, sport_id: str,
     ) -> dict[str, str]:
         account_id = self._required(account_id, "account_id")
+        sport_id = self._required_sport_id(sport_id)
         market_id = self._required(market_id, "market_id")
         candidate_id = self._required(candidate_id, "candidate_id")
         forecast_id = self._required(forecast_id, "forecast_id")
@@ -183,16 +232,19 @@ class AccountScopedForecastLedger:
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
         digest = hashlib.sha256(encoded.encode()).hexdigest()
         existing = self._db.execute(
-            "SELECT market_id,candidate_id,published_at_utc,payload_sha256 FROM published_forecasts WHERE account_id=? AND forecast_id=?",
+            "SELECT sport_id,market_id,candidate_id,published_at_utc,payload_sha256 FROM published_forecasts WHERE account_id=? AND forecast_id=?",
             (account_id, forecast_id),
         ).fetchone()
         if existing:
-            if (existing["market_id"], existing["candidate_id"], existing["published_at_utc"], existing["payload_sha256"]) != (market_id, candidate_id, published_at_utc, digest):
+            if (existing["sport_id"], existing["market_id"], existing["candidate_id"], existing["published_at_utc"], existing["payload_sha256"]) != (sport_id, market_id, candidate_id, published_at_utc, digest):
                 raise ValueError("conflicting reuse of published forecast identifier")
             return {"status": "existing_forecast_reused", "forecast_id": forecast_id}
         self._db.execute(
-            "INSERT INTO published_forecasts VALUES (?,?,?,?,?,?,?)",
-            (account_id, market_id, candidate_id, forecast_id, published_at_utc, encoded, digest),
+            """INSERT INTO published_forecasts
+               (account_id, sport_id, market_id, candidate_id, forecast_id,
+                published_at_utc, payload_json, payload_sha256)
+               VALUES (?,?,?,?,?,?,?,?)""",
+            (account_id, sport_id, market_id, candidate_id, forecast_id, published_at_utc, encoded, digest),
         )
         self._db.commit()
         return {"status": "forecast_recorded", "forecast_id": forecast_id}
@@ -246,7 +298,9 @@ class AccountScopedForecastLedger:
         self, account_id: str, forecast_id: str, *, canonical_match_id: str,
         competition: str, home_team: str, away_team: str, kickoff_utc: str,
         mapping_provenance: str, reviewed_by: str, bound_at_utc: str,
+        sport_id: str,
     ) -> None:
+        sport_id = self._required_sport_id(sport_id)
         values = [self._required(v, n) for v, n in (
             (account_id,"account_id"),(forecast_id,"forecast_id"),
             (canonical_match_id,"canonical_match_id"),(competition,"competition"),
@@ -261,22 +315,36 @@ class AccountScopedForecastLedger:
                 raise ValueError(f"{name} must be an ISO-8601 timestamp") from exc
             if parsed.tzinfo is None or parsed.utcoffset() is None:
                 raise ValueError(f"{name} must be timezone-aware")
-        forecast = self.get_published_forecast_for_account(values[0], values[1])
+        forecast = self.get_published_forecast_for_account(values[0], values[1], sport_id=sport_id)
         if forecast is None:
             raise ValueError("fixture binding forecast does not belong to this account")
         self._db.execute(
-            "INSERT INTO fixture_bindings VALUES (?,?,?,?,?,?,?,?,?,?)", values
+            """INSERT INTO fixture_bindings
+               (account_id, forecast_id, canonical_match_id, competition,
+                home_team, away_team, kickoff_utc, mapping_provenance,
+                reviewed_by, bound_at_utc, sport_id)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+            (*values, sport_id),
         )
         self._db.commit()
 
-    def get_published_forecast_for_account(self, account_id: str, forecast_id: str):
+    def get_published_forecast_for_account(
+        self, account_id: str, forecast_id: str, *, sport_id: str | None = None
+    ):
         """Return one forecast only within its owning account scope."""
         account_id = self._required(account_id, "account_id")
         forecast_id = self._required(forecast_id, "forecast_id")
-        row = self._db.execute(
-            "SELECT * FROM published_forecasts WHERE account_id=? AND forecast_id=?",
-            (account_id, forecast_id),
-        ).fetchone()
+        if sport_id is None:
+            row = self._db.execute(
+                "SELECT * FROM published_forecasts WHERE account_id=? AND forecast_id=?",
+                (account_id, forecast_id),
+            ).fetchone()
+        else:
+            sport_id = self._required_sport_id(sport_id)
+            row = self._db.execute(
+                "SELECT * FROM published_forecasts WHERE account_id=? AND forecast_id=? AND sport_id=?",
+                (account_id, forecast_id, sport_id),
+            ).fetchone()
         if row is None:
             return None
         item = dict(row)
@@ -294,9 +362,10 @@ class AccountScopedForecastLedger:
         self, *, account_id: str, settlement_id: str, forecast_id: str,
         market_id: str, candidate_id: str, canonical_match_id: str,
         home_goals: int, away_goals: int, outcome: int, settled_at_utc: str,
-        source_provenance: dict[str, Any],
+        source_provenance: dict[str, Any], sport_id: str,
     ) -> None:
         account_id = self._required(account_id, "account_id")
+        sport_id = self._required_sport_id(sport_id)
         settlement_id = self._required(settlement_id, "settlement_id")
         forecast_id = self._required(forecast_id, "forecast_id")
         market_id = self._required(market_id, "market_id")
@@ -313,14 +382,18 @@ class AccountScopedForecastLedger:
             raise ValueError("settlement outcome does not match the Over 2.5 score")
         if not isinstance(source_provenance, dict) or not source_provenance:
             raise ValueError("source_provenance must be a non-empty dictionary")
-        forecast = self.get_published_forecast_for_account(account_id, forecast_id)
+        forecast = self.get_published_forecast_for_account(account_id, forecast_id, sport_id=sport_id)
         if forecast is None:
             raise ValueError("forecast does not belong to the requested account")
+        if forecast["sport_id"] != sport_id:
+            raise ValueError("settlement sport does not match published forecast")
         if (forecast["market_id"], forecast["candidate_id"]) != (market_id, candidate_id):
             raise ValueError("settlement market or candidate does not match published forecast")
         binding = self.get_fixture_binding_for_account(account_id, forecast_id)
         if not binding or binding["canonical_match_id"] != canonical_match_id:
             raise ValueError("settlement fixture does not match reviewed account binding")
+        if binding["sport_id"] != sport_id:
+            raise ValueError("settlement sport does not match reviewed fixture binding")
         from datetime import datetime
         try:
             settled_at = datetime.fromisoformat(settled_at_utc.replace("Z", "+00:00"))
@@ -348,7 +421,12 @@ class AccountScopedForecastLedger:
                 raise ValueError("conflicting reuse of verified settlement identifier")
             return {"status": "existing_settlement_reused", "settlement_id": settlement_id}
         self._db.execute(
-            "INSERT INTO verified_settlements VALUES (?,?,?,?,?,?,?,?,?,?,?)", values
+            """INSERT INTO verified_settlements
+               (account_id, settlement_id, forecast_id, market_id, candidate_id,
+                canonical_match_id, home_goals, away_goals, outcome, settled_at_utc,
+                source_provenance, sport_id)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (*values, sport_id),
         )
         self._db.commit()
         return {"status": "settlement_recorded", "settlement_id": settlement_id}
