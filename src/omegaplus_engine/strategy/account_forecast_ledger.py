@@ -570,10 +570,13 @@ class AccountScopedForecastLedger:
         account_id = self._required(account_id, "account_id")
         forecast_id = self._required(forecast_id, "forecast_id")
         if sport_id is None:
-            row = self._db.execute(
+            rows = self._db.execute(
                 "SELECT * FROM published_forecasts WHERE account_id=? AND forecast_id=?",
                 (account_id, forecast_id),
-            ).fetchone()
+            ).fetchall()
+            if len(rows) > 1:
+                raise ValueError("sport_id is required when forecast identity is ambiguous across sports")
+            row = rows[0] if rows else None
         else:
             sport_id = self._required_sport_id(sport_id)
             row = self._db.execute(
@@ -590,10 +593,13 @@ class AccountScopedForecastLedger:
         self, account_id: str, forecast_id: str, *, sport_id: str | None = None
     ):
         if sport_id is None:
-            row = self._db.execute(
+            rows = self._db.execute(
                 "SELECT * FROM fixture_bindings WHERE account_id=? AND forecast_id=?",
                 (account_id, forecast_id),
-            ).fetchone()
+            ).fetchall()
+            if len(rows) > 1:
+                raise ValueError("sport_id is required when fixture binding identity is ambiguous across sports")
+            row = rows[0] if rows else None
         else:
             sport_id = self._required_sport_id(sport_id)
             row = self._db.execute(
