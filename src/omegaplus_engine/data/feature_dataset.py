@@ -56,6 +56,7 @@ class FeatureExample:
     target_over_2_5: bool
     home_goals: int
     away_goals: int
+    sport_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,8 +132,9 @@ def build_v2_feature_dataset(
     """
     if not records:
         raise ValueError("records must not be empty")
-    if len({row.match_id for row in records}) != len(records):
-        raise ValueError("duplicate match_id values are not allowed")
+    identities = [(getattr(row, "sport_id", None), row.match_id) for row in records]
+    if len(set(identities)) != len(identities):
+        raise ValueError("duplicate (sport_id, match_id) identities are not allowed")
     if isinstance(window, bool) or not isinstance(window, int) or window < 1:
         raise ValueError("window must be a positive integer")
     strict_mode = availability_evidence is not None or training_cutoff_utc is not None
@@ -190,11 +192,14 @@ def build_v2_feature_dataset(
         if (item := valid_result_evidence(source)) is not None
     ) if strict_mode else []
 
-    state = {
-        "overall": defaultdict(list),
-        "home": defaultdict(list),
-        "away": defaultdict(list),
-    }
+    def new_sport_history():
+        return {
+            "overall": defaultdict(list),
+            "home": defaultdict(list),
+            "away": defaultdict(list),
+        }
+
+    state_by_sport = defaultdict(new_sport_history)
     pending: list[tuple[datetime, int, CanonicalMatchV2, str, str]] = []
     examples = []
     availability_excluded_targets = 0
@@ -217,7 +222,10 @@ def build_v2_feature_dataset(
                         (evidence.availability_bound_at_utc, next_history_index, historical, historical_home, historical_away),
                     )
             else:
-                _add_match_to_team_history(state, historical, historical_home, historical_away, window)
+                _add_match_to_team_history(
+                    state_by_sport[getattr(historical, "sport_id", None)],
+                    historical, historical_home, historical_away, window,
+                )
             next_history_index += 1
 
         if strict_mode:
@@ -239,7 +247,8 @@ def build_v2_feature_dataset(
             )
 
         features = _features_from_team_history(
-            state, home_team=home_name, away_team=away_name,
+            state_by_sport[getattr(source, "sport_id", None)],
+            home_team=home_name, away_team=away_name,
             kickoff_utc=kickoff, window=window,
         )
         examples.append(FeatureExample(
@@ -252,6 +261,7 @@ def build_v2_feature_dataset(
             target_over_2_5=source.over_2_5,
             home_goals=source.home_goals,
             away_goals=source.away_goals,
+            sport_id=getattr(source, "sport_id", None),
         ))
 
     return FeatureDataset(
