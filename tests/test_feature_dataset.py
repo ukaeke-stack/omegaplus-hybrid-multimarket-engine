@@ -367,3 +367,62 @@ def test_point_in_time_history_does_not_admit_same_kickoff_fixture():
     assert all(item.features["home_team"]["overall"]["matches"] == 0 for item in same_kickoff)
     later = next(item for item in dataset.examples if item.match_id == "later")
     assert later.features["home_team"]["overall"]["matches"] == 2
+
+
+
+def test_v3_canonical_record_keeps_sport_scope_in_feature_example():
+    from omegaplus_engine.data.schema_v3 import CanonicalMatchV3
+
+    row = CanonicalMatchV3(
+        sport_id="football",
+        match_id="v3-match",
+        competition_id="league-1",
+        competition_name="Example League",
+        country="Example",
+        season="2025-26",
+        round=None,
+        match_date=date(2025, 8, 1),
+        kickoff_utc=datetime(2025, 8, 1, 15, tzinfo=timezone.utc),
+        date_precision="timestamp",
+        home_team="Home FC",
+        away_team="Away FC",
+        home_goals=2,
+        away_goals=1,
+        source="provider-a",
+        retrieved_at_utc=datetime(2025, 8, 1, 18, tzinfo=timezone.utc),
+        upstream_source="provider",
+        upstream_source_url="https://example.org/match",
+        upstream_licence="CC0",
+    )
+    dataset = build_v2_feature_dataset([row])
+    assert len(dataset.examples) == 1
+    assert dataset.examples[0].sport_id == "football"
+    assert dataset.examples[0].match_id == "v3-match"
+
+
+def test_over25_feature_builder_rejects_nonfootball_v3_records():
+    from omegaplus_engine.data.schema_v3 import CanonicalMatchV3
+
+    row = CanonicalMatchV3(
+        sport_id="basketball",
+        match_id="basketball-match",
+        competition_id="league-1",
+        competition_name="Example League",
+        country="Example",
+        season="2025-26",
+        round=None,
+        match_date=date(2025, 8, 1),
+        kickoff_utc=datetime(2025, 8, 1, 15, tzinfo=timezone.utc),
+        date_precision="timestamp",
+        home_team="Home BC",
+        away_team="Away BC",
+        home_goals=80,
+        away_goals=76,
+        source="provider-a",
+        retrieved_at_utc=datetime(2025, 8, 1, 18, tzinfo=timezone.utc),
+        upstream_source="provider",
+        upstream_source_url="https://example.org/match",
+        upstream_licence="CC0",
+    )
+    with pytest.raises(ValueError, match="football records only"):
+        build_v2_feature_dataset([row])
