@@ -14,7 +14,7 @@ def main() -> int:
     parser.add_argument("database", type=Path, help="Existing SQLite database path")
     parser.add_argument(
         "--strict", action="store_true",
-        help="Exit non-zero when scoped-domain tables lack sport_id",
+        help="Exit non-zero when domain tables have legacy or incomplete sport scope",
     )
     args = parser.parse_args()
     if not args.database.is_file():
@@ -22,7 +22,10 @@ def main() -> int:
     with sqlite3.connect(f"file:{args.database.resolve()}?mode=ro", uri=True) as connection:
         report = audit_sport_scope(connection)
     print(json.dumps(report, indent=2, sort_keys=True))
-    return 1 if args.strict and report["legacy_unscoped_tables"] else 0
+    unsafe_scope = (
+        report["legacy_unscoped_tables"] or report["incomplete_sport_scope_tables"]
+    )
+    return 1 if args.strict and unsafe_scope else 0
 
 
 if __name__ == "__main__":
