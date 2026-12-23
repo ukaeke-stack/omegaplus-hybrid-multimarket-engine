@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import threading
 
 import pytest
@@ -258,9 +259,12 @@ def test_opaque_reviewer_session_lifecycle_and_expiry():
     try:
         admin = store.bootstrap_admin("root-admin", "root-admin-unique-passphrase")
         token = store.create_session(admin, ttl_seconds=120, now_epoch=1000)
-        assert token and token not in repr(store._db.execute(
+        stored_hash = store._db.execute(
             "SELECT token_hash FROM reviewer_sessions"
-        ).fetchone())
+        ).fetchone()["token_hash"]
+        assert token
+        assert stored_hash == hashlib.sha256(token.encode("ascii")).hexdigest()
+        assert token != stored_hash
         principal = store.authenticate_session(token, now_epoch=1001)
         assert principal is not None
         store.require_permission(principal, "reviewers:manage")
