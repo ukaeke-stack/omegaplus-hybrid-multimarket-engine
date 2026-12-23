@@ -68,3 +68,21 @@ role-based access-control system, or independent authentication boundary.
 The reviewer identity is supplied by the trusted caller; production use must
 bind that value to authenticated reviewer identity and permissions before
 exposing the service over an API.
+
+
+## Verified alias construction for reconciliation
+
+The `provider_entity_aliases.py` helper builds provider-scoped
+`TeamMapping` and `CompetitionMapping` instances from candidate observations
+only when the exact provider reference has an active verified decision in
+`EntityMappingStore`. Unreviewed candidates are omitted. Candidate display
+names are used only as provider-side aliases; canonical IDs always come from
+the reviewed mapping ledger.
+
+If two verified provider IDs have normalized display labels that point to
+different canonical IDs, alias construction raises instead of selecting one.
+This is a fail-closed bridge for reconciliation code that currently consumes
+provider labels. It does not itself change fixture records, rewrite historical
+observations, or automatically authorize any provider data use. Provider scope
+is explicit; additional competition-specific alias scoping and authenticated
+reviewer enforcement remain requirements before production exposure.
