@@ -486,8 +486,9 @@ def import_fixture_observations(
     timezone_name: str = "Africa/Lagos",
     authorization: ProviderAuthorization | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    entity_candidate_store=None,
 ) -> dict[str, int]:
-    """Persist fixture observations only under explicit provider rights."""
+    """Persist fixture observations and optional unresolved provider identities under explicit rights."""
     if not isinstance(authorization, ProviderAuthorization):
         raise PermissionError("provider rights authorization is required")
     started = _read_utc_clock(clock)
@@ -511,6 +512,15 @@ def import_fixture_observations(
         )
         prepared.append(record)
     new_count = reused_count = 0
+    candidate_new = candidate_reused = 0
+    if entity_candidate_store is not None:
+        from omegaplus_engine.data.api_football_identity import record_api_football_fixture_candidates
+        for fixture in fixtures:
+            candidate_counts = record_api_football_fixture_candidates(
+                fixture, entity_candidate_store, observed_at_utc=fetched_at
+            )
+            candidate_new += candidate_counts["provider_entity_candidates_new"]
+            candidate_reused += candidate_counts["provider_entity_candidates_reused"]
     for record in prepared:
         result = store.record_observation(
             record, authorization=authorization, authorized_at_utc=fetched_at,
@@ -558,6 +568,8 @@ def import_fixture_observations(
         "fixture_observations_persisted_or_reused": new_count + reused_count,
         "fixture_observations_new": new_count,
         "fixture_observations_reused": reused_count,
+        "provider_entity_candidates_new": candidate_new,
+        "provider_entity_candidates_reused": candidate_reused,
         "quality_findings": int(quality["finding_count"]),
         "ingestion_run": {**run, **ledger_result},
     }
