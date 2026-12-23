@@ -76,17 +76,35 @@ def build_verified_provider_name_mappings(
 
     # A normalized label may safely map to different clubs in different
     # competitions; same-scope disagreement remains a hard error in TeamMapping.
+    competition_alias_targets: dict[str, set[str]] = {}
+    competition_alias_labels: dict[str, str] = {}
     for row, canonical_id in verified_rows:
         reference = _reference(row)
+        if reference.entity_type == "competition":
+            normalized = "".join(ch for ch in str(row["display_name"]).casefold() if ch.isalnum())
+            competition_alias_targets.setdefault(normalized, set()).add(canonical_id)
+            competition_alias_labels[normalized] = str(row["display_name"])
+
+    # Competition labels are provider-scoped, not region-scoped. If one label
+    # maps to multiple canonical competitions, omit that ambiguous alias rather
+    # than allowing it to poison all fixture-specific team resolution.
+    for normalized, targets in competition_alias_targets.items():
+        if len(targets) == 1:
+            competitions.add(
+                competition_alias_labels[normalized], next(iter(targets)),
+                provider=provider_id,
+            )
+
+    for row, canonical_id in verified_rows:
+        reference = _reference(row)
+        if reference.entity_type != "participant":
+            continue
         alias = str(row["display_name"])
-        if reference.entity_type == "participant":
-            competition = verified_by_fixture.get(
-                (str(row["source_fixture_id"]), "competition")
-            )
-            teams.add(
-                alias, canonical_id, provider=provider_id,
-                competition=competition["canonical_id"] if competition else None,
-            )
-        elif reference.entity_type == "competition":
-            competitions.add(alias, canonical_id, provider=provider_id)
+        competition = verified_by_fixture.get(
+            (str(row["source_fixture_id"]), "competition")
+        )
+        teams.add(
+            alias, canonical_id, provider=provider_id,
+            competition=competition["canonical_id"] if competition else None,
+        )
     return teams, competitions
