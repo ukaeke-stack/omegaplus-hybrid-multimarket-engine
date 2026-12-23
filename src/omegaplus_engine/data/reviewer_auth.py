@@ -329,18 +329,27 @@ class ReviewerAccountStore:
         if not (now >= 0 and now < float("inf")):
             raise ValueError("now_epoch must be a finite non-negative timestamp")
         with self._lock:
-            row = self._db.execute(
-                "SELECT username,revoked_at_epoch FROM reviewer_sessions WHERE token_hash=?",
-                (digest,),
-            ).fetchone()
-            if row is None or row["revoked_at_epoch"] is not None:
-                return False
-            self._db.execute(
-                "UPDATE reviewer_sessions SET revoked_at_epoch=? WHERE token_hash=?",
-                (now, digest),
-            )
-            self._audit("session_revoked", str(row["username"]), str(row["username"]), "success")
-            return True
+            # Serialize revocation across independent store instances so a
+            # token can produce at most one successful revocation audit event.
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._db.execute(
+                    "SELECT username,revoked_at_epoch FROM reviewer_sessions WHERE token_hash=?",
+                    (digest,),
+                ).fetchone()
+                if row is None or row["revoked_at_epoch"] is not None:
+                    self._db.execute("ROLLBACK")
+                    return False
+                self._db.execute(
+                    "UPDATE reviewer_sessions SET revoked_at_epoch=? WHERE token_hash=?",
+                    (now, digest),
+                )
+                self._audit("session_revoked", str(row["username"]), str(row["username"]), "success")
+                self._db.execute("COMMIT")
+                return True
+            except Exception:
+                self._db.execute("ROLLBACK")
+                raise
 
     def set_active(
         self, username: str, active: bool, *, actor: ReviewerPrincipal
