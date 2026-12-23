@@ -94,6 +94,15 @@ class CompetitionRegistryStore:
             );
             CREATE INDEX IF NOT EXISTS idx_competition_crosswalk_canonical
                 ON competition_provider_crosswalk(sport_id, competition_id);
+            -- JSON dimensions are queried as exact-match predicates by the admin
+            -- coverage filters. Expression indexes avoid a full catalogue scan
+            -- as global competition discovery grows.
+            CREATE INDEX IF NOT EXISTS idx_global_competitions_country
+                ON global_competitions(json_extract(payload_json, '$.country_code'));
+            CREATE INDEX IF NOT EXISTS idx_global_competitions_gender
+                ON global_competitions(json_extract(payload_json, '$.gender'));
+            CREATE INDEX IF NOT EXISTS idx_global_competitions_age_group
+                ON global_competitions(json_extract(payload_json, '$.age_group'));
             CREATE TABLE IF NOT EXISTS competition_seasons (
                 sport_id TEXT NOT NULL,
                 competition_id TEXT NOT NULL,
