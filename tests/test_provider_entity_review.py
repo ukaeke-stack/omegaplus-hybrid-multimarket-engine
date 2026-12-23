@@ -166,3 +166,89 @@ def test_viewer_and_foreign_store_principal_cannot_approve():
         mappings.close()
         accounts.close()
         foreign_accounts.close()
+
+def test_session_authenticated_review_rejects_expired_revoked_and_deactivated_sessions():
+    from omegaplus_engine.data.reviewer_auth import ReviewerAccountStore
+    from omegaplus_engine.data.provider_entity_review import (
+        approve_provider_entity_candidate_with_session,
+    )
+
+    candidates, mappings, accounts = (
+        ProviderEntityCandidateStore(), EntityMappingStore(), ReviewerAccountStore()
+    )
+    try:
+        admin = accounts.bootstrap_admin("root-admin", "root-admin-unique-passphrase")
+        reviewer = accounts.create_account(
+            "reviewer-01", "long-and-unique-passphrase", "reviewer",
+            provisioned_by=admin,
+        )
+        item = candidate(candidates)
+
+        expired = accounts.create_session(reviewer, ttl_seconds=60, now_epoch=1000)
+        with pytest.raises(PermissionError, match="invalid, expired or revoked"):
+            approve_provider_entity_candidate_with_session(
+                candidates, mappings, accounts, expired, item["candidate_id"],
+                canonical_id="arsenal", reviewed_at_utc=NOW,
+                review_evidence_reference="independent-review:expired",
+                now_epoch=1060,
+            )
+
+        revoked = accounts.create_session(reviewer, now_epoch=2000)
+        assert accounts.revoke_session(revoked, now_epoch=2001) is True
+        with pytest.raises(PermissionError, match="invalid, expired or revoked"):
+            approve_provider_entity_candidate_with_session(
+                candidates, mappings, accounts, revoked, item["candidate_id"],
+                canonical_id="arsenal", reviewed_at_utc=NOW,
+                review_evidence_reference="independent-review:revoked",
+                now_epoch=2002,
+            )
+
+        deactivated = accounts.create_session(reviewer, now_epoch=3000)
+        accounts.set_active("reviewer-01", False, actor=admin)
+        with pytest.raises(PermissionError, match="invalid, expired or revoked"):
+            approve_provider_entity_candidate_with_session(
+                candidates, mappings, accounts, deactivated, item["candidate_id"],
+                canonical_id="arsenal", reviewed_at_utc=NOW,
+                review_evidence_reference="independent-review:deactivated",
+                now_epoch=3001,
+            )
+        assert mappings.verified_mapping(
+            ProviderEntityReference(
+                "api-football", "football", "participant", "42", "api-football-v3"
+            )
+        ) is None
+    finally:
+        candidates.close()
+        mappings.close()
+        accounts.close()
+
+
+def test_session_authenticated_review_uses_live_reviewer_identity():
+    from omegaplus_engine.data.reviewer_auth import ReviewerAccountStore
+    from omegaplus_engine.data.provider_entity_review import (
+        approve_provider_entity_candidate_with_session,
+    )
+
+    candidates, mappings, accounts = (
+        ProviderEntityCandidateStore(), EntityMappingStore(), ReviewerAccountStore()
+    )
+    try:
+        admin = accounts.bootstrap_admin("root-admin", "root-admin-unique-passphrase")
+        reviewer = accounts.create_account(
+            "reviewer-02", "another-unique-passphrase", "reviewer",
+            provisioned_by=admin,
+        )
+        token = accounts.create_session(reviewer, now_epoch=4000)
+        item = candidate(candidates)
+        result = approve_provider_entity_candidate_with_session(
+            candidates, mappings, accounts, token, item["candidate_id"],
+            canonical_id="arsenal", reviewed_at_utc=NOW,
+            review_evidence_reference="independent-review:session-42",
+            now_epoch=4001,
+        )
+        assert result["reviewer_id"] == "reviewer-02"
+        assert result["verified"] is True
+    finally:
+        candidates.close()
+        mappings.close()
+        accounts.close()
