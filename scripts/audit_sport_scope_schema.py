@@ -25,9 +25,11 @@ def main() -> int:
     with closing(sqlite3.connect(database_uri, uri=True)) as connection:
         report = audit_sport_scope(connection)
     print(json.dumps(report, indent=2, sort_keys=True))
-    unsafe_scope = (
-        report["legacy_unscoped_tables"] or report["incomplete_sport_scope_tables"] or report["football_default_tables"]
-    )
+    unsafe_scope = any((
+        report["legacy_unscoped_tables"],
+        report["incomplete_sport_scope_tables"],
+        report["football_default_tables"],
+    ))
     return 1 if args.strict and unsafe_scope else 0
 
 
