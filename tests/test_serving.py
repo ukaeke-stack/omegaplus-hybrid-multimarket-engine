@@ -53,6 +53,7 @@ def test_api_requires_configured_authentication():
     assert response["status"] == "401 Unauthorized"
     assert body["error"] == "unauthorized"
     assert "WWW-Authenticate" in response["headers"]
+    assert response["headers"]["Content-Length"] == str(len(b'{"error":"unauthorized"}'))
 
 
 def test_predictions_remain_disabled_even_for_authenticated_user():
@@ -118,6 +119,7 @@ def test_all_json_responses_include_baseline_security_headers():
     ]
     for response in responses:
         headers = response["headers"]
+        assert headers["Content-Length"].isdigit()
         assert headers["Cache-Control"] == "no-store"
         assert headers["X-Content-Type-Options"] == "nosniff"
         assert headers["X-Frame-Options"] == "DENY"
