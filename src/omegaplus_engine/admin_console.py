@@ -46,6 +46,11 @@ h2{font-size:16px;margin:0 0 13px}.chips{display:flex;flex-wrap:wrap;gap:8px}.ch
 <div><button id="apply">Apply filters</button></div><div><button class="secondary" id="reset">Reset</button></div>
 </section>
 <p id="message" class="notice" role="status" aria-live="polite">Loading competition registry…</p>
+<section class="panel" aria-label="Registry storage diagnostics">
+<h2>Registry storage diagnostics</h2>
+<div id="registry-health" class="chips"><span class="muted">Checking SQLite integrity and required capabilities…</span></div>
+<p id="registry-health-note" class="notice">Storage diagnostics do not establish provider health, data freshness, production readiness or prediction readiness.</p>
+</section>
 <section class="metrics" aria-label="Summary metrics">
 <div class="metric"><span>Matching competitions</span><strong id="total">—</strong></div>
 <div class="metric"><span>Returned this page</span><strong id="returned">—</strong></div>
@@ -78,6 +83,24 @@ function filters(){
   const value=byId(id).value.trim();if(value)result[key]=value;
  }
  return result;
+}
+async function loadHealth(){
+ const root=byId("registry-health");
+ try{
+  const response=await fetch("/api/v1/admin/competition-registry-health",{method:"GET",credentials:"same-origin",headers:{Accept:"application/json"},cache:"no-store"});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.error||("HTTP "+response.status));
+  root.replaceChildren();
+  const status=document.createElement("span");status.className="chip"+(data.status==="healthy"?"":" warning");status.textContent="Store: "+data.status;root.append(status);
+  for(const [name,ok] of Object.entries(data.checks||{})){
+   const chip=document.createElement("span");chip.className="chip"+(ok?"":" warning");chip.textContent=name.replaceAll("_"," ")+": "+(ok?"OK":"FAILED");root.append(chip);
+  }
+  if((data.missing_indexes||[]).length){const missing=document.createElement("span");missing.className="chip warning";missing.textContent="Missing indexes: "+data.missing_indexes.join(", ");root.append(missing)}
+  setText("registry-health-note","Journal mode: "+data.journal_mode+". SQLite diagnostics only; not production readiness.");
+ }catch(error){
+  root.replaceChildren();const chip=document.createElement("span");chip.className="chip warning";chip.textContent="Health diagnostics unavailable: "+error.message;root.append(chip);
+  setText("registry-health-note","Registry storage health could not be established.");
+ }
 }
 async function load(){
  limit=Number(byId("limit").value);
@@ -112,6 +135,7 @@ byId("apply").addEventListener("click",()=>{offset=0;byId("message").className="
 byId("reset").addEventListener("click",()=>{for(const id of ["sport","country","gender","age","coverage"])byId(id).value="";byId("limit").value="50";offset=0;byId("message").className="notice";load()});
 byId("prev").addEventListener("click",()=>{offset=Math.max(0,offset-limit);load()});
 byId("next").addEventListener("click",()=>{offset+=limit;load()});
+loadHealth();
 load();
 </script>
 </body></html>""".replace("__NONCE__", nonce)
