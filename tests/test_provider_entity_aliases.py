@@ -52,7 +52,9 @@ def test_verified_competition_and_team_aliases_are_separately_scoped():
     teams, competitions = build_verified_provider_name_mappings(
         candidates, mappings, provider_id="api-football"
     )
-    assert teams.resolve("Arsenal", provider="api-football") == "arsenal"
+    assert teams.resolve(
+        "Arsenal", provider="api-football", competition="england-premier-league"
+    ) == "arsenal"
     assert competitions.resolve("Premier League", provider="api-football") == "england-premier-league"
 
 
@@ -62,7 +64,7 @@ def test_conflicting_verified_label_alias_fails_closed():
     second = record_candidate(candidates, "participant", "43", "United-FC")
     approve(candidates, mappings, first["candidate_id"], "united-a")
     approve(candidates, mappings, second["candidate_id"], "united-b")
-    with pytest.raises(ValueError, match="label collision"):
+    with pytest.raises(ValueError, match="already maps"):
         build_verified_provider_name_mappings(
             candidates, mappings, provider_id="api-football"
         )
