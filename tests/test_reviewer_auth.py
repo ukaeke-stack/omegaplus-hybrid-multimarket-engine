@@ -336,3 +336,30 @@ def test_reviewer_session_ttl_and_token_validation():
         assert store.revoke_session("bad-token", now_epoch=10) is False
     finally:
         store.close()
+
+@pytest.mark.parametrize("bad_epoch", [True, False, "1000", float("nan"), float("inf"), -1])
+def test_session_timestamp_inputs_fail_closed_or_raise_consistently(bad_epoch):
+    store = ReviewerAccountStore()
+    try:
+        admin = store.bootstrap_admin("root-admin", "root-admin-unique-passphrase")
+        token = store.create_session(admin, now_epoch=1000)
+
+        with pytest.raises(ValueError, match="epoch timestamp"):
+            store.create_session(admin, now_epoch=bad_epoch)
+        with pytest.raises(ValueError, match="epoch timestamp"):
+            store.revoke_session(token, now_epoch=bad_epoch)
+        assert store.authenticate_session(token, now_epoch=bad_epoch) is None
+    finally:
+        store.close()
+
+
+def test_session_timestamp_accepts_zero_and_numeric_epoch_values():
+    store = ReviewerAccountStore()
+    try:
+        admin = store.bootstrap_admin("root-admin", "root-admin-unique-passphrase")
+        token = store.create_session(admin, now_epoch=0)
+        assert store.authenticate_session(token, now_epoch=1) is not None
+        assert store.revoke_session(token, now_epoch=2) is True
+        assert store.authenticate_session(token, now_epoch=2) is None
+    finally:
+        store.close()
