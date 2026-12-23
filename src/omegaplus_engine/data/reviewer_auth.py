@@ -29,6 +29,20 @@ _PERMISSIONS = {
 }
 _USERNAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$")
 
+def _epoch_value(value: object | None, *, default_now: bool) -> float:
+    """Validate an epoch input consistently; reject bools, NaN and infinities."""
+    if value is None:
+        if default_now:
+            return time.time()
+        raise ValueError("epoch timestamp is required")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("epoch timestamp must be a finite non-negative number")
+    result = float(value)
+    if not (0 <= result < float("inf")):
+        raise ValueError("epoch timestamp must be a finite non-negative number")
+    return result
+
+
 
 @dataclass(frozen=True, slots=True)
 class ReviewerPrincipal:
@@ -266,9 +280,7 @@ class ReviewerAccountStore:
         """Issue a random opaque bearer token; only its SHA-256 digest is stored."""
         if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int) or not 60 <= ttl_seconds <= 86400:
             raise ValueError("ttl_seconds must be an integer from 60 to 86400")
-        now = time.time() if now_epoch is None else float(now_epoch)
-        if not (now >= 0 and now < float("inf")):
-            raise ValueError("now_epoch must be a finite non-negative timestamp")
+        now = _epoch_value(now_epoch, default_now=True)
         token = secrets.token_urlsafe(32)
         digest = hashlib.sha256(token.encode("ascii")).hexdigest()
         with self._lock:
@@ -299,8 +311,9 @@ class ReviewerAccountStore:
             digest = hashlib.sha256(token.encode("ascii")).hexdigest()
         except UnicodeEncodeError:
             return None
-        now = time.time() if now_epoch is None else float(now_epoch)
-        if not (now >= 0 and now < float("inf")):
+        try:
+            now = _epoch_value(now_epoch, default_now=True)
+        except ValueError:
             return None
         with self._lock:
             row = self._db.execute(
@@ -325,9 +338,7 @@ class ReviewerAccountStore:
             digest = hashlib.sha256(token.encode("ascii")).hexdigest()
         except UnicodeEncodeError:
             return False
-        now = time.time() if now_epoch is None else float(now_epoch)
-        if not (now >= 0 and now < float("inf")):
-            raise ValueError("now_epoch must be a finite non-negative timestamp")
+        now = _epoch_value(now_epoch, default_now=True)
         with self._lock:
             # Serialize revocation across independent store instances so a
             # token can produce at most one successful revocation audit event.
