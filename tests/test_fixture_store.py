@@ -579,3 +579,58 @@ def test_fixture_store_rejects_missing_sport_for_new_observations():
         assert store.observation_count() == 0
     finally:
         store.close()
+
+
+def test_fixture_quality_groups_provider_ids_by_sport():
+    from omegaplus_engine.data.fixture_quality import audit_fixture_observations
+
+    base = fixture_to_record(payload("NS"), retrieved_at_utc=NOW)
+    football = CanonicalFixtureStore()
+    try:
+        first = football.record_observation(base)
+        # Same provider fixture ID is allowed in a different sport namespace.
+        other = FixtureRecord(
+            fixture_id=base.fixture_id,
+            kickoff_utc=base.kickoff_utc + timedelta(hours=3),
+            competition="Basketball League",
+            home_team="Club A",
+            away_team="Club B",
+            status="NS",
+            source="basketball-provider",
+            retrieved_at_utc=NOW,
+            sport_id="basketball",
+        )
+        football.record_observation(other)
+        report = football.quality_report()
+        assert report["observations_audited"] == 2
+        assert report["fixture_ids_observed"] == 2
+        assert report["status"] == "clean"
+        assert not any(f["code"] in {"kickoff_time_conflict", "fixture_identity_field_conflict"} for f in report["findings"])
+        index_names = {
+            row[1] for row in football._db.execute("PRAGMA index_list(fixture_observations)")
+        }
+        assert "idx_fixture_observations_sport_fixture" in index_names
+    finally:
+        football.close()
+
+
+def test_fixture_quality_keeps_unresolved_legacy_namespace_separate():
+    from omegaplus_engine.data.fixture_quality import audit_fixture_observations
+
+    base = fixture_to_record(payload("NS"), retrieved_at_utc=NOW)
+    row = {
+        "fixture_id": base.fixture_id,
+        "kickoff_utc": base.kickoff_utc.isoformat().replace("+00:00", "Z"),
+        "competition": base.competition,
+        "home_team": base.home_team,
+        "away_team": base.away_team,
+        "status": base.status,
+        "source": base.source,
+        "retrieved_at_utc": base.retrieved_at_utc.isoformat().replace("+00:00", "Z"),
+        "fingerprint": "legacy-fingerprint",
+        "sport_id": None,
+    }
+    scoped = dict(row, sport_id="football", fingerprint="scoped-fingerprint", competition="Other Competition")
+    report = audit_fixture_observations([row, scoped])
+    assert report["fixture_ids_observed"] == 2
+    assert report["status"] == "clean"
