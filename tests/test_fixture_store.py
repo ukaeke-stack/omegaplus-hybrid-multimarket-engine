@@ -29,8 +29,8 @@ def payload(status="NS"):
             "date": "2026-12-18T18:30:00+01:00",
             "status": {"short": status},
         },
-        "league": {"name": "Nigeria Professional Football League"},
-        "teams": {"home": {"name": "Home"}, "away": {"name": "Away"}},
+        "league": {"id": 999, "name": "Nigeria Professional Football League"},
+        "teams": {"home": {"id": 1001, "name": "Home"}, "away": {"id": 1002, "name": "Away"}},
         "goals": {"home": None, "away": None},
     }
 
@@ -415,3 +415,50 @@ def test_legacy_fixture_database_migrates_sport_scope_to_football(tmp_path):
     finally:
         store.close()
 
+def test_fixture_importer_persists_unresolved_provider_entity_candidates():
+    from omegaplus_engine.data.api_football import import_fixture_observations
+    from omegaplus_engine.data.provider_entity_candidate_store import ProviderEntityCandidateStore
+    from omegaplus_engine.sports.identity import ProviderEntityReference
+
+    class Client:
+        def fetch_fixtures(self, date, *, timezone_name):
+            return [payload("NS")]
+
+    fixture_store = CanonicalFixtureStore()
+    candidate_store = ProviderEntityCandidateStore()
+    try:
+        result = import_fixture_observations(
+            Client(), fixture_store, "2026-12-18", clock=lambda: NOW,
+            authorization=rights_authorization(), entity_candidate_store=candidate_store,
+        )
+        assert result["provider_entity_candidates_new"] == 3
+        assert result["provider_entity_candidates_reused"] == 0
+        assert candidate_store.candidate_count() == 3
+        reference = ProviderEntityReference(
+            "api-football", "football", "participant", "1001", "api-football-v3"
+        )
+        assert candidate_store.candidates_for_provider(reference)[0]["display_name"] == "Home"
+    finally:
+        fixture_store.close()
+        candidate_store.close()
+
+
+def test_provider_entity_candidate_store_is_append_only_and_deduplicates():
+    from omegaplus_engine.data.provider_entity_candidate_store import ProviderEntityCandidateStore
+    from omegaplus_engine.sports.identity import ProviderEntityReference
+    import sqlite3
+
+    store = ProviderEntityCandidateStore()
+    reference = ProviderEntityReference("api-football", "football", "participant", "1001", "api-football-v3")
+    try:
+        args = dict(
+            display_name="Home", source_fixture_id="api-football:12345",
+            evidence_reference="api-football:fixture:12345", observed_at_utc=NOW,
+        )
+        assert store.record(reference, **args)["status"] == "candidate_recorded"
+        assert store.record(reference, **args)["status"] == "existing_candidate_reused"
+        assert store.candidate_count() == 1
+        with pytest.raises(sqlite3.DatabaseError, match="append-only"):
+            store._db.execute("DELETE FROM provider_entity_candidates")
+    finally:
+        store.close()
