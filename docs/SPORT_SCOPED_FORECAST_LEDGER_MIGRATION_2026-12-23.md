@@ -15,7 +15,8 @@ The current prediction request and prediction value contracts identify a match a
 - Added nullable `sport_id` columns to published forecasts, fixture bindings and verified settlements to preserve historical rows; new forecast, binding and settlement writes now require explicit registered sport identity.
 - Existing records are preserved with `sport_id = NULL`; no football inference or payload rewrite occurs.
 - Added a local registered-sports catalogue table, account/sport/forecast lookup indexes and database triggers rejecting unregistered forecast scope, missing/mismatched fixture-binding scope and missing/mismatched settlement scope. The read-only audit reports unresolved/unknown historical identities and cross-table mismatches.
-- Added regression coverage for opening a pre-migration database, preserving its forecast payload, identifying unresolved scope, rejecting cross-sport fixture bindings and rejecting cross-sport settlements.
+- Result-source reconciliation now requires every authenticated result to carry the same registered sport identity and preserves that identity in its canonical consensus record and fingerprint.
+- Added regression coverage for opening a pre-migration database, preserving its forecast payload, identifying unresolved scope, rejecting cross-sport fixture bindings/settlements and rejecting missing or mixed sport identities in result consensus.
 - The legacy primary key remains account + forecast ID in this increment. It therefore does not yet permit the same forecast ID to be reused by one account across different sports.
 - New write APIs require registered sport identity and database triggers enforce matching scope for forecasts, bindings and settlements. The legacy primary key remains account + forecast ID, so same-account cross-sport forecast-ID reuse is not yet supported. This remains a preparatory increment, not a multi-sport publication release gate.
 
