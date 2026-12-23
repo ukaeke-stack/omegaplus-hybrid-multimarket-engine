@@ -63,81 +63,103 @@ def _competition_payload(item: CompetitionIdentity) -> dict[str, object]:
 class CompetitionRegistryStore:
     """Thread-safe durable registry using SQLite with immutable records."""
 
-    def __init__(self, database: str | Path = ":memory:") -> None:
-        self._db = sqlite3.connect(str(database), check_same_thread=False, isolation_level=None)
+    def __init__(
+        self, database: str | Path = ":memory:", *, read_only: bool = False
+    ) -> None:
+        """Open the registry, optionally enforcing SQLite-level read-only access.
+
+        Read-only mode requires an existing on-disk database. It uses SQLite's
+        URI mode=ro (with a properly escaped file URI), skips journal changes and
+        all schema initialization, and lets SQLite reject every write attempt.
+        """
+        self._read_only = read_only
+        if read_only:
+            if str(database) == ":memory:":
+                raise ValueError("read-only mode requires an existing file-backed database")
+            database_path = Path(database).expanduser().resolve()
+            if not database_path.is_file():
+                raise FileNotFoundError(f"registry database does not exist: {database_path}")
+            connection_target = database_path.as_uri() + "?mode=ro"
+        else:
+            connection_target = str(database)
+        self._db = sqlite3.connect(
+            connection_target, uri=read_only, check_same_thread=False,
+            isolation_level=None,
+        )
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA foreign_keys = ON")
-        if str(database) != ":memory:":
+        if not read_only and str(database) != ":memory:":
             self._db.execute("PRAGMA journal_mode = WAL")
         self._lock = threading.RLock()
-        self._db.executescript("""
-            CREATE TABLE IF NOT EXISTS global_competitions (
-                sport_id TEXT NOT NULL,
-                competition_id TEXT NOT NULL,
-                payload_json TEXT NOT NULL,
-                payload_sha256 TEXT NOT NULL,
-                coverage_level TEXT NOT NULL CHECK(coverage_level IN
-                    ('registered','discovered','tracked','integrated','research_eligible')),
-                inserted_at_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-                PRIMARY KEY (sport_id, competition_id),
-                UNIQUE (sport_id, competition_id, payload_sha256)
-            );
-            CREATE TABLE IF NOT EXISTS competition_provider_crosswalk (
-                sport_id TEXT NOT NULL,
-                provider TEXT NOT NULL,
-                provider_competition_id TEXT NOT NULL,
-                competition_id TEXT NOT NULL,
-                retrieved_at_utc TEXT NOT NULL,
-                PRIMARY KEY (sport_id, provider, provider_competition_id),
-                FOREIGN KEY (sport_id, competition_id)
-                    REFERENCES global_competitions(sport_id, competition_id)
-            );
-            CREATE INDEX IF NOT EXISTS idx_competition_crosswalk_canonical
-                ON competition_provider_crosswalk(sport_id, competition_id);
-            -- JSON dimensions are queried as exact-match predicates by the admin
-            -- coverage filters. Expression indexes avoid a full catalogue scan
-            -- as global competition discovery grows.
-            CREATE INDEX IF NOT EXISTS idx_global_competitions_country
-                ON global_competitions(json_extract(payload_json, '$.country_code'));
-            CREATE INDEX IF NOT EXISTS idx_global_competitions_gender
-                ON global_competitions(json_extract(payload_json, '$.gender'));
-            CREATE INDEX IF NOT EXISTS idx_global_competitions_age_group
-                ON global_competitions(json_extract(payload_json, '$.age_group'));
-            CREATE TABLE IF NOT EXISTS competition_seasons (
-                sport_id TEXT NOT NULL,
-                competition_id TEXT NOT NULL,
-                season_id TEXT NOT NULL,
-                label TEXT NOT NULL,
-                start_date TEXT,
-                end_date TEXT,
-                status TEXT NOT NULL CHECK(status IN
-                    ('unknown','scheduled','in_progress','completed')),
-                source_reference TEXT,
-                season_sha256 TEXT NOT NULL,
-                inserted_at_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-                PRIMARY KEY (sport_id, competition_id, season_id),
-                FOREIGN KEY (sport_id, competition_id)
-                    REFERENCES global_competitions(sport_id, competition_id)
-            );
-            CREATE TRIGGER IF NOT EXISTS global_competitions_no_update
-                BEFORE UPDATE ON global_competitions
-                BEGIN SELECT RAISE(ABORT, 'competition identities are immutable'); END;
-            CREATE TRIGGER IF NOT EXISTS global_competitions_no_delete
-                BEFORE DELETE ON global_competitions
-                BEGIN SELECT RAISE(ABORT, 'competition identities are immutable'); END;
-            CREATE TRIGGER IF NOT EXISTS competition_crosswalk_no_update
-                BEFORE UPDATE ON competition_provider_crosswalk
-                BEGIN SELECT RAISE(ABORT, 'provider crosswalks are immutable'); END;
-            CREATE TRIGGER IF NOT EXISTS competition_crosswalk_no_delete
-                BEFORE DELETE ON competition_provider_crosswalk
-                BEGIN SELECT RAISE(ABORT, 'provider crosswalks are immutable'); END;
-            CREATE TRIGGER IF NOT EXISTS competition_seasons_no_update
-                BEFORE UPDATE ON competition_seasons
-                BEGIN SELECT RAISE(ABORT, 'competition seasons are immutable'); END;
-            CREATE TRIGGER IF NOT EXISTS competition_seasons_no_delete
-                BEFORE DELETE ON competition_seasons
-                BEGIN SELECT RAISE(ABORT, 'competition seasons are immutable'); END;
-        """)
+        if not read_only:
+            self._db.executescript("""
+                CREATE TABLE IF NOT EXISTS global_competitions (
+                    sport_id TEXT NOT NULL,
+                    competition_id TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    payload_sha256 TEXT NOT NULL,
+                    coverage_level TEXT NOT NULL CHECK(coverage_level IN
+                        ('registered','discovered','tracked','integrated','research_eligible')),
+                    inserted_at_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+                    PRIMARY KEY (sport_id, competition_id),
+                    UNIQUE (sport_id, competition_id, payload_sha256)
+                );
+                CREATE TABLE IF NOT EXISTS competition_provider_crosswalk (
+                    sport_id TEXT NOT NULL,
+                    provider TEXT NOT NULL,
+                    provider_competition_id TEXT NOT NULL,
+                    competition_id TEXT NOT NULL,
+                    retrieved_at_utc TEXT NOT NULL,
+                    PRIMARY KEY (sport_id, provider, provider_competition_id),
+                    FOREIGN KEY (sport_id, competition_id)
+                        REFERENCES global_competitions(sport_id, competition_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_competition_crosswalk_canonical
+                    ON competition_provider_crosswalk(sport_id, competition_id);
+                -- JSON dimensions are queried as exact-match predicates by the admin
+                -- coverage filters. Expression indexes avoid a full catalogue scan
+                -- as global competition discovery grows.
+                CREATE INDEX IF NOT EXISTS idx_global_competitions_country
+                    ON global_competitions(json_extract(payload_json, '$.country_code'));
+                CREATE INDEX IF NOT EXISTS idx_global_competitions_gender
+                    ON global_competitions(json_extract(payload_json, '$.gender'));
+                CREATE INDEX IF NOT EXISTS idx_global_competitions_age_group
+                    ON global_competitions(json_extract(payload_json, '$.age_group'));
+                CREATE TABLE IF NOT EXISTS competition_seasons (
+                    sport_id TEXT NOT NULL,
+                    competition_id TEXT NOT NULL,
+                    season_id TEXT NOT NULL,
+                    label TEXT NOT NULL,
+                    start_date TEXT,
+                    end_date TEXT,
+                    status TEXT NOT NULL CHECK(status IN
+                        ('unknown','scheduled','in_progress','completed')),
+                    source_reference TEXT,
+                    season_sha256 TEXT NOT NULL,
+                    inserted_at_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+                    PRIMARY KEY (sport_id, competition_id, season_id),
+                    FOREIGN KEY (sport_id, competition_id)
+                        REFERENCES global_competitions(sport_id, competition_id)
+                );
+                CREATE TRIGGER IF NOT EXISTS global_competitions_no_update
+                    BEFORE UPDATE ON global_competitions
+                    BEGIN SELECT RAISE(ABORT, 'competition identities are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS global_competitions_no_delete
+                    BEFORE DELETE ON global_competitions
+                    BEGIN SELECT RAISE(ABORT, 'competition identities are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS competition_crosswalk_no_update
+                    BEFORE UPDATE ON competition_provider_crosswalk
+                    BEGIN SELECT RAISE(ABORT, 'provider crosswalks are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS competition_crosswalk_no_delete
+                    BEFORE DELETE ON competition_provider_crosswalk
+                    BEGIN SELECT RAISE(ABORT, 'provider crosswalks are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS competition_seasons_no_update
+                    BEFORE UPDATE ON competition_seasons
+                    BEGIN SELECT RAISE(ABORT, 'competition seasons are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS competition_seasons_no_delete
+                    BEFORE DELETE ON competition_seasons
+                    BEGIN SELECT RAISE(ABORT, 'competition seasons are immutable'); END;
+            """)
 
     def register_catalogue_batch(
         self,
