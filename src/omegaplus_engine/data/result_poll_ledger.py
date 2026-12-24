@@ -345,6 +345,8 @@ def execute_result_poll(
         "monotonic_clock_anomaly" if not mono_valid else "wall_clock_order_anomaly"
     )
 
+    poll_provenance = dict(provenance)
+
     def persist(status, payload, state, error=None):
         return ledger.append(
             provider_id=provider_id, provider_fixture_id=provider_fixture_id,
@@ -360,7 +362,6 @@ def execute_result_poll(
     if not isinstance(response, ResultPollResponse):
         return persist(None, None, "poll_error", clock_error or "invalid_transport_response")
     status, payload, state = response.http_status, response.raw_payload, response.result_state
-    poll_provenance = dict(provenance)
     if isinstance(state, str) and state not in _STATES:
         state = "unknown"
         poll_provenance["state_mapping"] = "unrecognized_provider_state_to_unknown"
