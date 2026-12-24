@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Iterable, Mapping
+from types import MappingProxyType
 from .status import StatusObservation, render_status_observation
 
 def _utc(value: datetime, field: str) -> datetime:
@@ -42,7 +43,7 @@ class FreshnessPolicy:
             if not isinstance(self.approved_by,str) or not self.approved_by.strip(): raise ValueError("approved policies require approved_by")
             if not isinstance(self.approval_ref,str) or not self.approval_ref.strip(): raise ValueError("approved policies require approval_ref")
         elif self.approved_by is not None or self.approval_ref is not None: raise ValueError("provisional policies cannot carry approval metadata")
-        object.__setattr__(self,"scope",dict(self.scope))
+        object.__setattr__(self,"scope",MappingProxyType(dict(self.scope)))
 
 class FreshnessPolicyRegistry:
     def __init__(self, policies: Iterable[FreshnessPolicy]=()):
