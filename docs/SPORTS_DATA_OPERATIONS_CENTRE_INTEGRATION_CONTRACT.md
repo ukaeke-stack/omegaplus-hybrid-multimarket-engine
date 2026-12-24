@@ -220,3 +220,19 @@ This endpoint is a read-only projection of persisted ingestion events. A
 `running` label means the latest recorded event is `started` or `progress`;
 it does not prove that a worker process is alive or that a provider is healthy.
 No browser console panel or production worker writes to this database yet.
+
+
+### Ingestion run panel in the authenticated admin console
+
+The existing authenticated competition-coverage console now includes a
+read-only Fixture ingestion runs panel. It queries the authenticated ingestion
+run endpoint with same-origin credentials, sport/source filters and bounded
+pagination. It displays persisted run state and cumulative received, parsed,
+accepted, rejected and quarantined counters.
+
+If the event database is not configured or unavailable, the panel reports that
+state and displays no authoritative run data. It does not insert placeholders
+or translate an unavailable source into a healthy status. A displayed
+`running` state is derived from the latest persisted event only and is not a
+worker heartbeat or proof of provider connectivity. The panel does not expose
+collector start/stop controls.
