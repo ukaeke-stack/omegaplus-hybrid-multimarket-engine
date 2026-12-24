@@ -37,7 +37,10 @@ Collector records may expose only:
 
 Credentials, authorization headers, raw provider payloads, private URLs, exception
 messages, and arbitrary resolver fields are not returned. The API caps each result
-at 500 rows and string values at 500 characters.
+at 500 rows and string values at 500 characters. Timestamp fields suffixed
+`_utc` must contain timezone-aware ISO-8601 values with a zero UTC offset;
+responses are normalized to a canonical `Z` suffix. When both collector
+start and completion timestamps are present, completion cannot precede start.
 
 ## Authorization
 

@@ -7,6 +7,7 @@ supply an identity-provider integration and a managed transactional store.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from datetime import datetime
 import sqlite3
 from uuid import uuid4
 
@@ -42,7 +43,14 @@ def _envelope(data: object) -> dict:
 
 
 def _safe_status_rows(
-    resolver: StatusResolver | None, account_id: str, allowed_fields: frozenset[str]
+    resolver: StatusResolver | None,
+    account_id: str,
+    allowed_fields: frozenset[str],
+    *,
+    required_fields: frozenset[str],
+    string_fields: frozenset[str],
+    integer_fields: frozenset[str] = frozenset(),
+    timestamp_fields: frozenset[str] = frozenset(),
 ) -> list[dict[str, object]]:
     if resolver is None:
         raise HTTPException(status_code=503, detail="status_source_not_connected")
@@ -54,18 +62,51 @@ def _safe_status_rows(
         raise HTTPException(status_code=502, detail="invalid_status_source_response")
     safe_rows: list[dict[str, object]] = []
     for row in rows:
-        if not isinstance(row, Mapping):
+        if not isinstance(row, Mapping) or not required_fields.issubset(row):
             raise HTTPException(status_code=502, detail="invalid_status_source_response")
         safe: dict[str, object] = {}
         for key in allowed_fields:
             if key not in row:
                 continue
             value = row[key]
-            if value is not None and not isinstance(value, (str, int, float, bool)):
-                raise HTTPException(status_code=502, detail="invalid_status_source_response")
-            if isinstance(value, str) and len(value) > 500:
+            if value is None:
+                if key in required_fields:
+                    raise HTTPException(status_code=502, detail="invalid_status_source_response")
+                safe[key] = None
+                continue
+            if key in string_fields:
+                if not isinstance(value, str) or not value.strip() or len(value) > 500:
+                    raise HTTPException(status_code=502, detail="invalid_status_source_response")
+                if key in timestamp_fields:
+                    try:
+                        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                    except ValueError:
+                        raise HTTPException(
+                            status_code=502, detail="invalid_status_source_response"
+                        ) from None
+                    if (
+                        parsed.tzinfo is None or parsed.utcoffset() is None
+                        or parsed.utcoffset().total_seconds() != 0
+                    ):
+                        raise HTTPException(status_code=502, detail="invalid_status_source_response")
+                    value = parsed
+            elif key in integer_fields:
+                if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                    raise HTTPException(status_code=502, detail="invalid_status_source_response")
+            else:
                 raise HTTPException(status_code=502, detail="invalid_status_source_response")
             safe[key] = value
+        if (
+            "last_started_at_utc" in safe
+            and "last_completed_at_utc" in safe
+            and isinstance(safe["last_started_at_utc"], datetime)
+            and isinstance(safe["last_completed_at_utc"], datetime)
+            and safe["last_completed_at_utc"] < safe["last_started_at_utc"]
+        ):
+            raise HTTPException(status_code=502, detail="invalid_status_source_response")
+        for key, value in tuple(safe.items()):
+            if isinstance(value, datetime):
+                safe[key] = value.isoformat().replace("+00:00", "Z")
         safe_rows.append(safe)
     return safe_rows
 
@@ -205,7 +246,12 @@ def create_app(
         account_id: str = Header(alias="X-Account-ID", min_length=1, max_length=200),
     ) -> dict:
         require(request, account_id, Permission.PROVIDERS_READ)
-        rows = _safe_status_rows(provider_status_resolver, account_id, _PROVIDER_FIELDS)
+        rows = _safe_status_rows(
+            provider_status_resolver, account_id, _PROVIDER_FIELDS,
+            required_fields=frozenset({"provider_id", "name", "lifecycle", "decision", "health"}),
+            string_fields=_PROVIDER_FIELDS,
+            timestamp_fields=frozenset({"last_success_at_utc"}),
+        )
         return _envelope({"providers": rows, "connected": provider_status_resolver is not None})
 
     @app.get("/v1/admin/collectors/status")
@@ -214,7 +260,18 @@ def create_app(
         account_id: str = Header(alias="X-Account-ID", min_length=1, max_length=200),
     ) -> dict:
         require(request, account_id, Permission.COLLECTORS_READ)
-        rows = _safe_status_rows(collector_status_resolver, account_id, _COLLECTOR_FIELDS)
+        rows = _safe_status_rows(
+            collector_status_resolver, account_id, _COLLECTOR_FIELDS,
+            required_fields=frozenset({"collector_id", "status"}),
+            string_fields=frozenset({
+                "collector_id", "status", "last_started_at_utc",
+                "last_completed_at_utc", "next_run_at_utc", "last_error_code",
+            }),
+            integer_fields=frozenset({"records_new", "records_reused"}),
+            timestamp_fields=frozenset({
+                "last_started_at_utc", "last_completed_at_utc", "next_run_at_utc",
+            }),
+        )
         return _envelope({"collectors": rows, "connected": collector_status_resolver is not None})
 
     return app
