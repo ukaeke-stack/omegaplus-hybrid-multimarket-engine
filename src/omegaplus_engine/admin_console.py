@@ -31,7 +31,8 @@ h2{font-size:16px;margin:0 0 13px}.chips{display:flex;flex-wrap:wrap;gap:8px}.ch
 .pagination{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px}.error{color:#ffaaa5}.notice{color:#a9bad2;font-size:12px;margin-top:12px}
 .ingestion-toolbar{display:grid;grid-template-columns:2fr 2fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}
 .run-id{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:#b9c9dd}.fresh{color:#8bd5ad}.stale,.clock-skew{color:#f3d49b}.terminal{color:#9aabc3}
-.poll-toolbar{display:grid;grid-template-columns:1.3fr 1.3fr 1.3fr 1fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}.poll-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.poll-error{color:#ffaaa5} .incident-id{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:#9cc8ff;background:transparent;border:0;padding:0;text-decoration:underline;cursor:pointer}
+.poll-toolbar{display:grid;grid-template-columns:1.3fr 1.3fr 1.3fr 1fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}.poll-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.poll-error{color:#ffaaa5} .incident-toolbar{margin-top:16px}.incident-detail{margin-top:12px}.incident-event{margin:8px 0}
+.incident-id{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:#9cc8ff;background:transparent;border:0;padding:0;text-decoration:underline;cursor:pointer}
 @media(max-width:900px){.poll-toolbar{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:600px){.poll-toolbar{grid-template-columns:1fr 1fr}}
 @media(max-width:600px){.ingestion-toolbar{grid-template-columns:1fr 1fr}}
 @media(max-width:900px){.toolbar{grid-template-columns:repeat(3,minmax(0,1fr))}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -99,11 +100,11 @@ h2{font-size:16px;margin:0 0 13px}.chips{display:flex;flex-wrap:wrap;gap:8px}.ch
 <p id="incident-message" class="notice" role="status" aria-live="polite">Checking persisted incident events…</p>
 <div class="table-wrap"><table><thead><tr><th>Incident ID</th><th>Status</th><th>Severity</th><th>Category</th><th>Source</th><th>Scope</th><th>Latest event (UTC)</th><th>Events</th><th>Actor</th></tr></thead><tbody id="incident-rows"><tr><td colspan="9" class="muted">Waiting for incident event store…</td></tr></tbody></table></div>
 <div class="pagination"><span id="incident-page-label" class="muted">Page —</span><div><button class="secondary" id="incident-prev">Previous</button> <button id="incident-next">Next</button></div></div>
-<div class="ingestion-toolbar" style="margin-top:16px">
+<div class="ingestion-toolbar incident-toolbar">
 <label>Incident ID<input id="incident-detail-id" placeholder="Open an incident history"></label>
 <div><button class="secondary" id="incident-detail-load">Load event history</button></div>
 </div>
-<div id="incident-detail" class="panel" style="margin-top:12px"><span class="muted">Select an incident to inspect its immutable event history.</span></div>
+<div id="incident-detail" class="panel incident-detail"><span class="muted">Select an incident to inspect its immutable event history.</span></div>
 <p class="notice">These are operator/integration-supplied incident records, not automatically detected incidents or inferred system health. Mitigation and resolution events require evidence references. Occurrence timestamps are caller-supplied evidence, not database commit timestamps. This panel does not page responders or alter incident records.</p>
 </section>
 <section class="metrics" aria-label="Summary metrics">
@@ -315,7 +316,7 @@ async function loadIncidentDetail(incidentId){
   const heading=document.createElement("h3");heading.textContent=data.incident_id+" · "+data.status+" · "+data.severity;root.append(heading);
   const meta=document.createElement("p");meta.className="muted";meta.textContent="Source: "+data.source+" · Category: "+data.category+" · Scope: "+JSON.stringify(data.scope||{});root.append(meta);
   for(const event of data.events||[]){
-   const article=document.createElement("article");article.className="chip";article.style.margin="8px 0";
+   const article=document.createElement("article");article.className="chip incident-event";
    const title=document.createElement("strong");title.textContent="#"+event.sequence+" "+event.event_type+" · "+event.occurred_at_utc;article.append(title);
    const summary=document.createElement("p");summary.textContent=event.summary;article.append(summary);
    const details=document.createElement("p");details.className="muted";details.textContent="Actor: "+event.actor+" · Severity: "+event.severity+" · Evidence: "+(event.evidence_refs||[]).join(", ");article.append(details);
