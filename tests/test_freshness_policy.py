@@ -42,3 +42,76 @@ def test_policy_scope_cannot_be_mutated_after_construction():
  with pytest.raises(TypeError):
   p.scope["provider_id"]="other"
  assert p.scope["provider_id"]=="provider-a"
+
+
+@pytest.mark.parametrize("value", [None, True, 1, [], {}])
+def test_policy_status_rejects_non_string_values(value):
+    with pytest.raises(ValueError, match="policy_status"):
+        policy(policy_status=value)
+
+
+@pytest.mark.parametrize(
+    "scope",
+    [
+        {},
+        {"provider_id": ""},
+        {"provider_id": None},
+        {1: "provider-a"},
+        {"provider_id": ["provider-a"]},
+    ],
+)
+def test_policy_scope_rejects_malformed_values(scope):
+    with pytest.raises(ValueError, match="scope"):
+        policy(scope=scope)
+
+
+@pytest.mark.parametrize(
+    "scope",
+    [
+        {},
+        {"provider_id": ""},
+        {"provider_id": None},
+        {1: "provider-a"},
+        {"provider_id": ["provider-a"]},
+    ],
+)
+def test_resolve_rejects_malformed_requested_scope(scope):
+    with pytest.raises(ValueError, match="scope"):
+        FreshnessPolicyRegistry([policy()]).resolve(
+            source="provider-a-poller",
+            operation="fixture_poll",
+            scope=scope,
+            at_utc=NOW,
+        )
+
+
+@pytest.mark.parametrize("source", [None, "", "  ", 1])
+def test_resolve_rejects_invalid_source(source):
+    with pytest.raises(ValueError, match="source"):
+        FreshnessPolicyRegistry([policy()]).resolve(
+            source=source,
+            operation="fixture_poll",
+            scope=SCOPE,
+            at_utc=NOW,
+        )
+
+
+@pytest.mark.parametrize("operation", [None, "", "  ", []])
+def test_resolve_rejects_invalid_operation(operation):
+    with pytest.raises(ValueError, match="operation"):
+        FreshnessPolicyRegistry([policy()]).resolve(
+            source="provider-a-poller",
+            operation=operation,
+            scope=SCOPE,
+            at_utc=NOW,
+        )
+
+
+def test_registry_rejects_non_policy_entries():
+    with pytest.raises(TypeError, match="FreshnessPolicy"):
+        FreshnessPolicyRegistry([object()])
+
+
+def test_registry_rejects_duplicate_policy_identity_and_version():
+    with pytest.raises(ValueError, match="duplicate"):
+        FreshnessPolicyRegistry([policy(), policy()])
