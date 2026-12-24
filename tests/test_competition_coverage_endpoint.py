@@ -201,6 +201,12 @@ def test_admin_console_renders_nonce_protected_ui_and_same_origin_api():
     assert "/api/v1/admin/competition-coverage?" in html
     assert "/api/v1/admin/competition-registry-health" in html
     assert "/api/v1/admin/ingestion-runs?" in html
+    assert "/api/v1/admin/result-poll-attempts?" in html
+    assert "Result-poll evidence ledger" in html
+    assert "poll-state" in html
+    assert "poll-interval" in html
+    assert "raw_payload" not in html
+    assert "first observed completed response is only an upper bound" in html
     assert "Fixture ingestion runs" in html
     assert "ingestion-rows" in html
     assert "persisted ingestion events only" in html
@@ -350,6 +356,21 @@ def test_registry_health_endpoint_does_not_create_missing_database(tmp_path):
     assert body == {"error": "competition_registry_unavailable"}
     assert not database.exists()
 
+
+\n
+def test_admin_console_exposes_result_poll_evidence_panel_and_interpretation_boundary():
+    html = render_competition_admin_console("test-nonce")
+    assert "Result-poll evidence ledger" in html
+    assert 'id="poll-provider"' in html
+    assert 'id="poll-fixture"' in html
+    assert 'id="poll-canonical"' in html
+    assert 'id="poll-state"' in html
+    assert 'id="poll-kind"' in html
+    assert 'id="poll-rows"' in html
+    assert 'credentials:"same-origin"' in html
+    assert "provider publication time" in html
+    assert "historical backfill records are not used" in html
+    assert "No authoritative result-poll evidence is currently available." in html
 
 
 def test_admin_console_exposes_ingestion_activity_freshness_columns_and_threshold():
