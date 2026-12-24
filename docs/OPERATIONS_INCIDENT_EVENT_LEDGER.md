@@ -29,4 +29,4 @@ List filters are `status`, `severity`, `category`, and `source`, with bounded `l
 
 ## Security and deployment
 
-Do not put credentials, access tokens, personal data, or secrets in summaries or evidence references. Use stable internal references to restricted evidence stores. The current component is a persistence primitive only: no HTTP endpoint, admin UI, worker integration, automatic incident detection, alerting, or production database activation is included.
+Do not put credentials, access tokens, personal data, or secrets in summaries or evidence references. Use stable internal references to restricted evidence stores. The component provides a persistence primitive, authenticated read-only API, and read-only admin-console projection. It does not include worker integration, automatic incident detection, alerting, or production database activation.
