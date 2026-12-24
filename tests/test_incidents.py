@@ -160,3 +160,16 @@ def test_concurrent_duplicate_delivery_is_idempotent(tmp_path):
     check = IncidentEventStore(path)
     assert check.get_incident("inc-1")["event_count"] == 1
     check.close()
+
+ 
+def test_identity_and_scope_payloads_are_bounded():
+    with pytest.raises(ValueError, match="256-character"):
+        event(actor="a" * 257)
+    with pytest.raises(ValueError, match="20-field"):
+        event(scope={f"key-{i}": "value" for i in range(21)})
+    with pytest.raises(ValueError, match="bounded non-empty strings"):
+        event(scope={"provider_id": "x" * 257})
+    with pytest.raises(ValueError, match="control characters"):
+        event(source="provider\nmonitor")
+    with pytest.raises(ValueError, match="control characters"):
+        event(evidence_refs=("poll\n1",))
