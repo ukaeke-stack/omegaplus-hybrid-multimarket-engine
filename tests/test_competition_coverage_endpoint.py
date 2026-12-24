@@ -396,3 +396,12 @@ def test_result_poll_table_empty_states_span_all_fourteen_columns():
     assert '<td colspan="14" class="muted">Waiting for result-poll evidence store…</td>' in poll_section
     assert 'td.colSpan=14;td.className="muted";td.textContent="No persisted result-poll attempts match these filters."' in html
     assert 'td.colSpan=14;td.className="muted";td.textContent="No authoritative result-poll evidence is currently available."' in html
+
+
+def test_result_poll_admin_ui_requires_provider_before_provider_fixture_filter():
+    html = render_competition_admin_console("test-nonce")
+    assert "if(fixture&&!provider){" in html
+    assert 'setText("poll-message","Provider ID is required when filtering by provider fixture ID.");' in html
+    assert 'byId("poll-message").className="notice poll-error"' in html
+    assert 'byId("poll-message").className="notice";' in html
+    assert html.index("if(fixture&&!provider){") < html.index('fetch("/api/v1/admin/result-poll-attempts?')
