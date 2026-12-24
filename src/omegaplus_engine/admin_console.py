@@ -82,7 +82,7 @@ h2{font-size:16px;margin:0 0 13px}.chips{display:flex;flex-wrap:wrap;gap:8px}.ch
 <div id="poll-summary" class="poll-summary"><span class="chip">Waiting for result-poll ledger…</span></div>
 <p id="poll-interval" class="notice">Availability interval is shown only when both provider and provider-fixture identifiers are specified.</p>
 <p id="poll-message" class="notice" role="status" aria-live="polite">Checking persisted result-poll attempts…</p>
-<div class="table-wrap"><table><thead><tr><th>Poll ID</th><th>Logical attempt key</th><th>Provider / fixture</th><th>Canonical fixture</th><th>Request started (UTC)</th><th>Response received (UTC)</th><th>Append started (UTC)</th><th>Elapsed (ns)</th><th>HTTP</th><th>Result state</th><th>Collection</th><th>Payload SHA-256</th><th>Error</th><th>Provenance</th></tr></thead><tbody id="poll-rows"><tr><td colspan="13" class="muted">Waiting for result-poll evidence store…</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>Poll ID</th><th>Logical attempt key</th><th>Provider / fixture</th><th>Canonical fixture</th><th>Request started (UTC)</th><th>Response received (UTC)</th><th>Append started (UTC)</th><th>Elapsed (ns)</th><th>HTTP</th><th>Result state</th><th>Collection</th><th>Payload SHA-256</th><th>Error</th><th>Provenance</th></tr></thead><tbody id="poll-rows"><tr><td colspan="14" class="muted">Waiting for result-poll evidence store…</td></tr></tbody></table></div>
 <div class="pagination"><span id="poll-page-label" class="muted">Page —</span><div><button class="secondary" id="poll-prev">Previous</button> <button id="poll-next">Next</button></div></div>
 <p class="notice">Poll response receipt is a local observation, not provider publication time. The first observed completed response is only an upper bound on availability. Historical backfill records are not used to calculate prospective intervals. This ledger does not authorize chronological training eligibility.</p>
 </section>
@@ -222,7 +222,7 @@ async function loadPolls(){
    for(let i=0;i<values.length;i++){const td=document.createElement("td");td.textContent=String(values[i]??"—");if(i===0||i===1)td.className="run-id";if(i===9)td.className=item.result_state==="completed"?"good":item.result_state==="poll_error"?"error":"status";tr.append(td)}
    body.append(tr);
   }
-  if(!body.children.length){const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=13;td.className="muted";td.textContent="No persisted result-poll attempts match these filters.";tr.append(td);body.append(tr)}
+  if(!body.children.length){const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=14;td.className="muted";td.textContent="No persisted result-poll attempts match these filters.";tr.append(td);body.append(tr)}
   const total=Number(data.total||0),returned=Number(data.returned||0);
   setText("poll-message",number(total)+" persisted attempts; "+number(returned)+" returned on this page.");
   const page=Math.floor(pollOffset/pollLimit)+1,pages=Math.max(1,Math.ceil(total/pollLimit));
@@ -233,7 +233,7 @@ async function loadPolls(){
   setText("poll-message","Result-poll ledger unavailable: "+error.message);
   byId("poll-message").className="notice poll-error";
   const body=byId("poll-rows");body.replaceChildren();
-  const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=13;td.className="muted";td.textContent="No authoritative result-poll evidence is currently available.";tr.append(td);body.append(tr);
+  const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=14;td.className="muted";td.textContent="No authoritative result-poll evidence is currently available.";tr.append(td);body.append(tr);
   setText("poll-page-label","Page —");byId("poll-prev").disabled=true;byId("poll-next").disabled=true;
  }finally{byId("poll-apply").disabled=false}
 }
