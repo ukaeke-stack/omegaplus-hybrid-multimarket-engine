@@ -157,6 +157,19 @@ class ResultPollReadStore:
             )
         return result
 
+    def get_attempt(self, poll_id: str) -> dict[str, Any] | None:
+        """Return a minimal, payload-free record for an exact evidence reference."""
+        if not isinstance(poll_id, str) or not poll_id.strip() or len(poll_id) > 256:
+            raise ValueError("poll_id must be a non-empty string of at most 256 characters")
+        row = self._db.execute(
+            """SELECT poll_id, provider_id, provider_fixture_id, canonical_fixture_id,
+                      request_started_at_utc, response_received_at_utc, result_state,
+                      collection_kind, http_status, raw_payload_sha256
+               FROM result_poll_attempts WHERE poll_id=?""",
+            (poll_id,),
+        ).fetchone()
+        return dict(row) if row is not None else None
+
     def _availability_interval(self, provider_id: str, fixture_id: str) -> dict[str, Any]:
         rows = self._db.execute(
             """SELECT response_received_at_utc, result_state
