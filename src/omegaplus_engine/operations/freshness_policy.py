@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Iterable, Mapping
 from types import MappingProxyType
+from types import MappingProxyType
 from .status import StatusObservation, render_status_observation
 
 def _utc(value: datetime, field: str) -> datetime:
