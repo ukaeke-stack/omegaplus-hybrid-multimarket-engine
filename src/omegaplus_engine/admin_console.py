@@ -31,7 +31,7 @@ h2{font-size:16px;margin:0 0 13px}.chips{display:flex;flex-wrap:wrap;gap:8px}.ch
 .pagination{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px}.error{color:#ffaaa5}.notice{color:#a9bad2;font-size:12px;margin-top:12px}
 .ingestion-toolbar{display:grid;grid-template-columns:2fr 2fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}
 .run-id{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:#b9c9dd}.fresh{color:#8bd5ad}.stale,.clock-skew{color:#f3d49b}.terminal{color:#9aabc3}
-.poll-toolbar{display:grid;grid-template-columns:1.3fr 1.3fr 1.3fr 1fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}.poll-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.poll-error{color:#ffaaa5}.policy-toolbar{display:grid;grid-template-columns:2fr 2fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}.policy-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.access-toolbar{display:grid;grid-template-columns:1.4fr 1.4fr 1.2fr 1.2fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}.access-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}@media(max-width:900px){.access-toolbar{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:600px){.access-toolbar{grid-template-columns:1fr 1fr}}@media(max-width:900px){.policy-toolbar{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){.policy-toolbar{grid-template-columns:1fr 1fr}}
+.poll-toolbar{display:grid;grid-template-columns:1.3fr 1.3fr 1.3fr 1fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}.poll-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.poll-error{color:#ffaaa5}.policy-toolbar{display:grid;grid-template-columns:2fr 2fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}.policy-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.access-toolbar{display:grid;grid-template-columns:1.4fr 1.4fr 1.2fr 1.2fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}.access-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.polling-state-toolbar{display:grid;grid-template-columns:2fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}.polling-state-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}@media(max-width:900px){.polling-state-toolbar{grid-template-columns:2fr 1fr}}@media(max-width:600px){.polling-state-toolbar{grid-template-columns:1fr 1fr}}@media(max-width:900px){.access-toolbar{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:600px){.access-toolbar{grid-template-columns:1fr 1fr}}@media(max-width:900px){.policy-toolbar{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){.policy-toolbar{grid-template-columns:1fr 1fr}}
 @media(max-width:900px){.poll-toolbar{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:600px){.poll-toolbar{grid-template-columns:1fr 1fr}}
 @media(max-width:600px){.ingestion-toolbar{grid-template-columns:1fr 1fr}}
 @media(max-width:900px){.toolbar{grid-template-columns:repeat(3,minmax(0,1fr))}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -115,6 +115,19 @@ h2{font-size:16px;margin:0 0 13px}.chips{display:flex;flex-wrap:wrap;gap:8px}.ch
 <div class="table-wrap"><table><thead><tr><th>Evidence ID</th><th>Provider</th><th>Account scope</th><th>Capability</th><th>Reported access status</th><th>Observed (UTC)</th><th>Source</th><th>Evidence reference</th><th>Valid until (UTC)</th><th>Quota limit</th><th>Quota period</th></tr></thead><tbody id="access-rows"><tr><td colspan="11" class="muted">Waiting for provider access evidence store…</td></tr></tbody></table></div>
 <div class="pagination"><span id="access-page-label" class="muted">Page —</span><div><button class="secondary" id="access-prev">Previous</button> <button id="access-next">Next</button></div></div>
 <p class="notice">These are caller-supplied, account-scoped observations, not live checks performed by this console. “Connected” is only a status reported at the recorded time. Quotas are reported values. API access does not establish data licensing, redistribution rights, fixture completeness or prediction readiness. Do not store credentials or raw account secrets in scope references or evidence fields.</p>
+</section>
+<section class="panel" aria-label="Provider polling lease and scheduler state">
+<h2>Provider polling leases and scheduler state</h2>
+<div class="polling-state-toolbar">
+<label>Provider ID<input id="polling-state-provider" placeholder="Optional exact provider ID"></label>
+<label>Rows<select id="polling-state-limit"><option>10</option><option selected>25</option><option>50</option><option>100</option><option>200</option></select></label>
+<div><button id="polling-state-apply">Refresh scheduler state</button></div>
+</div>
+<div id="polling-state-summary" class="polling-state-summary"><span class="chip">Waiting for scheduler database…</span></div>
+<p id="polling-state-message" class="notice" role="status" aria-live="polite">Checking persisted provider polling leases…</p>
+<div class="table-wrap"><table><thead><tr><th>Provider</th><th>Lease state</th><th>Schedule state</th><th>Interval (s)</th><th>Next poll (UTC)</th><th>Lease until (UTC)</th><th>Failures</th><th>Last attempt (UTC)</th><th>Attempt age (s)</th><th>Last success (UTC)</th><th>Success age (s)</th><th>Last error</th><th>Quarantine reason</th><th>Events</th><th>Latest event</th></tr></thead><tbody id="polling-state-rows"><tr><td colspan="15" class="muted">Waiting for scheduler database…</td></tr></tbody></table></div>
+<div class="pagination"><span id="polling-state-page-label" class="muted">Page —</span><div><button class="secondary" id="polling-state-prev">Previous</button> <button id="polling-state-next">Next</button></div></div>
+<p class="notice">This is scheduler lease state, not worker-process liveness or provider health. Active leases do not prove work is progressing; expired leases do not prove a worker process is dead. This view never exposes lease tokens and does not renew leases or alter schedules.</p>
 </section>
 <section class="metrics" aria-label="Summary metrics">
 <div class="metric"><span>Matching competitions</span><strong id="total">—</strong></div>
@@ -362,6 +375,50 @@ async function loadProviderAccess(){
   setText("access-page-label","Page —");byId("access-prev").disabled=true;byId("access-next").disabled=true;
  }finally{byId("access-apply").disabled=false}
 }
+let pollingStateOffset=0,pollingStateLimit=25;
+async function loadProviderPollingState(){
+ pollingStateLimit=Number(byId("polling-state-limit").value);
+ const params=new URLSearchParams({limit:String(pollingStateLimit),offset:String(pollingStateOffset)});
+ const provider=byId("polling-state-provider").value.trim();
+ if(provider)params.set("provider_id",provider);
+ setText("polling-state-message","Loading persisted provider polling state…");
+ byId("polling-state-apply").disabled=true;
+ try{
+  const response=await fetch("/api/v1/admin/provider-polling-state?"+params.toString(),{method:"GET",credentials:"same-origin",headers:{Accept:"application/json"},cache:"no-store"});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.error||("HTTP "+response.status));
+  const items=data.items||[];
+  const summary=byId("polling-state-summary");summary.replaceChildren();
+  for(const [name,value] of [["Matching providers",data.total],["Returned",data.returned],...Object.entries(data.lease_state_counts_this_page||{}).map(([k,v])=>["Lease · "+k,v]),...Object.entries(data.schedule_state_counts_this_page||{}).map(([k,v])=>["Schedule · "+k,v])]){
+   const chip=document.createElement("span");chip.className="chip";chip.textContent=name+": "+number(value);summary.append(chip);
+  }
+  const body=byId("polling-state-rows");body.replaceChildren();
+  for(const item of items){
+   const tr=document.createElement("tr");
+   const values=[item.provider_id,item.lease_state,item.schedule_state,item.interval_seconds,item.next_poll_at_utc||"—",item.lease_until_utc||"—",item.consecutive_failures,item.last_attempt_at_utc||"—",item.last_attempt_age_seconds??"—",item.last_success_at_utc||"—",item.last_success_age_seconds??"—",item.last_error_code||"—",item.quarantine_reason_code||"—",item.event_count,item.last_event_type||"—"];
+   for(let i=0;i<values.length;i++){
+    const td=document.createElement("td");td.textContent=String(values[i]??"—");
+    if(i===0)td.className="run-id";
+    if(i===1)td.className=item.lease_state==="lease_active"?"good":item.lease_state==="quarantined"||item.lease_state==="lease_expired"?"status":"terminal";
+    if(i===2)td.className=item.schedule_state==="in_progress"?"good":item.schedule_state==="blocked"?"error":"status";
+    tr.append(td);
+   }
+   body.append(tr);
+  }
+  if(!items.length){const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=15;td.className="muted";td.textContent="No provider polling state records match these filters.";tr.append(td);body.append(tr)}
+  const total=Number(data.total||0),page=Math.floor(pollingStateOffset/pollingStateLimit)+1,pages=Math.max(1,Math.ceil(total/pollingStateLimit));
+  setText("polling-state-message",number(total)+" scheduler records; "+number(items.length)+" returned. Evaluated at "+data.as_of_utc+".");
+  setText("polling-state-page-label","Page "+page+" of "+pages+" · full filtered total");
+  byId("polling-state-prev").disabled=pollingStateOffset===0;
+  byId("polling-state-next").disabled=pollingStateOffset+items.length>=total;
+ }catch(error){
+  setText("polling-state-message","Provider polling state unavailable: "+error.message);
+  byId("polling-state-message").className="notice error";
+  const body=byId("polling-state-rows");body.replaceChildren();
+  const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=15;td.className="muted";td.textContent="No authoritative provider polling state is currently available.";tr.append(td);body.append(tr);
+  setText("polling-state-page-label","Page —");byId("polling-state-prev").disabled=true;byId("polling-state-next").disabled=true;
+ }finally{byId("polling-state-apply").disabled=false}
+}
 async function load(){
  limit=Number(byId("limit").value);
  const params=new URLSearchParams({...filters(),limit:String(limit),offset:String(offset)});
@@ -399,6 +456,10 @@ byId("ingestion-apply").addEventListener("click",()=>{ingestionOffset=0;byId("in
 byId("ingestion-prev").addEventListener("click",()=>{ingestionOffset=Math.max(0,ingestionOffset-ingestionLimit);loadIngestion()});
 byId("ingestion-next").addEventListener("click",()=>{ingestionOffset+=ingestionLimit;loadIngestion()});
 byId("ingestion-limit").addEventListener("change",()=>{ingestionOffset=0;loadIngestion()});
+byId("polling-state-apply").addEventListener("click",()=>{pollingStateOffset=0;byId("polling-state-message").className="notice";loadProviderPollingState()});
+byId("polling-state-prev").addEventListener("click",()=>{pollingStateOffset=Math.max(0,pollingStateOffset-pollingStateLimit);loadProviderPollingState()});
+byId("polling-state-next").addEventListener("click",()=>{pollingStateOffset+=pollingStateLimit;loadProviderPollingState()});
+byId("polling-state-limit").addEventListener("change",()=>{pollingStateOffset=0;loadProviderPollingState()});
 byId("access-apply").addEventListener("click",()=>{accessOffset=0;byId("access-message").className="notice";loadProviderAccess()});
 byId("access-prev").addEventListener("click",()=>{accessOffset=Math.max(0,accessOffset-accessLimit);loadProviderAccess()});
 byId("access-next").addEventListener("click",()=>{accessOffset+=accessLimit;loadProviderAccess()});
@@ -410,6 +471,7 @@ byId("policy-limit").addEventListener("change",()=>{policyOffset=0;loadPolicies(
 byId("poll-apply").addEventListener("click",()=>{pollOffset=0;byId("poll-message").className="notice";loadPolls()});
 byId("poll-prev").addEventListener("click",()=>{pollOffset=Math.max(0,pollOffset-pollLimit);loadPolls()});
 byId("poll-next").addEventListener("click",()=>{pollOffset+=pollLimit;loadPolls()});
+loadProviderPollingState();
 loadProviderAccess();
 loadPolicies();
 loadPolls();
