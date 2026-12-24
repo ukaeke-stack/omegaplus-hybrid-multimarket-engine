@@ -198,6 +198,10 @@ def test_admin_console_renders_nonce_protected_ui_and_same_origin_api():
     assert "Competition coverage" in html
     assert "/api/v1/admin/competition-coverage?" in html
     assert "/api/v1/admin/competition-registry-health" in html
+    assert "/api/v1/admin/ingestion-runs?" in html
+    assert "Fixture ingestion runs" in html
+    assert "ingestion-rows" in html
+    assert "persisted ingestion events only" in html
     assert "Registry storage diagnostics" in html
     assert "script-src 'nonce-" in csp
     assert "style-src 'nonce-" in csp
