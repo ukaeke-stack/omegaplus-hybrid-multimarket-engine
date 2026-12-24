@@ -12,7 +12,7 @@ Each policy binds a unique policy ID/version to an exact source, operation, non-
 
 The store provides filtered, bounded pagination for administrative review. Resolution is not paginated: it queries every candidate matching source, operation and canonicalized exact scope, then applies the validity window. No match is an error. Multiple active matches are an ambiguity error. There is no fallback to another provider, sport, operation or generic threshold.
 
-Read-only mode requires an existing file-backed database, opens SQLite with `mode=ro`, and skips schema creation and journal-mode changes. A missing database is not created. Write attempts are rejected. SQLite may create coordination sidecars under some journaling modes; this implementation does not claim otherwise. The store validates the required table columns when opening either mode and rejects incompatible existing schemas rather than silently treating them as valid. Every policy row is fingerprint-checked when read; content tampering or corruption fails closed with an integrity error.
+Read-only mode requires an existing file-backed database, opens SQLite with `mode=ro`, and skips schema creation and journal-mode changes. A missing database is not created. Write attempts are rejected. SQLite may create coordination sidecars under some journaling modes; this implementation does not claim otherwise. The store validates the required table columns, the composite `(policy_id, version)` primary key, and both append-only triggers when opening either mode. It rejects incompatible or weakened existing schemas rather than silently treating them as valid. Every policy row returned by a read is fingerprint-checked; content tampering or corruption fails closed with an integrity error.
 
 ## Example
 
