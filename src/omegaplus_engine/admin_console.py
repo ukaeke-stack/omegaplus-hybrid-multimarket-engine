@@ -30,7 +30,7 @@ h2{font-size:16px;margin:0 0 13px}.chips{display:flex;flex-wrap:wrap;gap:8px}.ch
 .table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;font-size:13px;white-space:nowrap}th,td{text-align:left;padding:11px 10px;border-bottom:1px solid #263650}th{color:#9aabc3;font-weight:600}td{color:#dce5f1}.status{color:#f2c879}.good{color:#8bd5ad}
 .pagination{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px}.error{color:#ffaaa5}.notice{color:#a9bad2;font-size:12px;margin-top:12px}
 .ingestion-toolbar{display:grid;grid-template-columns:2fr 2fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}
-.run-id{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:#b9c9dd}
+.run-id{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:#b9c9dd}.fresh{color:#8bd5ad}.stale,.clock-skew{color:#f3d49b}.terminal{color:#9aabc3}
 @media(max-width:600px){.ingestion-toolbar{grid-template-columns:1fr 1fr}}
 @media(max-width:900px){.toolbar{grid-template-columns:repeat(3,minmax(0,1fr))}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){.toolbar{grid-template-columns:repeat(2,minmax(0,1fr))}.columns{grid-template-columns:1fr}.pagination{align-items:flex-start;flex-direction:column}}
@@ -63,9 +63,9 @@ h2{font-size:16px;margin:0 0 13px}.chips{display:flex;flex-wrap:wrap;gap:8px}.ch
 <div><button id="ingestion-apply">Refresh runs</button></div>
 </div>
 <p id="ingestion-message" class="notice" role="status" aria-live="polite">Checking persisted ingestion events…</p>
-<div class="table-wrap"><table><thead><tr><th>Run ID</th><th>Sport</th><th>Source</th><th>Status</th><th>Latest event (UTC)</th><th>Received</th><th>Parsed</th><th>Accepted</th><th>Rejected</th><th>Quarantined</th><th>Events</th></tr></thead><tbody id="ingestion-rows"><tr><td colspan="11" class="muted">Waiting for ingestion event store…</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>Run ID</th><th>Sport</th><th>Source</th><th>Status</th><th>Latest event (UTC)</th><th>Activity freshness</th><th>Age (s)</th><th>Received</th><th>Parsed</th><th>Accepted</th><th>Rejected</th><th>Quarantined</th><th>Events</th></tr></thead><tbody id="ingestion-rows"><tr><td colspan="11" class="muted">Waiting for ingestion event store…</td></tr></tbody></table></div>
 <div class="pagination"><span id="ingestion-page-label" class="muted">Page —</span><div><button class="secondary" id="ingestion-prev">Previous</button> <button id="ingestion-next">Next</button></div></div>
-<p class="notice">This panel displays persisted ingestion events only. “Running” means the latest stored event is started/progress; it does not prove a worker process is alive, provider connectivity, complete fixture coverage or prediction readiness.</p>
+<p class="notice">This panel displays persisted ingestion events only. “Running” means the latest stored event is started/progress; freshness measures event recency only and does not prove worker liveness, provider connectivity, complete fixture coverage or prediction readiness.</p>
 </section>
 <section class="metrics" aria-label="Summary metrics">
 <div class="metric"><span>Matching competitions</span><strong id="total">—</strong></div>
@@ -121,7 +121,7 @@ async function loadHealth(){
 }
 async function loadIngestion(){
  ingestionLimit=Number(byId("ingestion-limit").value);
- const params=new URLSearchParams({limit:String(ingestionLimit),offset:String(ingestionOffset)});
+ const params=new URLSearchParams({limit:String(ingestionLimit),offset:String(ingestionOffset),freshness_threshold_seconds:"900"});
  const sport=byId("ingestion-sport").value.trim();
  const source=byId("ingestion-source").value.trim();
  if(sport)params.set("sport_id",sport);
@@ -137,16 +137,16 @@ async function loadIngestion(){
   for(const item of items){
    const tr=document.createElement("tr");
    const counters=item.counters||{};
-   const values=[item.run_id,item.scope?.sport_id||"—",item.source,item.status,item.latest_event_at_utc||"—",counters.records_received??0,counters.records_parsed??0,counters.records_accepted??0,counters.records_rejected??0,counters.records_quarantined??0,item.event_count??0];
+   const values=[item.run_id,item.scope?.sport_id||"—",item.source,item.status,item.latest_event_at_utc||"—",item.activity_freshness||"unknown",item.activity_age_seconds??"—",counters.records_received??0,counters.records_parsed??0,counters.records_accepted??0,counters.records_rejected??0,counters.records_quarantined??0,item.event_count??0];
    for(let i=0;i<values.length;i++){
     const td=document.createElement("td");td.textContent=String(values[i]);
     if(i===0)td.className="run-id";
-    if(i===3)td.className=item.status==="completed"?"good":item.status==="failed"?"error":"status";
+    if(i===3)td.className=item.status==="completed"?"good":item.status==="failed"?"error":"status";\n    if(i===5)td.className=item.activity_freshness||"status";
     tr.append(td);
    }
    body.append(tr);
   }
-  if(!items.length){const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=11;td.className="muted";td.textContent="No persisted ingestion runs match these filters.";tr.append(td);body.append(tr)}
+  if(!items.length){const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=13;td.className="muted";td.textContent="No persisted ingestion runs match these filters.";tr.append(td);body.append(tr)}
   const total=Number(data.total||0);
   setText("ingestion-message",number(total)+" persisted ingestion runs. "+number(data.returned)+" returned on this page.");
   const page=Math.floor(ingestionOffset/ingestionLimit)+1;
@@ -159,7 +159,7 @@ async function loadIngestion(){
   byId("ingestion-message").className="notice error";
   const body=byId("ingestion-rows");body.replaceChildren();
   const tr=document.createElement("tr"),td=document.createElement("td");
-  td.colSpan=11;td.className="muted";td.textContent="No authoritative ingestion run data is currently available.";
+  td.colSpan=13;td.className="muted";td.textContent="No authoritative ingestion run data is currently available.";
   tr.append(td);body.append(tr);
   setText("ingestion-page-label","Page —");
   byId("ingestion-prev").disabled=true;byId("ingestion-next").disabled=true;
