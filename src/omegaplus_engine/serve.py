@@ -341,23 +341,34 @@ def create_app(
                                 {"error": "incident_not_found"},
                             )
                         poll_database = settings.get("OMEGAPLUS_RESULT_POLL_LEDGER_DB", "")
+                        ingestion_database = settings.get("OMEGAPLUS_INGESTION_EVENTS_DB", "")
                         poll_store = None
+                        ingestion_store = None
                         poll_store_error = None
-                        if poll_database and any(
-                            reference.startswith("result-poll:")
+                        ingestion_store_error = None
+                        references = [
+                            reference
                             for event in payload.get("events", [])
                             for reference in event.get("evidence_refs", [])
-                        ):
+                        ]
+                        if poll_database and any(ref.startswith("result-poll:") for ref in references):
                             try:
                                 poll_store = ResultPollReadStore(poll_database)
                             except (OSError, sqlite3.Error, ValueError) as exc:
                                 poll_store_error = exc
+                        if ingestion_database and any(ref.startswith("ingestion-event:") for ref in references):
+                            try:
+                                ingestion_store = IngestionEventStore(ingestion_database, read_only=True)
+                            except (OSError, sqlite3.Error, ValueError) as exc:
+                                ingestion_store_error = exc
                         try:
                             for event in payload.get("events", []):
                                 links = []
                                 for reference in event.get("evidence_refs", []):
-                                    prefix, separator, poll_id = reference.partition(":")
-                                    if prefix != "result-poll" or not separator or not poll_id:
+                                    prefix, separator, evidence_id = reference.partition(":")
+                                    if not separator or not evidence_id or prefix not in {
+                                        "result-poll", "ingestion-event"
+                                    }:
                                         links.append({
                                             "reference": reference,
                                             "source": "unsupported",
@@ -365,42 +376,48 @@ def create_app(
                                             "evidence": None,
                                         })
                                         continue
-                                    if not poll_database:
+                                    if prefix == "result-poll":
+                                        configured = bool(poll_database)
+                                        store = poll_store
+                                        store_error = poll_store_error
+                                        source = "result_poll"
+                                        lookup = lambda: store.get_attempt(evidence_id)
+                                    else:
+                                        configured = bool(ingestion_database)
+                                        store = ingestion_store
+                                        store_error = ingestion_store_error
+                                        source = "ingestion_event"
+                                        lookup = lambda: store.get_event(evidence_id)
+                                    if not configured:
                                         links.append({
-                                            "reference": reference,
-                                            "source": "result_poll",
-                                            "status": "source_not_configured",
-                                            "evidence": None,
+                                            "reference": reference, "source": source,
+                                            "status": "source_not_configured", "evidence": None,
                                         })
-                                        continue
-                                    if poll_store_error is not None or poll_store is None:
+                                    elif store_error is not None or store is None:
                                         links.append({
-                                            "reference": reference,
-                                            "source": "result_poll",
-                                            "status": "source_unavailable",
-                                            "evidence": None,
-                                        })
-                                        continue
-                                    try:
-                                        attempt = poll_store.get_attempt(poll_id)
-                                    except (OSError, sqlite3.Error, ValueError):
-                                        links.append({
-                                            "reference": reference,
-                                            "source": "result_poll",
-                                            "status": "source_unavailable",
-                                            "evidence": None,
+                                            "reference": reference, "source": source,
+                                            "status": "source_unavailable", "evidence": None,
                                         })
                                     else:
-                                        links.append({
-                                            "reference": reference,
-                                            "source": "result_poll",
-                                            "status": "resolved" if attempt is not None else "not_found",
-                                            "evidence": attempt,
-                                        })
+                                        try:
+                                            evidence = lookup()
+                                        except (OSError, sqlite3.Error, ValueError):
+                                            links.append({
+                                                "reference": reference, "source": source,
+                                                "status": "source_unavailable", "evidence": None,
+                                            })
+                                        else:
+                                            links.append({
+                                                "reference": reference, "source": source,
+                                                "status": "resolved" if evidence is not None else "not_found",
+                                                "evidence": evidence,
+                                            })
                                 event["evidence_links"] = links
                         finally:
                             if poll_store is not None:
                                 poll_store.close()
+                            if ingestion_store is not None:
+                                ingestion_store.close()
                     else:
                         limit = int(query.get("limit", ["50"])[0])
                         offset = int(query.get("offset", ["0"])[0])
