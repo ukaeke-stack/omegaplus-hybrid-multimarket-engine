@@ -285,3 +285,50 @@ def test_stopped_emitter_cannot_be_restarted(tmp_path):
         emitter.start()
     emitter.stop()
     store.close()
+
+
+def test_data_acquisition_supervisor_emits_heartbeat_and_terminal_state(tmp_path, monkeypatch):
+    from omegaplus_engine.data import data_acquisition_worker
+
+    scheduler_db = tmp_path / "scheduler.sqlite"
+    monkeypatch.setenv("OMEGAPLUS_SCHEDULER_DB", str(scheduler_db))
+    monkeypatch.setenv("OMEGAPLUS_MATCH_DB", str(tmp_path / "matches.sqlite"))
+    monkeypatch.setenv("OMEGAPLUS_STATISTICS_DB", str(tmp_path / "statistics.sqlite"))
+    monkeypatch.setenv("OMEGAPLUS_WORKER_HEARTBEAT_INTERVAL_SECONDS", "30")
+    monkeypatch.setenv("OMEGAPLUS_RESULTS_BACKFILL_INTERVAL_SECONDS", "60")
+    monkeypatch.setenv("OMEGAPLUS_STATISTICS_INTERVAL_SECONDS", "60")
+    monkeypatch.setenv("OMEGAPLUS_API_FOOTBALL_RESULTS_BACKFILL_ENABLED", "false")
+    monkeypatch.setenv("OMEGAPLUS_API_FOOTBALL_STATISTICS_ENABLED", "false")
+    monkeypatch.setattr(data_acquisition_worker.signal, "signal", lambda *args: None)
+
+    class FailingResultsWorker:
+        def __init__(self, **kwargs):
+            pass
+
+        def run_once(self):
+            raise RuntimeError("controlled supervisor exit")
+
+    class IdleStatisticsWorker:
+        def __init__(self, **kwargs):
+            pass
+
+    monkeypatch.setattr(data_acquisition_worker, "ResultsBackfillWorker", FailingResultsWorker)
+    monkeypatch.setattr(data_acquisition_worker, "StatisticsBackfillWorker", IdleStatisticsWorker)
+
+    with pytest.raises(RuntimeError, match="controlled supervisor exit"):
+        data_acquisition_worker.main()
+
+    reader = WorkerHeartbeatStore(scheduler_db, read_only=True)
+    try:
+        result = reader.snapshot(as_of_utc=datetime.now(timezone.utc))
+    finally:
+        reader.close()
+    assert result["total"] == 1
+    item = result["items"][0]
+    assert item["worker_name"] == "data-acquisition-supervisor"
+    assert item["status"] == "stopped"
+    assert item["event_count"] == 3
+    assert item["configuration"] == {
+        "results_enabled": False,
+        "statistics_enabled": False,
+    }
