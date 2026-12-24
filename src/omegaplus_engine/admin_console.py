@@ -31,7 +31,7 @@ h2{font-size:16px;margin:0 0 13px}.chips{display:flex;flex-wrap:wrap;gap:8px}.ch
 .pagination{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px}.error{color:#ffaaa5}.notice{color:#a9bad2;font-size:12px;margin-top:12px}
 .ingestion-toolbar{display:grid;grid-template-columns:2fr 2fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}
 .run-id{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:#b9c9dd}.fresh{color:#8bd5ad}.stale,.clock-skew{color:#f3d49b}.terminal{color:#9aabc3}
-.poll-toolbar{display:grid;grid-template-columns:1.3fr 1.3fr 1.3fr 1fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}.poll-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.poll-error{color:#ffaaa5}.policy-toolbar{display:grid;grid-template-columns:2fr 2fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}.policy-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}@media(max-width:900px){.policy-toolbar{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){.policy-toolbar{grid-template-columns:1fr 1fr}}
+.poll-toolbar{display:grid;grid-template-columns:1.3fr 1.3fr 1.3fr 1fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}.poll-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.poll-error{color:#ffaaa5}.policy-toolbar{display:grid;grid-template-columns:2fr 2fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}.policy-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.access-toolbar{display:grid;grid-template-columns:1.4fr 1.4fr 1.2fr 1.2fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}.access-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}@media(max-width:900px){.access-toolbar{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:600px){.access-toolbar{grid-template-columns:1fr 1fr}}@media(max-width:900px){.policy-toolbar{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){.policy-toolbar{grid-template-columns:1fr 1fr}}
 @media(max-width:900px){.poll-toolbar{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:600px){.poll-toolbar{grid-template-columns:1fr 1fr}}
 @media(max-width:600px){.ingestion-toolbar{grid-template-columns:1fr 1fr}}
 @media(max-width:900px){.toolbar{grid-template-columns:repeat(3,minmax(0,1fr))}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -99,6 +99,22 @@ h2{font-size:16px;margin:0 0 13px}.chips{display:flex;flex-wrap:wrap;gap:8px}.ch
 <div class="table-wrap"><table><thead><tr><th>Policy ID</th><th>Version</th><th>Source</th><th>Operation</th><th>Exact scope</th><th>Threshold (s)</th><th>Valid from (UTC)</th><th>Valid until (UTC)</th><th>Declared status</th><th>Evidence reference</th><th>Approved by</th><th>Approval reference</th></tr></thead><tbody id="policy-rows"><tr><td colspan="12" class="muted">Waiting for freshness policy store…</td></tr></tbody></table></div>
 <div class="pagination"><span id="policy-page-label" class="muted">Page —</span><div><button class="secondary" id="policy-prev">Previous</button> <button id="policy-next">Next</button></div></div>
 <p class="notice">Policies are configuration records, not live provider telemetry or measured health. An “approved” value is caller-supplied metadata, not independently authenticated or verified by this registry. Provisional thresholds are not approved SLOs. No matching policy means no fallback threshold. This read-only panel does not approve policies or authorize training, serving or publication.</p>
+</section>
+<section class="panel" aria-label="Provider account access evidence">
+<h2>Provider account access evidence</h2>
+<div class="access-toolbar">
+<label>Provider ID<input id="access-provider" placeholder="Provider identifier"></label>
+<label>Account scope reference<input id="access-account" placeholder="Opaque account-scope reference"></label>
+<label>Capability<input id="access-capability" placeholder="e.g. fixtures"></label>
+<label>Access status<select id="access-status"><option value="">All statuses</option><option>connected</option><option>unauthorized</option><option>rate_limited</option><option>unavailable</option><option>not_configured</option><option>unknown</option><option>disabled</option></select></label>
+<label>Rows<select id="access-limit"><option>10</option><option selected>25</option><option>50</option><option>100</option><option>250</option><option>500</option></select></label>
+<div><button id="access-apply">Refresh evidence</button></div>
+</div>
+<div id="access-summary" class="access-summary"><span class="chip">Waiting for provider access evidence…</span></div>
+<p id="access-message" class="notice" role="status" aria-live="polite">Checking persisted provider access observations…</p>
+<div class="table-wrap"><table><thead><tr><th>Evidence ID</th><th>Provider</th><th>Account scope</th><th>Capability</th><th>Reported access status</th><th>Observed (UTC)</th><th>Source</th><th>Evidence reference</th><th>Valid until (UTC)</th><th>Quota limit</th><th>Quota period</th></tr></thead><tbody id="access-rows"><tr><td colspan="11" class="muted">Waiting for provider access evidence store…</td></tr></tbody></table></div>
+<div class="pagination"><span id="access-page-label" class="muted">Page —</span><div><button class="secondary" id="access-prev">Previous</button> <button id="access-next">Next</button></div></div>
+<p class="notice">These are caller-supplied, account-scoped observations, not live checks performed by this console. “Connected” is only a status reported at the recorded time. Quotas are reported values. API access does not establish data licensing, redistribution rights, fixture completeness or prediction readiness. Do not store credentials or raw account secrets in scope references or evidence fields.</p>
 </section>
 <section class="metrics" aria-label="Summary metrics">
 <div class="metric"><span>Matching competitions</span><strong id="total">—</strong></div>
@@ -296,6 +312,56 @@ async function loadPolicies(){
   setText("policy-page-label","Page —");byId("policy-prev").disabled=true;byId("policy-next").disabled=true;
  }finally{byId("policy-apply").disabled=false}
 }
+let accessOffset=0,accessLimit=25;
+async function loadProviderAccess(){
+ accessLimit=Number(byId("access-limit").value);
+ const params=new URLSearchParams({limit:String(accessLimit),offset:String(accessOffset)});
+ const provider=byId("access-provider").value.trim();
+ const account=byId("access-account").value.trim();
+ const capability=byId("access-capability").value.trim();
+ const status=byId("access-status").value;
+ if(provider)params.set("provider_id",provider);
+ if(account)params.set("account_scope_ref",account);
+ if(capability)params.set("capability",capability);
+ if(status)params.set("access_status",status);
+ setText("access-message","Loading persisted provider access evidence…");
+ byId("access-apply").disabled=true;
+ try{
+  const response=await fetch("/api/v1/admin/provider-access-evidence?"+params.toString(),{method:"GET",credentials:"same-origin",headers:{Accept:"application/json"},cache:"no-store"});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.error||("HTTP "+response.status));
+  const items=data.items||[];
+  const summary=byId("access-summary");summary.replaceChildren();
+  const counts={};for(const item of items)counts[item.access_status]=(counts[item.access_status]||0)+1;
+  for(const [name,value] of [["Matching records",data.total],["Returned",data.returned],...Object.entries(counts)]){
+   const chip=document.createElement("span");chip.className="chip";chip.textContent=name.replaceAll("_"," ")+": "+number(value);summary.append(chip);
+  }
+  const body=byId("access-rows");body.replaceChildren();
+  for(const item of items){
+   const tr=document.createElement("tr");
+   const values=[item.evidence_id,item.provider_id,item.account_scope_ref,item.capability,item.access_status,item.observed_at_utc,item.source,item.evidence_ref,item.valid_until_utc||"—",item.quota_limit??"—",item.quota_period||"—"];
+   for(let i=0;i<values.length;i++){
+    const td=document.createElement("td");td.textContent=String(values[i]??"—");
+    if(i===0)td.className="run-id";
+    if(i===4)td.className=item.access_status==="connected"?"good":item.access_status==="unauthorized"||item.access_status==="unavailable"?"error":"status";
+    tr.append(td);
+   }
+   body.append(tr);
+  }
+  if(!items.length){const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=11;td.className="muted";td.textContent="No provider access evidence matches these filters.";tr.append(td);body.append(tr)}
+  const total=Number(data.total||0),page=Math.floor(accessOffset/accessLimit)+1,pages=Math.max(1,Math.ceil(total/accessLimit));
+  setText("access-message",number(total)+" persisted observations; "+number(items.length)+" returned.");
+  setText("access-page-label","Page "+page+" of "+pages+" · full filtered total");
+  byId("access-prev").disabled=accessOffset===0;
+  byId("access-next").disabled=accessOffset+items.length>=total;
+ }catch(error){
+  setText("access-message","Provider access evidence unavailable: "+error.message);
+  byId("access-message").className="notice error";
+  const body=byId("access-rows");body.replaceChildren();
+  const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=11;td.className="muted";td.textContent="No authoritative provider access evidence is currently available.";tr.append(td);body.append(tr);
+  setText("access-page-label","Page —");byId("access-prev").disabled=true;byId("access-next").disabled=true;
+ }finally{byId("access-apply").disabled=false}
+}
 async function load(){
  limit=Number(byId("limit").value);
  const params=new URLSearchParams({...filters(),limit:String(limit),offset:String(offset)});
@@ -333,6 +399,10 @@ byId("ingestion-apply").addEventListener("click",()=>{ingestionOffset=0;byId("in
 byId("ingestion-prev").addEventListener("click",()=>{ingestionOffset=Math.max(0,ingestionOffset-ingestionLimit);loadIngestion()});
 byId("ingestion-next").addEventListener("click",()=>{ingestionOffset+=ingestionLimit;loadIngestion()});
 byId("ingestion-limit").addEventListener("change",()=>{ingestionOffset=0;loadIngestion()});
+byId("access-apply").addEventListener("click",()=>{accessOffset=0;byId("access-message").className="notice";loadProviderAccess()});
+byId("access-prev").addEventListener("click",()=>{accessOffset=Math.max(0,accessOffset-accessLimit);loadProviderAccess()});
+byId("access-next").addEventListener("click",()=>{accessOffset+=accessLimit;loadProviderAccess()});
+byId("access-limit").addEventListener("change",()=>{accessOffset=0;loadProviderAccess()});
 byId("policy-apply").addEventListener("click",()=>{policyOffset=0;byId("policy-message").className="notice";loadPolicies()});
 byId("policy-prev").addEventListener("click",()=>{policyOffset=Math.max(0,policyOffset-policyLimit);loadPolicies()});
 byId("policy-next").addEventListener("click",()=>{policyOffset+=policyLimit;loadPolicies()});
@@ -340,6 +410,7 @@ byId("policy-limit").addEventListener("change",()=>{policyOffset=0;loadPolicies(
 byId("poll-apply").addEventListener("click",()=>{pollOffset=0;byId("poll-message").className="notice";loadPolls()});
 byId("poll-prev").addEventListener("click",()=>{pollOffset=Math.max(0,pollOffset-pollLimit);loadPolls()});
 byId("poll-next").addEventListener("click",()=>{pollOffset+=pollLimit;loadPolls()});
+loadProviderAccess();
 loadPolicies();
 loadPolls();
 loadIngestion();
