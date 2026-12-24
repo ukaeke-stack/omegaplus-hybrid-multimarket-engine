@@ -268,7 +268,7 @@ async function loadIncidentHistory(){
     }
    }
   }
-  byId("incident-history").textContent=lines.join("\\n");
+  byId("incident-history").textContent=lines.join("\n");
  }catch(error){setText("incident-history","Unable to load incident history: "+error.message)}
 }
 let pollOffset=0,pollLimit=25;
