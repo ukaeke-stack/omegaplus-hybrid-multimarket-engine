@@ -63,7 +63,7 @@ h2{font-size:16px;margin:0 0 13px}.chips{display:flex;flex-wrap:wrap;gap:8px}.ch
 <div><button id="ingestion-apply">Refresh runs</button></div>
 </div>
 <p id="ingestion-message" class="notice" role="status" aria-live="polite">Checking persisted ingestion events…</p>
-<div class="table-wrap"><table><thead><tr><th>Run ID</th><th>Sport</th><th>Source</th><th>Status</th><th>Latest event (UTC)</th><th>Activity freshness</th><th>Age (s)</th><th>Received</th><th>Parsed</th><th>Accepted</th><th>Rejected</th><th>Quarantined</th><th>Events</th></tr></thead><tbody id="ingestion-rows"><tr><td colspan="11" class="muted">Waiting for ingestion event store…</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>Run ID</th><th>Sport</th><th>Source</th><th>Status</th><th>Latest event (UTC)</th><th>Activity freshness</th><th>Age (s)</th><th>Received</th><th>Parsed</th><th>Accepted</th><th>Rejected</th><th>Quarantined</th><th>Events</th></tr></thead><tbody id="ingestion-rows"><tr><td colspan="13" class="muted">Waiting for ingestion event store…</td></tr></tbody></table></div>
 <div class="pagination"><span id="ingestion-page-label" class="muted">Page —</span><div><button class="secondary" id="ingestion-prev">Previous</button> <button id="ingestion-next">Next</button></div></div>
 <p class="notice">This panel displays persisted ingestion events only. “Running” means the latest stored event is started/progress; freshness measures event recency only and does not prove worker liveness, provider connectivity, complete fixture coverage or prediction readiness.</p>
 </section>
@@ -141,7 +141,8 @@ async function loadIngestion(){
    for(let i=0;i<values.length;i++){
     const td=document.createElement("td");td.textContent=String(values[i]);
     if(i===0)td.className="run-id";
-    if(i===3)td.className=item.status==="completed"?"good":item.status==="failed"?"error":"status";\n    if(i===5)td.className=item.activity_freshness||"status";
+    if(i===3)td.className=item.status==="completed"?"good":item.status==="failed"?"error":"status";
+    if(i===5)td.className=item.activity_freshness||"status";
     tr.append(td);
    }
    body.append(tr);
