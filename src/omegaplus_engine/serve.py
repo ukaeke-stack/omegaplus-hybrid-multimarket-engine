@@ -23,6 +23,7 @@ from omegaplus_engine.data.competition_registry_store import CompetitionRegistry
 from omegaplus_engine.operations.freshness_policy_store import FreshnessPolicyStore
 from omegaplus_engine.operations.provider_access import ProviderAccessEvidenceStore
 from omegaplus_engine.operations.provider_polling_read import ProviderPollingReadStore
+from omegaplus_engine.operations.worker_heartbeat import WorkerHeartbeatStore
 from omegaplus_engine.operations.ingestion import IngestionEventStore
 from omegaplus_engine.operations.result_poll_read_model import ResultPollReadStore
 
@@ -439,6 +440,55 @@ def create_app(
                 return _json_response(
                     start_response, "503 Service Unavailable",
                     {"error": "provider_polling_database_unavailable"},
+                )
+            return _json_response(start_response, "200 OK", payload)
+
+        if path == "/api/v1/admin/worker-heartbeats":
+            database = settings.get("OMEGAPLUS_SCHEDULER_DB", "")
+            if not database:
+                return _json_response(
+                    start_response, "503 Service Unavailable",
+                    {"error": "worker_heartbeat_database_not_configured"},
+                )
+            try:
+                query = parse_qs(
+                    str(wsgi_environ.get("QUERY_STRING", "")),
+                    keep_blank_values=True,
+                    strict_parsing=True,
+                )
+                allowed = {
+                    "worker_name", "limit", "offset",
+                    "freshness_threshold_seconds",
+                }
+                if set(query) - allowed or any(len(values) != 1 for values in query.values()):
+                    raise ValueError("unsupported or repeated query parameter")
+                if any(not values[0].strip() for values in query.values()):
+                    raise ValueError("query values must be non-empty")
+                limit = int(query.get("limit", ["100"])[0])
+                offset = int(query.get("offset", ["0"])[0])
+                freshness_threshold = int(
+                    query.get("freshness_threshold_seconds", ["90"])[0]
+                )
+                store = WorkerHeartbeatStore(database, read_only=True)
+                try:
+                    payload = store.snapshot(
+                        worker_name=query.get("worker_name", [None])[0],
+                        limit=limit,
+                        offset=offset,
+                        freshness_threshold_seconds=freshness_threshold,
+                        as_of_utc=datetime.now(timezone.utc),
+                    )
+                finally:
+                    store.close()
+            except (ValueError, TypeError):
+                return _json_response(
+                    start_response, "400 Bad Request",
+                    {"error": "invalid_worker_heartbeat_query"},
+                )
+            except (OSError, sqlite3.Error):
+                return _json_response(
+                    start_response, "503 Service Unavailable",
+                    {"error": "worker_heartbeat_database_unavailable"},
                 )
             return _json_response(start_response, "200 OK", payload)
 
