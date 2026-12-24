@@ -263,3 +263,57 @@ def test_collector_status_rejects_missing_required_identity_fields():
                        headers={"X-Account-ID": "acct-1"})
     assert response.status_code == 502
     store.close()
+
+
+
+def test_status_timestamp_fields_must_be_utc_not_merely_timezone_aware():
+    app, store = client_for(
+        make_principal(Role.DATA_ADMIN),
+        provider_status_resolver=lambda account: [{
+            "provider_id": "feed-a",
+            "name": "Feed A",
+            "lifecycle": "approved",
+            "decision": "approved",
+            "health": "unknown",
+            "last_success_at_utc": "2026-12-21T07:00:00+02:00",
+        }],
+    )
+    response = request(app, "GET", "/v1/admin/providers/status",
+                       headers={"X-Account-ID": "acct-1"})
+    assert response.status_code == 502
+    store.close()
+
+
+def test_collector_completion_cannot_precede_its_start():
+    app, store = client_for(
+        make_principal(Role.OPERATIONS_ADMIN),
+        collector_status_resolver=lambda account: [{
+            "collector_id": "fixture-worker",
+            "status": "idle",
+            "last_started_at_utc": "2026-12-21T08:00:00Z",
+            "last_completed_at_utc": "2026-12-21T07:59:59Z",
+        }],
+    )
+    response = request(app, "GET", "/v1/admin/collectors/status",
+                       headers={"X-Account-ID": "acct-1"})
+    assert response.status_code == 502
+    store.close()
+
+
+def test_valid_utc_collector_timestamps_are_returned_in_canonical_z_form():
+    app, store = client_for(
+        make_principal(Role.OPERATIONS_ADMIN),
+        collector_status_resolver=lambda account: [{
+            "collector_id": "fixture-worker",
+            "status": "idle",
+            "last_started_at_utc": "2026-12-21T08:00:00+00:00",
+            "last_completed_at_utc": "2026-12-21T08:05:00Z",
+        }],
+    )
+    response = request(app, "GET", "/v1/admin/collectors/status",
+                       headers={"X-Account-ID": "acct-1"})
+    assert response.status_code == 200
+    row = response.json()["data"]["collectors"][0]
+    assert row["last_started_at_utc"] == "2026-12-21T08:00:00Z"
+    assert row["last_completed_at_utc"] == "2026-12-21T08:05:00Z"
+    store.close()
