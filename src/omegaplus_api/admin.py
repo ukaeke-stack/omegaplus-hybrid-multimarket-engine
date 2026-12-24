@@ -84,14 +84,29 @@ def _safe_status_rows(
                         raise HTTPException(
                             status_code=502, detail="invalid_status_source_response"
                         ) from None
-                    if parsed.tzinfo is None or parsed.utcoffset() is None:
+                    if (
+                        parsed.tzinfo is None or parsed.utcoffset() is None
+                        or parsed.utcoffset().total_seconds() != 0
+                    ):
                         raise HTTPException(status_code=502, detail="invalid_status_source_response")
+                    safe[key] = parsed
             elif key in integer_fields:
                 if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                     raise HTTPException(status_code=502, detail="invalid_status_source_response")
             else:
                 raise HTTPException(status_code=502, detail="invalid_status_source_response")
             safe[key] = value
+        if (
+            "last_started_at_utc" in safe
+            and "last_completed_at_utc" in safe
+            and isinstance(safe["last_started_at_utc"], datetime)
+            and isinstance(safe["last_completed_at_utc"], datetime)
+            and safe["last_completed_at_utc"] < safe["last_started_at_utc"]
+        ):
+            raise HTTPException(status_code=502, detail="invalid_status_source_response")
+        for key, value in tuple(safe.items()):
+            if isinstance(value, datetime):
+                safe[key] = value.isoformat().replace("+00:00", "Z")
         safe_rows.append(safe)
     return safe_rows
 
