@@ -19,6 +19,7 @@ from wsgiref.simple_server import make_server
 from omegaplus_engine.admin_console import render_competition_admin_console
 from omegaplus_engine.data.competition_coverage_admin import CompetitionCoverageAdminService
 from omegaplus_engine.data.competition_registry_store import CompetitionRegistryStore
+from omegaplus_engine.operations.ingestion import IngestionEventStore
 
 
 StartResponse = Callable[[str, list[tuple[str, str]]], object]
@@ -195,6 +196,58 @@ def create_app(
                 return _json_response(
                     start_response, "503 Service Unavailable",
                     {"error": "competition_registry_unavailable"},
+                )
+            return _json_response(start_response, "200 OK", payload)
+
+        if path == "/api/v1/admin/ingestion-runs":
+            database = settings.get("OMEGAPLUS_INGESTION_EVENTS_DB", "")
+            if not database:
+                return _json_response(
+                    start_response, "503 Service Unavailable",
+                    {"error": "ingestion_event_store_not_configured"},
+                )
+            try:
+                query = parse_qs(
+                    str(wsgi_environ.get("QUERY_STRING", "")),
+                    keep_blank_values=True,
+                    strict_parsing=True,
+                )
+                allowed = {"run_id", "sport_id", "source", "limit", "offset"}
+                if set(query) - allowed or any(len(values) != 1 for values in query.values()):
+                    raise ValueError("unsupported or repeated query parameter")
+                if any(not values[0].strip() for values in query.values()):
+                    raise ValueError("query values must be non-empty")
+                store = IngestionEventStore(database, read_only=True)
+                try:
+                    if "run_id" in query:
+                        if len(query) != 1:
+                            raise ValueError("run_id cannot be combined with list filters")
+                        payload = store.get_run(query["run_id"][0])
+                        if payload is None:
+                            return _json_response(
+                                start_response, "404 Not Found",
+                                {"error": "ingestion_run_not_found"},
+                            )
+                    else:
+                        limit = int(query.get("limit", ["100"])[0])
+                        offset = int(query.get("offset", ["0"])[0])
+                        payload = store.list_runs(
+                            sport_id=query.get("sport_id", [None])[0],
+                            source=query.get("source", [None])[0],
+                            limit=limit,
+                            offset=offset,
+                        )
+                finally:
+                    store.close()
+            except (ValueError, TypeError):
+                return _json_response(
+                    start_response, "400 Bad Request",
+                    {"error": "invalid_ingestion_runs_query"},
+                )
+            except (OSError, sqlite3.Error):
+                return _json_response(
+                    start_response, "503 Service Unavailable",
+                    {"error": "ingestion_event_store_unavailable"},
                 )
             return _json_response(start_response, "200 OK", payload)
 
