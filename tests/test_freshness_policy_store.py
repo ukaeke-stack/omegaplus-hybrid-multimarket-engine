@@ -222,6 +222,11 @@ def test_policy_content_tampering_is_detected_by_fingerprint_on_read(tmp_path):
         "UPDATE freshness_policies SET freshness_seconds=999 WHERE policy_id=? AND version=?",
         (policy.policy_id, policy.version),
     )
+    connection.execute("""
+        CREATE TRIGGER freshness_policies_no_update
+        BEFORE UPDATE ON freshness_policies
+        BEGIN SELECT RAISE(ABORT, 'freshness policy versions are immutable'); END
+    """)
     connection.commit()
     connection.close()
 
