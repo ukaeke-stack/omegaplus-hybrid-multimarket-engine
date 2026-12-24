@@ -207,3 +207,34 @@ def test_read_only_store_rejects_incompatible_existing_schema_without_mutation(t
         FreshnessPolicyStore(path, read_only=True)
 
     assert path.read_bytes() == before
+
+
+def test_policy_content_tampering_is_detected_by_fingerprint_on_read(tmp_path):
+    path = tmp_path / "tampered-policies.sqlite"
+    writer = FreshnessPolicyStore(path)
+    policy = make_policy()
+    writer.register(policy)
+    writer.close()
+
+    connection = sqlite3.connect(path)
+    connection.execute("DROP TRIGGER freshness_policies_no_update")
+    connection.execute(
+        "UPDATE freshness_policies SET freshness_seconds=999 WHERE policy_id=? AND version=?",
+        (policy.policy_id, policy.version),
+    )
+    connection.commit()
+    connection.close()
+
+    reader = FreshnessPolicyStore(path, read_only=True)
+    try:
+        with pytest.raises(sqlite3.IntegrityError, match="fingerprint"):
+            reader.list_policies()
+        with pytest.raises(sqlite3.IntegrityError, match="fingerprint"):
+            reader.resolve(
+                source=policy.source,
+                operation=policy.operation,
+                scope=SCOPE,
+                at_utc=NOW,
+            )
+    finally:
+        reader.close()
