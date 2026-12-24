@@ -20,6 +20,7 @@ from omegaplus_engine.admin_console import render_competition_admin_console
 from omegaplus_engine.data.competition_coverage_admin import CompetitionCoverageAdminService
 from omegaplus_engine.data.competition_registry_store import CompetitionRegistryStore
 from omegaplus_engine.operations.ingestion import IngestionEventStore
+from omegaplus_engine.operations.incidents import IncidentEventStore
 from omegaplus_engine.operations.result_poll_read_model import ResultPollReadStore
 
 
@@ -304,6 +305,63 @@ def create_app(
                 return _json_response(
                     start_response, "503 Service Unavailable",
                     {"error": "result_poll_ledger_unavailable"},
+                )
+            return _json_response(start_response, "200 OK", payload)
+
+        if path == "/api/v1/admin/incidents":
+            database = settings.get("OMEGAPLUS_INCIDENT_EVENTS_DB", "")
+            if not database:
+                return _json_response(
+                    start_response, "503 Service Unavailable",
+                    {"error": "incident_event_store_not_configured"},
+                )
+            try:
+                query = parse_qs(
+                    str(wsgi_environ.get("QUERY_STRING", "")),
+                    keep_blank_values=True,
+                    strict_parsing=True,
+                )
+                allowed = {
+                    "incident_id", "status", "severity", "category", "source",
+                    "limit", "offset",
+                }
+                if set(query) - allowed or any(len(values) != 1 for values in query.values()):
+                    raise ValueError("unsupported or repeated query parameter")
+                if any(not values[0].strip() for values in query.values()):
+                    raise ValueError("query values must be non-empty")
+                store = IncidentEventStore(database, read_only=True)
+                try:
+                    if "incident_id" in query:
+                        if set(query) != {"incident_id"}:
+                            raise ValueError("incident_id cannot be combined with list filters")
+                        payload = store.get_incident(query["incident_id"][0])
+                        if payload is None:
+                            return _json_response(
+                                start_response, "404 Not Found",
+                                {"error": "incident_not_found"},
+                            )
+                    else:
+                        limit = int(query.get("limit", ["50"])[0])
+                        offset = int(query.get("offset", ["0"])[0])
+                        payload = store.list_incidents(
+                            status=query.get("status", [None])[0],
+                            severity=query.get("severity", [None])[0],
+                            category=query.get("category", [None])[0],
+                            source=query.get("source", [None])[0],
+                            limit=limit,
+                            offset=offset,
+                        )
+                finally:
+                    store.close()
+            except (ValueError, TypeError):
+                return _json_response(
+                    start_response, "400 Bad Request",
+                    {"error": "invalid_incidents_query"},
+                )
+            except (OSError, sqlite3.Error):
+                return _json_response(
+                    start_response, "503 Service Unavailable",
+                    {"error": "incident_event_store_unavailable"},
                 )
             return _json_response(start_response, "200 OK", payload)
 
