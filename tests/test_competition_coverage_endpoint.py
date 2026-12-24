@@ -201,6 +201,14 @@ def test_admin_console_renders_nonce_protected_ui_and_same_origin_api():
     assert "/api/v1/admin/competition-coverage?" in html
     assert "/api/v1/admin/competition-registry-health" in html
     assert "/api/v1/admin/ingestion-runs?" in html
+    assert "/api/v1/admin/result-poll-attempts?" in html
+    assert "Result-poll evidence ledger" in html
+    assert "poll-state" in html
+    assert "poll-interval" in html
+    assert "Logical attempt key" in html
+    assert "Invalid or unapproved provenance" in html
+    assert "item.raw_payload||" not in html
+    assert "first observed completed response is only an upper bound" in html
     assert "Fixture ingestion runs" in html
     assert "ingestion-rows" in html
     assert "persisted ingestion events only" in html
@@ -352,6 +360,21 @@ def test_registry_health_endpoint_does_not_create_missing_database(tmp_path):
 
 
 
+def test_admin_console_exposes_result_poll_evidence_panel_and_interpretation_boundary():
+    html = render_competition_admin_console("test-nonce")
+    assert "Result-poll evidence ledger" in html
+    assert 'id="poll-provider"' in html
+    assert 'id="poll-fixture"' in html
+    assert 'id="poll-canonical"' in html
+    assert 'id="poll-state"' in html
+    assert 'id="poll-kind"' in html
+    assert 'id="poll-rows"' in html
+    assert 'credentials:"same-origin"' in html
+    assert "provider publication time" in html
+    assert "Historical backfill records are not used" in html
+    assert "No authoritative result-poll evidence is currently available." in html
+
+
 def test_admin_console_exposes_ingestion_activity_freshness_columns_and_threshold():
     html = render_competition_admin_console("test-nonce")
     assert "Activity freshness" in html
@@ -361,3 +384,15 @@ def test_admin_console_exposes_ingestion_activity_freshness_columns_and_threshol
     assert "event recency only" in html
     assert r';\n    if(i===5)' not in html
     assert '<td colspan="13" class="muted">Waiting for ingestion event store…</td>' in html
+
+
+
+def test_result_poll_table_empty_states_span_all_fourteen_columns():
+    html = render_competition_admin_console("test-nonce")
+    poll_section = html.split('<section class="panel" aria-label="Result-poll evidence">', 1)[1]
+    poll_section = poll_section.split('<section class="metrics"', 1)[0]
+
+    assert poll_section.count("<th>") == 14
+    assert '<td colspan="14" class="muted">Waiting for result-poll evidence store…</td>' in poll_section
+    assert 'td.colSpan=14;td.className="muted";td.textContent="No persisted result-poll attempts match these filters."' in html
+    assert 'td.colSpan=14;td.className="muted";td.textContent="No authoritative result-poll evidence is currently available."' in html
