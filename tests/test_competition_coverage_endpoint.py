@@ -390,7 +390,7 @@ def test_admin_console_exposes_ingestion_activity_freshness_columns_and_threshol
 def test_result_poll_table_empty_states_span_all_fourteen_columns():
     html = render_competition_admin_console("test-nonce")
     poll_section = html.split('<section class="panel" aria-label="Result-poll evidence">', 1)[1]
-    poll_section = poll_section.split('<section class="metrics"', 1)[0]
+    poll_section = poll_section.split('<section class="panel" aria-label="Operational incident ledger">', 1)[0]
 
     assert poll_section.count("<th>") == 14
     assert '<td colspan="14" class="muted">Waiting for result-poll evidence store…</td>' in poll_section
@@ -411,8 +411,10 @@ def test_admin_console_exposes_incident_operations_panel_and_read_only_interpret
     assert 'credentials:"same-origin"' in html
     assert "operator/integration-supplied incident records" in html
     assert "does not page responders or alter incident records" in html
-    assert "textContent=event.summary" in html
-    assert "textContent=event.actor" in html
+    assert 'style="margin-top:' not in html
+    assert "article.style.margin" not in html
+    assert 'summary.textContent=event.summary' in html
+    assert 'details.textContent="Actor: "+event.actor' in html
 
 
 def test_admin_console_incident_table_empty_states_span_all_nine_columns():
