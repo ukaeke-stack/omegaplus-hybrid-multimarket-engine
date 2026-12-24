@@ -472,6 +472,7 @@ def test_admin_console_renders_worker_process_heartbeat_panel():
     assert 'id="heartbeat-threshold"' in html
     assert 'id="heartbeat-rows"' in html
     assert 'fetch("/api/v1/admin/worker-heartbeats?' in html
+    assert "does not prove the supervisor main loop is progressing" in html
     assert "does not prove child task completion" in html
     assert "not definitive proof that the process is dead" in html
 
