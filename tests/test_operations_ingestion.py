@@ -84,8 +84,8 @@ def test_source_and_scope_are_immutable_within_a_run():
 @pytest.mark.parametrize(
     "updates",
     [
-        {"records_received": 10, "records_parsed": 5},
-        {"records_received": 9, "records_parsed": 6},
+        {"records_received": 4, "records_parsed": 5},
+        {"records_received": 9, "records_parsed": 6, "records_accepted": 7},
         {"records_received": 10, "records_parsed": 8, "records_accepted": 7,
          "records_rejected": 2},
     ],
