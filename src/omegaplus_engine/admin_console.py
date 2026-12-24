@@ -141,7 +141,7 @@ h2{font-size:16px;margin:0 0 13px}.chips{display:flex;flex-wrap:wrap;gap:8px}.ch
 <p id="heartbeat-message" class="notice" role="status" aria-live="polite">Checking persisted worker process heartbeats…</p>
 <div class="table-wrap"><table><thead><tr><th>Worker</th><th>Instance ID</th><th>Lifecycle status</th><th>Freshness</th><th>Heartbeat age (s)</th><th>Last heartbeat (UTC)</th><th>Started (UTC)</th><th>Interval (s)</th><th>Events</th><th>Configuration</th><th>Timestamp order anomaly</th></tr></thead><tbody id="heartbeat-rows"><tr><td colspan="11" class="muted">Waiting for worker heartbeat store…</td></tr></tbody></table></div>
 <div class="pagination"><span id="heartbeat-page-label" class="muted">Page —</span><div><button class="secondary" id="heartbeat-prev">Previous</button> <button id="heartbeat-next">Next</button></div></div>
-<p class="notice">This is a process-level heartbeat emitted by the data-acquisition supervisor. Fresh means a recent heartbeat was persisted; it does not prove child task completion, provider connectivity, data completeness or prediction readiness. Stale means no recent heartbeat was observed, not definitive proof that the process is dead.</p>
+<p class="notice">This is a process-level heartbeat emitted by the data-acquisition supervisor. Fresh means a recent heartbeat was persisted; it does not prove the supervisor main loop is progressing, child task completion, provider connectivity, data completeness or prediction readiness. Stale means no recent heartbeat was observed, not definitive proof that the process is dead.</p>
 </section>
 <section class="metrics" aria-label="Summary metrics">
 <div class="metric"><span>Matching competitions</span><strong id="total">—</strong></div>
