@@ -340,6 +340,48 @@ def create_app(
                                 start_response, "404 Not Found",
                                 {"error": "incident_not_found"},
                             )
+                        poll_database = settings.get("OMEGAPLUS_RESULT_POLL_LEDGER_DB", "")
+                        for event in payload.get("events", []):
+                            links = []
+                            for reference in event.get("evidence_refs", []):
+                                prefix, separator, poll_id = reference.partition(":")
+                                if prefix != "result-poll" or not separator or not poll_id:
+                                    links.append({
+                                        "reference": reference,
+                                        "source": "unsupported",
+                                        "status": "unresolved",
+                                        "evidence": None,
+                                    })
+                                    continue
+                                if not poll_database:
+                                    links.append({
+                                        "reference": reference,
+                                        "source": "result_poll",
+                                        "status": "source_not_configured",
+                                        "evidence": None,
+                                    })
+                                    continue
+                                try:
+                                    poll_store = ResultPollReadStore(poll_database)
+                                    try:
+                                        attempt = poll_store.get_attempt(poll_id)
+                                    finally:
+                                        poll_store.close()
+                                except (OSError, sqlite3.Error, ValueError):
+                                    links.append({
+                                        "reference": reference,
+                                        "source": "result_poll",
+                                        "status": "source_unavailable",
+                                        "evidence": None,
+                                    })
+                                else:
+                                    links.append({
+                                        "reference": reference,
+                                        "source": "result_poll",
+                                        "status": "resolved" if attempt is not None else "not_found",
+                                        "evidence": attempt,
+                                    })
+                            event["evidence_links"] = links
                     else:
                         limit = int(query.get("limit", ["50"])[0])
                         offset = int(query.get("offset", ["0"])[0])
