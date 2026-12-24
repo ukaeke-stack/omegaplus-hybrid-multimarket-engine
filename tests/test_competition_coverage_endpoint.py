@@ -396,3 +396,18 @@ def test_result_poll_table_empty_states_span_all_fourteen_columns():
     assert '<td colspan="14" class="muted">Waiting for result-poll evidence store…</td>' in poll_section
     assert 'td.colSpan=14;td.className="muted";td.textContent="No persisted result-poll attempts match these filters."' in html
     assert 'td.colSpan=14;td.className="muted";td.textContent="No authoritative result-poll evidence is currently available."' in html
+
+
+def test_admin_console_exposes_operational_incident_ledger_and_detail_history():
+    html = render_competition_admin_console("test-nonce")
+    assert "Operational incident ledger" in html
+    for element_id in (
+        "incident-status", "incident-severity", "incident-category",
+        "incident-source", "incident-limit", "incident-id", "incident-rows",
+        "incident-history", "incident-prev", "incident-next",
+    ):
+        assert f'id="{element_id}"' in html
+    assert 'fetch("/api/v1/admin/incidents?"' in html
+    assert 'credentials:"same-origin"' in html
+    assert "not automatically detected incidents" in html
+    assert "immutable event history" in html
