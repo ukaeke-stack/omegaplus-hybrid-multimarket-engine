@@ -1,0 +1,156 @@
+from datetime import datetime, timedelta, timezone
+import sqlite3
+import pytest
+
+from omegaplus_engine.operations.freshness_policy import FreshnessPolicy
+from omegaplus_engine.operations.freshness_policy_store import FreshnessPolicyStore
+
+NOW = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
+SCOPE = {"sport_id": "football", "provider_id": "provider-a"}
+
+
+def make_policy(**changes):
+    values = {
+        "policy_id": "provider-a-fixture-poll",
+        "version": 1,
+        "source": "provider-a-poller",
+        "operation": "fixture_poll",
+        "scope": SCOPE,
+        "freshness_seconds": 420,
+        "valid_from_utc": NOW - timedelta(days=1),
+        "evidence_ref": "measurement:cadence-1",
+    }
+    values.update(changes)
+    return FreshnessPolicy(**values)
+
+
+def test_register_and_resolve_policy(tmp_path):
+    path = tmp_path / "policies.sqlite"
+    store = FreshnessPolicyStore(path)
+    policy = make_policy()
+    assert store.register(policy) is True
+    resolved = store.resolve(
+        source=policy.source, operation=policy.operation,
+        scope=SCOPE, at_utc=NOW,
+    )
+    assert resolved == policy
+    store.close()
+
+
+def test_exact_replay_is_idempotent_across_restart(tmp_path):
+    path = tmp_path / "policies.sqlite"
+    policy = make_policy()
+    first = FreshnessPolicyStore(path)
+    assert first.register(policy) is True
+    first.close()
+    second = FreshnessPolicyStore(path)
+    assert second.register(policy) is False
+    assert second.resolve(
+        source=policy.source, operation=policy.operation,
+        scope=SCOPE, at_utc=NOW,
+    ) == policy
+    second.close()
+
+
+def test_conflicting_policy_identity_and_version_fails_closed(tmp_path):
+    store = FreshnessPolicyStore(tmp_path / "policies.sqlite")
+    store.register(make_policy())
+    with pytest.raises(ValueError, match="conflicting content"):
+        store.register(make_policy(freshness_seconds=300))
+    store.close()
+
+
+def test_policy_versions_are_append_only(tmp_path):
+    store = FreshnessPolicyStore(tmp_path / "policies.sqlite")
+    store.register(make_policy())
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        store._db.execute("UPDATE freshness_policies SET freshness_seconds=300")
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        store._db.execute("DELETE FROM freshness_policies")
+    store.close()
+
+
+def test_list_filters_and_pagination(tmp_path):
+    store = FreshnessPolicyStore(tmp_path / "policies.sqlite")
+    store.register(make_policy())
+    store.register(make_policy(policy_id="provider-a-results", operation="result_poll"))
+    page = store.list_policies(source="provider-a-poller", limit=1, offset=0)
+    assert page["total"] == 2
+    assert len(page["items"]) == 1
+    assert page["items"][0]["policy_id"] == "provider-a-fixture-poll"
+    assert store.list_policies(operation="result_poll")["total"] == 1
+    store.close()
+
+
+def test_overlapping_active_policies_are_ambiguous(tmp_path):
+    store = FreshnessPolicyStore(tmp_path / "policies.sqlite")
+    store.register(make_policy())
+    store.register(make_policy(
+        policy_id="second-policy", freshness_seconds=600,
+    ))
+    with pytest.raises(LookupError, match="ambiguous"):
+        store.resolve(
+            source="provider-a-poller", operation="fixture_poll",
+            scope=SCOPE, at_utc=NOW,
+        )
+    store.close()
+
+
+def test_no_implicit_cross_scope_fallback(tmp_path):
+    store = FreshnessPolicyStore(tmp_path / "policies.sqlite")
+    store.register(make_policy())
+    with pytest.raises(LookupError, match="no active"):
+        store.resolve(
+            source="provider-a-poller", operation="fixture_poll",
+            scope={"sport_id": "football"}, at_utc=NOW,
+        )
+    store.close()
+
+
+def test_read_only_store_does_not_create_missing_database(tmp_path):
+    missing = tmp_path / "missing.sqlite"
+    with pytest.raises(FileNotFoundError):
+        FreshnessPolicyStore(missing, read_only=True)
+    assert not missing.exists()
+
+
+def test_read_only_store_rejects_writes_and_preserves_db(tmp_path):
+    path = tmp_path / "policies.sqlite"
+    writer = FreshnessPolicyStore(path)
+    writer.register(make_policy())
+    writer.close()
+    before = path.read_bytes()
+    reader = FreshnessPolicyStore(path, read_only=True)
+    assert reader.list_policies()["total"] == 1
+    with pytest.raises(PermissionError, match="read-only"):
+        reader.register(make_policy(version=2))
+    reader.close()
+    assert path.read_bytes() == before
+
+
+def test_read_only_requires_file_database():
+    with pytest.raises(ValueError, match="file-backed"):
+        FreshnessPolicyStore(":memory:", read_only=True)
+
+
+@pytest.mark.parametrize("limit", [0, -1, True, 1.5, 501])
+def test_list_rejects_invalid_limit(tmp_path, limit):
+    store = FreshnessPolicyStore(tmp_path / "policies.sqlite")
+    with pytest.raises(ValueError, match="limit"):
+        store.list_policies(limit=limit)
+    store.close()
+
+
+@pytest.mark.parametrize("offset", [-1, True, 1.5])
+def test_list_rejects_invalid_offset(tmp_path, offset):
+    store = FreshnessPolicyStore(tmp_path / "policies.sqlite")
+    with pytest.raises(ValueError, match="offset"):
+        store.list_policies(offset=offset)
+    store.close()
+
+
+def test_store_rejects_non_policy(tmp_path):
+    store = FreshnessPolicyStore(tmp_path / "policies.sqlite")
+    with pytest.raises(TypeError, match="FreshnessPolicy"):
+        store.register(object())
+    store.close()
