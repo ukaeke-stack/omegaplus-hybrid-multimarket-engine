@@ -403,4 +403,5 @@ def test_result_poll_admin_ui_requires_provider_before_provider_fixture_filter()
     assert "if(fixture&&!provider){" in html
     assert 'setText("poll-message","Provider ID is required when filtering by provider fixture ID.");' in html
     assert 'byId("poll-message").className="notice poll-error"' in html
-    assert 'byId("poll-message").className="notice poll-error"' in html
+    assert 'byId("poll-message").className="notice";' in html
+    assert html.index("if(fixture&&!provider){") < html.index('fetch("/api/v1/admin/result-poll-attempts?')
