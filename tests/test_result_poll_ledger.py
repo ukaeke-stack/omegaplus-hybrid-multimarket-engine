@@ -434,3 +434,95 @@ def test_execute_poll_rejects_non_datetime_receipt_clock_without_fabricating_eve
             clock=lambda: next(calls), provenance=PROVENANCE,
         )
     assert ledger.attempts("provider-a", "fixture-a") == ()
+
+
+
+def test_logical_attempt_key_deduplicates_duplicate_delivery_after_restart(tmp_path):
+    path = tmp_path / "polls.sqlite"
+    ledger = ResultPollLedger(path)
+    first = ledger.append(
+        provider_id="provider-a", provider_fixture_id="fixture-a",
+        canonical_fixture_id="match-1", request_started_at_utc=BASE,
+        response_received_at_utc=BASE + timedelta(seconds=2),
+        ledger_append_started_at_utc=BASE + timedelta(seconds=3),
+        source_endpoint=ENDPOINT, http_status=200, raw_payload=b'{"state":"completed"}',
+        result_state="completed", provenance=PROVENANCE,
+        logical_attempt_key="collector-run-2026-12-24-fixture-a-attempt-1",
+    )
+    reopened = ResultPollLedger(path)
+    duplicate = reopened.append(
+        provider_id="provider-a", provider_fixture_id="fixture-a",
+        canonical_fixture_id="match-1", request_started_at_utc=BASE + timedelta(seconds=10),
+        response_received_at_utc=BASE + timedelta(seconds=12),
+        ledger_append_started_at_utc=BASE + timedelta(seconds=13),
+        source_endpoint=ENDPOINT, http_status=200, raw_payload=b'{"state":"completed"}',
+        result_state="completed", provenance=PROVENANCE,
+        logical_attempt_key="collector-run-2026-12-24-fixture-a-attempt-1",
+    )
+    assert duplicate == first
+    assert len(reopened.attempts("provider-a", "fixture-a")) == 1
+
+
+def test_logical_attempt_key_reuse_with_conflicting_evidence_is_rejected(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    key = "collector-run-2026-12-24-fixture-a-attempt-2"
+    append(ledger, state="not_settled", minute=0, poll_id=None)
+    ledger.append(
+        provider_id="provider-a", provider_fixture_id="fixture-a",
+        canonical_fixture_id=None, request_started_at_utc=BASE,
+        response_received_at_utc=BASE + timedelta(seconds=2),
+        ledger_append_started_at_utc=BASE + timedelta(seconds=3),
+        source_endpoint=ENDPOINT, http_status=200, raw_payload=b"completed",
+        result_state="completed", provenance=PROVENANCE,
+        logical_attempt_key=key,
+    )
+    with pytest.raises(ValueError, match="conflicting"):
+        ledger.append(
+            provider_id="provider-a", provider_fixture_id="fixture-a",
+            canonical_fixture_id=None, request_started_at_utc=BASE,
+            response_received_at_utc=BASE + timedelta(seconds=2),
+            ledger_append_started_at_utc=BASE + timedelta(seconds=3),
+            source_endpoint=ENDPOINT, http_status=200, raw_payload=b"corrected",
+            result_state="corrected", provenance=PROVENANCE,
+            logical_attempt_key=key,
+        )
+    assert len(ledger.attempts("provider-a", "fixture-a")) == 2
+
+
+def test_distinct_logical_attempt_keys_preserve_repeated_identical_polls(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    ids = []
+    for number in (1, 2):
+        at = BASE + timedelta(minutes=number)
+        ids.append(ledger.append(
+            provider_id="provider-a", provider_fixture_id="fixture-a",
+            canonical_fixture_id=None, request_started_at_utc=at,
+            response_received_at_utc=at + timedelta(seconds=2),
+            ledger_append_started_at_utc=at + timedelta(seconds=3),
+            source_endpoint=ENDPOINT, http_status=200, raw_payload=b'{"state":"unknown"}',
+            result_state="unknown", provenance=PROVENANCE,
+            logical_attempt_key=f"collector-run-fixture-a-attempt-{number}",
+        ))
+    assert ids[0] != ids[1]
+    assert len(ledger.attempts("provider-a", "fixture-a")) == 2
+
+
+def test_concurrent_logical_attempt_delivery_has_one_durable_record(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    key = "scheduler-delivery-fixture-a-2026-12-24T00:00:00Z"
+
+    def write():
+        return ledger.append(
+            provider_id="provider-a", provider_fixture_id="fixture-a",
+            canonical_fixture_id=None, request_started_at_utc=BASE,
+            response_received_at_utc=BASE + timedelta(seconds=2),
+            ledger_append_started_at_utc=BASE + timedelta(seconds=3),
+            source_endpoint=ENDPOINT, http_status=200, raw_payload=b"unknown",
+            result_state="unknown", provenance=PROVENANCE,
+            logical_attempt_key=key,
+        )
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        outcomes = list(pool.map(lambda _: write(), range(4)))
+    assert len(set(outcomes)) == 1
+    assert len(ledger.attempts("provider-a", "fixture-a")) == 1
