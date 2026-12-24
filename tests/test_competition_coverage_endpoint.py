@@ -411,3 +411,10 @@ def test_admin_console_exposes_operational_incident_ledger_and_detail_history():
     assert 'credentials:"same-origin"' in html
     assert "not automatically detected incidents" in html
     assert "immutable event history" in html
+
+
+def test_admin_console_requires_provider_id_for_provider_fixture_filter():
+    html = render_competition_admin_console("test-nonce")
+    assert "if(fixture&&!provider){" in html
+    assert 'setText("poll-message","Provider ID is required when filtering by provider fixture ID.");' in html
+    assert 'byId("poll-message").className="notice poll-error"' in html

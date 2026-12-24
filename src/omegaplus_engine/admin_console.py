@@ -264,6 +264,13 @@ async function loadPolls(){
  const canonical=byId("poll-canonical").value.trim();
  const state=byId("poll-state").value;
  const kind=byId("poll-kind").value;
+ byId("poll-message").className="notice";
+ if(fixture&&!provider){
+  setText("poll-message","Provider ID is required when filtering by provider fixture ID.");
+  byId("poll-message").className="notice poll-error";
+  byId("poll-apply").disabled=false;
+  return;
+ }
  if(provider)params.set("provider_id",provider);
  if(fixture)params.set("provider_fixture_id",fixture);
  if(canonical)params.set("canonical_fixture_id",canonical);
