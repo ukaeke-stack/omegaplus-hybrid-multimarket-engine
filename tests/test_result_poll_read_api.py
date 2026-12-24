@@ -35,11 +35,17 @@ def _seed(path):
         started = BASE + timedelta(seconds=seconds)
         received = started + timedelta(seconds=2)
         appended = received + timedelta(seconds=1)
-        db.execute("""INSERT INTO result_poll_attempts VALUES
-          (?,NULL,3,?,?,?,?,?,?,1000000000,'https://provider.example/results',
-           200,'abc123',?, ?, ?, ?)""",
-          (poll_id,provider,fixture,canonical,started.isoformat(),received.isoformat(),
-           appended.isoformat(),b'{"body":"not exposed"}',state,'{"source":"test"}',kind,
+        db.execute("""INSERT INTO result_poll_attempts (
+          poll_id, logical_attempt_key, schema_version, provider_id, provider_fixture_id,
+          canonical_fixture_id, request_started_at_utc, response_received_at_utc,
+          ledger_append_started_at_utc, transport_elapsed_ns, source_endpoint,
+          http_status, raw_payload_sha256, raw_payload, result_state, provenance_json,
+          collection_kind, error_code
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+          (poll_id,None,3,provider,fixture,canonical,started.isoformat(),
+           received.isoformat(),appended.isoformat(),1000000000,
+           "https://provider.example/results",200,"abc123",b'{"body":"not exposed"}',
+           state,'{"source":"test"}',kind,
            "transport_error" if state=="poll_error" else None))
     db.commit()
     db.close()
@@ -137,5 +143,5 @@ def test_result_poll_endpoint_missing_store_returns_503_without_creation(tmp_pat
     path=tmp_path/"missing.sqlite"
     status,_,body=_request(_app(path),authorization=_auth())
     assert status=="503 Service Unavailable"
-    assert body["error"]=="result_poll_ledger_not_configured"
+    assert body["error"]=="result_poll_ledger_unavailable"
     assert not path.exists()
