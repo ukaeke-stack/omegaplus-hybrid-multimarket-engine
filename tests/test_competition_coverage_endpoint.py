@@ -396,3 +396,26 @@ def test_result_poll_table_empty_states_span_all_fourteen_columns():
     assert '<td colspan="14" class="muted">Waiting for result-poll evidence store…</td>' in poll_section
     assert 'td.colSpan=14;td.className="muted";td.textContent="No persisted result-poll attempts match these filters."' in html
     assert 'td.colSpan=14;td.className="muted";td.textContent="No authoritative result-poll evidence is currently available."' in html
+
+
+def test_admin_console_renders_source_freshness_policy_panel():
+    html = render_competition_admin_console("policy-nonce")
+    assert 'aria-label="Source freshness policies"' in html
+    assert 'id="policy-source"' in html
+    assert 'id="policy-operation"' in html
+    assert 'id="policy-rows"' in html
+    assert 'id="policy-prev"' in html
+    assert 'id="policy-next"' in html
+    assert 'nonce="policy-nonce"' in html
+    assert 'fetch("/api/v1/admin/freshness-policies?' in html
+    assert "No matching policy means no fallback threshold." in html
+    assert "provisional" in html and "approved" in html
+
+
+def test_admin_console_freshness_policy_table_uses_text_content():
+    html = render_competition_admin_console("policy-nonce")
+    policy_script = html.split('async function loadPolicies()', 1)[1]
+    policy_script = policy_script.split('async function load()', 1)[0]
+    assert 'td.textContent=String(values[i]??"—")' in policy_script
+    assert "innerHTML" not in policy_script
+    assert "document.createElement" in policy_script
