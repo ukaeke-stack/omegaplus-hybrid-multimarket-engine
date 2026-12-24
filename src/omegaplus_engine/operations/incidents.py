@@ -327,6 +327,7 @@ class IncidentEventStore:
                 clauses.append(f"{field if field != 'status' else 'resulting_status'} = ?")
                 values.append(value)
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        latest_where = " AND " + " AND ".join(clauses) if clauses else ""
         with self._lock:
             total = self._db.execute(
                 "SELECT COUNT(*) FROM (SELECT incident_id FROM incident_events "
@@ -338,7 +339,7 @@ class IncidentEventStore:
                         PARTITION BY incident_id ORDER BY sequence DESC
                     ) AS rn, resulting_status, severity, category, source
                     FROM incident_events
-                ) AS latest WHERE rn=1""" + where,
+                ) AS latest WHERE rn=1""" + latest_where,
                 values,
             ).fetchone()[0]
             rows = self._db.execute(
@@ -350,7 +351,7 @@ class IncidentEventStore:
                        ) AS rn
                        FROM incident_events
                    ) AS latest
-                   WHERE rn=1""" + where +
+                   WHERE rn=1""" + latest_where +
                 " ORDER BY occurred_at_utc DESC, incident_id LIMIT ? OFFSET ?",
                 [*values, limit, offset],
             ).fetchall()
