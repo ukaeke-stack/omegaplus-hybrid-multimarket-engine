@@ -96,9 +96,9 @@ h2{font-size:16px;margin:0 0 13px}.chips{display:flex;flex-wrap:wrap;gap:8px}.ch
 </div>
 <div id="policy-summary" class="policy-summary"><span class="chip">Waiting for policy registry…</span></div>
 <p id="policy-message" class="notice" role="status" aria-live="polite">Checking persisted freshness policy definitions…</p>
-<div class="table-wrap"><table><thead><tr><th>Policy ID</th><th>Version</th><th>Source</th><th>Operation</th><th>Exact scope</th><th>Threshold (s)</th><th>Valid from (UTC)</th><th>Valid until (UTC)</th><th>Status</th><th>Evidence reference</th><th>Approved by</th><th>Approval reference</th></tr></thead><tbody id="policy-rows"><tr><td colspan="12" class="muted">Waiting for freshness policy store…</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>Policy ID</th><th>Version</th><th>Source</th><th>Operation</th><th>Exact scope</th><th>Threshold (s)</th><th>Valid from (UTC)</th><th>Valid until (UTC)</th><th>Declared status</th><th>Evidence reference</th><th>Approved by</th><th>Approval reference</th></tr></thead><tbody id="policy-rows"><tr><td colspan="12" class="muted">Waiting for freshness policy store…</td></tr></tbody></table></div>
 <div class="pagination"><span id="policy-page-label" class="muted">Page —</span><div><button class="secondary" id="policy-prev">Previous</button> <button id="policy-next">Next</button></div></div>
-<p class="notice">Policies are configuration records, not live provider telemetry or measured health. Provisional thresholds are not approved SLOs. No matching policy means no fallback threshold. This read-only panel does not approve policies or authorize training, serving or publication.</p>
+<p class="notice">Policies are configuration records, not live provider telemetry or measured health. An “approved” value is caller-supplied metadata, not independently authenticated or verified by this registry. Provisional thresholds are not approved SLOs. No matching policy means no fallback threshold. This read-only panel does not approve policies or authorize training, serving or publication.</p>
 </section>
 <section class="metrics" aria-label="Summary metrics">
 <div class="metric"><span>Matching competitions</span><strong id="total">—</strong></div>
@@ -267,13 +267,13 @@ async function loadPolicies(){
   if(!response.ok)throw new Error(data.error||("HTTP "+response.status));
   const items=data.items||[];
   const summary=byId("policy-summary");summary.replaceChildren();
-  for(const [name,value] of [["Matching policies",data.total],["Returned",items.length],["Provisional",items.filter(x=>x.policy_status==="provisional").length],["Approved",items.filter(x=>x.policy_status==="approved").length]]){
+  for(const [name,value] of [["Matching policies",data.total],["Returned",items.length],["Provisional",items.filter(x=>x.policy_status==="provisional").length],["Declared approved",items.filter(x=>x.policy_status==="approved").length]]){
    const chip=document.createElement("span");chip.className="chip";chip.textContent=name+": "+number(value);summary.append(chip);
   }
   const body=byId("policy-rows");body.replaceChildren();
   for(const item of items){
    const tr=document.createElement("tr");
-   const values=[item.policy_id,item.version,item.source,item.operation,JSON.stringify(item.scope),item.freshness_seconds,item.valid_from_utc,item.valid_until_utc||"Open-ended",item.policy_status,item.evidence_ref,item.approved_by||"—",item.approval_ref||"—"];
+   const values=[item.policy_id,item.version,item.source,item.operation,JSON.stringify(item.scope),item.freshness_seconds,item.valid_from_utc,item.valid_until_utc||"Open-ended",(item.policy_status==="approved"?"approved · asserted":"provisional"),item.evidence_ref,item.approved_by||"—",item.approval_ref||"—"];
    for(let i=0;i<values.length;i++){
     const td=document.createElement("td");td.textContent=String(values[i]??"—");
     if(i===0)td.className="run-id";
