@@ -29,6 +29,9 @@ h2{font-size:16px;margin:0 0 13px}.chips{display:flex;flex-wrap:wrap;gap:8px}.ch
 .warning{border-color:#775a2b;background:#2a2115;color:#f3d49b}
 .table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;font-size:13px;white-space:nowrap}th,td{text-align:left;padding:11px 10px;border-bottom:1px solid #263650}th{color:#9aabc3;font-weight:600}td{color:#dce5f1}.status{color:#f2c879}.good{color:#8bd5ad}
 .pagination{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px}.error{color:#ffaaa5}.notice{color:#a9bad2;font-size:12px;margin-top:12px}
+.ingestion-toolbar{display:grid;grid-template-columns:2fr 2fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}
+.run-id{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:#b9c9dd}
+@media(max-width:600px){.ingestion-toolbar{grid-template-columns:1fr 1fr}}
 @media(max-width:900px){.toolbar{grid-template-columns:repeat(3,minmax(0,1fr))}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){.toolbar{grid-template-columns:repeat(2,minmax(0,1fr))}.columns{grid-template-columns:1fr}.pagination{align-items:flex-start;flex-direction:column}}
 </style>
@@ -51,6 +54,19 @@ h2{font-size:16px;margin:0 0 13px}.chips{display:flex;flex-wrap:wrap;gap:8px}.ch
 <div id="registry-health" class="chips"><span class="muted">Checking SQLite integrity and required capabilities…</span></div>
 <p id="registry-health-note" class="notice">Storage diagnostics do not establish provider health, data freshness, production readiness or prediction readiness.</p>
 </section>
+<section class="panel" aria-label="Fixture ingestion runs">
+<h2>Fixture ingestion runs</h2>
+<div class="ingestion-toolbar">
+<label>Sport ID<input id="ingestion-sport" placeholder="e.g. football"></label>
+<label>Source<input id="ingestion-source" placeholder="e.g. api-football-fixtures"></label>
+<label>Rows<select id="ingestion-limit"><option>10</option><option selected>25</option><option>50</option><option>100</option></select></label>
+<div><button id="ingestion-apply">Refresh runs</button></div>
+</div>
+<p id="ingestion-message" class="notice" role="status" aria-live="polite">Checking persisted ingestion events…</p>
+<div class="table-wrap"><table><thead><tr><th>Run ID</th><th>Sport</th><th>Source</th><th>Status</th><th>Latest event (UTC)</th><th>Received</th><th>Parsed</th><th>Accepted</th><th>Rejected</th><th>Quarantined</th><th>Events</th></tr></thead><tbody id="ingestion-rows"><tr><td colspan="11" class="muted">Waiting for ingestion event store…</td></tr></tbody></table></div>
+<div class="pagination"><span id="ingestion-page-label" class="muted">Page —</span><div><button class="secondary" id="ingestion-prev">Previous</button> <button id="ingestion-next">Next</button></div></div>
+<p class="notice">This panel displays persisted ingestion events only. “Running” means the latest stored event is started/progress; it does not prove a worker process is alive, provider connectivity, complete fixture coverage or prediction readiness.</p>
+</section>
 <section class="metrics" aria-label="Summary metrics">
 <div class="metric"><span>Matching competitions</span><strong id="total">—</strong></div>
 <div class="metric"><span>Returned this page</span><strong id="returned">—</strong></div>
@@ -69,6 +85,7 @@ h2{font-size:16px;margin:0 0 13px}.chips{display:flex;flex-wrap:wrap;gap:8px}.ch
 "use strict";
 const byId=id=>document.getElementById(id);
 let offset=0,total=0,limit=50;
+let ingestionOffset=0,ingestionLimit=25;
 const number=n=>Number(n||0).toLocaleString();
 function setText(id,value){byId(id).textContent=value}
 function chips(id,values,warning=false){
@@ -101,6 +118,52 @@ async function loadHealth(){
   root.replaceChildren();const chip=document.createElement("span");chip.className="chip warning";chip.textContent="Health diagnostics unavailable: "+error.message;root.append(chip);
   setText("registry-health-note","Registry storage health could not be established.");
  }
+}
+async function loadIngestion(){
+ ingestionLimit=Number(byId("ingestion-limit").value);
+ const params=new URLSearchParams({limit:String(ingestionLimit),offset:String(ingestionOffset)});
+ const sport=byId("ingestion-sport").value.trim();
+ const source=byId("ingestion-source").value.trim();
+ if(sport)params.set("sport_id",sport);
+ if(source)params.set("source",source);
+ setText("ingestion-message","Loading persisted ingestion events…");
+ byId("ingestion-apply").disabled=true;
+ try{
+  const response=await fetch("/api/v1/admin/ingestion-runs?"+params.toString(),{method:"GET",credentials:"same-origin",headers:{Accept:"application/json"},cache:"no-store"});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.error||("HTTP "+response.status));
+  const items=data.items||[];
+  const body=byId("ingestion-rows");body.replaceChildren();
+  for(const item of items){
+   const tr=document.createElement("tr");
+   const counters=item.counters||{};
+   const values=[item.run_id,item.scope?.sport_id||"—",item.source,item.status,item.latest_event_at_utc||"—",counters.records_received??0,counters.records_parsed??0,counters.records_accepted??0,counters.records_rejected??0,counters.records_quarantined??0,item.event_count??0];
+   for(let i=0;i<values.length;i++){
+    const td=document.createElement("td");td.textContent=String(values[i]);
+    if(i===0)td.className="run-id";
+    if(i===3)td.className=item.status==="completed"?"good":item.status==="failed"?"error":"status";
+    tr.append(td);
+   }
+   body.append(tr);
+  }
+  if(!items.length){const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=11;td.className="muted";td.textContent="No persisted ingestion runs match these filters.";tr.append(td);body.append(tr)}
+  const total=Number(data.total||0);
+  setText("ingestion-message",number(total)+" persisted ingestion runs. "+number(data.returned)+" returned on this page.");
+  const page=Math.floor(ingestionOffset/ingestionLimit)+1;
+  const pages=Math.max(1,Math.ceil(total/ingestionLimit));
+  setText("ingestion-page-label","Page "+page+" of "+pages+" · full filtered total");
+  byId("ingestion-prev").disabled=ingestionOffset===0;
+  byId("ingestion-next").disabled=ingestionOffset+Number(data.returned||0)>=total;
+ }catch(error){
+  setText("ingestion-message","Ingestion event store unavailable: "+error.message);
+  byId("ingestion-message").className="notice error";
+  const body=byId("ingestion-rows");body.replaceChildren();
+  const tr=document.createElement("tr"),td=document.createElement("td");
+  td.colSpan=11;td.className="muted";td.textContent="No authoritative ingestion run data is currently available.";
+  tr.append(td);body.append(tr);
+  setText("ingestion-page-label","Page —");
+  byId("ingestion-prev").disabled=true;byId("ingestion-next").disabled=true;
+ }finally{byId("ingestion-apply").disabled=false}
 }
 async function load(){
  limit=Number(byId("limit").value);
@@ -135,6 +198,11 @@ byId("apply").addEventListener("click",()=>{offset=0;byId("message").className="
 byId("reset").addEventListener("click",()=>{for(const id of ["sport","country","gender","age","coverage"])byId(id).value="";byId("limit").value="50";offset=0;byId("message").className="notice";load()});
 byId("prev").addEventListener("click",()=>{offset=Math.max(0,offset-limit);load()});
 byId("next").addEventListener("click",()=>{offset+=limit;load()});
+byId("ingestion-apply").addEventListener("click",()=>{ingestionOffset=0;byId("ingestion-message").className="notice";loadIngestion()});
+byId("ingestion-prev").addEventListener("click",()=>{ingestionOffset=Math.max(0,ingestionOffset-ingestionLimit);loadIngestion()});
+byId("ingestion-next").addEventListener("click",()=>{ingestionOffset+=ingestionLimit;loadIngestion()});
+byId("ingestion-limit").addEventListener("change",()=>{ingestionOffset=0;loadIngestion()});
+loadIngestion();
 loadHealth();
 load();
 </script>
