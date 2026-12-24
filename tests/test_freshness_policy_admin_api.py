@@ -142,3 +142,22 @@ def test_freshness_policy_endpoint_supports_pagination(tmp_path):
     assert body["total"] == 2
     assert len(body["items"]) == 1
     assert body["offset"] == 1
+
+
+def test_freshness_policy_endpoint_rejects_incompatible_existing_schema_without_mutation(tmp_path):
+    path = tmp_path / "incompatible.sqlite"
+    import sqlite3
+
+    connection = sqlite3.connect(path)
+    connection.execute(
+        "CREATE TABLE freshness_policies (policy_id TEXT PRIMARY KEY, version INTEGER)"
+    )
+    connection.commit()
+    connection.close()
+    before = path.read_bytes()
+
+    status, _, body = _request(_app(path), authorization=_auth())
+
+    assert status == "503 Service Unavailable"
+    assert body["error"] == "freshness_policy_store_unavailable"
+    assert path.read_bytes() == before
