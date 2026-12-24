@@ -92,24 +92,24 @@ def main() -> int:
             results_result = results_worker.run_once()
             statistics_result = statistics_worker.run_once()
             print(json.dumps({
-            "service": "omegaplus-data-acquisition-worker",
-            "results": {
-                "status": results_result.status,
-                "requested_date": results_result.requested_date,
-                "page": results_result.page,
-                "pages_total": results_result.pages_total,
-                "new": results_result.completed_results_new,
-                "reused": results_result.completed_results_reused,
-                "skipped": results_result.non_final_or_unsettled_skipped,
-                "error_code": results_result.error_code,
-            },
-            "statistics": {
-                "status": statistics_result.status,
-                "fixture_id": statistics_result.fixture_id,
-                "new": statistics_result.observations_new,
-                "reused": statistics_result.observations_reused,
-                "error_code": statistics_result.error_code,
-            },
+                "service": "omegaplus-data-acquisition-worker",
+                "results": {
+                    "status": results_result.status,
+                    "requested_date": results_result.requested_date,
+                    "page": results_result.page,
+                    "pages_total": results_result.pages_total,
+                    "new": results_result.completed_results_new,
+                    "reused": results_result.completed_results_reused,
+                    "skipped": results_result.non_final_or_unsettled_skipped,
+                    "error_code": results_result.error_code,
+                },
+                "statistics": {
+                    "status": statistics_result.status,
+                    "fixture_id": statistics_result.fixture_id,
+                    "new": statistics_result.observations_new,
+                    "reused": statistics_result.observations_reused,
+                    "error_code": statistics_result.error_code,
+                },
             }, sort_keys=True), flush=True)
             stop.wait(sleep_seconds)
         return 0
