@@ -423,3 +423,24 @@ def test_admin_console_freshness_policy_table_uses_text_content():
     assert 'td.textContent=String(values[i]??"—")' in policy_script
     assert "innerHTML" not in policy_script
     assert "document.createElement" in policy_script
+
+
+def test_admin_console_renders_provider_access_evidence_panel():
+    html = render_competition_admin_console("access-nonce")
+    assert 'aria-label="Provider account access evidence"' in html
+    assert 'id="access-provider"' in html
+    assert 'id="access-account"' in html
+    assert 'id="access-capability"' in html
+    assert 'id="access-status"' in html
+    assert 'id="access-rows"' in html
+    assert 'fetch("/api/v1/admin/provider-access-evidence?' in html
+    assert "does not establish data licensing" in html
+    assert "Do not store credentials" in html
+
+
+def test_admin_console_provider_access_table_uses_text_content():
+    html = render_competition_admin_console("access-nonce")
+    access_script = html.split('async function loadProviderAccess()', 1)[1]
+    access_script = access_script.split('async function loadPolicies()', 1)[0]
+    assert 'td.textContent=String(values[i]??"—")' in access_script
+    assert "innerHTML" not in access_script
