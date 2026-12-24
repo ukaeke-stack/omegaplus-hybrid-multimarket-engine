@@ -191,3 +191,19 @@ def test_concurrent_duplicate_registration_is_idempotent(tmp_path):
     finally:
         for writer in writers:
             writer.close()
+
+
+def test_read_only_store_rejects_incompatible_existing_schema_without_mutation(tmp_path):
+    path = tmp_path / "legacy-policies.sqlite"
+    connection = sqlite3.connect(path)
+    connection.execute(
+        "CREATE TABLE freshness_policies (policy_id TEXT PRIMARY KEY, version INTEGER)"
+    )
+    connection.commit()
+    connection.close()
+    before = path.read_bytes()
+
+    with pytest.raises(sqlite3.OperationalError, match="schema is incompatible"):
+        FreshnessPolicyStore(path, read_only=True)
+
+    assert path.read_bytes() == before
