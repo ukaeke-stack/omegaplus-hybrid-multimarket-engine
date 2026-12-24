@@ -21,6 +21,12 @@ SQLite transactions serialize concurrent append attempts. Replaying the same eve
 
 Sequence is the authoritative event ordering. The supplied occurrence timestamp is preserved as evidence and is not claimed to be the database commit time. This component does not make a record proof of provider recovery or data correctness; the referenced evidence must be independently interpreted.
 
+## Authenticated read API
+
+The WSGI runtime exposes `GET /api/v1/admin/incidents` behind the existing admin Basic authentication gate. Configure `OMEGAPLUS_INCIDENT_EVENTS_DB` with the path to an existing incident ledger. The endpoint opens the store in read-only mode; it never creates a missing database or accepts writes.
+
+List filters are `status`, `severity`, `category`, and `source`, with bounded `limit` and `offset` pagination. Supply only `incident_id` to retrieve the complete event history for one incident. Unknown/repeated parameters, blank values, and mixed detail/list queries are rejected. Missing configuration or an unavailable store returns a service-unavailable response; an unknown incident returns not found. Responses use the runtime's no-store and security headers.
+
 ## Security and deployment
 
 Do not put credentials, access tokens, personal data, or secrets in summaries or evidence references. Use stable internal references to restricted evidence stores. The current component is a persistence primitive only: no HTTP endpoint, admin UI, worker integration, automatic incident detection, alerting, or production database activation is included.
