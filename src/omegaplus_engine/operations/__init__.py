@@ -1,5 +1,6 @@
 """Sports Data Operations Centre domain contracts."""
 
+from omegaplus_engine.operations.ingestion import IngestionEventStore, IngestionRunEvent
 from omegaplus_engine.operations.status import (
     OPERATIONAL_STATUSES,
     StatusObservation,
@@ -7,6 +8,8 @@ from omegaplus_engine.operations.status import (
 )
 
 __all__ = [
+    "IngestionEventStore",
+    "IngestionRunEvent",
     "OPERATIONAL_STATUSES",
     "StatusObservation",
     "render_status_observation",
