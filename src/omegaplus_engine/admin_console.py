@@ -252,7 +252,23 @@ async function loadIncidentHistory(){
   const response=await fetch("/api/v1/admin/incidents?"+params.toString(),{method:"GET",credentials:"same-origin",headers:{Accept:"application/json"},cache:"no-store"});
   const data=await response.json();
   if(!response.ok)throw new Error(data.error||("HTTP "+response.status));
-  byId("incident-history").textContent=JSON.stringify(data,null,2);
+  const lines=["Incident: "+String(data.incident_id||incidentId),"Event history: "+String((data.events||[]).length)];
+  for(const event of data.events||[]){
+   lines.push("","["+String(event.sequence??"—")+"] "+String(event.event_type||"event")+" · "+String(event.occurred_at_utc||"timestamp unavailable"));
+   lines.push("  Severity: "+String(event.severity||"—")+" | Category: "+String(event.category||"—")+" | Source: "+String(event.source||"—"));
+   const refs=event.evidence_links||[];
+   if(!refs.length)lines.push("  Evidence: none recorded");
+   for(const link of refs){
+    lines.push("  Evidence reference: "+String(link.reference||"—"));
+    lines.push("  Resolution: "+String(link.status||"unresolved")+" ("+String(link.source||"unknown source")+")");
+    if(link.evidence){
+     const evidence=link.evidence;
+     const fields=["poll_id","event_id","run_id","provider_id","provider_fixture_id","canonical_fixture_id","result_state","event_type","sequence","occurred_at_utc","request_started_at_utc","response_received_at_utc","raw_payload_sha256"];
+     for(const field of fields)if(evidence[field]!==undefined)lines.push("    "+field+": "+String(evidence[field]));
+    }
+   }
+  }
+  byId("incident-history").textContent=lines.join("\\n");
  }catch(error){setText("incident-history","Unable to load incident history: "+error.message)}
 }
 let pollOffset=0,pollLimit=25;
