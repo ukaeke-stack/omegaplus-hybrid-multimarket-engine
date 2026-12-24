@@ -37,6 +37,11 @@ _RESULTING_STATUS = {
 _MAX_SUMMARY_LENGTH = 1000
 _MAX_EVIDENCE_REFS = 20
 _MAX_EVIDENCE_REF_LENGTH = 512
+_MAX_IDENTITY_LENGTH = 256
+_MAX_SCOPE_FIELDS = 20
+_MAX_SCOPE_KEY_LENGTH = 64
+_MAX_SCOPE_VALUE_LENGTH = 256
+_MAX_SCOPE_JSON_LENGTH = 4096
 
 
 def _utc(value: datetime) -> datetime:
@@ -76,6 +81,10 @@ class IncidentEvent:
             value = getattr(self, field)
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{field} must be a non-empty string")
+            if len(value) > _MAX_IDENTITY_LENGTH:
+                raise ValueError(f"{field} exceeds the 256-character limit")
+            if any(ord(char) < 32 for char in value):
+                raise ValueError(f"{field} contains unsupported control characters")
         if not isinstance(self.event_type, str) or self.event_type not in _EVENT_TYPES:
             raise ValueError("unsupported incident event_type")
         if not isinstance(self.severity, str) or self.severity not in _SEVERITIES:
@@ -84,12 +93,19 @@ class IncidentEvent:
             raise ValueError("unsupported incident category")
         if not isinstance(self.scope, Mapping) or not self.scope:
             raise ValueError("scope must be a non-empty mapping")
+        if len(self.scope) > _MAX_SCOPE_FIELDS:
+            raise ValueError("scope exceeds the 20-field limit")
         if any(
             not isinstance(key, str) or not key.strip()
+            or len(key) > _MAX_SCOPE_KEY_LENGTH
             or not isinstance(value, str) or not value.strip()
+            or len(value) > _MAX_SCOPE_VALUE_LENGTH
+            or any(ord(char) < 32 for char in key + value)
             for key, value in self.scope.items()
         ):
-            raise ValueError("scope keys and values must be non-empty strings")
+            raise ValueError("scope keys/values must be bounded non-empty strings without control characters")
+        if len(_json(dict(self.scope)).encode("utf-8")) > _MAX_SCOPE_JSON_LENGTH:
+            raise ValueError("serialized scope exceeds the 4096-byte limit")
         if not isinstance(self.summary, str) or not self.summary.strip():
             raise ValueError("summary must be a non-empty string")
         if len(self.summary) > _MAX_SUMMARY_LENGTH:
@@ -106,6 +122,7 @@ class IncidentEvent:
         if any(
             not isinstance(ref, str) or not ref.strip()
             or len(ref) > _MAX_EVIDENCE_REF_LENGTH
+            or any(ord(char) < 32 for char in ref)
             for ref in refs
         ):
             raise ValueError("evidence references must be non-empty strings of at most 512 characters")
