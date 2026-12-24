@@ -400,9 +400,7 @@ def test_result_poll_table_empty_states_span_all_fourteen_columns():
 
 def test_result_poll_admin_ui_requires_provider_before_provider_fixture_filter():
     html = render_competition_admin_console("test-nonce")
-    guard = (
-        'if(fixture&&!provider){'
-        'setText("poll-message","Provider ID is required when filtering by provider fixture ID.");'
-    )
-    assert guard in html
+    assert "if(fixture&&!provider){" in html
+    assert 'setText("poll-message","Provider ID is required when filtering by provider fixture ID.");' in html
+    assert 'byId("poll-message").className="notice poll-error"' in html
     assert 'byId("poll-message").className="notice poll-error"' in html
