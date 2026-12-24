@@ -31,7 +31,7 @@ h2{font-size:16px;margin:0 0 13px}.chips{display:flex;flex-wrap:wrap;gap:8px}.ch
 .pagination{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px}.error{color:#ffaaa5}.notice{color:#a9bad2;font-size:12px;margin-top:12px}
 .ingestion-toolbar{display:grid;grid-template-columns:2fr 2fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}
 .run-id{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:#b9c9dd}.fresh{color:#8bd5ad}.stale,.clock-skew{color:#f3d49b}.terminal{color:#9aabc3}
-.poll-toolbar{display:grid;grid-template-columns:1.3fr 1.3fr 1.3fr 1fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}.poll-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.poll-error{color:#ffaaa5}.policy-toolbar{display:grid;grid-template-columns:2fr 2fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}.policy-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.access-toolbar{display:grid;grid-template-columns:1.4fr 1.4fr 1.2fr 1.2fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}.access-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.polling-state-toolbar{display:grid;grid-template-columns:2fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}.polling-state-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}@media(max-width:900px){.polling-state-toolbar{grid-template-columns:2fr 1fr}}@media(max-width:600px){.polling-state-toolbar{grid-template-columns:1fr 1fr}}@media(max-width:900px){.access-toolbar{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:600px){.access-toolbar{grid-template-columns:1fr 1fr}}@media(max-width:900px){.policy-toolbar{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){.policy-toolbar{grid-template-columns:1fr 1fr}}
+.poll-toolbar{display:grid;grid-template-columns:1.3fr 1.3fr 1.3fr 1fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}.poll-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.poll-error{color:#ffaaa5}.policy-toolbar{display:grid;grid-template-columns:2fr 2fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}.policy-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.access-toolbar{display:grid;grid-template-columns:1.4fr 1.4fr 1.2fr 1.2fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}.access-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.polling-state-toolbar{display:grid;grid-template-columns:2fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}.polling-state-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.heartbeat-toolbar{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}.heartbeat-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}@media(max-width:900px){.heartbeat-toolbar{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){.heartbeat-toolbar{grid-template-columns:1fr 1fr}}@media(max-width:900px){.polling-state-toolbar{grid-template-columns:2fr 1fr}}@media(max-width:600px){.polling-state-toolbar{grid-template-columns:1fr 1fr}}@media(max-width:900px){.access-toolbar{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:600px){.access-toolbar{grid-template-columns:1fr 1fr}}@media(max-width:900px){.policy-toolbar{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){.policy-toolbar{grid-template-columns:1fr 1fr}}
 @media(max-width:900px){.poll-toolbar{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:600px){.poll-toolbar{grid-template-columns:1fr 1fr}}
 @media(max-width:600px){.ingestion-toolbar{grid-template-columns:1fr 1fr}}
 @media(max-width:900px){.toolbar{grid-template-columns:repeat(3,minmax(0,1fr))}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -128,6 +128,20 @@ h2{font-size:16px;margin:0 0 13px}.chips{display:flex;flex-wrap:wrap;gap:8px}.ch
 <div class="table-wrap"><table><thead><tr><th>Provider</th><th>Lease state</th><th>Schedule state</th><th>Interval (s)</th><th>Next poll (UTC)</th><th>Lease until (UTC)</th><th>Failures</th><th>Last attempt (UTC)</th><th>Attempt age (s)</th><th>Last success (UTC)</th><th>Success age (s)</th><th>Last error</th><th>Quarantine reason</th><th>Events</th><th>Latest event</th></tr></thead><tbody id="polling-state-rows"><tr><td colspan="15" class="muted">Waiting for scheduler database…</td></tr></tbody></table></div>
 <div class="pagination"><span id="polling-state-page-label" class="muted">Page —</span><div><button class="secondary" id="polling-state-prev">Previous</button> <button id="polling-state-next">Next</button></div></div>
 <p class="notice">This is scheduler lease state, not worker-process liveness or provider health. Active leases do not prove work is progressing; expired leases do not prove a worker process is dead. This view never exposes lease tokens and does not renew leases or alter schedules.</p>
+</section>
+<section class="panel" aria-label="Worker process heartbeats">
+<h2>Worker process heartbeats</h2>
+<div class="heartbeat-toolbar">
+<label>Worker name<input id="heartbeat-worker" placeholder="Optional exact worker name"></label>
+<label>Rows<select id="heartbeat-limit"><option>10</option><option selected>25</option><option>50</option><option>100</option><option>200</option></select></label>
+<label>Stale threshold (s)<input id="heartbeat-threshold" type="number" min="1" max="86400" value="90"></label>
+<div><button id="heartbeat-apply">Refresh heartbeats</button></div>
+</div>
+<div id="heartbeat-summary" class="heartbeat-summary"><span class="chip">Waiting for worker heartbeat ledger…</span></div>
+<p id="heartbeat-message" class="notice" role="status" aria-live="polite">Checking persisted worker process heartbeats…</p>
+<div class="table-wrap"><table><thead><tr><th>Worker</th><th>Instance ID</th><th>Lifecycle status</th><th>Freshness</th><th>Heartbeat age (s)</th><th>Last heartbeat (UTC)</th><th>Started (UTC)</th><th>Interval (s)</th><th>Events</th><th>Configuration</th><th>Timestamp order anomaly</th></tr></thead><tbody id="heartbeat-rows"><tr><td colspan="11" class="muted">Waiting for worker heartbeat store…</td></tr></tbody></table></div>
+<div class="pagination"><span id="heartbeat-page-label" class="muted">Page —</span><div><button class="secondary" id="heartbeat-prev">Previous</button> <button id="heartbeat-next">Next</button></div></div>
+<p class="notice">This is a process-level heartbeat emitted by the data-acquisition supervisor. Fresh means a recent heartbeat was persisted; it does not prove child task completion, provider connectivity, data completeness or prediction readiness. Stale means no recent heartbeat was observed, not definitive proof that the process is dead.</p>
 </section>
 <section class="metrics" aria-label="Summary metrics">
 <div class="metric"><span>Matching competitions</span><strong id="total">—</strong></div>
@@ -419,6 +433,51 @@ async function loadProviderPollingState(){
   setText("polling-state-page-label","Page —");byId("polling-state-prev").disabled=true;byId("polling-state-next").disabled=true;
  }finally{byId("polling-state-apply").disabled=false}
 }
+let heartbeatOffset=0,heartbeatLimit=25;
+async function loadWorkerHeartbeats(){
+ heartbeatLimit=Number(byId("heartbeat-limit").value);
+ const threshold=Number(byId("heartbeat-threshold").value);
+ const params=new URLSearchParams({limit:String(heartbeatLimit),offset:String(heartbeatOffset),freshness_threshold_seconds:String(threshold)});
+ const worker=byId("heartbeat-worker").value.trim();
+ if(worker)params.set("worker_name",worker);
+ setText("heartbeat-message","Loading persisted worker process heartbeats…");
+ byId("heartbeat-apply").disabled=true;
+ try{
+  const response=await fetch("/api/v1/admin/worker-heartbeats?"+params.toString(),{method:"GET",credentials:"same-origin",headers:{Accept:"application/json"},cache:"no-store"});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.error||("HTTP "+response.status));
+  const items=data.items||[];
+  const summary=byId("heartbeat-summary");summary.replaceChildren();
+  for(const [name,value] of [["Worker instances",data.total],["Returned",data.returned],...Object.entries(data.freshness_counts_this_page||{})]){
+   const chip=document.createElement("span");chip.className="chip";chip.textContent=name+": "+number(value);summary.append(chip);
+  }
+  const body=byId("heartbeat-rows");body.replaceChildren();
+  for(const item of items){
+   const tr=document.createElement("tr");
+   const values=[item.worker_name,item.instance_id,item.status,item.freshness_state,item.heartbeat_age_seconds,item.heartbeat_at_utc,item.started_at_utc,item.heartbeat_interval_seconds,item.event_count,JSON.stringify(item.configuration),item.timestamp_order_anomaly?"Yes":"No"];
+   for(let i=0;i<values.length;i++){
+    const td=document.createElement("td");td.textContent=String(values[i]??"—");
+    if(i===0||i===1)td.className="run-id";
+    if(i===2)td.className=item.status==="running"?"good":"terminal";
+    if(i===3)td.className=item.freshness_state==="fresh"?"good":item.freshness_state==="stale"||item.freshness_state==="clock_skew"?"status":"terminal";
+    tr.append(td);
+   }
+   body.append(tr);
+  }
+  if(!items.length){const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=11;td.className="muted";td.textContent="No worker heartbeat instances are recorded.";tr.append(td);body.append(tr)}
+  const total=Number(data.total||0),page=Math.floor(heartbeatOffset/heartbeatLimit)+1,pages=Math.max(1,Math.ceil(total/heartbeatLimit));
+  setText("heartbeat-message",number(total)+" worker instances; "+number(items.length)+" returned. Evaluated at "+data.as_of_utc+".");
+  setText("heartbeat-page-label","Page "+page+" of "+pages+" · full filtered total");
+  byId("heartbeat-prev").disabled=heartbeatOffset===0;
+  byId("heartbeat-next").disabled=heartbeatOffset+items.length>=total;
+ }catch(error){
+  setText("heartbeat-message","Worker heartbeat store unavailable: "+error.message);
+  byId("heartbeat-message").className="notice error";
+  const body=byId("heartbeat-rows");body.replaceChildren();
+  const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=11;td.className="muted";td.textContent="No authoritative worker heartbeat records are currently available.";tr.append(td);body.append(tr);
+  setText("heartbeat-page-label","Page —");byId("heartbeat-prev").disabled=true;byId("heartbeat-next").disabled=true;
+ }finally{byId("heartbeat-apply").disabled=false}
+}
 async function load(){
  limit=Number(byId("limit").value);
  const params=new URLSearchParams({...filters(),limit:String(limit),offset:String(offset)});
@@ -456,6 +515,11 @@ byId("ingestion-apply").addEventListener("click",()=>{ingestionOffset=0;byId("in
 byId("ingestion-prev").addEventListener("click",()=>{ingestionOffset=Math.max(0,ingestionOffset-ingestionLimit);loadIngestion()});
 byId("ingestion-next").addEventListener("click",()=>{ingestionOffset+=ingestionLimit;loadIngestion()});
 byId("ingestion-limit").addEventListener("change",()=>{ingestionOffset=0;loadIngestion()});
+byId("heartbeat-apply").addEventListener("click",()=>{heartbeatOffset=0;byId("heartbeat-message").className="notice";loadWorkerHeartbeats()});
+byId("heartbeat-prev").addEventListener("click",()=>{heartbeatOffset=Math.max(0,heartbeatOffset-heartbeatLimit);loadWorkerHeartbeats()});
+byId("heartbeat-next").addEventListener("click",()=>{heartbeatOffset+=heartbeatLimit;loadWorkerHeartbeats()});
+byId("heartbeat-limit").addEventListener("change",()=>{heartbeatOffset=0;loadWorkerHeartbeats()});
+byId("heartbeat-threshold").addEventListener("change",()=>{heartbeatOffset=0;loadWorkerHeartbeats()});
 byId("polling-state-apply").addEventListener("click",()=>{pollingStateOffset=0;byId("polling-state-message").className="notice";loadProviderPollingState()});
 byId("polling-state-prev").addEventListener("click",()=>{pollingStateOffset=Math.max(0,pollingStateOffset-pollingStateLimit);loadProviderPollingState()});
 byId("polling-state-next").addEventListener("click",()=>{pollingStateOffset+=pollingStateLimit;loadProviderPollingState()});
@@ -471,6 +535,7 @@ byId("policy-limit").addEventListener("change",()=>{policyOffset=0;loadPolicies(
 byId("poll-apply").addEventListener("click",()=>{pollOffset=0;byId("poll-message").className="notice";loadPolls()});
 byId("poll-prev").addEventListener("click",()=>{pollOffset=Math.max(0,pollOffset-pollLimit);loadPolls()});
 byId("poll-next").addEventListener("click",()=>{pollOffset+=pollLimit;loadPolls()});
+loadWorkerHeartbeats();
 loadProviderPollingState();
 loadProviderAccess();
 loadPolicies();
