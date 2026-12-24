@@ -409,6 +409,8 @@ def test_admin_console_renders_source_freshness_policy_panel():
     assert 'nonce="policy-nonce"' in html
     assert 'fetch("/api/v1/admin/freshness-policies?' in html
     assert "No matching policy means no fallback threshold." in html
+    assert "not independently authenticated or verified" in html
+    assert "Declared status" in html
     assert "provisional" in html and "approved" in html
 
 
