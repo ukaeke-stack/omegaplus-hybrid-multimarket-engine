@@ -200,3 +200,23 @@ readiness or live-serving permission. No production worker or admin endpoint
 is connected to this primitive yet; the current SQLite implementation is
 single-process/local persistence groundwork, not a multi-instance deployment
 design.
+
+
+### Authenticated ingestion-run read endpoint
+
+The service exposes `GET /api/v1/admin/ingestion-runs` behind the existing
+Basic Authentication boundary. It requires an explicit
+`OMEGAPLUS_INGESTION_EVENTS_DB` path and opens that existing database in
+SQLite `mode=ro`; it does not create a missing database or initialize schema
+during a GET request.
+
+Supported query parameters are `run_id` for one run's ordered event history,
+or `sport_id`, `source`, `limit` and `offset` for a bounded run listing.
+Unknown, repeated, blank or mixed single-run/list parameters are rejected.
+Unknown run IDs return 404; an unconfigured or unavailable store returns 503.
+Responses are no-store and use the common security headers.
+
+This endpoint is a read-only projection of persisted ingestion events. A
+`running` label means the latest recorded event is `started` or `progress`;
+it does not prove that a worker process is alive or that a provider is healthy.
+No browser console panel or production worker writes to this database yet.

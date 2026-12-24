@@ -97,14 +97,35 @@ class IngestionRunEvent:
 
 class IngestionEventStore:
     """SQLite event ledger with immutable rows and transactional run ordering."""
-    def __init__(self, database: str | Path = ":memory:") -> None:
-        self._db = sqlite3.connect(str(database), check_same_thread=False, isolation_level=None)
+    def __init__(
+        self, database: str | Path = ":memory:", *, read_only: bool = False,
+    ) -> None:
+        """Open the event ledger; read-only mode requires an existing file database.
+
+        Read-only connections use SQLite URI mode=ro and skip journal changes and
+        all schema DDL. Missing files are never created by an admin GET request.
+        """
+        self._read_only = read_only
+        if read_only:
+            if str(database) == ":memory:":
+                raise ValueError("read-only mode requires an existing file-backed database")
+            database_path = Path(database).expanduser().resolve()
+            if not database_path.is_file():
+                raise FileNotFoundError(f"ingestion event database does not exist: {database_path}")
+            connection_target = database_path.as_uri() + "?mode=ro"
+        else:
+            connection_target = str(database)
+        self._db = sqlite3.connect(
+            connection_target, uri=read_only, check_same_thread=False,
+            isolation_level=None,
+        )
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA foreign_keys = ON")
-        if str(database) != ":memory:":
+        if not read_only and str(database) != ":memory:":
             self._db.execute("PRAGMA journal_mode = WAL")
         self._lock = threading.RLock()
-        self._db.executescript("""
+        if not read_only:
+            self._db.executescript("""
             CREATE TABLE IF NOT EXISTS ingestion_run_events (
                 event_id TEXT PRIMARY KEY,
                 run_id TEXT NOT NULL,
