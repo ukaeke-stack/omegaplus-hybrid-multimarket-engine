@@ -103,17 +103,48 @@ class FreshnessPolicyStore:
                     BEFORE DELETE ON freshness_policies
                     BEGIN SELECT RAISE(ABORT, 'freshness policy versions are immutable'); END;
             """)
-        columns = {
-            row["name"] for row in self._db.execute(
-                "PRAGMA table_info(freshness_policies)"
+        table_info = self._db.execute(
+            "PRAGMA table_info(freshness_policies)"
+        ).fetchall()
+        columns = {row["name"] for row in table_info}
+        missing = sorted(_REQUIRED_COLUMNS - columns)
+        primary_key = {
+            row["name"]: row["pk"] for row in table_info if row["pk"]
+        }
+        triggers = {
+            row["name"]: row["sql"] or ""
+            for row in self._db.execute(
+                "SELECT name, sql FROM sqlite_master "
+                "WHERE type='trigger' AND tbl_name='freshness_policies'"
             )
         }
-        missing = sorted(_REQUIRED_COLUMNS - columns)
-        if missing:
+        missing_triggers = sorted({
+            "freshness_policies_no_update",
+            "freshness_policies_no_delete",
+        } - set(triggers))
+        if (
+            missing
+            or primary_key != {"policy_id": 1, "version": 2}
+            or missing_triggers
+        ):
+            self._db.close()
+            details = []
+            if missing:
+                details.append("missing columns: " + ", ".join(missing))
+            if primary_key != {"policy_id": 1, "version": 2}:
+                details.append("invalid composite primary key")
+            if missing_triggers:
+                details.append("missing append-only triggers: " + ", ".join(missing_triggers))
+            raise sqlite3.OperationalError(
+                "freshness policy schema is incompatible; " + "; ".join(details)
+            )
+        if (
+            "BEFORE UPDATE ON freshness_policies" not in triggers["freshness_policies_no_update"]
+            or "BEFORE DELETE ON freshness_policies" not in triggers["freshness_policies_no_delete"]
+        ):
             self._db.close()
             raise sqlite3.OperationalError(
-                "freshness policy schema is incompatible; missing columns: "
-                + ", ".join(missing)
+                "freshness policy schema is incompatible; append-only triggers are invalid"
             )
 
     def close(self) -> None:
