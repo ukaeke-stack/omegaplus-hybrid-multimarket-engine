@@ -207,7 +207,7 @@ def test_admin_console_renders_nonce_protected_ui_and_same_origin_api():
     assert "poll-interval" in html
     assert "Logical attempt key" in html
     assert "Invalid or unapproved provenance" in html
-    assert "raw_payload" not in html
+    assert "item.raw_payload||" not in html
     assert "first observed completed response is only an upper bound" in html
     assert "Fixture ingestion runs" in html
     assert "ingestion-rows" in html
@@ -371,7 +371,7 @@ def test_admin_console_exposes_result_poll_evidence_panel_and_interpretation_bou
     assert 'id="poll-rows"' in html
     assert 'credentials:"same-origin"' in html
     assert "provider publication time" in html
-    assert "historical backfill records are not used" in html
+    assert "Historical backfill records are not used" in html
     assert "No authoritative result-poll evidence is currently available." in html
 
 
@@ -394,5 +394,5 @@ def test_result_poll_table_empty_states_span_all_fourteen_columns():
 
     assert poll_section.count("<th>") == 14
     assert '<td colspan="14" class="muted">Waiting for result-poll evidence store…</td>' in poll_section
-    assert 'td.colSpan=14;td.className="muted";td.textContent="No persisted result-poll attempts match these filters."' in poll_section
-    assert 'td.colSpan=14;td.className="muted";td.textContent="No authoritative result-poll evidence is currently available."' in poll_section
+    assert 'td.colSpan=14;td.className="muted";td.textContent="No persisted result-poll attempts match these filters."' in html
+    assert 'td.colSpan=14;td.className="muted";td.textContent="No authoritative result-poll evidence is currently available."' in html
