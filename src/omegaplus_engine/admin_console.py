@@ -218,7 +218,7 @@ async function loadPolls(){
   const body=byId("poll-rows");body.replaceChildren();
   for(const item of data.items||[]){
    const tr=document.createElement("tr");
-   const values=[item.poll_id,item.logical_attempt_key||"—",item.provider_id+" / "+item.provider_fixture_id,item.canonical_fixture_id||"—",item.request_started_at_utc,item.response_received_at_utc,item.ledger_append_started_at_utc,item.transport_elapsed_ns??"—",item.http_status??"—",item.result_state,item.collection_kind,item.raw_payload_sha256||"—",item.error_code||"—",item.provenance_valid===false?"Invalid provenance JSON":JSON.stringify(item.provenance||{})];
+   const values=[item.poll_id,item.logical_attempt_key||"—",item.provider_id+" / "+item.provider_fixture_id,item.canonical_fixture_id||"—",item.request_started_at_utc,item.response_received_at_utc,item.ledger_append_started_at_utc,item.transport_elapsed_ns??"—",item.http_status??"—",item.result_state,item.collection_kind,item.raw_payload_sha256||"—",item.error_code||"—",item.provenance_valid===false?"Invalid or unapproved provenance":JSON.stringify(item.provenance||{})];
    for(let i=0;i<values.length;i++){const td=document.createElement("td");td.textContent=String(values[i]??"—");if(i===0||i===1)td.className="run-id";if(i===9)td.className=item.result_state==="completed"?"good":item.result_state==="poll_error"?"error":"status";tr.append(td)}
    body.append(tr);
   }
