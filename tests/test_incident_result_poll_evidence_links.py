@@ -216,3 +216,47 @@ def test_ingestion_event_read_store_returns_only_exact_event_projection(tmp_path
                 raise AssertionError("invalid event ID must be rejected")
     finally:
         store.close()
+
+
+
+def test_missing_configured_ingestion_database_is_not_created(tmp_path):
+    incident_path = tmp_path / "incidents.sqlite"
+    missing_ingestion_path = tmp_path / "missing-ingestion.sqlite"
+    _seed_incident(incident_path, ["ingestion-event:ingestion-event-1"])
+    settings = {
+        "OMEGAPLUS_ACCESS_USER": "admin",
+        "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password-123",
+        "OMEGAPLUS_INCIDENT_EVENTS_DB": str(incident_path),
+        "OMEGAPLUS_INGESTION_EVENTS_DB": str(missing_ingestion_path),
+    }
+
+    status, body = _request(create_app(settings), "incident_id=incident-1")
+
+    assert status == "200 OK"
+    link = body["events"][0]["evidence_links"][0]
+    assert link["status"] == "source_unavailable"
+    assert link["evidence"] is None
+    assert not missing_ingestion_path.exists()
+
+
+def test_ingestion_evidence_lookup_is_exact_and_does_not_expose_internal_fields(tmp_path):
+    incident_path = tmp_path / "incidents.sqlite"
+    ingestion_path = tmp_path / "ingestion.sqlite"
+    _seed_incident(
+        incident_path,
+        ["ingestion-event:ingestion-event-1:unexpected-suffix"],
+    )
+    _seed_ingestion(ingestion_path)
+    settings = {
+        "OMEGAPLUS_ACCESS_USER": "admin",
+        "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password-123",
+        "OMEGAPLUS_INCIDENT_EVENTS_DB": str(incident_path),
+        "OMEGAPLUS_INGESTION_EVENTS_DB": str(ingestion_path),
+    }
+
+    status, body = _request(create_app(settings), "incident_id=incident-1")
+
+    assert status == "200 OK"
+    link = body["events"][0]["evidence_links"][0]
+    assert link["status"] == "not_found"
+    assert link["evidence"] is None
