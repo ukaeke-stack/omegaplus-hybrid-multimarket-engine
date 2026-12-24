@@ -1,5 +1,6 @@
 import base64
 import json
+import sqlite3
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -163,7 +164,7 @@ def test_ingestion_store_read_only_mode_rejects_writes_without_creating_files(tm
     _seed(database)
     reader = IngestionEventStore(database, read_only=True)
     assert reader.list_runs()["total"] == 2
-    with pytest.raises(Exception):
+    with pytest.raises(sqlite3.OperationalError):
         reader.append(IngestionRunEvent(
             event_id="new-event", run_id="new-run", event_type="started",
             source="provider", scope={"sport_id": "football"},
