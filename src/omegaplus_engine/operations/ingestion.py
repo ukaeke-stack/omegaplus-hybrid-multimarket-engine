@@ -364,6 +364,31 @@ class IngestionEventStore:
             "interpretation": "persisted_ingestion_events_not_worker_health_or_prediction_readiness",
         }
 
+    def get_event(self, event_id: str) -> dict[str, object] | None:
+        """Return a minimal payload-free projection for one exact ingestion event ID."""
+        if not isinstance(event_id, str) or not event_id.strip() or len(event_id) > 256:
+            raise ValueError("event_id must be a non-empty string of at most 256 characters")
+        with self._lock:
+            row = self._db.execute(
+                """SELECT event_id, run_id, sequence, event_type, source, scope_json,
+                          occurred_at_utc, records_received, records_parsed,
+                          records_accepted, records_rejected, records_quarantined,
+                          source_reference, payload_sha256, error_code
+                   FROM ingestion_run_events WHERE event_id=?""",
+                (event_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "event_id": row["event_id"], "run_id": row["run_id"],
+            "sequence": row["sequence"], "event_type": row["event_type"],
+            "source": row["source"], "scope": json.loads(row["scope_json"]),
+            "occurred_at_utc": row["occurred_at_utc"],
+            **{field: row[field] for field in _COUNTER_FIELDS},
+            "source_reference": row["source_reference"],
+            "payload_sha256": row["payload_sha256"], "error_code": row["error_code"],
+        }
+
     def close(self) -> None:
         with self._lock:
             self._db.close()
