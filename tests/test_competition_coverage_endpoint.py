@@ -3,6 +3,8 @@ import json
 import re
 from datetime import datetime, timezone
 
+from omegaplus_engine.admin_console import render_competition_admin_console
+
 from omegaplus_engine.data.competition_registry_store import CompetitionRegistryStore
 from omegaplus_engine.data.global_competition_registry import (
     CompetitionCoverageEvidence,
@@ -347,3 +349,15 @@ def test_registry_health_endpoint_does_not_create_missing_database(tmp_path):
     assert status == "503 Service Unavailable"
     assert body == {"error": "competition_registry_unavailable"}
     assert not database.exists()
+
+
+
+def test_admin_console_exposes_ingestion_activity_freshness_columns_and_threshold():
+    html = render_competition_admin_console("test-nonce")
+    assert "Activity freshness" in html
+    assert "Age (s)" in html
+    assert 'freshness_threshold_seconds:"900"' in html
+    assert 'item.activity_freshness||"unknown"' in html
+    assert "event recency only" in html
+    assert r';\n    if(i===5)' not in html
+    assert '<td colspan="13" class="muted">Waiting for ingestion event store…</td>' in html
