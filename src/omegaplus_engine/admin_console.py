@@ -31,7 +31,7 @@ h2{font-size:16px;margin:0 0 13px}.chips{display:flex;flex-wrap:wrap;gap:8px}.ch
 .pagination{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px}.error{color:#ffaaa5}.notice{color:#a9bad2;font-size:12px;margin-top:12px}
 .ingestion-toolbar{display:grid;grid-template-columns:2fr 2fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}
 .run-id{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:#b9c9dd}.fresh{color:#8bd5ad}.stale,.clock-skew{color:#f3d49b}.terminal{color:#9aabc3}
-.poll-toolbar{display:grid;grid-template-columns:1.3fr 1.3fr 1.3fr 1fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}.poll-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.poll-error{color:#ffaaa5}
+.poll-toolbar{display:grid;grid-template-columns:1.3fr 1.3fr 1.3fr 1fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}.poll-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.poll-error{color:#ffaaa5} .incident-id{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:#9cc8ff;background:transparent;border:0;padding:0;text-decoration:underline;cursor:pointer}
 @media(max-width:900px){.poll-toolbar{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:600px){.poll-toolbar{grid-template-columns:1fr 1fr}}
 @media(max-width:600px){.ingestion-toolbar{grid-template-columns:1fr 1fr}}
 @media(max-width:900px){.toolbar{grid-template-columns:repeat(3,minmax(0,1fr))}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -85,6 +85,26 @@ h2{font-size:16px;margin:0 0 13px}.chips{display:flex;flex-wrap:wrap;gap:8px}.ch
 <div class="table-wrap"><table><thead><tr><th>Poll ID</th><th>Logical attempt key</th><th>Provider / fixture</th><th>Canonical fixture</th><th>Request started (UTC)</th><th>Response received (UTC)</th><th>Append started (UTC)</th><th>Elapsed (ns)</th><th>HTTP</th><th>Result state</th><th>Collection</th><th>Payload SHA-256</th><th>Error</th><th>Provenance</th></tr></thead><tbody id="poll-rows"><tr><td colspan="14" class="muted">Waiting for result-poll evidence store…</td></tr></tbody></table></div>
 <div class="pagination"><span id="poll-page-label" class="muted">Page —</span><div><button class="secondary" id="poll-prev">Previous</button> <button id="poll-next">Next</button></div></div>
 <p class="notice">Poll response receipt is a local observation, not provider publication time. The first observed completed response is only an upper bound on availability. Historical backfill records are not used to calculate prospective intervals. This ledger does not authorize chronological training eligibility.</p>
+</section>
+<section class="panel" aria-label="Operational incident ledger">
+<h2>Operational incident ledger</h2>
+<div class="poll-toolbar">
+<label>Incident status<select id="incident-status"><option value="">All statuses</option><option>open</option><option>acknowledged</option><option>mitigated</option><option>resolved</option></select></label>
+<label>Severity<select id="incident-severity"><option value="">All severities</option><option>critical</option><option>high</option><option>medium</option><option>low</option></select></label>
+<label>Category<select id="incident-category"><option value="">All categories</option><option>provider</option><option>ingestion</option><option>data_quality</option><option>result_poll</option><option>worker</option><option>security</option><option>infrastructure</option><option>other</option></select></label>
+<label>Source<input id="incident-source" placeholder="Exact source identifier"></label>
+<label>Rows<select id="incident-limit"><option>10</option><option selected>25</option><option>50</option><option>100</option></select></label>
+<div><button id="incident-apply">Refresh incidents</button></div>
+</div>
+<p id="incident-message" class="notice" role="status" aria-live="polite">Checking persisted incident events…</p>
+<div class="table-wrap"><table><thead><tr><th>Incident ID</th><th>Status</th><th>Severity</th><th>Category</th><th>Source</th><th>Scope</th><th>Latest event (UTC)</th><th>Events</th><th>Actor</th></tr></thead><tbody id="incident-rows"><tr><td colspan="9" class="muted">Waiting for incident event store…</td></tr></tbody></table></div>
+<div class="pagination"><span id="incident-page-label" class="muted">Page —</span><div><button class="secondary" id="incident-prev">Previous</button> <button id="incident-next">Next</button></div></div>
+<div class="ingestion-toolbar" style="margin-top:16px">
+<label>Incident ID<input id="incident-detail-id" placeholder="Open an incident history"></label>
+<div><button class="secondary" id="incident-detail-load">Load event history</button></div>
+</div>
+<div id="incident-detail" class="panel" style="margin-top:12px"><span class="muted">Select an incident to inspect its immutable event history.</span></div>
+<p class="notice">These are operator/integration-supplied incident records, not automatically detected incidents or inferred system health. Mitigation and resolution events require evidence references. Occurrence timestamps are caller-supplied evidence, not database commit timestamps. This panel does not page responders or alter incident records.</p>
 </section>
 <section class="metrics" aria-label="Summary metrics">
 <div class="metric"><span>Matching competitions</span><strong id="total">—</strong></div>
@@ -237,6 +257,74 @@ async function loadPolls(){
   setText("poll-page-label","Page —");byId("poll-prev").disabled=true;byId("poll-next").disabled=true;
  }finally{byId("poll-apply").disabled=false}
 }
+let incidentOffset=0,incidentLimit=25;
+async function loadIncidents(){
+ incidentLimit=Number(byId("incident-limit").value);
+ const params=new URLSearchParams({limit:String(incidentLimit),offset:String(incidentOffset)});
+ for(const [id,key] of [["incident-status","status"],["incident-severity","severity"],["incident-category","category"],["incident-source","source"]]){
+  const value=byId(id).value.trim();if(value)params.set(key,value);
+ }
+ setText("incident-message","Loading persisted incident records…");
+ byId("incident-apply").disabled=true;
+ try{
+  const response=await fetch("/api/v1/admin/incidents?"+params.toString(),{method:"GET",credentials:"same-origin",headers:{Accept:"application/json"},cache:"no-store"});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.error||("HTTP "+response.status));
+  const body=byId("incident-rows");body.replaceChildren();
+  for(const item of data.items||[]){
+   const tr=document.createElement("tr");
+   const idCell=document.createElement("td");
+   const link=document.createElement("button");link.type="button";link.className="incident-id";link.textContent=item.incident_id;
+   link.addEventListener("click",()=>loadIncidentDetail(item.incident_id));
+   idCell.append(link);tr.append(idCell);
+   const values=[item.status,item.severity,item.category,item.source,JSON.stringify(item.scope||{}),item.latest_event_at_utc||"—",item.event_count??0,item.latest_actor||"—"];
+   for(let i=0;i<values.length;i++){
+    const td=document.createElement("td");td.textContent=String(values[i]??"—");
+    if(i===0)td.className=item.status==="resolved"?"good":"status";
+    if(i===1)td.className=item.severity==="critical"||item.severity==="high"?"error":"status";
+    tr.append(td);
+   }
+   body.append(tr);
+  }
+  if(!body.children.length){const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=9;td.className="muted";td.textContent="No persisted incidents match these filters.";tr.append(td);body.append(tr)}
+  const total=Number(data.total||0),returned=Number(data.returned||0);
+  setText("incident-message",number(total)+" persisted incidents; "+number(returned)+" returned on this page.");
+  const page=Math.floor(incidentOffset/incidentLimit)+1,pages=Math.max(1,Math.ceil(total/incidentLimit));
+  setText("incident-page-label","Page "+page+" of "+pages+" · filtered total");
+  byId("incident-prev").disabled=incidentOffset===0;
+  byId("incident-next").disabled=incidentOffset+returned>=total;
+ }catch(error){
+  setText("incident-message","Incident event store unavailable: "+error.message);
+  byId("incident-message").className="notice error";
+  const body=byId("incident-rows");body.replaceChildren();
+  const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=9;td.className="muted";td.textContent="No authoritative incident records are currently available.";tr.append(td);body.append(tr);
+  setText("incident-page-label","Page —");byId("incident-prev").disabled=true;byId("incident-next").disabled=true;
+ }finally{byId("incident-apply").disabled=false}
+}
+async function loadIncidentDetail(incidentId){
+ const id=(incidentId||byId("incident-detail-id").value).trim();
+ if(!id){setText("incident-detail","Enter an incident ID or select one from the table.");return}
+ byId("incident-detail-id").value=id;
+ const root=byId("incident-detail");root.replaceChildren();
+ const loading=document.createElement("span");loading.className="muted";loading.textContent="Loading incident history…";root.append(loading);
+ try{
+  const params=new URLSearchParams({incident_id:id});
+  const response=await fetch("/api/v1/admin/incidents?"+params.toString(),{method:"GET",credentials:"same-origin",headers:{Accept:"application/json"},cache:"no-store"});
+  const data=await response.json();if(!response.ok)throw new Error(data.error||("HTTP "+response.status));
+  root.replaceChildren();
+  const heading=document.createElement("h3");heading.textContent=data.incident_id+" · "+data.status+" · "+data.severity;root.append(heading);
+  const meta=document.createElement("p");meta.className="muted";meta.textContent="Source: "+data.source+" · Category: "+data.category+" · Scope: "+JSON.stringify(data.scope||{});root.append(meta);
+  for(const event of data.events||[]){
+   const article=document.createElement("article");article.className="chip";article.style.margin="8px 0";
+   const title=document.createElement("strong");title.textContent="#"+event.sequence+" "+event.event_type+" · "+event.occurred_at_utc;article.append(title);
+   const summary=document.createElement("p");summary.textContent=event.summary;article.append(summary);
+   const details=document.createElement("p");details.className="muted";details.textContent="Actor: "+event.actor+" · Severity: "+event.severity+" · Evidence: "+(event.evidence_refs||[]).join(", ");article.append(details);
+   root.append(article);
+  }
+ }catch(error){
+  root.replaceChildren();const message=document.createElement("span");message.className="error";message.textContent="Incident history unavailable: "+error.message;root.append(message);
+ }
+}
 async function load(){
  limit=Number(byId("limit").value);
  const params=new URLSearchParams({...filters(),limit:String(limit),offset:String(offset)});
@@ -274,11 +362,17 @@ byId("ingestion-apply").addEventListener("click",()=>{ingestionOffset=0;byId("in
 byId("ingestion-prev").addEventListener("click",()=>{ingestionOffset=Math.max(0,ingestionOffset-ingestionLimit);loadIngestion()});
 byId("ingestion-next").addEventListener("click",()=>{ingestionOffset+=ingestionLimit;loadIngestion()});
 byId("ingestion-limit").addEventListener("change",()=>{ingestionOffset=0;loadIngestion()});
+byId("incident-apply").addEventListener("click",()=>{incidentOffset=0;byId("incident-message").className="notice";loadIncidents()});
+byId("incident-prev").addEventListener("click",()=>{incidentOffset=Math.max(0,incidentOffset-incidentLimit);loadIncidents()});
+byId("incident-next").addEventListener("click",()=>{incidentOffset+=incidentLimit;loadIncidents()});
+byId("incident-limit").addEventListener("change",()=>{incidentOffset=0;loadIncidents()});
+byId("incident-detail-load").addEventListener("click",()=>loadIncidentDetail());
 byId("poll-apply").addEventListener("click",()=>{pollOffset=0;byId("poll-message").className="notice";loadPolls()});
 byId("poll-prev").addEventListener("click",()=>{pollOffset=Math.max(0,pollOffset-pollLimit);loadPolls()});
 byId("poll-next").addEventListener("click",()=>{pollOffset+=pollLimit;loadPolls()});
 loadPolls();
 loadIngestion();
+loadIncidents();
 loadHealth();
 load();
 </script>

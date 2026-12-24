@@ -396,3 +396,30 @@ def test_result_poll_table_empty_states_span_all_fourteen_columns():
     assert '<td colspan="14" class="muted">Waiting for result-poll evidence store…</td>' in poll_section
     assert 'td.colSpan=14;td.className="muted";td.textContent="No persisted result-poll attempts match these filters."' in html
     assert 'td.colSpan=14;td.className="muted";td.textContent="No authoritative result-poll evidence is currently available."' in html
+
+
+def test_admin_console_exposes_incident_operations_panel_and_read_only_interpretation():
+    html = render_competition_admin_console("test-nonce")
+    assert "Operational incident ledger" in html
+    assert 'id="incident-status"' in html
+    assert 'id="incident-severity"' in html
+    assert 'id="incident-category"' in html
+    assert 'id="incident-source"' in html
+    assert 'id="incident-rows"' in html
+    assert 'id="incident-detail"' in html
+    assert 'fetch("/api/v1/admin/incidents?"' in html
+    assert 'credentials:"same-origin"' in html
+    assert "operator/integration-supplied incident records" in html
+    assert "does not page responders or alter incident records" in html
+    assert "textContent=event.summary" in html
+    assert "textContent=event.actor" in html
+
+
+def test_admin_console_incident_table_empty_states_span_all_nine_columns():
+    html = render_competition_admin_console("test-nonce")
+    incident_section = html.split('<section class="panel" aria-label="Operational incident ledger">', 1)[1]
+    incident_section = incident_section.split('<section class="metrics"', 1)[0]
+    assert incident_section.count("<th>") == 9
+    assert '<td colspan="9" class="muted">Waiting for incident event store…</td>' in incident_section
+    assert 'td.colSpan=9;td.className="muted";td.textContent="No persisted incidents match these filters."' in html
+    assert 'td.colSpan=9;td.className="muted";td.textContent="No authoritative incident records are currently available."' in html
