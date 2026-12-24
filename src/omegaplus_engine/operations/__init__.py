@@ -3,6 +3,11 @@
 from omegaplus_engine.operations.freshness_policy import FreshnessPolicy, FreshnessPolicyRegistry
 from omegaplus_engine.operations.freshness_policy_store import FreshnessPolicyStore
 from omegaplus_engine.operations.provider_polling_read import ProviderPollingReadStore
+from omegaplus_engine.operations.worker_heartbeat import (
+    WorkerHeartbeat,
+    WorkerHeartbeatEmitter,
+    WorkerHeartbeatStore,
+)
 from omegaplus_engine.operations.provider_access import (
     ProviderAccessEvidence,
     ProviderAccessEvidenceStore,
