@@ -31,7 +31,7 @@ h2{font-size:16px;margin:0 0 13px}.chips{display:flex;flex-wrap:wrap;gap:8px}.ch
 .pagination{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px}.error{color:#ffaaa5}.notice{color:#a9bad2;font-size:12px;margin-top:12px}
 .ingestion-toolbar{display:grid;grid-template-columns:2fr 2fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}
 .run-id{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:#b9c9dd}.fresh{color:#8bd5ad}.stale,.clock-skew{color:#f3d49b}.terminal{color:#9aabc3}
-.poll-toolbar{display:grid;grid-template-columns:1.3fr 1.3fr 1.3fr 1fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}.poll-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.poll-error{color:#ffaaa5}
+.poll-toolbar{display:grid;grid-template-columns:1.3fr 1.3fr 1.3fr 1fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}.poll-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.poll-error{color:#ffaaa5}.policy-toolbar{display:grid;grid-template-columns:2fr 2fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}.policy-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}@media(max-width:900px){.policy-toolbar{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){.policy-toolbar{grid-template-columns:1fr 1fr}}
 @media(max-width:900px){.poll-toolbar{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:600px){.poll-toolbar{grid-template-columns:1fr 1fr}}
 @media(max-width:600px){.ingestion-toolbar{grid-template-columns:1fr 1fr}}
 @media(max-width:900px){.toolbar{grid-template-columns:repeat(3,minmax(0,1fr))}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -85,6 +85,20 @@ h2{font-size:16px;margin:0 0 13px}.chips{display:flex;flex-wrap:wrap;gap:8px}.ch
 <div class="table-wrap"><table><thead><tr><th>Poll ID</th><th>Logical attempt key</th><th>Provider / fixture</th><th>Canonical fixture</th><th>Request started (UTC)</th><th>Response received (UTC)</th><th>Append started (UTC)</th><th>Elapsed (ns)</th><th>HTTP</th><th>Result state</th><th>Collection</th><th>Payload SHA-256</th><th>Error</th><th>Provenance</th></tr></thead><tbody id="poll-rows"><tr><td colspan="14" class="muted">Waiting for result-poll evidence store…</td></tr></tbody></table></div>
 <div class="pagination"><span id="poll-page-label" class="muted">Page —</span><div><button class="secondary" id="poll-prev">Previous</button> <button id="poll-next">Next</button></div></div>
 <p class="notice">Poll response receipt is a local observation, not provider publication time. The first observed completed response is only an upper bound on availability. Historical backfill records are not used to calculate prospective intervals. This ledger does not authorize chronological training eligibility.</p>
+</section>
+<section class="panel" aria-label="Source freshness policies">
+<h2>Source-specific freshness policies</h2>
+<div class="policy-toolbar">
+<label>Source<input id="policy-source" placeholder="Exact telemetry source"></label>
+<label>Operation<input id="policy-operation" placeholder="Exact operation"></label>
+<label>Rows<select id="policy-limit"><option>10</option><option selected>25</option><option>50</option><option>100</option><option>250</option><option>500</option></select></label>
+<div><button id="policy-apply">Refresh policies</button></div>
+</div>
+<div id="policy-summary" class="policy-summary"><span class="chip">Waiting for policy registry…</span></div>
+<p id="policy-message" class="notice" role="status" aria-live="polite">Checking persisted freshness policy definitions…</p>
+<div class="table-wrap"><table><thead><tr><th>Policy ID</th><th>Version</th><th>Source</th><th>Operation</th><th>Exact scope</th><th>Threshold (s)</th><th>Valid from (UTC)</th><th>Valid until (UTC)</th><th>Status</th><th>Evidence reference</th><th>Approved by</th><th>Approval reference</th></tr></thead><tbody id="policy-rows"><tr><td colspan="12" class="muted">Waiting for freshness policy store…</td></tr></tbody></table></div>
+<div class="pagination"><span id="policy-page-label" class="muted">Page —</span><div><button class="secondary" id="policy-prev">Previous</button> <button id="policy-next">Next</button></div></div>
+<p class="notice">Policies are configuration records, not live provider telemetry or measured health. Provisional thresholds are not approved SLOs. No matching policy means no fallback threshold. This read-only panel does not approve policies or authorize training, serving or publication.</p>
 </section>
 <section class="metrics" aria-label="Summary metrics">
 <div class="metric"><span>Matching competitions</span><strong id="total">—</strong></div>
@@ -237,6 +251,51 @@ async function loadPolls(){
   setText("poll-page-label","Page —");byId("poll-prev").disabled=true;byId("poll-next").disabled=true;
  }finally{byId("poll-apply").disabled=false}
 }
+let policyOffset=0,policyLimit=25;
+async function loadPolicies(){
+ policyLimit=Number(byId("policy-limit").value);
+ const params=new URLSearchParams({limit:String(policyLimit),offset:String(policyOffset)});
+ const source=byId("policy-source").value.trim();
+ const operation=byId("policy-operation").value.trim();
+ if(source)params.set("source",source);
+ if(operation)params.set("operation",operation);
+ setText("policy-message","Loading persisted freshness policies…");
+ byId("policy-apply").disabled=true;
+ try{
+  const response=await fetch("/api/v1/admin/freshness-policies?"+params.toString(),{method:"GET",credentials:"same-origin",headers:{Accept:"application/json"},cache:"no-store"});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.error||("HTTP "+response.status));
+  const items=data.items||[];
+  const summary=byId("policy-summary");summary.replaceChildren();
+  for(const [name,value] of [["Matching policies",data.total],["Returned",items.length],["Provisional",items.filter(x=>x.policy_status==="provisional").length],["Approved",items.filter(x=>x.policy_status==="approved").length]]){
+   const chip=document.createElement("span");chip.className="chip";chip.textContent=name+": "+number(value);summary.append(chip);
+  }
+  const body=byId("policy-rows");body.replaceChildren();
+  for(const item of items){
+   const tr=document.createElement("tr");
+   const values=[item.policy_id,item.version,item.source,item.operation,JSON.stringify(item.scope),item.freshness_seconds,item.valid_from_utc,item.valid_until_utc||"Open-ended",item.policy_status,item.evidence_ref,item.approved_by||"—",item.approval_ref||"—"];
+   for(let i=0;i<values.length;i++){
+    const td=document.createElement("td");td.textContent=String(values[i]??"—");
+    if(i===0)td.className="run-id";
+    if(i===8)td.className=item.policy_status==="approved"?"good":"status";
+    tr.append(td);
+   }
+   body.append(tr);
+  }
+  if(!items.length){const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=12;td.className="muted";td.textContent="No persisted freshness policies match these filters.";tr.append(td);body.append(tr)}
+  const total=Number(data.total||0),page=Math.floor(policyOffset/policyLimit)+1,pages=Math.max(1,Math.ceil(total/policyLimit));
+  setText("policy-message",number(total)+" persisted policy versions; "+number(items.length)+" returned.");
+  setText("policy-page-label","Page "+page+" of "+pages+" · full filtered total");
+  byId("policy-prev").disabled=policyOffset===0;
+  byId("policy-next").disabled=policyOffset+items.length>=total;
+ }catch(error){
+  setText("policy-message","Freshness policy store unavailable: "+error.message);
+  byId("policy-message").className="notice error";
+  const body=byId("policy-rows");body.replaceChildren();
+  const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=12;td.className="muted";td.textContent="No authoritative policy definitions are currently available.";tr.append(td);body.append(tr);
+  setText("policy-page-label","Page —");byId("policy-prev").disabled=true;byId("policy-next").disabled=true;
+ }finally{byId("policy-apply").disabled=false}
+}
 async function load(){
  limit=Number(byId("limit").value);
  const params=new URLSearchParams({...filters(),limit:String(limit),offset:String(offset)});
@@ -274,9 +333,14 @@ byId("ingestion-apply").addEventListener("click",()=>{ingestionOffset=0;byId("in
 byId("ingestion-prev").addEventListener("click",()=>{ingestionOffset=Math.max(0,ingestionOffset-ingestionLimit);loadIngestion()});
 byId("ingestion-next").addEventListener("click",()=>{ingestionOffset+=ingestionLimit;loadIngestion()});
 byId("ingestion-limit").addEventListener("change",()=>{ingestionOffset=0;loadIngestion()});
+byId("policy-apply").addEventListener("click",()=>{policyOffset=0;byId("policy-message").className="notice";loadPolicies()});
+byId("policy-prev").addEventListener("click",()=>{policyOffset=Math.max(0,policyOffset-policyLimit);loadPolicies()});
+byId("policy-next").addEventListener("click",()=>{policyOffset+=policyLimit;loadPolicies()});
+byId("policy-limit").addEventListener("change",()=>{policyOffset=0;loadPolicies()});
 byId("poll-apply").addEventListener("click",()=>{pollOffset=0;byId("poll-message").className="notice";loadPolls()});
 byId("poll-prev").addEventListener("click",()=>{pollOffset=Math.max(0,pollOffset-pollLimit);loadPolls()});
 byId("poll-next").addEventListener("click",()=>{pollOffset+=pollLimit;loadPolls()});
+loadPolicies();
 loadPolls();
 loadIngestion();
 loadHealth();
