@@ -248,9 +248,24 @@ class FreshnessPolicyStore:
         self, *, source: str, operation: str, scope: Mapping[str, str],
         at_utc: datetime,
     ) -> FreshnessPolicy:
+        if not isinstance(source, str) or not source.strip():
+            raise ValueError("source must be a non-empty string")
+        if not isinstance(operation, str) or not operation.strip():
+            raise ValueError("operation must be a non-empty string")
         if not isinstance(scope, Mapping) or not scope:
             raise ValueError("scope must be a non-empty mapping")
-        scope_json = _json(dict(scope))
+        scope_values = dict(scope)
+        if any(
+            not isinstance(key, str) or not key.strip()
+            or not isinstance(value, str) or not value.strip()
+            for key, value in scope_values.items()
+        ):
+            raise ValueError("scope keys and values must be non-empty strings")
+        if not isinstance(at_utc, datetime):
+            raise TypeError("at_utc must be a datetime")
+        if at_utc.tzinfo is None or at_utc.utcoffset() is None:
+            raise ValueError("at_utc must be timezone-aware")
+        scope_json = _json(scope_values)
         with self._lock:
             rows = self._db.execute(
                 """SELECT * FROM freshness_policies
