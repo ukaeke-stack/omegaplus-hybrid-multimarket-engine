@@ -359,3 +359,5 @@ def test_admin_console_exposes_ingestion_activity_freshness_columns_and_threshol
     assert 'freshness_threshold_seconds:"900"' in html
     assert 'item.activity_freshness||"unknown"' in html
     assert "event recency only" in html
+    assert r';\\n    if(i===5)' not in html
+    assert '<td colspan="13" class="muted">Waiting for ingestion event store…</td>' in html
