@@ -24,7 +24,7 @@ Unknown, repeated, blank, or invalid parameters return HTTP 400. Responses are n
 
 ## Returned evidence
 
-The read model exposes poll identity, provider and fixture identifiers, request/response/append-start timestamps, monotonic transport duration, endpoint, HTTP status, payload digest, result state, collection kind, error code and parsed provenance. It deliberately excludes raw response payload bytes.
+The read model exposes poll identity, provider and fixture identifiers, request/response/append-start timestamps, monotonic transport duration, endpoint, HTTP status, payload digest, result state, collection kind, error code and bounded provenance. It deliberately excludes raw response payload bytes. Provenance is returned only when it is a JSON object containing approved keys (`adapter`, `transport`, `discovery_snapshot_id`, `fixture_observation_id`, `observation_fingerprint`) with non-empty string values no longer than 256 characters and a serialized size no greater than 2 KiB. Invalid, unapproved or oversized provenance is omitted and marked `provenance_valid=false`.
 
 When both provider and provider-fixture identifiers are supplied, the response also includes the prospective observation interval between the last observed `not_settled` state before the first observed `completed` state and that first completed response receipt.
 
