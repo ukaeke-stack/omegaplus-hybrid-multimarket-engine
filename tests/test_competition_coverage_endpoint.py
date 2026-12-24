@@ -205,6 +205,7 @@ def test_admin_console_renders_nonce_protected_ui_and_same_origin_api():
     assert "Result-poll evidence ledger" in html
     assert "poll-state" in html
     assert "poll-interval" in html
+    assert "Logical attempt key" in html
     assert "raw_payload" not in html
     assert "first observed completed response is only an upper bound" in html
     assert "Fixture ingestion runs" in html

@@ -9,7 +9,7 @@ from typing import Any
 
 
 _REQUIRED_COLUMNS = {
-    "poll_id", "provider_id", "provider_fixture_id", "canonical_fixture_id",
+    "poll_id", "logical_attempt_key", "provider_id", "provider_fixture_id", "canonical_fixture_id",
     "request_started_at_utc", "response_received_at_utc",
     "ledger_append_started_at_utc", "transport_elapsed_ns", "source_endpoint",
     "http_status", "raw_payload_sha256", "result_state", "provenance_json",
@@ -93,7 +93,7 @@ class ResultPollReadStore:
             + where + " GROUP BY result_state ORDER BY result_state", values
         ).fetchall()
         rows = self._db.execute(
-            """SELECT poll_id, provider_id, provider_fixture_id,
+            """SELECT poll_id, logical_attempt_key, provider_id, provider_fixture_id,
                       canonical_fixture_id, request_started_at_utc,
                       response_received_at_utc, ledger_append_started_at_utc,
                       transport_elapsed_ns, source_endpoint, http_status,

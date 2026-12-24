@@ -82,7 +82,7 @@ h2{font-size:16px;margin:0 0 13px}.chips{display:flex;flex-wrap:wrap;gap:8px}.ch
 <div id="poll-summary" class="poll-summary"><span class="chip">Waiting for result-poll ledger…</span></div>
 <p id="poll-interval" class="notice">Availability interval is shown only when both provider and provider-fixture identifiers are specified.</p>
 <p id="poll-message" class="notice" role="status" aria-live="polite">Checking persisted result-poll attempts…</p>
-<div class="table-wrap"><table><thead><tr><th>Poll ID</th><th>Provider / fixture</th><th>Canonical fixture</th><th>Request started (UTC)</th><th>Response received (UTC)</th><th>Append started (UTC)</th><th>Elapsed (ns)</th><th>HTTP</th><th>Result state</th><th>Collection</th><th>Payload SHA-256</th><th>Error</th><th>Provenance</th></tr></thead><tbody id="poll-rows"><tr><td colspan="13" class="muted">Waiting for result-poll evidence store…</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>Poll ID</th><th>Logical attempt key</th><th>Provider / fixture</th><th>Canonical fixture</th><th>Request started (UTC)</th><th>Response received (UTC)</th><th>Append started (UTC)</th><th>Elapsed (ns)</th><th>HTTP</th><th>Result state</th><th>Collection</th><th>Payload SHA-256</th><th>Error</th><th>Provenance</th></tr></thead><tbody id="poll-rows"><tr><td colspan="13" class="muted">Waiting for result-poll evidence store…</td></tr></tbody></table></div>
 <div class="pagination"><span id="poll-page-label" class="muted">Page —</span><div><button class="secondary" id="poll-prev">Previous</button> <button id="poll-next">Next</button></div></div>
 <p class="notice">Poll response receipt is a local observation, not provider publication time. The first observed completed response is only an upper bound on availability. Historical backfill records are not used to calculate prospective intervals. This ledger does not authorize chronological training eligibility.</p>
 </section>
@@ -218,8 +218,8 @@ async function loadPolls(){
   const body=byId("poll-rows");body.replaceChildren();
   for(const item of data.items||[]){
    const tr=document.createElement("tr");
-   const values=[item.poll_id,item.provider_id+" / "+item.provider_fixture_id,item.canonical_fixture_id||"—",item.request_started_at_utc,item.response_received_at_utc,item.ledger_append_started_at_utc,item.transport_elapsed_ns??"—",item.http_status??"—",item.result_state,item.collection_kind,item.raw_payload_sha256||"—",item.error_code||"—",item.provenance_valid===false?"Invalid provenance JSON":JSON.stringify(item.provenance||{})];
-   for(let i=0;i<values.length;i++){const td=document.createElement("td");td.textContent=String(values[i]??"—");if(i===0)td.className="run-id";if(i===8)td.className=item.result_state==="completed"?"good":item.result_state==="poll_error"?"error":"status";tr.append(td)}
+   const values=[item.poll_id,item.logical_attempt_key||"—",item.provider_id+" / "+item.provider_fixture_id,item.canonical_fixture_id||"—",item.request_started_at_utc,item.response_received_at_utc,item.ledger_append_started_at_utc,item.transport_elapsed_ns??"—",item.http_status??"—",item.result_state,item.collection_kind,item.raw_payload_sha256||"—",item.error_code||"—",item.provenance_valid===false?"Invalid provenance JSON":JSON.stringify(item.provenance||{})];
+   for(let i=0;i<values.length;i++){const td=document.createElement("td");td.textContent=String(values[i]??"—");if(i===0||i===1)td.className="run-id";if(i===9)td.className=item.result_state==="completed"?"good":item.result_state==="poll_error"?"error":"status";tr.append(td)}
    body.append(tr);
   }
   if(!body.children.length){const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=13;td.className="muted";td.textContent="No persisted result-poll attempts match these filters.";tr.append(td);body.append(tr)}

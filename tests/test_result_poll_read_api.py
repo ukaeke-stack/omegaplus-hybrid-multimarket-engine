@@ -87,6 +87,7 @@ def test_result_poll_read_store_is_filtered_paginated_and_excludes_raw_payload(t
     assert result["returned"] == 1
     assert result["items"][0]["poll_id"] == "p1"
     assert "raw_payload" not in result["items"][0]
+    assert "logical_attempt_key" in result["items"][0]
     assert result["availability_interval"]["first_completed_is_upper_bound"] is True
     assert result["availability_interval"]["interval_seconds"] == 60
 
