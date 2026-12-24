@@ -201,3 +201,35 @@ def test_event_validation_requires_explicit_sport_scope_and_digest_shape():
         )
     with pytest.raises(ValueError, match="64-character"):
         event("evt-bad-digest", payload_sha256="not-a-digest")
+
+
+def test_running_activity_freshness_has_explicit_threshold_and_clock_skew():
+    store = IngestionEventStore()
+    store.append(event("evt-start"))
+    fresh = store.get_run("run-1", as_of_utc=NOW + timedelta(seconds=30), freshness_threshold_seconds=60)
+    stale = store.get_run("run-1", as_of_utc=NOW + timedelta(seconds=61), freshness_threshold_seconds=60)
+    future = store.get_run("run-1", as_of_utc=NOW - timedelta(seconds=1), freshness_threshold_seconds=60)
+    assert fresh["activity_freshness"] == "fresh"
+    assert fresh["activity_age_seconds"] == 30
+    assert stale["activity_freshness"] == "stale"
+    assert stale["activity_age_seconds"] == 61
+    assert future["activity_freshness"] == "clock_skew"
+
+
+def test_terminal_run_activity_is_not_marked_stale():
+    store = IngestionEventStore()
+    store.append(event("evt-start"))
+    store.append(event("evt-done", "completed", at=NOW + timedelta(seconds=1)))
+    result = store.get_run("run-1", as_of_utc=NOW + timedelta(days=30), freshness_threshold_seconds=1)
+    assert result["activity_freshness"] == "terminal"
+
+
+def test_run_list_exposes_freshness_metadata_and_rejects_invalid_threshold():
+    store = IngestionEventStore()
+    store.append(event("evt-start"))
+    result = store.list_runs(as_of_utc=NOW + timedelta(seconds=901), freshness_threshold_seconds=900)
+    assert result["items"][0]["activity_freshness"] == "stale"
+    assert result["evaluated_at_utc"].endswith("Z")
+    for threshold in (0, -1, True, 1.5):
+        with pytest.raises(ValueError, match="freshness_threshold_seconds"):
+            store.list_runs(freshness_threshold_seconds=threshold)
