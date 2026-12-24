@@ -122,10 +122,11 @@ class IncidentEvent:
         if any(
             not isinstance(ref, str) or not ref.strip()
             or len(ref) > _MAX_EVIDENCE_REF_LENGTH
-            or any(ord(char) < 32 for char in ref)
             for ref in refs
         ):
             raise ValueError("evidence references must be non-empty strings of at most 512 characters")
+        if any(any(ord(char) < 32 for char in ref) for ref in refs):
+            raise ValueError("evidence references contain unsupported control characters")
         if len(refs) != len(set(refs)):
             raise ValueError("evidence references must be unique")
         if self.event_type in {"mitigated", "resolved", "reopened"} and not refs:
