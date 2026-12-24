@@ -128,3 +128,37 @@ def test_incident_detail_reports_missing_and_unconfigured_evidence(tmp_path):
     assert links[0]["status"] == "source_not_configured"
     assert links[1]["source"] == "unsupported"
     assert links[1]["status"] == "unresolved"
+
+def test_incident_detail_reports_missing_poll_and_incompatible_source(tmp_path):
+    incident_path = tmp_path / "incidents.sqlite"
+    poll_path = tmp_path / "incompatible.sqlite"
+    _seed_incident(incident_path, ["result-poll:missing"])
+    poll_path.write_text("not a sqlite database")
+
+    status, body = _request(_app(incident_path, poll_path), "incident_id=incident-1")
+    assert status == "200 OK"
+    assert body["events"][0]["evidence_links"][0]["status"] == "source_unavailable"
+
+    compatible_path = tmp_path / "polls.sqlite"
+    _poll_db(compatible_path)
+    status, body = _request(_app(incident_path, compatible_path), "incident_id=incident-1")
+    assert status == "200 OK"
+    assert body["events"][0]["evidence_links"][0]["status"] == "not_found"
+
+
+def test_result_poll_read_store_rejects_invalid_poll_ids(tmp_path):
+    path = tmp_path / "polls.sqlite"
+    _poll_db(path)
+    store = ResultPollReadStore(path)
+    try:
+        for invalid in ("", "   ", "x" * 257, None):
+            try:
+                store.get_attempt(invalid)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("invalid poll ID must be rejected")
+    finally:
+        store.close()
+
+
