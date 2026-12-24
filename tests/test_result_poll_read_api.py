@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from omegaplus_engine.operations.incidents import IncidentEvent, IncidentEventStore
 from omegaplus_engine.operations.result_poll_read_model import ResultPollReadStore
 from omegaplus_engine.serve import create_app
 
@@ -56,8 +57,8 @@ def _auth():
     return "Basic " + token
 
 
-def _request(app, *, query="", authorization=None):
-    environ = {"REQUEST_METHOD":"GET","PATH_INFO":"/api/v1/admin/result-poll-attempts",
+def _request(app, *, query="", authorization=None, path="/api/v1/admin/result-poll-attempts"):
+    environ = {"REQUEST_METHOD":"GET","PATH_INFO":path,
                "QUERY_STRING":query}
     if authorization:
         environ["HTTP_AUTHORIZATION"] = authorization
@@ -68,12 +69,27 @@ def _request(app, *, query="", authorization=None):
     return captured["status"], captured["headers"], json.loads(body)
 
 
-def _app(path):
-    return create_app({
+def _app(path, incident_path=None):
+    settings = {
       "OMEGAPLUS_ACCESS_USER":"admin",
       "OMEGAPLUS_ACCESS_PASSWORD":"long-test-password-123",
       "OMEGAPLUS_RESULT_POLL_LEDGER_DB":str(path),
-    })
+    }
+    if incident_path is not None:
+        settings["OMEGAPLUS_INCIDENT_EVENTS_DB"] = str(incident_path)
+    return create_app(settings)
+
+
+def _seed_incidents(path):
+    store = IncidentEventStore(path)
+    store.append(IncidentEvent(
+        event_id="incident-event-1", incident_id="incident-1", event_type="opened",
+        severity="high", category="provider", source="provider-a-monitor",
+        scope={"sport_id": "football", "provider_id": "provider-a"},
+        actor="ops:operator-1", summary="Provider result requests failing",
+        occurred_at_utc=BASE, evidence_refs=("poll-attempt:1",),
+    ))
+    store.close()
 
 
 def test_result_poll_read_store_is_filtered_paginated_and_excludes_raw_payload(tmp_path):
@@ -202,3 +218,69 @@ def test_result_poll_read_model_keeps_only_bounded_allowlisted_provenance(tmp_pa
         "transport": "urllib",
     }
     assert item["provenance_valid"] is True
+
+
+def test_incident_endpoint_requires_authentication(tmp_path):
+    poll_path = tmp_path / "polls.sqlite"
+    incident_path = tmp_path / "incidents.sqlite"
+    _seed(poll_path)
+    _seed_incidents(incident_path)
+    status, headers, body = _request(
+        _app(poll_path, incident_path), path="/api/v1/admin/incidents"
+    )
+    assert status == "401 Unauthorized"
+    assert body == {"error": "unauthorized"}
+    assert "WWW-Authenticate" in headers
+
+
+def test_incident_endpoint_lists_and_reads_incident_evidence(tmp_path):
+    poll_path = tmp_path / "polls.sqlite"
+    incident_path = tmp_path / "incidents.sqlite"
+    _seed(poll_path)
+    _seed_incidents(incident_path)
+    app = _app(poll_path, incident_path)
+    status, headers, listing = _request(
+        app, query="severity=high&category=provider",
+        authorization=_auth(), path="/api/v1/admin/incidents",
+    )
+    assert status == "200 OK"
+    assert headers["Cache-Control"] == "no-store"
+    assert listing["total"] == 1
+    assert listing["items"][0]["incident_id"] == "incident-1"
+    status, _, detail = _request(
+        app, query="incident_id=incident-1", authorization=_auth(),
+        path="/api/v1/admin/incidents",
+    )
+    assert status == "200 OK"
+    assert detail["status"] == "open"
+    assert detail["events"][0]["evidence_refs"] == ["poll-attempt:1"]
+
+
+def test_incident_endpoint_rejects_ambiguous_or_invalid_queries(tmp_path):
+    poll_path = tmp_path / "polls.sqlite"
+    incident_path = tmp_path / "incidents.sqlite"
+    _seed(poll_path)
+    _seed_incidents(incident_path)
+    app = _app(poll_path, incident_path)
+    for query in (
+        "unexpected=x", "severity=high&severity=low",
+        "incident_id=incident-1&status=open", "limit=0", "status=unknown",
+    ):
+        status, _, body = _request(
+            app, query=query, authorization=_auth(), path="/api/v1/admin/incidents"
+        )
+        assert status == "400 Bad Request"
+        assert body == {"error": "invalid_incidents_query"}
+
+
+def test_incident_endpoint_missing_store_returns_503_without_creation(tmp_path):
+    poll_path = tmp_path / "polls.sqlite"
+    incident_path = tmp_path / "missing-incidents.sqlite"
+    _seed(poll_path)
+    status, _, body = _request(
+        _app(poll_path, incident_path), authorization=_auth(),
+        path="/api/v1/admin/incidents",
+    )
+    assert status == "503 Service Unavailable"
+    assert body["error"] == "incident_event_store_unavailable"
+    assert not incident_path.exists()
