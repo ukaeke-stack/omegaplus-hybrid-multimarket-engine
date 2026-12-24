@@ -36,3 +36,9 @@ def test_timestamps_require_timezone_and_ordered_window():
  with pytest.raises(ValueError,match="later than"): policy(valid_until_utc=NOW-timedelta(days=2))
 def test_scope_is_snapshotted():
  s=dict(SCOPE);p=policy(scope=s);s["provider_id"]="changed";assert p.scope["provider_id"]=="provider-a"
+
+def test_policy_scope_cannot_be_mutated_after_construction():
+ p=policy()
+ with pytest.raises(TypeError):
+  p.scope["provider_id"]="other"
+ assert p.scope["provider_id"]=="provider-a"
