@@ -154,3 +154,40 @@ def test_store_rejects_non_policy(tmp_path):
     with pytest.raises(TypeError, match="FreshnessPolicy"):
         store.register(object())
     store.close()
+
+
+def test_resolve_is_not_truncated_by_policy_listing_page_size(tmp_path):
+    store = FreshnessPolicyStore(tmp_path / "many-policies.sqlite")
+    for index in range(501):
+        store.register(make_policy(
+            policy_id=f"unrelated-{index:03d}",
+            scope={"sport_id": "football", "provider_id": f"other-{index:03d}"},
+        ))
+    target = make_policy(
+        policy_id="zzzz-target-policy",
+        scope=SCOPE,
+    )
+    store.register(target)
+    assert store.list_policies(source=target.source, operation=target.operation)["total"] == 502
+    assert store.resolve(
+        source=target.source,
+        operation=target.operation,
+        scope=SCOPE,
+        at_utc=NOW,
+    ) == target
+    store.close()
+
+
+def test_concurrent_duplicate_registration_is_idempotent(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    path = tmp_path / "concurrent-policies.sqlite"
+    writers = [FreshnessPolicyStore(path), FreshnessPolicyStore(path)]
+    policy = make_policy()
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda store: store.register(policy), writers))
+        assert sorted(results) == [False, True]
+    finally:
+        for writer in writers:
+            writer.close()

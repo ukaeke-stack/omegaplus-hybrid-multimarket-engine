@@ -223,22 +223,17 @@ class FreshnessPolicyStore:
         self, *, source: str, operation: str, scope: Mapping[str, str],
         at_utc: datetime,
     ) -> FreshnessPolicy:
-        policies = self.list_policies(source=source, operation=operation, limit=500)["items"]
-        registry = FreshnessPolicyRegistry(
-            FreshnessPolicy(
-                policy_id=item["policy_id"], version=item["version"],
-                source=item["source"], operation=item["operation"],
-                scope=item["scope"], freshness_seconds=item["freshness_seconds"],
-                valid_from_utc=datetime.fromisoformat(item["valid_from_utc"].replace("Z", "+00:00")),
-                valid_until_utc=(
-                    datetime.fromisoformat(item["valid_until_utc"].replace("Z", "+00:00"))
-                    if item["valid_until_utc"] else None
-                ),
-                evidence_ref=item["evidence_ref"], policy_status=item["policy_status"],
-                approved_by=item["approved_by"], approval_ref=item["approval_ref"],
-            )
-            for item in policies
-        )
+        if not isinstance(scope, Mapping) or not scope:
+            raise ValueError("scope must be a non-empty mapping")
+        scope_json = _json(dict(scope))
+        with self._lock:
+            rows = self._db.execute(
+                """SELECT * FROM freshness_policies
+                   WHERE source=? AND operation=? AND scope_json=?
+                   ORDER BY policy_id, version""",
+                (source, operation, scope_json),
+            ).fetchall()
+        registry = FreshnessPolicyRegistry(self._row(row) for row in rows)
         return registry.resolve(
             source=source, operation=operation, scope=scope, at_utc=at_utc
         )
