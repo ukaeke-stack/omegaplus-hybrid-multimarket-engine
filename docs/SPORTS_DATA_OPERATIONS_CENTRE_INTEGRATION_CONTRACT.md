@@ -236,3 +236,21 @@ or translate an unavailable source into a healthy status. A displayed
 `running` state is derived from the latest persisted event only and is not a
 worker heartbeat or proof of provider connectivity. The panel does not expose
 collector start/stop controls.
+
+
+### Persisted ingestion-event freshness
+
+The ingestion-run read model evaluates the age of the latest persisted event
+against an explicit positive freshness threshold (default 900 seconds). It
+returns the evaluation timestamp, event age and one of fresh, stale,
+clock_skew or terminal. Terminal runs remain terminal rather than becoming
+stale merely because they completed in the past. Future-dated latest events are
+reported as clock skew, not fresh activity.
+
+This is event-recency metadata only. Stale means no newer event has been
+persisted within the selected threshold; it does not establish that a worker
+is dead, a provider is disconnected, or a collection failed. The endpoint
+accepts an optional freshness_threshold_seconds parameter for explicit
+evaluation and validates it as a positive integer. The default threshold is
+a provisional read-model default, not a provider-specific service-level
+objective. No heartbeat source or automatic worker-health inference is added.

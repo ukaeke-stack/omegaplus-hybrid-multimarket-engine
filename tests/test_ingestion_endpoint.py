@@ -181,3 +181,21 @@ def test_ingestion_store_read_only_mode_rejects_writes_without_creating_files(tm
 def test_ingestion_store_read_only_rejects_memory_database():
     with pytest.raises(ValueError, match="file-backed"):
         IngestionEventStore(":memory:", read_only=True)
+
+
+def test_ingestion_runs_endpoint_validates_and_returns_activity_freshness(tmp_path):
+    database = tmp_path / "events.sqlite"
+    _seed(database)
+    status, _, body = _request(
+        _app(database), query="run_id=run-2&freshness_threshold_seconds=60",
+        authorization=_auth(),
+    )
+    assert status == "200 OK"
+    assert body["activity_freshness"] in {"fresh", "stale", "clock_skew"}
+    assert body["freshness_threshold_seconds"] == 60
+    status, _, error = _request(
+        _app(database), query="sport_id=football&freshness_threshold_seconds=0",
+        authorization=_auth(),
+    )
+    assert status == "400 Bad Request"
+    assert error == {"error": "invalid_ingestion_runs_query"}

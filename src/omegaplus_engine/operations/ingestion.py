@@ -21,10 +21,35 @@ _COUNTER_FIELDS = ("records_received", "records_parsed", "records_accepted", "re
 
 def _utc(value: datetime) -> datetime:
     if not isinstance(value, datetime):
-        raise TypeError("occurred_at_utc must be a datetime")
+        raise TypeError("timestamp must be a datetime")
     if value.tzinfo is None or value.utcoffset() is None:
-        raise ValueError("occurred_at_utc must be timezone-aware")
+        raise ValueError("timestamp must be timezone-aware")
     return value.astimezone(timezone.utc)
+
+
+def _activity_freshness(event_type: str, occurred_at_utc: str, *, now_utc: datetime,
+                        freshness_threshold_seconds: int) -> dict[str, object]:
+    if isinstance(freshness_threshold_seconds, bool) or not isinstance(
+        freshness_threshold_seconds, int
+    ) or freshness_threshold_seconds <= 0:
+        raise ValueError("freshness_threshold_seconds must be a positive integer")
+    observed = datetime.fromisoformat(occurred_at_utc.replace("Z", "+00:00"))
+    evaluated_at = _utc(now_utc)
+    age_seconds = (evaluated_at - observed).total_seconds()
+    if event_type in _TERMINAL_TYPES:
+        state = "terminal"
+    elif age_seconds < 0:
+        state = "clock_skew"
+    elif age_seconds > freshness_threshold_seconds:
+        state = "stale"
+    else:
+        state = "fresh"
+    return {
+        "activity_age_seconds": age_seconds,
+        "activity_freshness": state,
+        "freshness_threshold_seconds": freshness_threshold_seconds,
+        "evaluated_at_utc": evaluated_at.isoformat().replace("+00:00", "Z"),
+    }
 
 
 def _json(value: object) -> str:
@@ -242,7 +267,8 @@ class IngestionEventStore:
             "payload_sha256": row["payload_sha256"], "error_code": row["error_code"],
         }
 
-    def get_run(self, run_id: str) -> dict[str, object] | None:
+    def get_run(self, run_id: str, *, freshness_threshold_seconds: int = 900,
+                as_of_utc: datetime | None = None) -> dict[str, object] | None:
         if not isinstance(run_id, str) or not run_id.strip():
             raise ValueError("run_id must be a non-empty string")
         with self._lock:
@@ -258,18 +284,25 @@ class IngestionEventStore:
             item["timestamp_order_anomaly"] = previous_time is not None and current_time < previous_time
             previous_time = current_time
         latest = events[-1]
+        freshness = _activity_freshness(
+            str(latest["event_type"]), str(latest["occurred_at_utc"]),
+            now_utc=as_of_utc or datetime.now(timezone.utc),
+            freshness_threshold_seconds=freshness_threshold_seconds,
+        )
         return {
             "run_id": run_id, "source": latest["source"], "scope": latest["scope"],
             "status": "running" if latest["event_type"] in {"started", "progress"} else latest["event_type"],
             "event_count": len(events), "latest_event_at_utc": latest["occurred_at_utc"],
             "timestamp_order_anomaly": any(bool(item["timestamp_order_anomaly"]) for item in events),
             "counters": {field: latest[field] for field in _COUNTER_FIELDS},
+            **freshness,
             "events": events,
             "interpretation": "persisted_ingestion_events_not_worker_health_or_prediction_readiness",
         }
 
     def list_runs(self, *, sport_id: str | None = None, source: str | None = None,
-                  limit: int = 100, offset: int = 0) -> dict[str, object]:
+                  limit: int = 100, offset: int = 0, freshness_threshold_seconds: int = 900,
+                  as_of_utc: datetime | None = None) -> dict[str, object]:
         if sport_id is not None and (not isinstance(sport_id, str) or not sport_id.strip()):
             raise ValueError("sport_id must be a non-empty string when supplied")
         if source is not None and (not isinstance(source, str) or not source.strip()):
@@ -278,6 +311,9 @@ class IngestionEventStore:
             raise ValueError("limit must be an integer from 1 to 500")
         if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
             raise ValueError("offset must be a non-negative integer")
+        if isinstance(freshness_threshold_seconds, bool) or not isinstance(freshness_threshold_seconds, int) or freshness_threshold_seconds <= 0:
+            raise ValueError("freshness_threshold_seconds must be a positive integer")
+        evaluated_at = _utc(as_of_utc or datetime.now(timezone.utc))
         clauses, params = [], []
         if sport_id is not None:
             clauses.append("json_extract(e.scope_json, '$.sport_id')=?")
@@ -304,6 +340,10 @@ class IngestionEventStore:
         for row in rows:
             latest = self._row(row)
             event_type = latest["event_type"]
+            freshness = _activity_freshness(
+                str(event_type), str(latest["occurred_at_utc"]), now_utc=evaluated_at,
+                freshness_threshold_seconds=freshness_threshold_seconds,
+            )
             items.append({
                 "run_id": latest["run_id"], "source": latest["source"],
                 "scope": latest["scope"],
@@ -311,6 +351,7 @@ class IngestionEventStore:
                 "latest_event_at_utc": latest["occurred_at_utc"],
                 "event_count": latest["sequence"],
                 "counters": {field: latest[field] for field in _COUNTER_FIELDS},
+                **freshness,
                 "source_reference": latest["source_reference"],
                 "payload_sha256": latest["payload_sha256"], "error_code": latest["error_code"],
             })
@@ -318,6 +359,8 @@ class IngestionEventStore:
             "items": items, "total": total, "returned": len(items), "limit": limit,
             "offset": offset, "next_offset": offset + len(items) if offset + len(items) < total else None,
             "summary_scope": "full_filtered_population",
+            "evaluated_at_utc": evaluated_at.isoformat().replace("+00:00", "Z"),
+            "freshness_threshold_seconds": freshness_threshold_seconds,
             "interpretation": "persisted_ingestion_events_not_worker_health_or_prediction_readiness",
         }
 

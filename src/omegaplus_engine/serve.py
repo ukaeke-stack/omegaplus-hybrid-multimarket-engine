@@ -212,17 +212,20 @@ def create_app(
                     keep_blank_values=True,
                     strict_parsing=True,
                 )
-                allowed = {"run_id", "sport_id", "source", "limit", "offset"}
+                allowed = {"run_id", "sport_id", "source", "limit", "offset", "freshness_threshold_seconds"}
                 if set(query) - allowed or any(len(values) != 1 for values in query.values()):
                     raise ValueError("unsupported or repeated query parameter")
                 if any(not values[0].strip() for values in query.values()):
                     raise ValueError("query values must be non-empty")
+                freshness_threshold = int(query.get("freshness_threshold_seconds", ["900"])[0])
+                if freshness_threshold <= 0:
+                    raise ValueError("freshness threshold must be positive")
                 store = IngestionEventStore(database, read_only=True)
                 try:
                     if "run_id" in query:
-                        if len(query) != 1:
+                        if set(query) - {"run_id", "freshness_threshold_seconds"}:
                             raise ValueError("run_id cannot be combined with list filters")
-                        payload = store.get_run(query["run_id"][0])
+                        payload = store.get_run(query["run_id"][0], freshness_threshold_seconds=freshness_threshold)
                         if payload is None:
                             return _json_response(
                                 start_response, "404 Not Found",
@@ -236,6 +239,7 @@ def create_app(
                             source=query.get("source", [None])[0],
                             limit=limit,
                             offset=offset,
+                            freshness_threshold_seconds=freshness_threshold,
                         )
                 finally:
                     store.close()
