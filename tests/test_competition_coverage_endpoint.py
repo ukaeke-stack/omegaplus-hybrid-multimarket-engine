@@ -358,7 +358,7 @@ def test_registry_health_endpoint_does_not_create_missing_database(tmp_path):
     assert not database.exists()
 
 
-\n
+
 def test_admin_console_exposes_result_poll_evidence_panel_and_interpretation_boundary():
     html = render_competition_admin_console("test-nonce")
     assert "Result-poll evidence ledger" in html
