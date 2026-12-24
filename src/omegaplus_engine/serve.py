@@ -378,22 +378,22 @@ def create_app(
                                         continue
                                     if prefix == "result-poll":
                                         configured = bool(poll_database)
-                                        store = poll_store
+                                        evidence_store = poll_store
                                         store_error = poll_store_error
                                         source = "result_poll"
-                                        lookup = lambda: store.get_attempt(evidence_id)
+                                        lookup = lambda: evidence_store.get_attempt(evidence_id)
                                     else:
                                         configured = bool(ingestion_database)
-                                        store = ingestion_store
+                                        evidence_store = ingestion_store
                                         store_error = ingestion_store_error
                                         source = "ingestion_event"
-                                        lookup = lambda: store.get_event(evidence_id)
+                                        lookup = lambda: evidence_store.get_event(evidence_id)
                                     if not configured:
                                         links.append({
                                             "reference": reference, "source": source,
                                             "status": "source_not_configured", "evidence": None,
                                         })
-                                    elif store_error is not None or store is None:
+                                    elif store_error is not None or evidence_store is None:
                                         links.append({
                                             "reference": reference, "source": source,
                                             "status": "source_unavailable", "evidence": None,
