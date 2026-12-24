@@ -424,7 +424,7 @@ def test_admin_console_renders_incident_evidence_resolution_as_readable_text():
     html = render_competition_admin_console("test-nonce")
 
     assert 'const refs=event.evidence_links||[]' in html
-    assert 'Resolution: '+'' in html or 'String(link.status||"unresolved")' in html
+    assert 'String(link.status||"unresolved")' in html
     assert 'if(link.evidence)' in html
     assert 'raw_payload_sha256' in html
     assert 'byId("incident-history").textContent=lines.join' in html
