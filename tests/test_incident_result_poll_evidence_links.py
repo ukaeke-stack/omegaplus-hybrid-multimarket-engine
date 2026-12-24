@@ -4,6 +4,7 @@ import sqlite3
 from datetime import datetime, timezone
 
 from omegaplus_engine.operations.incidents import IncidentEvent, IncidentEventStore
+from omegaplus_engine.operations.ingestion import IngestionEventStore, IngestionRunEvent
 from omegaplus_engine.operations.result_poll_read_model import ResultPollReadStore
 from omegaplus_engine.serve import create_app
 
@@ -162,3 +163,56 @@ def test_result_poll_read_store_rejects_invalid_poll_ids(tmp_path):
         store.close()
 
 
+
+def _seed_ingestion(path):
+    store = IngestionEventStore(path)
+    store.append(IngestionRunEvent(
+        event_id="ingestion-event-1",
+        run_id="ingestion-run-1",
+        event_type="started",
+        source="provider-a",
+        scope={"sport_id": "football"},
+        occurred_at_utc=datetime(2026, 12, 24, 9, 0, tzinfo=timezone.utc),
+    ))
+    store.close()
+
+
+def test_incident_detail_resolves_exact_ingestion_event_reference(tmp_path):
+    incident_path = tmp_path / "incidents.sqlite"
+    ingestion_path = tmp_path / "ingestion.sqlite"
+    _seed_incident(incident_path, ["ingestion-event:ingestion-event-1"])
+    _seed_ingestion(ingestion_path)
+
+    settings = {
+        "OMEGAPLUS_ACCESS_USER": "admin",
+        "OMEGAPLUS_ACCESS_PASSWORD": "long-test-password-123",
+        "OMEGAPLUS_INCIDENT_EVENTS_DB": str(incident_path),
+        "OMEGAPLUS_INGESTION_EVENTS_DB": str(ingestion_path),
+    }
+    status, body = _request(create_app(settings), "incident_id=incident-1")
+
+    assert status == "200 OK"
+    link = body["events"][0]["evidence_links"][0]
+    assert link["source"] == "ingestion_event"
+    assert link["status"] == "resolved"
+    assert link["evidence"]["event_id"] == "ingestion-event-1"
+    assert link["evidence"]["run_id"] == "ingestion-run-1"
+    assert "event_fingerprint" not in link["evidence"]
+
+
+def test_ingestion_event_read_store_returns_only_exact_event_projection(tmp_path):
+    path = tmp_path / "ingestion.sqlite"
+    _seed_ingestion(path)
+    store = IngestionEventStore(path, read_only=True)
+    try:
+        assert store.get_event("ingestion-event-1")["sequence"] == 1
+        assert store.get_event("unknown-event") is None
+        for invalid in ("", "  ", "x" * 257, None):
+            try:
+                store.get_event(invalid)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("invalid event ID must be rejected")
+    finally:
+        store.close()
