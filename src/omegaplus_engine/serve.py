@@ -341,47 +341,66 @@ def create_app(
                                 {"error": "incident_not_found"},
                             )
                         poll_database = settings.get("OMEGAPLUS_RESULT_POLL_LEDGER_DB", "")
-                        for event in payload.get("events", []):
-                            links = []
-                            for reference in event.get("evidence_refs", []):
-                                prefix, separator, poll_id = reference.partition(":")
-                                if prefix != "result-poll" or not separator or not poll_id:
-                                    links.append({
-                                        "reference": reference,
-                                        "source": "unsupported",
-                                        "status": "unresolved",
-                                        "evidence": None,
-                                    })
-                                    continue
-                                if not poll_database:
-                                    links.append({
-                                        "reference": reference,
-                                        "source": "result_poll",
-                                        "status": "source_not_configured",
-                                        "evidence": None,
-                                    })
-                                    continue
-                                try:
-                                    poll_store = ResultPollReadStore(poll_database)
+                        poll_store = None
+                        poll_store_error = None
+                        if poll_database and any(
+                            reference.startswith("result-poll:")
+                            for event in payload.get("events", [])
+                            for reference in event.get("evidence_refs", [])
+                        ):
+                            try:
+                                poll_store = ResultPollReadStore(poll_database)
+                            except (OSError, sqlite3.Error, ValueError) as exc:
+                                poll_store_error = exc
+                        try:
+                            for event in payload.get("events", []):
+                                links = []
+                                for reference in event.get("evidence_refs", []):
+                                    prefix, separator, poll_id = reference.partition(":")
+                                    if prefix != "result-poll" or not separator or not poll_id:
+                                        links.append({
+                                            "reference": reference,
+                                            "source": "unsupported",
+                                            "status": "unresolved",
+                                            "evidence": None,
+                                        })
+                                        continue
+                                    if not poll_database:
+                                        links.append({
+                                            "reference": reference,
+                                            "source": "result_poll",
+                                            "status": "source_not_configured",
+                                            "evidence": None,
+                                        })
+                                        continue
+                                    if poll_store_error is not None or poll_store is None:
+                                        links.append({
+                                            "reference": reference,
+                                            "source": "result_poll",
+                                            "status": "source_unavailable",
+                                            "evidence": None,
+                                        })
+                                        continue
                                     try:
                                         attempt = poll_store.get_attempt(poll_id)
-                                    finally:
-                                        poll_store.close()
-                                except (OSError, sqlite3.Error, ValueError):
-                                    links.append({
-                                        "reference": reference,
-                                        "source": "result_poll",
-                                        "status": "source_unavailable",
-                                        "evidence": None,
-                                    })
-                                else:
-                                    links.append({
-                                        "reference": reference,
-                                        "source": "result_poll",
-                                        "status": "resolved" if attempt is not None else "not_found",
-                                        "evidence": attempt,
-                                    })
-                            event["evidence_links"] = links
+                                    except (OSError, sqlite3.Error, ValueError):
+                                        links.append({
+                                            "reference": reference,
+                                            "source": "result_poll",
+                                            "status": "source_unavailable",
+                                            "evidence": None,
+                                        })
+                                    else:
+                                        links.append({
+                                            "reference": reference,
+                                            "source": "result_poll",
+                                            "status": "resolved" if attempt is not None else "not_found",
+                                            "evidence": attempt,
+                                        })
+                                event["evidence_links"] = links
+                        finally:
+                            if poll_store is not None:
+                                poll_store.close()
                     else:
                         limit = int(query.get("limit", ["50"])[0])
                         offset = int(query.get("offset", ["0"])[0])
