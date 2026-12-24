@@ -167,3 +167,36 @@ This primitive is not yet wired to a real telemetry source or the browser
 administration console. It must not be used to create placeholder provider or
 collector rows. Tests cover provenance requirements, freshness boundaries,
 timezone normalization, future clock skew, invalid scope and status values.
+
+
+## Implemented ingestion-run event ledger primitive
+
+The operations package now includes `IngestionRunEvent` and
+`IngestionEventStore` as an offline persistence primitive for future fixture
+and data-ingestion workers. The store records immutable run events in SQLite;
+it does not start workers, call providers, or imply that any real ingestion
+pipeline is connected.
+
+The event lifecycle is `started`, `progress`, and one terminal event
+(`completed`, `partial`, `failed`, or `cancelled`). Each event requires
+an explicit `sport_id` scope, source identifier, event/run identity and
+timezone-aware observation timestamp. Source and scope remain fixed for a
+run. Counters are cumulative, non-negative integers and cannot regress.
+Accepted, rejected and quarantined counts cannot exceed parsed records;
+parsed cannot exceed received.
+
+Events are append-only at the SQLite trigger level. Replaying an identical
+event ID and evidence is idempotent; reusing an event ID with conflicting
+evidence is rejected. Events after a terminal run state are rejected.
+Timestamp regressions are retained as observed evidence and surfaced as
+`timestamp_order_anomaly`; the store does not rewrite event times or use
+sequence order as a substitute for provider publication time.
+
+The read model supports run detail, sport/source filters and bounded
+pagination with full-filtered-population totals. It reports persisted
+collection events only. It does not infer worker health, provider entitlement,
+fixture completeness, result availability, historical chronology, model
+readiness or live-serving permission. No production worker or admin endpoint
+is connected to this primitive yet; the current SQLite implementation is
+single-process/local persistence groundwork, not a multi-instance deployment
+design.
