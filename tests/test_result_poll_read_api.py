@@ -146,3 +146,59 @@ def test_result_poll_endpoint_missing_store_returns_503_without_creation(tmp_pat
     assert status=="503 Service Unavailable"
     assert body["error"]=="result_poll_ledger_unavailable"
     assert not path.exists()
+
+
+@pytest.mark.parametrize(
+    "provenance_json",
+    [
+        '{"source":"test","authorization":"Bearer secret"}',
+        '{"source":"' + ("x" * 300) + '"}',
+        '{"source":"' + ("x" * 2100) + '"}',
+        '["not","an","object"]',
+    ],
+)
+def test_result_poll_read_model_rejects_unapproved_or_oversized_provenance(
+    tmp_path, provenance_json
+):
+    path = tmp_path / "polls.sqlite"
+    _seed(path)
+    db = sqlite3.connect(path)
+    db.execute(
+        "UPDATE result_poll_attempts SET provenance_json=? WHERE poll_id='p1'",
+        (provenance_json,),
+    )
+    db.commit()
+    db.close()
+
+    store = ResultPollReadStore(path)
+    try:
+        item = store.snapshot(limit=1)["items"][0]
+    finally:
+        store.close()
+
+    assert item["provenance"] is None
+    assert item["provenance_valid"] is False
+
+
+def test_result_poll_read_model_keeps_only_bounded_allowlisted_provenance(tmp_path):
+    path = tmp_path / "polls.sqlite"
+    _seed(path)
+    db = sqlite3.connect(path)
+    db.execute(
+        "UPDATE result_poll_attempts SET provenance_json=? WHERE poll_id='p1'",
+        ('{"adapter":"api-football-fixture-poller-v1","transport":"urllib"}',),
+    )
+    db.commit()
+    db.close()
+
+    store = ResultPollReadStore(path)
+    try:
+        item = store.snapshot(limit=1)["items"][0]
+    finally:
+        store.close()
+
+    assert item["provenance"] == {
+        "adapter": "api-football-fixture-poller-v1",
+        "transport": "urllib",
+    }
+    assert item["provenance_valid"] is True
