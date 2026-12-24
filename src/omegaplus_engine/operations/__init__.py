@@ -8,7 +8,9 @@ from omegaplus_engine.operations.status import (
 )
 
 __all__ = [
-    "IngestionEventStore",\n    "IngestionRunEvent",\n    "OPERATIONAL_STATUSES",
+    "IngestionEventStore",
+    "IngestionRunEvent",
+    "OPERATIONAL_STATUSES",
     "StatusObservation",
     "render_status_observation",
 ]
