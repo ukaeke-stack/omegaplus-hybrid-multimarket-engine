@@ -168,7 +168,7 @@ class WorkerHeartbeatStore:
                 if duplicate_sequence:
                     raise ValueError("worker instance sequence is already recorded")
                 previous = self._db.execute(
-                    "SELECT sequence, worker_name, started_at_utc FROM worker_heartbeat_events "
+                    "SELECT sequence, worker_name, started_at_utc, heartbeat_interval_seconds, configuration_json, status FROM worker_heartbeat_events "
                     "WHERE instance_id=? ORDER BY sequence DESC LIMIT 1",
                     (item.instance_id,),
                 ).fetchone()
@@ -182,13 +182,17 @@ class WorkerHeartbeatStore:
                         raise ValueError("worker_name must remain constant within an instance")
                     if item.started_at_utc.isoformat().replace("+00:00", "Z") != previous["started_at_utc"]:
                         raise ValueError("started_at_utc must remain constant within an instance")
-                    if previous["sequence"] and item.status == "running":
-                        prior_status = self._db.execute(
-                            "SELECT status FROM worker_heartbeat_events WHERE instance_id=? "
-                            "ORDER BY sequence DESC LIMIT 1", (item.instance_id,)
-                        ).fetchone()["status"]
-                        if prior_status != "running":
-                            raise ValueError("terminal worker heartbeat cannot transition back to running")
+                    if item.heartbeat_interval_seconds != previous["heartbeat_interval_seconds"]:
+                        raise ValueError("heartbeat interval must remain constant within an instance")
+                    if _json(dict(item.configuration)) != previous["configuration_json"]:
+                        raise ValueError("configuration must remain constant within an instance")
+                    allowed_transitions = {
+                        "running": {"running", "stopping", "stopped"},
+                        "stopping": {"stopped"},
+                        "stopped": set(),
+                    }
+                    if item.status not in allowed_transitions[previous["status"]]:
+                        raise ValueError("invalid worker heartbeat lifecycle transition")
                 self._db.execute(
                     """INSERT INTO worker_heartbeat_events (
                         heartbeat_id, worker_name, instance_id, sequence, status,
@@ -344,6 +348,8 @@ class WorkerHeartbeatEmitter:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.last_error_code: str | None = None
+        self._started = False
+        self._stopped = False
 
     def _emit(self, status: str) -> None:
         with self._lock:
@@ -377,9 +383,10 @@ class WorkerHeartbeatEmitter:
                 continue
 
     def start(self) -> None:
-        if self._thread is not None:
+        if self._started:
             raise RuntimeError("heartbeat emitter has already been started")
         self._emit("running")
+        self._started = True
         self._thread = threading.Thread(
             target=self._run,
             name=f"omegaplus-heartbeat-{self.worker_name}",
@@ -388,13 +395,16 @@ class WorkerHeartbeatEmitter:
         self._thread.start()
 
     def stop(self, *, join_timeout_seconds: float = 10.0) -> None:
-        if self._thread is None:
+        if not self._started or self._stopped:
             return
-        if self._thread.is_alive():
-            self._emit("stopping")
-            self._stop.set()
-            self._thread.join(timeout=join_timeout_seconds)
+        if self._thread is not None and self._thread.is_alive():
+            try:
+                self._emit("stopping")
+            finally:
+                self._stop.set()
+                self._thread.join(timeout=join_timeout_seconds)
             if self._thread.is_alive():
                 raise TimeoutError("worker heartbeat thread did not stop")
         self._emit("stopped")
+        self._stopped = True
         self._thread = None
