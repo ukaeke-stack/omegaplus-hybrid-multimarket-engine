@@ -286,3 +286,48 @@ def test_store_resolve_requires_timezone_aware_datetime(tmp_path, at_utc, error)
             scope=SCOPE, at_utc=at_utc,
         )
     store.close()
+
+
+def test_read_only_store_rejects_missing_append_only_trigger(tmp_path):
+    path = tmp_path / "missing-trigger.sqlite"
+    writer = FreshnessPolicyStore(path)
+    writer.register(make_policy())
+    writer.close()
+
+    connection = sqlite3.connect(path)
+    connection.execute("DROP TRIGGER freshness_policies_no_delete")
+    connection.commit()
+    connection.close()
+    before = path.read_bytes()
+
+    with pytest.raises(sqlite3.OperationalError, match="missing append-only triggers"):
+        FreshnessPolicyStore(path, read_only=True)
+
+    assert path.read_bytes() == before
+
+
+def test_read_only_store_rejects_wrong_primary_key_even_with_all_columns(tmp_path):
+    path = tmp_path / "wrong-primary-key.sqlite"
+    connection = sqlite3.connect(path)
+    connection.execute("""
+        CREATE TABLE freshness_policies (
+            policy_id TEXT PRIMARY KEY,
+            version INTEGER NOT NULL,
+            source TEXT NOT NULL,
+            operation TEXT NOT NULL,
+            scope_json TEXT NOT NULL,
+            freshness_seconds INTEGER NOT NULL,
+            valid_from_utc TEXT NOT NULL,
+            valid_until_utc TEXT,
+            evidence_ref TEXT NOT NULL,
+            policy_status TEXT NOT NULL,
+            approved_by TEXT,
+            approval_ref TEXT,
+            policy_fingerprint TEXT NOT NULL
+        )
+    """)
+    connection.commit()
+    connection.close()
+
+    with pytest.raises(sqlite3.OperationalError, match="invalid composite primary key"):
+        FreshnessPolicyStore(path, read_only=True)
