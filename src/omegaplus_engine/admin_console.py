@@ -31,6 +31,8 @@ h2{font-size:16px;margin:0 0 13px}.chips{display:flex;flex-wrap:wrap;gap:8px}.ch
 .pagination{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px}.error{color:#ffaaa5}.notice{color:#a9bad2;font-size:12px;margin-top:12px}
 .ingestion-toolbar{display:grid;grid-template-columns:2fr 2fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}
 .run-id{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:#b9c9dd}.fresh{color:#8bd5ad}.stale,.clock-skew{color:#f3d49b}.terminal{color:#9aabc3}
+.poll-toolbar{display:grid;grid-template-columns:1.3fr 1.3fr 1.3fr 1fr 1fr auto;gap:10px;align-items:end;margin-bottom:12px}.poll-summary{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.poll-error{color:#ffaaa5}
+@media(max-width:900px){.poll-toolbar{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:600px){.poll-toolbar{grid-template-columns:1fr 1fr}}
 @media(max-width:600px){.ingestion-toolbar{grid-template-columns:1fr 1fr}}
 @media(max-width:900px){.toolbar{grid-template-columns:repeat(3,minmax(0,1fr))}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){.toolbar{grid-template-columns:repeat(2,minmax(0,1fr))}.columns{grid-template-columns:1fr}.pagination{align-items:flex-start;flex-direction:column}}
@@ -66,6 +68,23 @@ h2{font-size:16px;margin:0 0 13px}.chips{display:flex;flex-wrap:wrap;gap:8px}.ch
 <div class="table-wrap"><table><thead><tr><th>Run ID</th><th>Sport</th><th>Source</th><th>Status</th><th>Latest event (UTC)</th><th>Activity freshness</th><th>Age (s)</th><th>Received</th><th>Parsed</th><th>Accepted</th><th>Rejected</th><th>Quarantined</th><th>Events</th></tr></thead><tbody id="ingestion-rows"><tr><td colspan="13" class="muted">Waiting for ingestion event store…</td></tr></tbody></table></div>
 <div class="pagination"><span id="ingestion-page-label" class="muted">Page —</span><div><button class="secondary" id="ingestion-prev">Previous</button> <button id="ingestion-next">Next</button></div></div>
 <p class="notice">This panel displays persisted ingestion events only. “Running” means the latest stored event is started/progress; freshness measures event recency only and does not prove worker liveness, provider connectivity, complete fixture coverage or prediction readiness.</p>
+</section>
+<section class="panel" aria-label="Result-poll evidence">
+<h2>Result-poll evidence ledger</h2>
+<div class="poll-toolbar">
+<label>Provider ID<input id="poll-provider" placeholder="Provider identifier"></label>
+<label>Provider fixture ID<input id="poll-fixture" placeholder="Provider fixture identifier"></label>
+<label>Canonical fixture ID<input id="poll-canonical" placeholder="Canonical fixture identifier"></label>
+<label>Result state<select id="poll-state"><option value="">All states</option><option>not_settled</option><option>completed</option><option>corrected</option><option>postponed</option><option>abandoned</option><option>unknown</option><option>poll_error</option></select></label>
+<label>Collection kind<select id="poll-kind"><option value="">All collection types</option><option>prospective</option><option>historical_backfill</option></select></label>
+<div><button id="poll-apply">Refresh ledger</button></div>
+</div>
+<div id="poll-summary" class="poll-summary"><span class="chip">Waiting for result-poll ledger…</span></div>
+<p id="poll-interval" class="notice">Availability interval is shown only when both provider and provider-fixture identifiers are specified.</p>
+<p id="poll-message" class="notice" role="status" aria-live="polite">Checking persisted result-poll attempts…</p>
+<div class="table-wrap"><table><thead><tr><th>Poll ID</th><th>Provider / fixture</th><th>Canonical fixture</th><th>Request started (UTC)</th><th>Response received (UTC)</th><th>Append started (UTC)</th><th>Elapsed (ns)</th><th>HTTP</th><th>Result state</th><th>Collection</th><th>Payload SHA-256</th><th>Error</th><th>Provenance</th></tr></thead><tbody id="poll-rows"><tr><td colspan="13" class="muted">Waiting for result-poll evidence store…</td></tr></tbody></table></div>
+<div class="pagination"><span id="poll-page-label" class="muted">Page —</span><div><button class="secondary" id="poll-prev">Previous</button> <button id="poll-next">Next</button></div></div>
+<p class="notice">Poll response receipt is a local observation, not provider publication time. The first observed completed response is only an upper bound on availability. Historical backfill records are not used to calculate prospective intervals. This ledger does not authorize chronological training eligibility.</p>
 </section>
 <section class="metrics" aria-label="Summary metrics">
 <div class="metric"><span>Matching competitions</span><strong id="total">—</strong></div>
@@ -166,6 +185,58 @@ async function loadIngestion(){
   byId("ingestion-prev").disabled=true;byId("ingestion-next").disabled=true;
  }finally{byId("ingestion-apply").disabled=false}
 }
+let pollOffset=0,pollLimit=25;
+async function loadPolls(){
+ pollLimit=25;
+ const params=new URLSearchParams({limit:String(pollLimit),offset:String(pollOffset)});
+ const provider=byId("poll-provider").value.trim();
+ const fixture=byId("poll-fixture").value.trim();
+ const canonical=byId("poll-canonical").value.trim();
+ const state=byId("poll-state").value;
+ const kind=byId("poll-kind").value;
+ if(provider)params.set("provider_id",provider);
+ if(fixture)params.set("provider_fixture_id",fixture);
+ if(canonical)params.set("canonical_fixture_id",canonical);
+ if(state)params.set("result_state",state);
+ if(kind)params.set("collection_kind",kind);
+ setText("poll-message","Loading persisted result-poll attempts…");
+ byId("poll-apply").disabled=true;
+ try{
+  const response=await fetch("/api/v1/admin/result-poll-attempts?"+params.toString(),{method:"GET",credentials:"same-origin",headers:{Accept:"application/json"},cache:"no-store"});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.error||("HTTP "+response.status));
+  const summary=byId("poll-summary");summary.replaceChildren();
+  const entries=[["Matching attempts",data.total],["Returned",data.returned],...Object.entries(data.state_counts||{}).map(([key,value])=>[key,value])];
+  for(const [name,value] of entries){const chip=document.createElement("span");chip.className="chip";chip.textContent=name.replaceAll("_"," ")+": "+number(value);summary.append(chip)}
+  const interval=data.availability_interval;
+  if(interval){
+   const pieces=["Last not-settled observed: "+(interval.last_not_settled_observed_at_utc||"—"),"First completed observed: "+(interval.first_completed_observed_at_utc||"—"),"Observed interval (s): "+(interval.interval_seconds??"—"),"Upper bound only: "+String(interval.first_completed_is_upper_bound)];
+   setText("poll-interval",pieces.join(" · "));
+  }else{
+   setText("poll-interval","Availability interval requires both provider ID and provider-fixture ID. It represents observed polling bounds, not provider publication time.");
+  }
+  const body=byId("poll-rows");body.replaceChildren();
+  for(const item of data.items||[]){
+   const tr=document.createElement("tr");
+   const values=[item.poll_id,item.provider_id+" / "+item.provider_fixture_id,item.canonical_fixture_id||"—",item.request_started_at_utc,item.response_received_at_utc,item.ledger_append_started_at_utc,item.transport_elapsed_ns??"—",item.http_status??"—",item.result_state,item.collection_kind,item.raw_payload_sha256||"—",item.error_code||"—",item.provenance_valid===false?"Invalid provenance JSON":JSON.stringify(item.provenance||{})];
+   for(let i=0;i<values.length;i++){const td=document.createElement("td");td.textContent=String(values[i]??"—");if(i===0)td.className="run-id";if(i===8)td.className=item.result_state==="completed"?"good":item.result_state==="poll_error"?"error":"status";tr.append(td)}
+   body.append(tr);
+  }
+  if(!body.children.length){const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=13;td.className="muted";td.textContent="No persisted result-poll attempts match these filters.";tr.append(td);body.append(tr)}
+  const total=Number(data.total||0),returned=Number(data.returned||0);
+  setText("poll-message",number(total)+" persisted attempts; "+number(returned)+" returned on this page.");
+  const page=Math.floor(pollOffset/pollLimit)+1,pages=Math.max(1,Math.ceil(total/pollLimit));
+  setText("poll-page-label","Page "+page+" of "+pages+" · filtered total");
+  byId("poll-prev").disabled=pollOffset===0;
+  byId("poll-next").disabled=pollOffset+returned>=total;
+ }catch(error){
+  setText("poll-message","Result-poll ledger unavailable: "+error.message);
+  byId("poll-message").className="notice poll-error";
+  const body=byId("poll-rows");body.replaceChildren();
+  const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=13;td.className="muted";td.textContent="No authoritative result-poll evidence is currently available.";tr.append(td);body.append(tr);
+  setText("poll-page-label","Page —");byId("poll-prev").disabled=true;byId("poll-next").disabled=true;
+ }finally{byId("poll-apply").disabled=false}
+}
 async function load(){
  limit=Number(byId("limit").value);
  const params=new URLSearchParams({...filters(),limit:String(limit),offset:String(offset)});
@@ -203,6 +274,10 @@ byId("ingestion-apply").addEventListener("click",()=>{ingestionOffset=0;byId("in
 byId("ingestion-prev").addEventListener("click",()=>{ingestionOffset=Math.max(0,ingestionOffset-ingestionLimit);loadIngestion()});
 byId("ingestion-next").addEventListener("click",()=>{ingestionOffset+=ingestionLimit;loadIngestion()});
 byId("ingestion-limit").addEventListener("change",()=>{ingestionOffset=0;loadIngestion()});
+byId("poll-apply").addEventListener("click",()=>{pollOffset=0;byId("poll-message").className="notice";loadPolls()});
+byId("poll-prev").addEventListener("click",()=>{pollOffset=Math.max(0,pollOffset-pollLimit);loadPolls()});
+byId("poll-next").addEventListener("click",()=>{pollOffset+=pollLimit;loadPolls()});
+loadPolls();
 loadIngestion();
 loadHealth();
 load();
