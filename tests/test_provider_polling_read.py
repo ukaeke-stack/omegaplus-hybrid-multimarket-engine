@@ -15,10 +15,13 @@ def _seed(path):
     for provider in ALLOWLIST:
         registry.register(provider, 300, authorized_providers=ALLOWLIST, now=NOW)
 
-    active = registry.claim_due("provider-a", authorized_providers=ALLOWLIST, now=NOW)
-    assert active
     expired = registry.claim_due("provider-b", authorized_providers=ALLOWLIST, now=NOW)
     assert expired
+    active = registry.claim_due(
+        "provider-a", authorized_providers=ALLOWLIST,
+        now=NOW + timedelta(seconds=61),
+    )
+    assert active
     quarantined = registry.claim_due(
         "provider-c", authorized_providers=ALLOWLIST,
         now=NOW + timedelta(seconds=61),
