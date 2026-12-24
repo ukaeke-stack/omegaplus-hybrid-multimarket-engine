@@ -238,3 +238,51 @@ def test_policy_content_tampering_is_detected_by_fingerprint_on_read(tmp_path):
             )
     finally:
         reader.close()
+
+
+@pytest.mark.parametrize("source", [None, "", "  ", 1])
+def test_resolve_rejects_invalid_source_before_database_query(tmp_path, source):
+    store = FreshnessPolicyStore(tmp_path / "invalid-input.sqlite")
+    with pytest.raises(ValueError, match="source"):
+        store.resolve(
+            source=source, operation="fixture_poll", scope=SCOPE, at_utc=NOW
+        )
+    store.close()
+
+
+@pytest.mark.parametrize("operation", [None, "", "  ", []])
+def test_resolve_rejects_invalid_operation_before_database_query(tmp_path, operation):
+    store = FreshnessPolicyStore(tmp_path / "invalid-input.sqlite")
+    with pytest.raises(ValueError, match="operation"):
+        store.resolve(
+            source="provider-a-poller", operation=operation, scope=SCOPE, at_utc=NOW
+        )
+    store.close()
+
+
+@pytest.mark.parametrize(
+    "scope",
+    [{}, {"provider_id": ""}, {"provider_id": None}, {1: "provider-a"}],
+)
+def test_store_resolve_rejects_malformed_scope_before_database_query(tmp_path, scope):
+    store = FreshnessPolicyStore(tmp_path / "invalid-scope.sqlite")
+    with pytest.raises(ValueError, match="scope"):
+        store.resolve(
+            source="provider-a-poller", operation="fixture_poll",
+            scope=scope, at_utc=NOW,
+        )
+    store.close()
+
+
+@pytest.mark.parametrize(
+    "at_utc, error",
+    [(None, TypeError), (datetime(2026, 12, 24, 12), ValueError)],
+)
+def test_store_resolve_requires_timezone_aware_datetime(tmp_path, at_utc, error):
+    store = FreshnessPolicyStore(tmp_path / "invalid-time.sqlite")
+    with pytest.raises(error):
+        store.resolve(
+            source="provider-a-poller", operation="fixture_poll",
+            scope=SCOPE, at_utc=at_utc,
+        )
+    store.close()
