@@ -383,3 +383,15 @@ def test_admin_console_exposes_ingestion_activity_freshness_columns_and_threshol
     assert "event recency only" in html
     assert r';\n    if(i===5)' not in html
     assert '<td colspan="13" class="muted">Waiting for ingestion event store…</td>' in html
+
+
+
+def test_result_poll_table_empty_states_span_all_fourteen_columns():
+    html = render_competition_admin_console("test-nonce")
+    poll_section = html.split('<section class="panel" aria-label="Result-poll evidence">', 1)[1]
+    poll_section = poll_section.split('<section class="metrics"', 1)[0]
+
+    assert poll_section.count("<th>") == 14
+    assert '<td colspan="14" class="muted">Waiting for result-poll evidence store…</td>' in poll_section
+    assert 'td.colSpan=14;td.className="muted";td.textContent="No persisted result-poll attempts match these filters."' in poll_section
+    assert 'td.colSpan=14;td.className="muted";td.textContent="No authoritative result-poll evidence is currently available."' in poll_section
