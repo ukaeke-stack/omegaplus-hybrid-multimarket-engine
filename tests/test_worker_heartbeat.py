@@ -106,7 +106,7 @@ def test_terminal_instance_cannot_return_to_running(tmp_path):
         heartbeat_id="instance-one:2", sequence=2, status="stopped",
         observed_at_utc=NOW + timedelta(seconds=1),
     ))
-    with pytest.raises(ValueError, match="terminal"):
+    with pytest.raises(ValueError, match="lifecycle transition"):
         store.append(event(
             heartbeat_id="instance-one:3", sequence=3,
             observed_at_utc=NOW + timedelta(seconds=2),
