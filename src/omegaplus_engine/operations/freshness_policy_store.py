@@ -170,7 +170,7 @@ class FreshnessPolicyStore:
             datetime.fromisoformat(row["valid_until_utc"].replace("Z", "+00:00"))
             if row["valid_until_utc"] else None
         )
-        return FreshnessPolicy(
+        policy = FreshnessPolicy(
             policy_id=row["policy_id"],
             version=row["version"],
             source=row["source"],
@@ -184,6 +184,11 @@ class FreshnessPolicyStore:
             approved_by=row["approved_by"],
             approval_ref=row["approval_ref"],
         )
+        if _fingerprint(policy) != row["policy_fingerprint"]:
+            raise sqlite3.IntegrityError(
+                "freshness policy fingerprint does not match stored policy content"
+            )
+        return policy
 
     def list_policies(
         self, *, source: str | None = None, operation: str | None = None,
