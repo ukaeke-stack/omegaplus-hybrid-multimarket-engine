@@ -235,3 +235,53 @@ def test_snapshot_requires_timezone_aware_as_of(tmp_path):
     with pytest.raises(ValueError, match="timezone-aware"):
         store.snapshot(as_of_utc=datetime(2026, 12, 24, 12))
     store.close()
+
+
+def test_stopping_instance_can_only_transition_to_stopped(tmp_path):
+    store = WorkerHeartbeatStore(tmp_path / "heartbeat.sqlite")
+    store.append(event())
+    store.append(event(
+        heartbeat_id="instance-one:2", sequence=2, status="stopping",
+        observed_at_utc=NOW + timedelta(seconds=1),
+    ))
+    with pytest.raises(ValueError, match="lifecycle transition"):
+        store.append(event(
+            heartbeat_id="instance-one:3", sequence=3, status="running",
+            observed_at_utc=NOW + timedelta(seconds=2),
+        ))
+    store.append(event(
+        heartbeat_id="instance-one:3", sequence=3, status="stopped",
+        observed_at_utc=NOW + timedelta(seconds=2),
+    ))
+    store.close()
+
+
+def test_worker_instance_configuration_and_interval_are_immutable(tmp_path):
+    store = WorkerHeartbeatStore(tmp_path / "heartbeat.sqlite")
+    store.append(event())
+    with pytest.raises(ValueError, match="configuration must remain constant"):
+        store.append(event(
+            heartbeat_id="instance-one:2", sequence=2,
+            observed_at_utc=NOW + timedelta(seconds=1),
+            configuration={"results_enabled": False},
+        ))
+    with pytest.raises(ValueError, match="heartbeat interval must remain constant"):
+        store.append(event(
+            heartbeat_id="instance-one:2", sequence=2,
+            observed_at_utc=NOW + timedelta(seconds=1),
+            heartbeat_interval_seconds=60,
+        ))
+    store.close()
+
+
+def test_stopped_emitter_cannot_be_restarted(tmp_path):
+    store = WorkerHeartbeatStore(tmp_path / "heartbeat.sqlite")
+    emitter = WorkerHeartbeatEmitter(
+        store, worker_name="test-worker", heartbeat_interval_seconds=30,
+    )
+    emitter.start()
+    emitter.stop()
+    with pytest.raises(RuntimeError, match="already been started"):
+        emitter.start()
+    emitter.stop()
+    store.close()
