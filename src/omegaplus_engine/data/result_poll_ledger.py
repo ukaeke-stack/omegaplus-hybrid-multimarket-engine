@@ -17,11 +17,12 @@ from pathlib import Path
 from typing import Callable, Mapping
 
 
-_SCHEMA_VERSION = 2
+_SCHEMA_VERSION = 3
 _STATES = {"not_settled", "completed", "corrected", "postponed", "abandoned", "unknown"}
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS result_poll_attempts (
     poll_id TEXT PRIMARY KEY,
+    logical_attempt_key TEXT,
     schema_version INTEGER NOT NULL,
     provider_id TEXT NOT NULL,
     provider_fixture_id TEXT NOT NULL,
@@ -112,6 +113,13 @@ class ResultPollLedger:
                 columns.add("ledger_append_started_at_utc")
             if "transport_elapsed_ns" not in columns:
                 db.execute("ALTER TABLE result_poll_attempts ADD COLUMN transport_elapsed_ns INTEGER")
+            if "logical_attempt_key" not in columns:
+                db.execute("ALTER TABLE result_poll_attempts ADD COLUMN logical_attempt_key TEXT")
+            db.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_result_poll_logical_attempt "
+                "ON result_poll_attempts(provider_id, provider_fixture_id, logical_attempt_key) "
+                "WHERE logical_attempt_key IS NOT NULL"
+            )
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.database, timeout=10)
@@ -127,6 +135,7 @@ class ResultPollLedger:
         provenance: Mapping[str, str], collection_kind: str = "prospective",
         error_code: str | None = None, poll_id: str | None = None,
         transport_elapsed_ns: int | None = None,
+        logical_attempt_key: str | None = None,
     ) -> str:
         for value, field in ((provider_id, "provider_id"),
                              (provider_fixture_id, "provider_fixture_id")):
@@ -142,6 +151,10 @@ class ResultPollLedger:
         )
         if not wall_clock_order_valid and result_state != "poll_error":
             raise ValueError("successful observation has inconsistent wall-clock ordering")
+        if logical_attempt_key is not None and (
+            not isinstance(logical_attempt_key, str) or not logical_attempt_key.strip()
+        ):
+            raise ValueError("logical_attempt_key must be a non-empty string when supplied")
         if transport_elapsed_ns is not None and (
             isinstance(transport_elapsed_ns, bool) or not isinstance(transport_elapsed_ns, int)
             or transport_elapsed_ns < 0
@@ -190,22 +203,52 @@ class ResultPollLedger:
             uuid.UUID(identifier)
         except (ValueError, TypeError, AttributeError) as exc:
             raise ValueError("poll_id must be a UUID") from exc
+        provenance_json = json.dumps(dict(provenance), sort_keys=True, separators=(",", ":"))
+        payload_blob = sqlite3.Binary(payload) if payload is not None else None
         with self._connect() as db:
-            db.execute(
-                """INSERT INTO result_poll_attempts (
-                    poll_id, schema_version, provider_id, provider_fixture_id,
-                    canonical_fixture_id, request_started_at_utc,
-                    response_received_at_utc, ledger_append_started_at_utc,
-                    source_endpoint, http_status, raw_payload_sha256, raw_payload,
-                    result_state, provenance_json, collection_kind, error_code,
-                    transport_elapsed_ns
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (identifier, _SCHEMA_VERSION, provider_id, provider_fixture_id,
-                 canonical_fixture_id, started, received, append_started, source_endpoint,
-                 http_status, digest, sqlite3.Binary(payload) if payload is not None else None,
-                 result_state, json.dumps(dict(provenance), sort_keys=True, separators=(",", ":")),
-                 collection_kind, error_code, transport_elapsed_ns),
-            )
+            try:
+                db.execute(
+                    """INSERT INTO result_poll_attempts (
+                        poll_id, logical_attempt_key, schema_version, provider_id, provider_fixture_id,
+                        canonical_fixture_id, request_started_at_utc,
+                        response_received_at_utc, ledger_append_started_at_utc,
+                        source_endpoint, http_status, raw_payload_sha256, raw_payload,
+                        result_state, provenance_json, collection_kind, error_code,
+                        transport_elapsed_ns
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (identifier, logical_attempt_key, _SCHEMA_VERSION, provider_id, provider_fixture_id,
+                     canonical_fixture_id, started, received, append_started, source_endpoint,
+                     http_status, digest, payload_blob, result_state, provenance_json,
+                     collection_kind, error_code, transport_elapsed_ns),
+                )
+            except sqlite3.IntegrityError:
+                if logical_attempt_key is None:
+                    raise
+                existing = db.execute(
+                    """SELECT * FROM result_poll_attempts
+                       WHERE provider_id=? AND provider_fixture_id=? AND logical_attempt_key=?""",
+                    (provider_id, provider_fixture_id, logical_attempt_key),
+                ).fetchone()
+                if existing is None:
+                    raise
+                # A duplicate delivery may be observed at a later local time. Compare
+                # transport/result evidence, not the local append timestamps or generated ID.
+                same_evidence = (
+                    existing["canonical_fixture_id"] == canonical_fixture_id
+                    and existing["source_endpoint"] == source_endpoint
+                    and existing["http_status"] == http_status
+                    and existing["raw_payload_sha256"] == digest
+                    and existing["raw_payload"] == payload
+                    and existing["result_state"] == result_state
+                    and existing["provenance_json"] == provenance_json
+                    and existing["collection_kind"] == collection_kind
+                    and existing["error_code"] == error_code
+                )
+                if not same_evidence:
+                    raise ValueError(
+                        "logical_attempt_key was reused with conflicting transport/result evidence"
+                    )
+                return existing["poll_id"]
         return identifier
 
     def availability_interval(
@@ -254,6 +297,7 @@ def execute_result_poll(
     provenance: Mapping[str, str],
     poll_id: str | None = None,
     monotonic_clock: Callable[[], int] = time.monotonic_ns,
+    logical_attempt_key: str | None = None,
 ) -> str:
     """Capture UTC wall times and monotonic transport duration independently.
 
@@ -282,7 +326,7 @@ def execute_result_poll(
             ledger_append_started_at_utc=append_started, source_endpoint=source_endpoint,
             http_status=None, raw_payload=None, result_state="poll_error",
             provenance=provenance, error_code=type(exc).__name__, poll_id=poll_id,
-            transport_elapsed_ns=elapsed,
+            transport_elapsed_ns=elapsed, logical_attempt_key=logical_attempt_key,
         )
         raise
 
@@ -310,7 +354,7 @@ def execute_result_poll(
             http_status=status, raw_payload=payload,
             result_state=state if error is None else "poll_error",
             provenance=provenance, error_code=error, poll_id=poll_id,
-            transport_elapsed_ns=elapsed,
+            transport_elapsed_ns=elapsed, logical_attempt_key=logical_attempt_key,
         )
 
     if not isinstance(response, ResultPollResponse):
