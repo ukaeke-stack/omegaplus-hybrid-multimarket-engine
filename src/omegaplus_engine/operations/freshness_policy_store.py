@@ -16,6 +16,14 @@ from typing import Mapping
 from .freshness_policy import FreshnessPolicy, FreshnessPolicyRegistry
 
 
+_REQUIRED_COLUMNS = frozenset({
+    "policy_id", "version", "source", "operation", "scope_json",
+    "freshness_seconds", "valid_from_utc", "valid_until_utc",
+    "evidence_ref", "policy_status", "approved_by", "approval_ref",
+    "policy_fingerprint",
+})
+
+
 def _json(value: object) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
@@ -95,6 +103,18 @@ class FreshnessPolicyStore:
                     BEFORE DELETE ON freshness_policies
                     BEGIN SELECT RAISE(ABORT, 'freshness policy versions are immutable'); END;
             """)
+        columns = {
+            row["name"] for row in self._db.execute(
+                "PRAGMA table_info(freshness_policies)"
+            )
+        }
+        missing = sorted(_REQUIRED_COLUMNS - columns)
+        if missing:
+            self._db.close()
+            raise sqlite3.OperationalError(
+                "freshness policy schema is incompatible; missing columns: "
+                + ", ".join(missing)
+            )
 
     def close(self) -> None:
         with self._lock:
