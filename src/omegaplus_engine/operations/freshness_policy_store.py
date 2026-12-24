@@ -1,14 +1,13 @@
 """Durable, append-only storage for explicitly registered freshness policies."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
 import sqlite3
 import threading
 from typing import Mapping
-from urllib.parse import quote
 
 from .freshness_policy import FreshnessPolicy, FreshnessPolicyRegistry
 
@@ -92,7 +91,7 @@ class FreshnessPolicyStore:
             raise ValueError("registered_at_utc must be timezone-aware")
         payload_json = _json(_payload(policy))
         digest = hashlib.sha256(payload_json.encode("utf-8")).hexdigest()
-        recorded = registered_at_utc.astimezone(__import__("datetime").timezone.utc).isoformat()
+        recorded = registered_at_utc.astimezone(timezone.utc).isoformat()
         with self._lock:
             self._db.execute("BEGIN IMMEDIATE")
             try:
