@@ -89,7 +89,7 @@ def _safe_status_rows(
                         or parsed.utcoffset().total_seconds() != 0
                     ):
                         raise HTTPException(status_code=502, detail="invalid_status_source_response")
-                    safe[key] = parsed
+                    value = parsed
             elif key in integer_fields:
                 if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                     raise HTTPException(status_code=502, detail="invalid_status_source_response")
