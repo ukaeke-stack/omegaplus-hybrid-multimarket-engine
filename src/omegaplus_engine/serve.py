@@ -20,6 +20,7 @@ from omegaplus_engine.admin_console import render_competition_admin_console
 from omegaplus_engine.data.competition_coverage_admin import CompetitionCoverageAdminService
 from omegaplus_engine.data.competition_registry_store import CompetitionRegistryStore
 from omegaplus_engine.operations.ingestion import IngestionEventStore
+from omegaplus_engine.operations.result_poll_read_model import ResultPollReadStore
 
 
 StartResponse = Callable[[str, list[tuple[str, str]]], object]
@@ -252,6 +253,57 @@ def create_app(
                 return _json_response(
                     start_response, "503 Service Unavailable",
                     {"error": "ingestion_event_store_unavailable"},
+                )
+            return _json_response(start_response, "200 OK", payload)
+
+
+        if path == "/api/v1/admin/result-poll-attempts":
+            database = settings.get("OMEGAPLUS_RESULT_POLL_LEDGER_DB", "")
+            if not database:
+                return _json_response(
+                    start_response, "503 Service Unavailable",
+                    {"error": "result_poll_ledger_not_configured"},
+                )
+            try:
+                query = parse_qs(
+                    str(wsgi_environ.get("QUERY_STRING", "")),
+                    keep_blank_values=True,
+                    strict_parsing=True,
+                )
+                allowed = {
+                    "provider_id", "provider_fixture_id", "canonical_fixture_id",
+                    "result_state", "collection_kind", "limit", "offset",
+                }
+                if set(query) - allowed or any(len(values) != 1 for values in query.values()):
+                    raise ValueError("unsupported or repeated query parameter")
+                if any(not values[0].strip() for values in query.values()):
+                    raise ValueError("query values must be non-empty")
+                if "provider_fixture_id" in query and "provider_id" not in query:
+                    raise ValueError("provider_fixture_id requires provider_id")
+                filters = {
+                    key: query[key][0]
+                    for key in (
+                        "provider_id", "provider_fixture_id", "canonical_fixture_id",
+                        "result_state", "collection_kind",
+                    )
+                    if key in query
+                }
+                limit = int(query.get("limit", ["50"])[0])
+                offset = int(query.get("offset", ["0"])[0])
+                store = ResultPollReadStore(database)
+                try:
+                    payload = store.snapshot(**filters, limit=limit, offset=offset)
+                finally:
+                    store.close()
+            except (ValueError, TypeError):
+                return _json_response(
+                    start_response, "400 Bad Request",
+                    {"error": "invalid_result_poll_query"},
+                )
+            except (OSError, sqlite3.Error):
+                return _json_response(
+                    start_response, "503 Service Unavailable",
+                    {"error": "result_poll_ledger_unavailable"},
                 )
             return _json_response(start_response, "200 OK", payload)
 
