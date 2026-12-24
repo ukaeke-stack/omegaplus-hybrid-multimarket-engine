@@ -19,10 +19,6 @@ def _seed(path):
     assert active
     expired = registry.claim_due("provider-b", authorized_providers=ALLOWLIST, now=NOW)
     assert expired
-    registry.finish(
-        "provider-b", lease_token=expired, success=False,
-        now=NOW + timedelta(seconds=61), error_code="temporary_error",
-    )
     quarantined = registry.claim_due(
         "provider-c", authorized_providers=ALLOWLIST,
         now=NOW + timedelta(seconds=61),
@@ -38,7 +34,6 @@ def _seed(path):
 def test_read_model_reports_lease_and_schedule_states_without_tokens(tmp_path):
     path = tmp_path / "scheduler.sqlite"
     registry = _seed(path)
-    registry.close if hasattr(registry, "close") else None
     store = ProviderPollingReadStore(path)
     try:
         result = store.snapshot(as_of_utc=NOW + timedelta(seconds=63))
@@ -48,7 +43,7 @@ def test_read_model_reports_lease_and_schedule_states_without_tokens(tmp_path):
     items = {item["provider_id"]: item for item in result["items"]}
     assert items["provider-a"]["lease_state"] == "lease_active"
     assert items["provider-a"]["schedule_state"] == "in_progress"
-    assert items["provider-b"]["lease_state"] == "unleased"
+    assert items["provider-b"]["lease_state"] == "lease_expired"
     assert items["provider-c"]["lease_state"] == "quarantined"
     assert items["provider-c"]["schedule_state"] == "blocked"
     assert "lease_token" not in items["provider-a"]
