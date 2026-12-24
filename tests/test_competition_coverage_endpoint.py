@@ -3,6 +3,8 @@ import json
 import re
 from datetime import datetime, timezone
 
+from omegaplus_engine.admin_console import render_competition_admin_console
+
 from omegaplus_engine.data.competition_registry_store import CompetitionRegistryStore
 from omegaplus_engine.data.global_competition_registry import (
     CompetitionCoverageEvidence,
