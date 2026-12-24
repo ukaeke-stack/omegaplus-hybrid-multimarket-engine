@@ -15,6 +15,13 @@ _REQUIRED_COLUMNS = {
     "http_status", "raw_payload_sha256", "result_state", "provenance_json",
     "collection_kind", "error_code",
 }
+_SAFE_PROVENANCE_KEYS = frozenset({
+    "adapter", "transport", "discovery_snapshot_id",
+    "fixture_observation_id", "observation_fingerprint",
+})
+_MAX_PROVENANCE_VALUE_LENGTH = 256
+_MAX_PROVENANCE_JSON_BYTES = 2048
+
 _FILTERS = {
     "provider_id": "provider_id",
     "provider_fixture_id": "provider_fixture_id",
@@ -108,14 +115,29 @@ class ResultPollReadStore:
         for row in rows:
             item = dict(row)
             try:
-                provenance = json.loads(item.pop("provenance_json"))
-                item["provenance"] = provenance if isinstance(provenance, dict) else None
-            except (TypeError, json.JSONDecodeError):
+                provenance_raw = item.pop("provenance_json")
+                if not isinstance(provenance_raw, str) or len(provenance_raw.encode("utf-8")) > _MAX_PROVENANCE_JSON_BYTES:
+                    raise ValueError("provenance metadata exceeds the read-model size limit")
+                provenance = json.loads(provenance_raw)
+                if (
+                    not isinstance(provenance, dict)
+                    or set(provenance) - _SAFE_PROVENANCE_KEYS
+                    or any(
+                        not isinstance(key, str)
+                        or not isinstance(value, str)
+                        or not value
+                        or len(value) > _MAX_PROVENANCE_VALUE_LENGTH
+                        for key, value in provenance.items()
+                    )
+                ):
+                    raise ValueError("provenance metadata violates the read-model allowlist")
+            except (TypeError, ValueError, UnicodeError, json.JSONDecodeError):
                 item.pop("provenance_json", None)
                 item["provenance"] = None
                 item["provenance_valid"] = False
             else:
-                item["provenance_valid"] = isinstance(provenance, dict)
+                item["provenance"] = provenance
+                item["provenance_valid"] = True
             items.append(item)
         result: dict[str, Any] = {
             "items": items,
