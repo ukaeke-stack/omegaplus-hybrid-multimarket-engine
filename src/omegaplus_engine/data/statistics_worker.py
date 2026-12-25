@@ -19,6 +19,8 @@ from typing import Callable
 from zoneinfo import ZoneInfo
 
 from omegaplus_engine.data.api_football import ApiFootballClient, ApiFootballError
+from omegaplus_engine.data.provider_authorization import ProviderAuthorization
+from omegaplus_engine.data.provider_authorization import load_provider_authorization
 from omegaplus_engine.data.fixture_statistics import (
     FixtureStatisticsStore,
     fixture_statistics_to_records,
@@ -226,6 +228,7 @@ class StatisticsBackfillWorker:
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
         heartbeat_interval_seconds: float = 20.0,
         enabled: bool = False,
+        authorization: ProviderAuthorization | None = None,
     ) -> None:
         if any(str(path) == ":memory:" for path in (
             match_database, statistics_database, scheduler_database
@@ -250,12 +253,24 @@ class StatisticsBackfillWorker:
             raise ValueError("enabled must be a boolean")
         self.heartbeat_interval_seconds = heartbeat_interval_seconds
         self.enabled = enabled
+        self.authorization = authorization
         self.polling = ProviderPollingRegistry(
             self.scheduler_database, lease_seconds=lease_seconds
         )
         self.state = StatisticsBackfillState(self.scheduler_database)
 
-    def _heartbeat_fetch(self, client: ApiFootballClient, fixture_id: int, token: str):
+    def _heartbeat_fetch(self, client: ApiFootballClient, fixture_id: int, token: str, competition: str):
+        # Revalidate immediately before network I/O; authorization may expire
+        # between candidate selection and the request.
+        request_at = _utc(self.clock())
+        self.authorization.authorize(
+            source_name="api-football", competition=competition,
+            purpose="collection", at_utc=request_at,
+        )
+        self.authorization.authorize(
+            source_name="api-football", competition=competition,
+            purpose="retention", at_utc=request_at,
+        )
         stop = threading.Event()
         failures: list[BaseException] = []
 
@@ -287,11 +302,13 @@ class StatisticsBackfillWorker:
             raise RuntimeError("statistics worker lease heartbeat failed") from failures[0]
         if fetch_error is not None:
             raise fetch_error
-        return response
+        return response, request_at
 
     def run_once(self) -> StatisticsWorkerResult:
         if not self.enabled:
             return StatisticsWorkerResult("disabled_by_configuration")
+        if not isinstance(self.authorization, ProviderAuthorization):
+            return StatisticsWorkerResult("rights_authorization_required")
         now = _utc(self.clock())
         self.polling.register(
             PROVIDER_ID, self.interval_seconds,
@@ -331,6 +348,31 @@ class StatisticsBackfillWorker:
                         self.state.record(fixture_id, status="complete", now=now)
                     continue
                 if self.state.is_due(fixture_id, now=now):
+                    matching_observations = [
+                        row for row in observations
+                        if row.get("match_id") == f"api-football:{fixture_id}"
+                        and row.get("source") == "api-football"
+                    ]
+                    match = max(
+                        matching_observations,
+                        key=lambda row: str(row.get("retrieved_at_utc", "")),
+                        default=None,
+                    )
+                    competition = match.get("competition") if match else None
+                    if not isinstance(competition, str) or not competition.strip():
+                        raise PermissionError("fixture competition is missing; statistics capture refused")
+                    self.authorization.authorize(
+                        source_name="api-football",
+                        competition=competition,
+                        purpose="collection",
+                        at_utc=now,
+                    )
+                    self.authorization.authorize(
+                        source_name="api-football",
+                        competition=competition,
+                        purpose="retention",
+                        at_utc=now,
+                    )
                     selected = fixture_id
                     break
 
@@ -342,8 +384,16 @@ class StatisticsBackfillWorker:
                 return StatisticsWorkerResult("idle_no_due_fixtures")
 
             client = self.client_factory()
-            response = self._heartbeat_fetch(client, selected, token)
+            response, request_at = self._heartbeat_fetch(client, selected, token, competition)
             fetched_at = _utc(self.clock())
+            if fetched_at < request_at:
+                raise ValueError("statistics worker fetch clock cannot move backwards")
+            self.authorization.authorize(
+                source_name="api-football",
+                competition=competition,
+                purpose="retention",
+                at_utc=fetched_at,
+            )
             if not self.polling.owns_active_lease(
                 PROVIDER_ID, lease_token=token, now=fetched_at
             ):
@@ -352,11 +402,15 @@ class StatisticsBackfillWorker:
             records = fixture_statistics_to_records(
                 selected, response, retrieved_at_utc=fetched_at
             )
-            inserted = reused = 0
-            for record in records:
-                counts = statistics_store.record_team_statistics(record)
-                inserted += counts["observations_new"]
-                reused += counts["observations_reused"]
+            if records:
+                counts = statistics_store.record_team_statistics_batch(
+                    records, authorization=self.authorization,
+                    competition=competition, authorized_at_utc=fetched_at,
+                )
+                inserted = counts["observations_new"]
+                reused = counts["observations_reused"]
+            else:
+                inserted = reused = 0
 
             complete_response = len(records) == 2 and all(
                 any(
@@ -442,6 +496,11 @@ class StatisticsBackfillWorker:
 
 
 def main() -> int:
+    authorization_path = os.getenv("OMEGAPLUS_STATISTICS_AUTHORIZATION_FILE")
+    authorization = (
+        load_provider_authorization(authorization_path, expected_source_name="api-football")
+        if authorization_path else None
+    )
     worker = StatisticsBackfillWorker(
         match_database=os.getenv("OMEGAPLUS_MATCH_DB", "omegaplus-matches.sqlite"),
         statistics_database=os.getenv("OMEGAPLUS_STATISTICS_DB", "omegaplus-statistics.sqlite"),
@@ -453,6 +512,7 @@ def main() -> int:
         timezone_name=os.getenv("OMEGAPLUS_STATISTICS_TIMEZONE", DEFAULT_TIMEZONE),
         enabled=os.getenv("OMEGAPLUS_API_FOOTBALL_STATISTICS_ENABLED", "false").strip().lower()
         in {"1", "true", "yes"},
+        authorization=authorization,
     )
     worker.run_forever()
     return 0

@@ -7,9 +7,31 @@ from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.evaluation import EvaluationFold
 from omegaplus_engine.strategy.registry import ExperimentRegistry
 from omegaplus_engine.strategy.workflow import (
-    generate_and_evaluate_registered_cohort,
-    run_registered_candidate_cohort,
+    generate_and_evaluate_registered_cohort as _generate_and_evaluate_registered_cohort,
+    run_registered_candidate_cohort as _run_registered_candidate_cohort,
 )
+
+
+
+def _availability(rows):
+    # Explicit synthetic availability evidence for deterministic test fixtures.
+    return {row.match_id: row.retrieved_at_utc for row in rows}
+
+
+def run_registered_candidate_cohort(candidates, matches, folds, registry, **kwargs):
+    rows = tuple(matches)
+    return _run_registered_candidate_cohort(
+        candidates, rows, folds, registry,
+        result_available_at_utc_by_match_id=_availability(rows), **kwargs,
+    )
+
+
+def generate_and_evaluate_registered_cohort(market_id, code_version, matches, folds, registry, **kwargs):
+    rows = tuple(matches)
+    return _generate_and_evaluate_registered_cohort(
+        market_id, code_version, rows, folds, registry,
+        result_available_at_utc_by_match_id=_availability(rows), **kwargs,
+    )
 
 UTC = timezone.utc
 BASE = datetime(2025, 1, 1, tzinfo=UTC)

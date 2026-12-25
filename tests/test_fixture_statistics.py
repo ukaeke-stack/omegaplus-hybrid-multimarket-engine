@@ -1,10 +1,13 @@
 from datetime import datetime, timezone
+from dataclasses import replace
 import json
 
 import pytest
 
 from omegaplus_engine.data.api_football import ApiFootballClient
+from omegaplus_engine.data.provider_authorization import ProviderAuthorization
 from omegaplus_engine.data.fixture_statistics import (
+    FixtureStatistic,
     FixtureStatisticsStore,
     fixture_statistics_to_records,
     import_fixture_statistics,
@@ -214,13 +217,81 @@ def test_import_is_bounded_and_reports_missing_or_partial_coverage():
     store = FixtureStatisticsStore()
     try:
         result = import_fixture_statistics(
-            client, store, [1, 2, 3], retrieved_at_utc=NOW, include_halves=True
+            client, store, [1, 2, 3], clock=lambda: NOW, include_halves=True,
+            authorization=ProviderAuthorization(
+                source_name="api-football", approval_reference="test-approval",
+                rights_review_reference="test-review", terms_version="test-terms",
+                effective_from_utc=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                effective_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
+                approved_competitions=frozenset({"Example League"}),
+                permitted_purposes=frozenset({"collection", "retention"}),
+                reviewer_id="test-reviewer",
+                reviewed_at_utc=datetime(2025, 12, 31, tzinfo=timezone.utc),
+            ),
+            competition_by_fixture={1: "Example League", 2: "Example League", 3: "Example League"},
         )
         assert client.calls == [(1, True), (2, True), (3, True)]
         assert result["fixtures_requested"] == 3
         assert result["fixtures_without_statistics"] == 1
         assert result["partial_team_responses"] == 1
         assert result["observations_new"] == 2 * len(provider_rows()[0]["statistics"]) + len(provider_rows()[1]["statistics"])
+        persisted = store.observations_for_fixture("api-football:1")
+        assert persisted
+        assert {row["approval_reference"] for row in persisted} == {"test-approval"}
+        assert {row["rights_review_reference"] for row in persisted} == {"test-review"}
+        assert {row["competition"] for row in persisted} == {"Example League"}
+        assert {row["terms_version"] for row in persisted} == {"test-terms"}
+        assert {row["reviewer_id"] for row in persisted} == {"test-reviewer"}
+        assert {row["reviewed_at_utc"] for row in persisted} == {"2025-12-31T00:00:00Z"}
+        expected_auth = ProviderAuthorization(
+            source_name="api-football", approval_reference="test-approval",
+            rights_review_reference="test-review", terms_version="test-terms",
+            effective_from_utc=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            effective_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
+            approved_competitions=frozenset({"Example League"}),
+            permitted_purposes=frozenset({"collection", "retention"}),
+            reviewer_id="test-reviewer",
+            reviewed_at_utc=datetime(2025, 12, 31, tzinfo=timezone.utc),
+        )
+        assert {row["authorization_fingerprint"] for row in persisted} == {expected_auth.authorization_fingerprint}
+        assert {row["approved_competitions_json"] for row in persisted} == {'["Example League"]'}
+        assert {row["permitted_purposes_json"] for row in persisted} == {'["collection","retention"]'}
+        from omegaplus_engine.data.authorization_provenance_audit import audit_authorization_provenance
+        assert audit_authorization_provenance(persisted)["authorized_valid"] == len(persisted)
+    finally:
+        store.close()
+
+
+
+def test_statistics_import_rejects_backwards_fetch_clock_before_persistence():
+    class Client:
+        def fetch_fixture_statistics(self, fixture_id, *, include_halves=False):
+            return provider_rows()
+
+    values = iter([
+        datetime(2026, 12, 18, 20, tzinfo=timezone.utc),
+        datetime(2026, 12, 18, 20, tzinfo=timezone.utc),
+        datetime(2026, 12, 18, 19, 59, tzinfo=timezone.utc),
+    ])
+    store = FixtureStatisticsStore()
+    authorization = ProviderAuthorization(
+        source_name="api-football", approval_reference="test-approval",
+        rights_review_reference="test-review", terms_version="test-terms",
+        effective_from_utc=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        effective_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
+        approved_competitions=frozenset({"Example League"}),
+        permitted_purposes=frozenset({"collection", "retention"}),
+        reviewer_id="test-reviewer",
+        reviewed_at_utc=datetime(2026, 11, 30, tzinfo=timezone.utc),
+    )
+    try:
+        with pytest.raises(ValueError, match="fetch clock cannot move backwards"):
+            import_fixture_statistics(
+                Client(), store, [77], authorization=authorization,
+                competition_by_fixture={77: "Example League"},
+                clock=lambda: next(values),
+            )
+        assert store.observation_count() == 0
     finally:
         store.close()
 
@@ -240,5 +311,159 @@ def test_import_rejects_unbounded_duplicate_or_invalid_fixture_ids():
             import_fixture_statistics(Client(), store, [1, 1])
         with pytest.raises(ValueError, match="positive integer"):
             import_fixture_statistics(Client(), store, [True])
+    finally:
+        store.close()
+
+
+def test_statistics_ingestion_requires_rights_authorization_before_provider_call():
+    class Client:
+        def fetch_fixture_statistics(self, *args, **kwargs):
+            raise AssertionError("provider must not be called without rights authorization")
+
+    store = FixtureStatisticsStore()
+    try:
+        with pytest.raises(PermissionError, match="authorization is required"):
+            import_fixture_statistics(
+                Client(), store, [1], competition_by_fixture={1: "Example League"}
+            )
+        assert store.observation_count() == 0
+    finally:
+        store.close()
+
+
+def test_statistics_ingestion_rejects_competition_scope_before_provider_call():
+    class Client:
+        def fetch_fixture_statistics(self, *args, **kwargs):
+            raise AssertionError("provider must not be called outside rights scope")
+
+    authorization = ProviderAuthorization(
+        source_name="api-football", approval_reference="test-approval",
+        rights_review_reference="test-review", terms_version="test-terms",
+        effective_from_utc=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        effective_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
+        approved_competitions=frozenset({"Other League"}),
+        permitted_purposes=frozenset({"collection", "retention"}),
+        reviewer_id="test-reviewer",
+        reviewed_at_utc=datetime(2025, 12, 31, tzinfo=timezone.utc),
+    )
+    store = FixtureStatisticsStore()
+    try:
+        with pytest.raises(PermissionError, match="outside the approved rights scope"):
+            import_fixture_statistics(
+                Client(), store, [1], authorization=authorization,
+                competition_by_fixture={1: "Example League"},
+            )
+        assert store.observation_count() == 0
+    finally:
+        store.close()
+
+
+def test_authorized_statistics_persistence_rejects_missing_competition(tmp_path):
+    authorization = ProviderAuthorization(
+        source_name="api-football", approval_reference="test-approval",
+        rights_review_reference="test-review", terms_version="test-terms",
+        effective_from_utc=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        effective_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
+        approved_competitions=frozenset({"Example League"}),
+        permitted_purposes=frozenset({"collection", "retention"}),
+        reviewer_id="test-reviewer", reviewed_at_utc=datetime(2025, 12, 31, tzinfo=timezone.utc),
+    )
+    record = fixture_statistics_to_records(999, provider_rows(), retrieved_at_utc=NOW)[0]
+    store = FixtureStatisticsStore(tmp_path / "stats.sqlite")
+    try:
+        with pytest.raises(PermissionError, match="competition is required"):
+            store.record_team_statistics(record, authorization=authorization)
+        assert store.observation_count() == 0
+    finally:
+        store.close()
+
+
+def test_statistics_batch_rejects_duplicate_team_ids_before_persistence():
+    records = fixture_statistics_to_records(457, provider_rows(), retrieved_at_utc=NOW)
+    duplicate_team = replace(records[1], team_id=records[0].team_id)
+    authorization = ProviderAuthorization(
+        source_name="api-football", approval_reference="test-approval",
+        rights_review_reference="test-review", terms_version="test-terms",
+        effective_from_utc=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        effective_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
+        approved_competitions=frozenset({"Example League"}),
+        permitted_purposes=frozenset({"collection", "retention"}),
+        reviewer_id="test-reviewer",
+        reviewed_at_utc=datetime(2025, 12, 31, tzinfo=timezone.utc),
+    )
+    store = FixtureStatisticsStore()
+    try:
+        with pytest.raises(ValueError, match="duplicate team IDs"):
+            store.record_team_statistics_batch(
+                (records[0], duplicate_team), authorization=authorization,
+                competition="Example League", authorized_at_utc=NOW,
+            )
+        assert store.observation_count() == 0
+    finally:
+        store.close()
+
+
+def test_statistics_batch_rolls_back_both_teams_when_second_team_is_invalid():
+    records = fixture_statistics_to_records(456, provider_rows(), retrieved_at_utc=NOW)
+    invalid_second = replace(
+        records[1],
+        statistics=(FixtureStatistic(
+            provider_label="Total Shots",
+            metric_code="total_shots",
+            raw_value=-1,
+            numeric_value=-1,
+        ),),
+    )
+    authorization = ProviderAuthorization(
+        source_name="api-football", approval_reference="test-approval",
+        rights_review_reference="test-review", terms_version="test-terms",
+        effective_from_utc=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        effective_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
+        approved_competitions=frozenset({"Example League"}),
+        permitted_purposes=frozenset({"collection", "retention"}),
+        reviewer_id="test-reviewer",
+        reviewed_at_utc=datetime(2025, 12, 31, tzinfo=timezone.utc),
+    )
+    store = FixtureStatisticsStore()
+    try:
+        with pytest.raises(ValueError, match="cannot be negative"):
+            store.record_team_statistics_batch(
+                (records[0], invalid_second),
+                authorization=authorization,
+                competition="Example League",
+                authorized_at_utc=NOW,
+            )
+        assert store.observation_count() == 0
+    finally:
+        store.close()
+
+def test_legacy_statistics_database_migration_preserves_null_rights_provenance(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "legacy-statistics.sqlite"
+    db = sqlite3.connect(path)
+    db.execute("""CREATE TABLE fixture_statistics_observations (
+        observation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        fixture_id TEXT NOT NULL, team_id INTEGER NOT NULL, team_name TEXT NOT NULL,
+        metric_code TEXT, provider_label TEXT NOT NULL, raw_value_json TEXT NOT NULL,
+        numeric_value INTEGER, source TEXT NOT NULL, retrieved_at_utc TEXT NOT NULL,
+        competition TEXT, approval_reference TEXT, rights_review_reference TEXT,
+        authorization_valid_from_utc TEXT, authorization_valid_until_utc TEXT,
+        fingerprint TEXT NOT NULL UNIQUE
+    )""")
+    db.execute("""INSERT INTO fixture_statistics_observations
+        (fixture_id,team_id,team_name,metric_code,provider_label,raw_value_json,
+         numeric_value,source,retrieved_at_utc,fingerprint)
+        VALUES ('legacy-fixture',10,'A','corners','Corner Kicks','3',3,
+                'api-football','2026-12-01T11:00:00Z','legacy-fingerprint')""")
+    db.commit()
+    db.close()
+
+    store = FixtureStatisticsStore(path)
+    try:
+        row = store.observations_for_fixture("legacy-fixture")[0]
+        assert row["numeric_value"] == 3
+        for field in ("terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint", "approved_competitions_json", "permitted_purposes_json"):
+            assert row[field] is None
     finally:
         store.close()

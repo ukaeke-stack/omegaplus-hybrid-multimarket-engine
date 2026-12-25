@@ -6,7 +6,7 @@ or cards. Provider coverage and licensing must be established separately.
 """
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -15,8 +15,10 @@ import math
 from pathlib import Path
 import sqlite3
 import threading
+from typing import Callable
 
 from omegaplus_engine.data.api_football import ApiFootballClient
+from omegaplus_engine.data.provider_authorization import ProviderAuthorization
 
 
 _METRIC_CODES = {
@@ -158,6 +160,17 @@ class FixtureStatisticsStore:
                 numeric_value INTEGER,
                 source TEXT NOT NULL,
                 retrieved_at_utc TEXT NOT NULL,
+                competition TEXT,
+                approval_reference TEXT,
+                rights_review_reference TEXT,
+                authorization_valid_from_utc TEXT,
+                authorization_valid_until_utc TEXT,
+                terms_version TEXT,
+                reviewer_id TEXT,
+                reviewed_at_utc TEXT,
+                authorization_fingerprint TEXT,
+                approved_competitions_json TEXT,
+                permitted_purposes_json TEXT,
                 fingerprint TEXT NOT NULL UNIQUE
             );
             CREATE INDEX IF NOT EXISTS idx_fixture_stats_fixture
@@ -169,11 +182,36 @@ class FixtureStatisticsStore:
                 BEFORE DELETE ON fixture_statistics_observations
                 BEGIN SELECT RAISE(ABORT, 'fixture statistics are append-only'); END;
         """)
+        # Existing local databases predate authorization provenance. Add nullable
+        # columns without rewriting historical observations or implying approval.
+        columns = {row[1] for row in self._db.execute("PRAGMA table_info(fixture_statistics_observations)").fetchall()}
+        for name in ("competition", "approval_reference", "rights_review_reference", "authorization_valid_from_utc", "authorization_valid_until_utc", "terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint", "approved_competitions_json", "permitted_purposes_json"):
+            if name not in columns:
+                self._db.execute("ALTER TABLE fixture_statistics_observations ADD COLUMN " + name + " TEXT")
 
-    def record_team_statistics(self, record: TeamFixtureStatistics) -> dict[str, int]:
+    def record_team_statistics(self, record: TeamFixtureStatistics, *, authorization: ProviderAuthorization | None = None, competition: str | None = None, authorized_at_utc: datetime | None = None) -> dict[str, int]:
         if not isinstance(record, TeamFixtureStatistics):
             raise ValueError("record must be TeamFixtureStatistics")
         retrieved = _aware_utc(record.retrieved_at_utc, "retrieved_at_utc")
+        provenance: dict[str, str | None] = {"competition": None, "approval_reference": None, "rights_review_reference": None, "authorization_valid_from_utc": None, "authorization_valid_until_utc": None}
+        extended_provenance: dict[str, str] = {}
+        if authorization is not None:
+            if not isinstance(authorization, ProviderAuthorization):
+                raise PermissionError("provider rights authorization is required")
+            if not isinstance(competition, str) or not competition.strip():
+                raise PermissionError("competition is required for authorized statistics persistence")
+            authorized_at = _aware_utc(authorized_at_utc or datetime.now(timezone.utc), "authorized_at_utc")
+            authorization.authorize(source_name=record.source, competition=competition.strip(), purpose="collection", at_utc=authorized_at)
+            authorization.authorize(source_name=record.source, competition=competition.strip(), purpose="retention", at_utc=authorized_at)
+            provenance = {"competition": competition.strip(), "approval_reference": authorization.approval_reference, "rights_review_reference": authorization.rights_review_reference, "authorization_valid_from_utc": authorization.effective_from_utc.isoformat(), "authorization_valid_until_utc": authorization.effective_until_utc.isoformat()}
+            extended_provenance = {
+                "terms_version": authorization.terms_version,
+                "reviewer_id": authorization.reviewer_id,
+                "reviewed_at_utc": authorization.reviewed_at_utc.isoformat().replace("+00:00", "Z"),
+                "authorization_fingerprint": authorization.authorization_fingerprint,
+                "approved_competitions_json": json.dumps(sorted(authorization.approved_competitions), separators=(",", ":")),
+                "permitted_purposes_json": json.dumps(sorted(authorization.permitted_purposes), separators=(",", ":")),
+            }
         if not all(
             isinstance(value, str) and value.strip()
             for value in (record.fixture_id, record.team_name, record.source)
@@ -223,24 +261,90 @@ class FixtureStatisticsStore:
                     "numeric_value": item.numeric_value,
                     "source": record.source.strip(),
                     "retrieved_at_utc": retrieved.isoformat().replace("+00:00", "Z"),
+                    **provenance,
+                    **extended_provenance,
                 }
                 canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
                 fingerprint = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
                 cur = self._db.execute(
                     """INSERT OR IGNORE INTO fixture_statistics_observations
                     (fixture_id,team_id,team_name,metric_code,provider_label,raw_value_json,
-                     numeric_value,source,retrieved_at_utc,fingerprint)
-                    VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                     numeric_value,source,retrieved_at_utc,competition,approval_reference,
+                     rights_review_reference,authorization_valid_from_utc,
+                     authorization_valid_until_utc,terms_version,reviewer_id,
+                     reviewed_at_utc,authorization_fingerprint,approved_competitions_json,
+                     permitted_purposes_json,fingerprint)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (
                         payload["fixture_id"], payload["team_id"], payload["team_name"],
                         payload["metric_code"], payload["provider_label"],
                         json.dumps(payload["raw_value"], allow_nan=False),
                         payload["numeric_value"], payload["source"],
-                        payload["retrieved_at_utc"], fingerprint,
+                        payload["retrieved_at_utc"], payload["competition"],
+                        payload["approval_reference"], payload["rights_review_reference"],
+                        payload["authorization_valid_from_utc"],
+                        payload["authorization_valid_until_utc"],
+                        payload.get("terms_version"), payload.get("reviewer_id"),
+                        payload.get("reviewed_at_utc"), payload.get("authorization_fingerprint"),
+                        payload.get("approved_competitions_json"), payload.get("permitted_purposes_json"),
+                        fingerprint,
                     ),
                 )
                 inserted += int(cur.rowcount == 1)
                 reused += int(cur.rowcount == 0)
+        return {"observations_new": inserted, "observations_reused": reused}
+
+    def record_team_statistics_batch(
+        self,
+        records: Sequence[TeamFixtureStatistics],
+        *,
+        authorization: ProviderAuthorization,
+        competition: str,
+        authorized_at_utc: datetime,
+    ) -> dict[str, int]:
+        """Persist one fixture's complete provider response atomically."""
+        if not isinstance(records, Sequence) or isinstance(records, (str, bytes, bytearray)) or not records:
+            raise ValueError("records must be a non-empty sequence")
+        if any(not isinstance(record, TeamFixtureStatistics) for record in records):
+            raise ValueError("records must contain TeamFixtureStatistics values")
+        if len({record.fixture_id for record in records}) != 1:
+            raise ValueError("a statistics batch must contain exactly one fixture")
+        if len({record.team_id for record in records}) != len(records):
+            raise ValueError("a statistics batch cannot contain duplicate team IDs")
+        if len({record.source for record in records}) != 1:
+            raise ValueError("a statistics batch must contain exactly one provider")
+        if len({record.retrieved_at_utc for record in records}) != 1:
+            raise ValueError("a statistics batch must share one retrieval timestamp")
+        if not isinstance(authorization, ProviderAuthorization):
+            raise PermissionError("provider rights authorization is required")
+        if not isinstance(competition, str) or not competition.strip():
+            raise PermissionError("competition is required for statistics persistence")
+        authorized_at = _aware_utc(authorized_at_utc, "authorized_at_utc")
+        source = records[0].source
+        authorization.authorize(
+            source_name=source, competition=competition.strip(),
+            purpose="collection", at_utc=authorized_at,
+        )
+        authorization.authorize(
+            source_name=source, competition=competition.strip(),
+            purpose="retention", at_utc=authorized_at,
+        )
+        inserted = reused = 0
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                for record in records:
+                    counts = self.record_team_statistics(
+                        record, authorization=authorization,
+                        competition=competition.strip(),
+                        authorized_at_utc=authorized_at,
+                    )
+                    inserted += counts["observations_new"]
+                    reused += counts["observations_reused"]
+                self._db.execute("COMMIT")
+            except Exception:
+                self._db.execute("ROLLBACK")
+                raise
         return {"observations_new": inserted, "observations_reused": reused}
 
     def observations_for_fixture(self, fixture_id: str) -> list[dict[str, object]]:
@@ -297,11 +401,13 @@ def import_fixture_statistics(
     store: FixtureStatisticsStore,
     fixture_ids: Sequence[int],
     *,
-    retrieved_at_utc: datetime | None = None,
     max_fixtures: int = 50,
     include_halves: bool = False,
+    authorization: ProviderAuthorization | None = None,
+    competition_by_fixture: Mapping[int, str] | None = None,
+    clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
 ) -> dict[str, int]:
-    """Import a bounded explicit fixture-ID batch; never scans or guesses IDs."""
+    """Import a bounded fixture batch only within reviewed provider rights."""
     if not isinstance(fixture_ids, Sequence) or isinstance(fixture_ids, (str, bytes, bytearray)):
         raise ValueError("fixture_ids must be a sequence")
     if not fixture_ids:
@@ -325,23 +431,68 @@ def import_fixture_statistics(
         raise ValueError("fixture_ids must be unique")
     if not isinstance(include_halves, bool):
         raise ValueError("include_halves must be a boolean")
-    inserted = reused = without_stats = partial = requests = 0
+    if not isinstance(authorization, ProviderAuthorization):
+        raise PermissionError("provider rights authorization is required")
+    if not isinstance(competition_by_fixture, Mapping):
+        raise PermissionError("competition mapping is required for provider rights checks")
+    checked_at = clock()
+    if not isinstance(checked_at, datetime) or checked_at.tzinfo is None or checked_at.utcoffset() is None:
+        raise ValueError("clock must return a timezone-aware datetime")
+    checked_at = checked_at.astimezone(timezone.utc)
     for fixture_id in fixture_ids:
+        competition = competition_by_fixture.get(fixture_id)
+        if not isinstance(competition, str) or not competition.strip():
+            raise PermissionError(f"fixture {fixture_id} has no competition rights scope")
+        authorization.authorize(
+            source_name="api-football", competition=competition.strip(),
+            purpose="collection", at_utc=checked_at,
+        )
+        authorization.authorize(
+            source_name="api-football", competition=competition.strip(),
+            purpose="retention", at_utc=checked_at,
+        )
+    inserted = reused = without_stats = partial = requests = 0
+    last_observed_at = checked_at
+    for fixture_id in fixture_ids:
+        request_at = clock()
+        if not isinstance(request_at, datetime) or request_at.tzinfo is None or request_at.utcoffset() is None:
+            raise ValueError("clock must return a timezone-aware datetime")
+        request_at = request_at.astimezone(timezone.utc)
+        if request_at < last_observed_at:
+            raise ValueError("request clock cannot move backwards")
+        authorization.authorize(
+            source_name="api-football", competition=competition_by_fixture[fixture_id].strip(),
+            purpose="collection", at_utc=request_at,
+        )
         response = client.fetch_fixture_statistics(fixture_id, include_halves=include_halves)
         requests += 1
+        fetched_at = clock()
+        if not isinstance(fetched_at, datetime) or fetched_at.tzinfo is None or fetched_at.utcoffset() is None:
+            raise ValueError("clock must return a timezone-aware datetime")
+        fetched_at = fetched_at.astimezone(timezone.utc)
+        if fetched_at < request_at:
+            raise ValueError("fetch clock cannot move backwards")
+        last_observed_at = fetched_at
+        authorization.authorize(
+            source_name="api-football", competition=competition_by_fixture[fixture_id].strip(),
+            purpose="retention", at_utc=fetched_at,
+        )
         records = fixture_statistics_to_records(
             fixture_id, response,
-            retrieved_at_utc=retrieved_at_utc or datetime.now(timezone.utc),
+            retrieved_at_utc=fetched_at,
         )
         if not records:
             without_stats += 1
             continue
         if len(records) != 2:
             partial += 1
-        for record in records:
-            counts = store.record_team_statistics(record)
-            inserted += counts["observations_new"]
-            reused += counts["observations_reused"]
+        counts = store.record_team_statistics_batch(
+            records, authorization=authorization,
+            competition=competition_by_fixture[fixture_id].strip(),
+            authorized_at_utc=fetched_at,
+        )
+        inserted += counts["observations_new"]
+        reused += counts["observations_reused"]
     return {
         "fixtures_requested": len(fixture_ids),
         "provider_requests": requests,

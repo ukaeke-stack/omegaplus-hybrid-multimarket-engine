@@ -1,0 +1,46 @@
+name: Wayback result-availability evidence pilot
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [architecture/next-gen-rebuild]
+    paths:
+      - "scripts/wayback_result_availability_probe.py"
+      - "scripts/compile_availability_review_queue.py"
+      - "tests/test_wayback_result_availability_probe.py"
+      - "tests/test_compile_availability_review_queue.py"
+      - "data/availability_evidence/**"
+      - ".github/workflows/wayback-result-availability-pilot.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  archive-evidence-pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run unit tests
+        run: |
+          python -m pip install -e ".[dev]"
+          pytest -q tests/test_wayback_result_availability_probe.py tests/test_compile_availability_review_queue.py
+      - name: Probe archived official result pages
+        run: |
+          python scripts/wayback_result_availability_probe.py data/availability_evidence/wayback_pilot_manifest.csv --output-dir wayback_pilot
+      - name: Probe archived NPFL official result pages (bounded pilot)
+        run: |
+          python scripts/wayback_result_availability_probe.py data/availability_evidence/npfl_wayback_pilot_manifest.csv --output-dir wayback_pilot_npfl
+      - name: Preserve evidence reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wayback-result-availability-pilot
+          path: |
+            wayback_pilot/
+            wayback_pilot_npfl/
+          if-no-files-found: warn
+          retention-days: 14

@@ -12,7 +12,7 @@ import hashlib
 import json
 import math
 import random
-from typing import Iterable, Sequence
+from typing import Iterable, Mapping, Sequence
 
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.contracts import StrategyCandidate
@@ -52,21 +52,29 @@ def _validate_candidate(candidate: StrategyCandidate, name: str) -> None:
         raise ValueError(f"{name} uses a strategy family unsupported by the evaluator")
 
 
-def _candidate_probability(candidate: StrategyCandidate, training: list[MatchRecord],
-                           fold: EvaluationFold, fixture: MatchRecord) -> float:
+def _fit_candidate_model(candidate: StrategyCandidate, training: list[MatchRecord],
+                         fold: EvaluationFold,
+                         result_available_at_utc_by_match_id: Mapping[str, datetime]):
+    """Fit one candidate once per fold; all evaluation fixtures share this model."""
     params = dict(candidate.parameters)
     allowed = {"half_life_days", "prior_strength"}
     if candidate.strategy_family == "dixon_coles_decay":
         allowed.add("rho")
     if set(params) != allowed:
         raise ValueError(f"candidate {candidate.candidate_id} parameters do not match its family")
-    model = fit_decayed_goal_rate_model(
+    return fit_decayed_goal_rate_model(
         training,
         fit_cutoff_utc=fold.fit_cutoff_utc,
         half_life_days=params["half_life_days"],
+        result_available_at_utc_by_match_id={
+            row.match_id: result_available_at_utc_by_match_id[row.match_id] for row in training
+        },
         prior_strength=params["prior_strength"],
         rho=params.get("rho", 0.0),
     )
+
+
+def _candidate_probability(model, fixture: MatchRecord) -> float:
     prediction = model.predict(
         home_team=fixture.home_team,
         away_team=fixture.away_team,
@@ -210,6 +218,7 @@ def evaluate_rolling_origin(
     matches: Iterable[MatchRecord],
     folds: Sequence[EvaluationFold],
     *,
+    result_available_at_utc_by_match_id: Mapping[str, datetime],
     champion: StrategyCandidate | None = None,
     minimum_total_samples: int = 1,
     minimum_samples_per_fold: int = 1,
@@ -252,6 +261,8 @@ def evaluate_rolling_origin(
             raise ValueError("fold fit cutoffs must be non-decreasing")
 
     records = tuple(matches)
+    if not isinstance(result_available_at_utc_by_match_id, Mapping):
+        raise ValueError("result_available_at_utc_by_match_id must be an explicit mapping")
     if any(not isinstance(row, MatchRecord) for row in records):
         raise ValueError("matches must contain only canonical MatchRecord values")
     ids = [row.match_id for row in records]
@@ -259,6 +270,17 @@ def evaluate_rolling_origin(
         raise ValueError("match records must have unique match_id values")
     if any(row.kickoff_utc.tzinfo is None or row.retrieved_at_utc.tzinfo is None for row in records):
         raise ValueError("match timestamps must be timezone-aware")
+
+    known_ids = {row.match_id for row in records}
+    if set(result_available_at_utc_by_match_id) - known_ids:
+        raise ValueError("result availability evidence contains unknown match IDs")
+    records_by_id = {row.match_id: row for row in records}
+    for match_id, available in result_available_at_utc_by_match_id.items():
+        if not isinstance(available, datetime) or available.tzinfo is None or available.utcoffset() is None:
+            raise ValueError("result availability evidence timestamps must be timezone-aware")
+        row = records_by_id[match_id]
+        if available.astimezone(timezone.utc) < row.kickoff_utc.astimezone(timezone.utc):
+            raise ValueError("result availability evidence cannot precede fixture kickoff")
 
     all_rows: dict[str, list[dict]] = {"candidate": []}
     if champion is not None:
@@ -273,7 +295,8 @@ def evaluate_rolling_origin(
         training = [
             row for row in records
             if row.kickoff_utc.astimezone(timezone.utc) < cutoff
-            and row.retrieved_at_utc.astimezone(timezone.utc) < cutoff
+            and row.match_id in result_available_at_utc_by_match_id
+            and result_available_at_utc_by_match_id[row.match_id].astimezone(timezone.utc) < cutoff
         ]
         if not training:
             raise ValueError(f"fold {fold.fold_id} has no leakage-safe training rows")
@@ -297,13 +320,20 @@ def evaluate_rolling_origin(
             for key, outcomes in competition_outcomes.items()
         }
         fold_rows: dict[str, list[dict]] = {name: [] for name in all_rows}
+        candidate_model = _fit_candidate_model(
+            candidate, training, fold, result_available_at_utc_by_match_id
+        )
+        champion_model = (
+            _fit_candidate_model(champion, training, fold, result_available_at_utc_by_match_id)
+            if champion is not None else None
+        )
         for fixture in sorted(evaluation, key=lambda row: (row.kickoff_utc, row.match_id)):
             outcome = int(fixture.over_2_5)
             fold_rows["candidate"].append({
                 "match_id": fixture.match_id,
                 "fold_id": fold.fold_id,
                 "competition": fixture.competition,
-                "probability": _candidate_probability(candidate, training, fold, fixture),
+                "probability": _candidate_probability(candidate_model, fixture),
                 "outcome": outcome,
             })
             if champion is not None:
@@ -311,7 +341,7 @@ def evaluate_rolling_origin(
                     "match_id": fixture.match_id,
                     "fold_id": fold.fold_id,
                     "competition": fixture.competition,
-                    "probability": _candidate_probability(champion, training, fold, fixture),
+                    "probability": _candidate_probability(champion_model, fixture),
                     "outcome": outcome,
                 })
             fixture_competition = fixture.competition.strip().casefold()
@@ -371,15 +401,18 @@ def evaluate_rolling_origin(
                 seed=bootstrap_seed + 1,
             ),
         }
+    probabilities_by_model = {
+        name: {item["match_id"]: item["probability"] for item in rows}
+        for name, rows in all_rows.items()
+    }
     forecast_rows = [
         {
             "match_id": row["match_id"],
             "fold_id": row["fold_id"],
             "outcome": row["outcome"],
             "competition": row["competition"],
-            **{name: next(item["probability"] for item in all_rows[name]
-                          if item["match_id"] == row["match_id"])
-               for name in all_rows},
+            **{name: probabilities[row["match_id"]]
+               for name, probabilities in probabilities_by_model.items()},
         }
         for row in all_rows["candidate"]
     ]
@@ -412,6 +445,7 @@ def evaluate_candidate_cohort(
     matches: Iterable[MatchRecord],
     folds: Sequence[EvaluationFold],
     *,
+    result_available_at_utc_by_match_id: Mapping[str, datetime],
     champion: StrategyCandidate | None = None,
     minimum_total_samples: int = 1,
     minimum_samples_per_fold: int = 1,
@@ -439,7 +473,7 @@ def evaluate_candidate_cohort(
     results = []
     for index, item in enumerate(cohort):
         result = evaluate_rolling_origin(
-            item, records, folds, champion=champion,
+            item, records, folds, result_available_at_utc_by_match_id=result_available_at_utc_by_match_id, champion=champion,
             minimum_total_samples=minimum_total_samples,
             minimum_samples_per_fold=minimum_samples_per_fold,
             bootstrap_iterations=bootstrap_iterations,

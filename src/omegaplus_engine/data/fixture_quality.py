@@ -105,6 +105,23 @@ def audit_fixture_observations(
                     "observation_count": len(fixture_rows),
                 })
 
+        # A provider fixture ID should not silently change the event's identity.
+        # Name/competition corrections are possible, so report rather than mutate.
+        identity_fields = ("competition", "home_team", "away_team")
+        for field in identity_fields:
+            normalized_values = {
+                " ".join(str(row[field]).casefold().split())
+                for _, row in fixture_rows
+            }
+            if len(normalized_values) > 1:
+                findings.append({
+                    "code": "fixture_identity_field_conflict",
+                    "fixture_id": fixture_id,
+                    "field": field,
+                    "distinct_values": sorted(normalized_values),
+                    "observation_count": len(fixture_rows),
+                })
+
     findings.sort(key=lambda item: (
         str(item.get("fixture_id", "")),
         str(item.get("code", "")),

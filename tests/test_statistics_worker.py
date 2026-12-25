@@ -5,9 +5,25 @@ from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.data.match_store import CanonicalMatchStore
 from omegaplus_engine.data.statistics_worker import StatisticsBackfillWorker
 from omegaplus_engine.data.fixture_statistics import FixtureStatisticsStore
+from omegaplus_engine.data.provider_authorization import ProviderAuthorization
 
 
 START = datetime(2026, 12, 19, 12, tzinfo=timezone.utc)
+
+
+def make_test_authorization(*, competitions=frozenset({"Example League"}), purposes=frozenset({"collection", "retention"})):
+    return ProviderAuthorization(
+        source_name="api-football",
+        approval_reference="synthetic-test-approval",
+        rights_review_reference="synthetic-test-review",
+        terms_version="synthetic-test-terms",
+        effective_from_utc=START - timedelta(days=1),
+        effective_until_utc=START + timedelta(days=365),
+        approved_competitions=competitions,
+        permitted_purposes=purposes,
+        reviewer_id="test-reviewer",
+        reviewed_at_utc=START - timedelta(days=2),
+    )
 
 
 class Clock:
@@ -88,6 +104,7 @@ def make_worker(tmp_path, client, clock, *, interval=1):
         clock=clock,
         heartbeat_interval_seconds=10,
         enabled=True,
+        authorization=make_test_authorization(),
     )
     return worker, stats_db, scheduler_db
 
@@ -107,6 +124,12 @@ def test_worker_imports_one_completed_fixture_and_persists_completion(tmp_path):
     snapshot = store.latest_snapshot_for_fixture("api-football:123")
     store.close()
     assert {row["team_id"] for row in snapshot} == {10, 20}
+    assert {row["approval_reference"] for row in snapshot} == {"synthetic-test-approval"}
+    assert {row["rights_review_reference"] for row in snapshot} == {"synthetic-test-review"}
+    assert {row["competition"] for row in snapshot} == {"Example League"}
+    assert {row["retrieved_at_utc"] for row in snapshot} == {
+        START.isoformat().replace("+00:00", "Z")
+    }
 
     events = worker.state.events(123)
     assert [event["event_type"] for event in events] == ["complete"]
@@ -116,6 +139,26 @@ def test_worker_imports_one_completed_fixture_and_persists_completion(tmp_path):
     assert second.status == "idle_no_due_fixtures"
     assert client.calls == [(123, False)]
 
+
+
+def test_statistics_worker_rejects_backwards_fetch_clock_without_persisting(tmp_path):
+    clock = Clock()
+
+    class BackwardsClockClient(FakeClient):
+        def fetch_fixture_statistics(self, fixture_id, *, include_halves=False):
+            clock.value = START - timedelta(seconds=1)
+            return statistics_response()
+
+    client = BackwardsClockClient(statistics_response())
+    worker, stats_db, _ = make_worker(tmp_path, client, clock)
+
+    result = worker.run_once()
+
+    assert result.status == "failed"
+    assert result.error_code == "ValueError"
+    store = FixtureStatisticsStore(stats_db)
+    assert store.observation_count() == 0
+    store.close()
 
 def test_worker_retries_empty_statistics_only_after_durable_retry_window(tmp_path):
     clock = Clock()
@@ -220,3 +263,164 @@ def test_worker_is_disabled_by_default_and_makes_no_provider_request(tmp_path):
     result = worker.run_once()
     assert result.status == "disabled_by_configuration"
     assert client.calls == []
+
+
+def test_worker_refuses_provider_call_when_competition_is_not_authorized(tmp_path):
+    clock = Clock()
+    client = FakeClient(statistics_response())
+    match_db = tmp_path / "matches.sqlite"
+    seed_completed_match(match_db)
+    worker = StatisticsBackfillWorker(
+        match_database=match_db,
+        statistics_database=tmp_path / "statistics.sqlite",
+        scheduler_database=tmp_path / "scheduler.sqlite",
+        interval_seconds=1,
+        lease_seconds=60,
+        client_factory=lambda: client,
+        clock=clock,
+        enabled=True,
+        authorization=make_test_authorization(competitions=frozenset({"Different League"})),
+    )
+
+    result = worker.run_once()
+
+    assert result.status == "failed"
+    assert result.error_code == "PermissionError"
+    assert client.calls == []
+    store = FixtureStatisticsStore(tmp_path / "statistics.sqlite")
+    assert store.observation_count() == 0
+    store.close()
+
+
+def test_worker_refuses_collection_without_real_authorization_object(tmp_path):
+    clock = Clock()
+    client = FakeClient(statistics_response())
+    match_db = tmp_path / "matches.sqlite"
+    seed_completed_match(match_db)
+    worker = StatisticsBackfillWorker(
+        match_database=match_db,
+        statistics_database=tmp_path / "statistics.sqlite",
+        scheduler_database=tmp_path / "scheduler.sqlite",
+        interval_seconds=1,
+        lease_seconds=60,
+        client_factory=lambda: client,
+        clock=clock,
+        enabled=True,
+    )
+
+    result = worker.run_once()
+
+    assert result.status == "rights_authorization_required"
+    assert client.calls == []
+
+
+def test_worker_requires_retention_permission_before_provider_call(tmp_path):
+    clock = Clock()
+    client = FakeClient(statistics_response())
+    match_db = tmp_path / "matches.sqlite"
+    seed_completed_match(match_db)
+    worker = StatisticsBackfillWorker(
+        match_database=match_db,
+        statistics_database=tmp_path / "statistics.sqlite",
+        scheduler_database=tmp_path / "scheduler.sqlite",
+        interval_seconds=1,
+        lease_seconds=60,
+        client_factory=lambda: client,
+        clock=clock,
+        enabled=True,
+        authorization=make_test_authorization(purposes=frozenset({"collection"})),
+    )
+
+    result = worker.run_once()
+
+    assert result.status == "failed"
+    assert result.error_code == "PermissionError"
+    assert client.calls == []
+
+
+def test_worker_rechecks_collection_rights_at_network_boundary(tmp_path):
+    clock = Clock()
+    client = FakeClient(statistics_response())
+    match_db = tmp_path / "matches.sqlite"
+    seed_completed_match(match_db)
+    authorization = make_test_authorization()
+    authorization = ProviderAuthorization(
+        source_name=authorization.source_name,
+        approval_reference=authorization.approval_reference,
+        rights_review_reference=authorization.rights_review_reference,
+        terms_version=authorization.terms_version,
+        effective_from_utc=authorization.effective_from_utc,
+        effective_until_utc=START + timedelta(seconds=2),
+        approved_competitions=authorization.approved_competitions,
+        permitted_purposes=authorization.permitted_purposes,
+        reviewer_id=authorization.reviewer_id,
+        reviewed_at_utc=authorization.reviewed_at_utc,
+    )
+
+    def expire_authorization_before_request():
+        clock.advance(3)
+        return client
+
+    worker = StatisticsBackfillWorker(
+        match_database=match_db,
+        statistics_database=tmp_path / "statistics.sqlite",
+        scheduler_database=tmp_path / "scheduler.sqlite",
+        interval_seconds=1, lease_seconds=60,
+        client_factory=expire_authorization_before_request,
+        clock=clock, heartbeat_interval_seconds=10, enabled=True,
+        authorization=authorization,
+    )
+
+    result = worker.run_once()
+
+    assert result.status == "failed"
+    assert result.error_code == "PermissionError"
+    assert client.calls == []
+
+
+def test_worker_uses_latest_competition_observation_for_authorization_scope(tmp_path):
+    clock = Clock()
+    match_db = tmp_path / "matches.sqlite"
+    match_store = CanonicalMatchStore(match_db)
+    match_store.record_observation(MatchRecord(
+        match_id="api-football:123",
+        kickoff_utc=START - timedelta(days=1),
+        competition="Obsolete Competition Name",
+        home_team="Home FC",
+        away_team="Away FC",
+        home_goals=2,
+        away_goals=1,
+        source="api-football",
+        retrieved_at_utc=START - timedelta(hours=1),
+    ))
+    match_store.record_observation(MatchRecord(
+        match_id="api-football:123",
+        kickoff_utc=START - timedelta(days=1),
+        competition="Example League",
+        home_team="Home FC",
+        away_team="Away FC",
+        home_goals=2,
+        away_goals=1,
+        source="api-football",
+        retrieved_at_utc=START,
+    ))
+    match_store.close()
+    client = FakeClient(statistics_response())
+    worker = StatisticsBackfillWorker(
+        match_database=match_db,
+        statistics_database=tmp_path / "statistics.sqlite",
+        scheduler_database=tmp_path / "scheduler.sqlite",
+        interval_seconds=1,
+        lease_seconds=60,
+        timezone_name="Africa/Lagos",
+        client_factory=lambda: client,
+        clock=clock,
+        heartbeat_interval_seconds=10,
+        enabled=True,
+        authorization=make_test_authorization(),
+    )
+
+    result = worker.run_once()
+
+    assert result.status == "complete"
+    assert client.calls == [(123, False)]

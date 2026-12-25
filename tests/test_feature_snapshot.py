@@ -189,3 +189,49 @@ def test_verifier_rejects_examples_out_of_canonical_order():
     payload["examples"].reverse()
     with pytest.raises(ValueError, match="canonical kickoff order"):
         verify_feature_value_snapshot(_rehash_payload(payload))
+
+
+
+@pytest.mark.parametrize("forbidden_key", [
+    "target_over_2_5", "home_goals", "away_goals", "total_goals",
+    "ft_result", "result", "score", "outcome", "label",
+])
+def test_builder_rejects_nested_outcome_and_label_fields(forbidden_key):
+    rows = examples()
+    rows[0].features["nested"] = {"deeper": {forbidden_key: 2}}
+    with pytest.raises(ValueError, match="forbidden outcome or label"):
+        build(rows)
+
+
+@pytest.mark.parametrize("forbidden_key", [
+    "target_over_2_5", "home_goals", "away_goals", "total_goals",
+    "ft_result", "result", "score", "outcome", "label",
+])
+def test_verifier_rejects_nested_outcome_and_label_fields_even_with_valid_digest(forbidden_key):
+    payload = build().as_dict()
+    payload["examples"][0]["features"]["nested"] = {"deeper": {forbidden_key: 2}}
+    with pytest.raises(ValueError, match="forbidden outcome or label"):
+        verify_feature_value_snapshot(_rehash_payload(payload))
+
+
+
+@pytest.mark.parametrize("forbidden_key", [
+    "homeScore", "away-score", "full_time_result", "Final Score",
+    "match_result", "targetOver2_5",
+])
+def test_builder_rejects_normalized_outcome_key_aliases(forbidden_key):
+    rows = examples()
+    rows[0].features["nested"] = {forbidden_key: 2}
+    with pytest.raises(ValueError, match="forbidden outcome or label"):
+        build(rows)
+
+
+@pytest.mark.parametrize("forbidden_key", [
+    "homeScore", "away-score", "full_time_result", "Final Score",
+    "match_result", "targetOver2_5",
+])
+def test_verifier_rejects_normalized_outcome_key_aliases(forbidden_key):
+    payload = build().as_dict()
+    payload["examples"][0]["features"]["nested"] = {forbidden_key: 2}
+    with pytest.raises(ValueError, match="forbidden outcome or label"):
+        verify_feature_value_snapshot(_rehash_payload(payload))

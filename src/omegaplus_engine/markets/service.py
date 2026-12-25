@@ -19,8 +19,8 @@ from .polling import ProviderPollingRegistry
 from .provider_sources import FailureDisposition, classify_provider_failure
 from .provider_candidate_registry import ProviderCandidateRegistry
 from omegaplus_engine.data.observation_ledger import ObservationLedger
+from omegaplus_engine.data.provider_authorization import ProviderAuthorization
 from .capture import (
-    CaptureAuthorization,
     ProviderMarketSnapshot,
     capture_provider_observation_batch,
 )
@@ -50,6 +50,7 @@ def run_discovery_cycle(
     *,
     policy: DiscoveryPolicy = DiscoveryPolicy(),
     training_dispatch: Callable[[DiscoveredMarket], None] | None = None,
+    provider_authorizations: dict[str, ProviderAuthorization] | None = None,
 ) -> tuple[DiscoveredMarket, ...]:
     """Poll allowlisted adapters, persist ranked contracts, dispatch eligible ones.
 
@@ -59,24 +60,63 @@ def run_discovery_cycle(
     Dispatch remains at-least-once and must be idempotent on contract_id.
     """
     offers: list[ProviderMarketOffer] = []
+    training_authorized_offers: set[tuple[str, str]] = set()
     for adapter in adapters:
         provider_id = getattr(adapter, "provider_id", None)
         if not isinstance(provider_id, str) or not provider_id.strip():
             raise ValueError("market adapter must declare a non-empty provider_id")
         if provider_id not in policy.authorized_providers:
             continue
+        authorization = (provider_authorizations or {}).get(provider_id)
+        if not isinstance(authorization, ProviderAuthorization) or authorization.source_name != provider_id:
+            continue
+        request_at = datetime.now(timezone.utc)
+        # This adapter exposes a mixed-competition feed; require explicit
+        # provider-wide collection scope before any network request.
+        authorization.authorize(
+            source_name=provider_id, competition="*", purpose="collection",
+            at_utc=request_at,
+        )
         provider_offers = tuple(adapter.fetch_market_offers())
         if any(offer.provider != provider_id for offer in provider_offers):
             raise ValueError("market adapter returned an offer for a different provider")
+        fetched_at = datetime.now(timezone.utc)
+        for offer in provider_offers:
+            if not isinstance(offer.competition, str) or not offer.competition.strip():
+                raise PermissionError("market offer has no competition rights scope")
+            authorization.authorize(
+                source_name=provider_id, competition=offer.competition,
+                purpose="collection", at_utc=fetched_at,
+            )
+            authorization.authorize(
+                source_name=provider_id, competition=offer.competition,
+                purpose="retention", at_utc=fetched_at,
+            )
+            try:
+                authorization.authorize(
+                    source_name=provider_id, competition=offer.competition,
+                    purpose="model_training", at_utc=fetched_at,
+                )
+            except PermissionError:
+                # Discovery and permitted evidence retention may proceed, but
+                # model-training rights are not inferred from those permissions.
+                continue
+            training_authorized_offers.add((provider_id, offer.external_market_id))
         offers.extend(provider_offers)
 
     discoveries = discover_markets(offers, policy=policy)
     registry.record(discoveries)
-    registry.enqueue_training(
-        tuple(market.contract_id for market in discoveries if market.eligible)
+    trainable = tuple(
+        market for market in discoveries
+        if market.eligible and market.offers
+        and all(
+            (offer.provider, offer.external_market_id) in training_authorized_offers
+            for offer in market.offers
+        )
     )
+    registry.enqueue_training(tuple(market.contract_id for market in trainable))
     if training_dispatch is not None:
-        by_id = {market.contract_id: market for market in discoveries}
+        by_id = {market.contract_id: market for market in trainable}
         for contract_id in registry.pending_training():
             market = by_id.get(contract_id)
             if market is None or not market.eligible:
@@ -193,7 +233,7 @@ def run_scheduled_discovery_cycle(
     provider_request_timeout_seconds: float = 20.0,
     clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     observation_ledger: ObservationLedger | None = None,
-    capture_authorizations: dict[str, CaptureAuthorization] | None = None,
+    capture_authorizations: dict[str, ProviderAuthorization] | None = None,
     provider_candidate_registry: ProviderCandidateRegistry | None = None,
 ) -> ScheduledDiscoveryResult:
     """Poll due, allowlisted adapters; quarantine integrity failures.
@@ -235,6 +275,7 @@ def run_scheduled_discovery_cycle(
             purpose="live_capture", now_utc=current
         ))
     offers: list[ProviderMarketOffer] = []
+    training_authorized_offers: set[tuple[str, str]] = set()
     polled: list[str] = []
     skipped: list[str] = []
     failures: list[ProviderPollFailure] = []
@@ -256,11 +297,11 @@ def run_scheduled_discovery_cycle(
             continue
         if observation_ledger is not None:
             authorization = (capture_authorizations or {}).get(provider_id)
-            if authorization is None or authorization.provider_id != provider_id:
+            if authorization is None or authorization.source_name != provider_id:
                 skipped.append(provider_id)
                 continue
             authorization_now = clock().astimezone(timezone.utc)
-            if not authorization.valid_from_utc.astimezone(timezone.utc) <= authorization_now < authorization.valid_until_utc.astimezone(timezone.utc):
+            if not authorization.effective_from_utc <= authorization_now < authorization.effective_until_utc:
                 skipped.append(provider_id)
                 continue
         interval = intervals_seconds.get(provider_id)
@@ -324,6 +365,20 @@ def run_scheduled_discovery_cycle(
                     authorized_providers=policy.authorized_providers,
                     captured_at_utc=capture_instant,
                 )
+                # Collection/retention approval does not imply model-training
+                # rights. Track only source records explicitly covered by that
+                # separate purpose so downstream dispatch cannot inherit rights.
+                for record in captured_observation.records:
+                    try:
+                        authorization.authorize(
+                            source_name=provider_id,
+                            competition=record.competition,
+                            purpose="model_training",
+                            at_utc=capture_instant,
+                        )
+                    except PermissionError:
+                        continue
+                    training_authorized_offers.add((provider_id, record.source_record_id))
         except Exception as exc:
             decision = classify_provider_failure(exc)
             lease_still_owned = polling_registry.owns_active_lease(
@@ -361,11 +416,17 @@ def run_scheduled_discovery_cycle(
 
     discoveries = discover_markets(offers, policy=policy)
     registry.record(discoveries)
-    registry.enqueue_training(
-        tuple(market.contract_id for market in discoveries if market.eligible)
+    trainable = tuple(
+        market for market in discoveries
+        if market.eligible and market.offers
+        and all(
+            (offer.provider, offer.external_market_id) in training_authorized_offers
+            for offer in market.offers
+        )
     )
+    registry.enqueue_training(tuple(market.contract_id for market in trainable))
     if training_dispatch is not None:
-        by_id = {market.contract_id: market for market in discoveries}
+        by_id = {market.contract_id: market for market in trainable}
         for contract_id in registry.pending_training():
             market = by_id.get(contract_id)
             if market is None or not market.eligible:

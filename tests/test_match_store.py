@@ -4,6 +4,7 @@ import pytest
 
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.data.match_store import CanonicalMatchStore
+from omegaplus_engine.data.provider_authorization import ProviderAuthorization
 
 
 def record(**overrides):
@@ -106,3 +107,161 @@ def test_persistent_store_survives_reopen(tmp_path):
         assert second.observation_count() == 1
     finally:
         second.close()
+
+
+def test_authorized_observation_persists_provider_rights_provenance():
+    authorization = ProviderAuthorization(
+        source_name="api-football", approval_reference="approval-1",
+        rights_review_reference="review-1", terms_version="terms-v1",
+        effective_from_utc=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        effective_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
+        approved_competitions=frozenset({"Example League"}),
+        permitted_purposes=frozenset({"collection", "retention"}),
+        reviewer_id="reviewer-1", reviewed_at_utc=datetime(2026, 11, 30, tzinfo=timezone.utc),
+    )
+    store = CanonicalMatchStore()
+    try:
+        result = store.record_observation(
+            record(), authorization=authorization,
+            authorized_at_utc=datetime(2026, 12, 19, tzinfo=timezone.utc),
+        )
+        row = store.observations_for_match("provider-42")[0]
+        assert result["status"] == "observation_recorded"
+        assert row["approval_reference"] == "approval-1"
+        assert row["rights_review_reference"] == "review-1"
+        assert row["authorization_valid_from_utc"] == "2026-12-01T00:00:00Z"
+        assert row["terms_version"] == "terms-v1"
+        assert row["reviewer_id"] == "reviewer-1"
+        assert row["reviewed_at_utc"] == "2026-11-30T00:00:00Z"
+        assert row["authorization_fingerprint"] == authorization.authorization_fingerprint
+        assert row["approved_competitions_json"] == '["Example League"]'
+        assert row["permitted_purposes_json"] == '["collection","retention"]'
+        from omegaplus_engine.data.authorization_provenance_audit import audit_authorization_provenance
+        assert audit_authorization_provenance(store.all_observations())["authorized_valid"] == 1
+    finally:
+        store.close()
+
+
+def test_authorized_observation_rejects_out_of_scope_competition():
+    authorization = ProviderAuthorization(
+        source_name="api-football", approval_reference="approval-1",
+        rights_review_reference="review-1", terms_version="terms-v1",
+        effective_from_utc=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        effective_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
+        approved_competitions=frozenset({"Other League"}),
+        permitted_purposes=frozenset({"collection", "retention"}),
+        reviewer_id="reviewer-1", reviewed_at_utc=datetime(2026, 11, 30, tzinfo=timezone.utc),
+    )
+    store = CanonicalMatchStore()
+    try:
+        with pytest.raises(PermissionError, match="outside the approved rights scope"):
+            store.record_observation(
+                record(), authorization=authorization,
+                authorized_at_utc=datetime(2026, 12, 19, tzinfo=timezone.utc),
+            )
+        assert store.observation_count() == 0
+    finally:
+        store.close()
+
+def test_legacy_database_migration_preserves_observations_without_inventing_rights(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "legacy-matches.sqlite"
+    db = sqlite3.connect(path)
+    db.execute("""CREATE TABLE match_observations (
+        observation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        match_id TEXT NOT NULL, kickoff_utc TEXT NOT NULL, competition TEXT NOT NULL,
+        home_team TEXT NOT NULL, away_team TEXT NOT NULL,
+        home_goals INTEGER NOT NULL, away_goals INTEGER NOT NULL,
+        source TEXT NOT NULL, retrieved_at_utc TEXT NOT NULL,
+        observation_fingerprint TEXT NOT NULL UNIQUE,
+        approval_reference TEXT, rights_review_reference TEXT,
+        authorization_valid_from_utc TEXT, authorization_valid_until_utc TEXT,
+        inserted_at_utc TEXT NOT NULL DEFAULT '2026-12-01T00:00:00Z'
+    )""")
+    db.execute("""INSERT INTO match_observations
+        (match_id,kickoff_utc,competition,home_team,away_team,home_goals,away_goals,
+         source,retrieved_at_utc,observation_fingerprint)
+        VALUES ('legacy-1','2026-12-01T10:00:00Z','League','A','B',1,0,
+                'api-football','2026-12-01T11:00:00Z','legacy-fingerprint')""")
+    db.commit()
+    db.close()
+
+    store = CanonicalMatchStore(path)
+    try:
+        row = store.observations_for_match("legacy-1")[0]
+        assert row["home_goals"] == 1
+        for field in ("terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint", "approved_competitions_json", "permitted_purposes_json"):
+            assert row[field] is None
+    finally:
+        store.close()
+
+
+def test_all_observations_exposes_complete_authorization_provenance():
+    authorization = ProviderAuthorization(
+        source_name="api-football", approval_reference="approval-1",
+        rights_review_reference="review-1", terms_version="terms-v1",
+        effective_from_utc=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        effective_until_utc=datetime(2027, 1, 1, tzinfo=timezone.utc),
+        approved_competitions=frozenset({"Example League"}),
+        permitted_purposes=frozenset({"collection", "retention"}),
+        reviewer_id="reviewer-1",
+        reviewed_at_utc=datetime(2026, 11, 30, tzinfo=timezone.utc),
+    )
+    store = CanonicalMatchStore()
+    try:
+        store.record_observation(
+            record(), authorization=authorization,
+            authorized_at_utc=datetime(2026, 12, 19, tzinfo=timezone.utc),
+        )
+        row = store.all_observations()[0]
+        assert row["terms_version"] == "terms-v1"
+        assert row["reviewer_id"] == "reviewer-1"
+        assert row["reviewed_at_utc"] == "2026-11-30T00:00:00Z"
+        assert row["authorization_fingerprint"] == authorization.authorization_fingerprint
+    finally:
+        store.close()
+
+
+def test_legacy_migration_preserves_idempotent_fingerprint_reuse(tmp_path):
+    import sqlite3
+    from omegaplus_engine.data.match_store import _fingerprint, _payload
+
+    path = tmp_path / "legacy-idempotent.sqlite"
+    original = record()
+    payload = _payload(original)
+    legacy_fingerprint = _fingerprint(payload)
+    db = sqlite3.connect(path)
+    db.execute("""CREATE TABLE match_observations (
+        observation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        match_id TEXT NOT NULL, kickoff_utc TEXT NOT NULL, competition TEXT NOT NULL,
+        home_team TEXT NOT NULL, away_team TEXT NOT NULL,
+        home_goals INTEGER NOT NULL, away_goals INTEGER NOT NULL,
+        source TEXT NOT NULL, retrieved_at_utc TEXT NOT NULL,
+        observation_fingerprint TEXT NOT NULL UNIQUE,
+        approval_reference TEXT, rights_review_reference TEXT,
+        authorization_valid_from_utc TEXT, authorization_valid_until_utc TEXT,
+        inserted_at_utc TEXT NOT NULL DEFAULT '2026-12-01T00:00:00Z'
+    )""")
+    db.execute("""INSERT INTO match_observations
+        (match_id,kickoff_utc,competition,home_team,away_team,home_goals,away_goals,
+         source,retrieved_at_utc,observation_fingerprint)
+        VALUES (?,?,?,?,?,?,?,?,?,?)""", (
+        payload["match_id"], payload["kickoff_utc"], payload["competition"],
+        payload["home_team"], payload["away_team"], payload["home_goals"],
+        payload["away_goals"], payload["source"], payload["retrieved_at_utc"],
+        legacy_fingerprint,
+    ))
+    db.commit()
+    db.close()
+
+    store = CanonicalMatchStore(path)
+    try:
+        result = store.record_observation(original)
+        assert result["status"] == "existing_observation_reused"
+        assert result["observation_fingerprint"] == legacy_fingerprint
+        assert store.observation_count() == 1
+        row = store.all_observations()[0]
+        assert row["authorization_fingerprint"] is None
+    finally:
+        store.close()

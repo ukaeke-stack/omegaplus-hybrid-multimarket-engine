@@ -18,10 +18,21 @@ StartResponse = Callable[[str, list[tuple[str, str]]], object]
 Environ = Mapping[str, object]
 
 
+_SECURITY_HEADERS = [
+    ("Cache-Control", "no-store"),
+    ("X-Content-Type-Options", "nosniff"),
+    ("X-Frame-Options", "DENY"),
+    ("Referrer-Policy", "no-referrer"),
+    ("Permissions-Policy", "camera=(), microphone=(), geolocation=()"),
+    ("Content-Security-Policy", "default-src 'none'; base-uri 'none'; frame-ancestors 'none'"),
+]
+
+
 def _json_response(
     start_response: StartResponse,
     status: str,
     payload: dict[str, object],
+    extra_headers: list[tuple[str, str]] | None = None,
 ) -> list[bytes]:
     body = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
     start_response(
@@ -29,8 +40,8 @@ def _json_response(
         [
             ("Content-Type", "application/json; charset=utf-8"),
             ("Content-Length", str(len(body))),
-            ("Cache-Control", "no-store"),
-            ("X-Content-Type-Options", "nosniff"),
+            *_SECURITY_HEADERS,
+            *(extra_headers or []),
         ],
     )
     return [body]
@@ -67,7 +78,10 @@ def create_app(
 
         if method != "GET":
             return _json_response(
-                start_response, "405 Method Not Allowed", {"error": "method_not_allowed"}
+                start_response,
+                "405 Method Not Allowed",
+                {"error": "method_not_allowed"},
+                [("Allow", "GET")],
             )
 
         if path in {"/healthz", "/api/v1/health"}:
@@ -90,15 +104,12 @@ def create_app(
             )
 
         if not _authorized(wsgi_environ, username, password):
-            start_response(
+            return _json_response(
+                start_response,
                 "401 Unauthorized",
-                [
-                    ("Content-Type", "application/json; charset=utf-8"),
-                    ("WWW-Authenticate", 'Basic realm="OMEGAPLUS API", charset="UTF-8"'),
-                    ("Cache-Control", "no-store"),
-                ],
+                {"error": "unauthorized"},
+                [("WWW-Authenticate", 'Basic realm="OMEGAPLUS API", charset="UTF-8"')],
             )
-            return [b'{"error":"unauthorized"}']
 
         if path == "/api/v1/predictions":
             return _json_response(
@@ -115,15 +126,20 @@ def create_app(
     return app
 
 
+def _validate_service_credentials(username: str, password: str) -> None:
+    """Reject missing or trivially short service credentials before binding."""
+    if not isinstance(username, str) or not 2 <= len(username) <= 64:
+        raise SystemExit("OMEGAPLUS_ACCESS_USER must contain 2 to 64 characters.")
+    if not isinstance(password, str) or not 14 <= len(password) <= 1024:
+        raise SystemExit("OMEGAPLUS_ACCESS_PASSWORD must contain 14 to 1024 characters.")
+
+
 def main() -> int:
     host = os.environ.get("OMEGAPLUS_HOST", "0.0.0.0")
     port_text = os.environ.get("PORT", "8000")
     username = os.environ.get("OMEGAPLUS_ACCESS_USER", "")
     password = os.environ.get("OMEGAPLUS_ACCESS_PASSWORD", "")
-    if not username or not password:
-        raise SystemExit(
-            "OMEGAPLUS_ACCESS_USER and OMEGAPLUS_ACCESS_PASSWORD must be configured."
-        )
+    _validate_service_credentials(username, password)
     try:
         port = int(port_text)
     except ValueError as exc:

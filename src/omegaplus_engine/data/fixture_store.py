@@ -6,6 +6,9 @@ from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
+
+from omegaplus_engine.data.provider_authorization import ProviderAuthorization
+from omegaplus_engine.sports.catalog import get_sport
 import sqlite3
 import threading
 
@@ -20,6 +23,7 @@ class FixtureRecord:
     status: str
     source: str
     retrieved_at_utc: datetime
+    sport_id: str = "football"
 
 
 def _timestamp(value: datetime, field: str) -> str:
@@ -41,6 +45,7 @@ class CanonicalFixtureStore:
             CREATE TABLE IF NOT EXISTS fixture_observations (
                 observation_id INTEGER PRIMARY KEY AUTOINCREMENT,
                 fixture_id TEXT NOT NULL,
+                sport_id TEXT NOT NULL DEFAULT 'football',
                 kickoff_utc TEXT NOT NULL,
                 competition TEXT NOT NULL,
                 home_team TEXT NOT NULL,
@@ -48,7 +53,17 @@ class CanonicalFixtureStore:
                 status TEXT NOT NULL,
                 source TEXT NOT NULL,
                 retrieved_at_utc TEXT NOT NULL,
-                fingerprint TEXT NOT NULL UNIQUE
+                fingerprint TEXT NOT NULL UNIQUE,
+                approval_reference TEXT,
+                rights_review_reference TEXT,
+                authorization_valid_from_utc TEXT,
+                authorization_valid_until_utc TEXT,
+                terms_version TEXT,
+                reviewer_id TEXT,
+                reviewed_at_utc TEXT,
+                authorization_fingerprint TEXT,
+                approved_competitions_json TEXT,
+                permitted_purposes_json TEXT
             );
             CREATE INDEX IF NOT EXISTS idx_fixture_observations_id
                 ON fixture_observations(fixture_id, retrieved_at_utc);
@@ -78,12 +93,19 @@ class CanonicalFixtureStore:
                 BEFORE DELETE ON fixture_ingestion_runs
                 BEGIN SELECT RAISE(ABORT, 'fixture ingestion runs are append-only'); END;
         """)
+        columns = {row[1] for row in self._db.execute("PRAGMA table_info(fixture_observations)").fetchall()}
+        if "sport_id" not in columns:
+            self._db.execute("ALTER TABLE fixture_observations ADD COLUMN sport_id TEXT NOT NULL DEFAULT 'football'")
+        for name in ("approval_reference", "rights_review_reference", "authorization_valid_from_utc", "authorization_valid_until_utc", "terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint", "approved_competitions_json", "permitted_purposes_json"):
+            if name not in columns:
+                self._db.execute("ALTER TABLE fixture_observations ADD COLUMN " + name + " TEXT")
 
-    def record_observation(self, record: FixtureRecord) -> dict[str, object]:
+    def record_observation(self, record: FixtureRecord, *, authorization: ProviderAuthorization | None = None, authorized_at_utc: datetime | None = None) -> dict[str, object]:
         if not isinstance(record, FixtureRecord):
             raise ValueError("record must be a FixtureRecord")
         fields = ("fixture_id", "competition", "home_team", "away_team", "status", "source")
-        payload = {}
+        get_sport(record.sport_id)
+        payload = {"sport_id": record.sport_id}
         for field in fields:
             value = getattr(record, field)
             if not isinstance(value, str) or not value.strip():
@@ -91,16 +113,44 @@ class CanonicalFixtureStore:
             payload[field] = value.strip()
         payload["kickoff_utc"] = _timestamp(record.kickoff_utc, "kickoff_utc")
         payload["retrieved_at_utc"] = _timestamp(record.retrieved_at_utc, "retrieved_at_utc")
+        if authorization is not None:
+            if not isinstance(authorization, ProviderAuthorization):
+                raise PermissionError("provider rights authorization is required")
+            authorized_at = datetime.now(timezone.utc) if authorized_at_utc is None else authorized_at_utc
+            _timestamp(authorized_at, "authorized_at_utc")
+            authorization.authorize(source_name=record.source, competition=record.competition, purpose="collection", at_utc=authorized_at)
+            authorization.authorize(source_name=record.source, competition=record.competition, purpose="retention", at_utc=authorized_at)
+            payload.update({
+                "approval_reference": authorization.approval_reference,
+                "rights_review_reference": authorization.rights_review_reference,
+                "authorization_valid_from_utc": _timestamp(authorization.effective_from_utc, "effective_from_utc"),
+                "authorization_valid_until_utc": _timestamp(authorization.effective_until_utc, "effective_until_utc"),
+                "terms_version": authorization.terms_version,
+                "reviewer_id": authorization.reviewer_id,
+                "reviewed_at_utc": _timestamp(authorization.reviewed_at_utc, "reviewed_at_utc"),
+                "authorization_fingerprint": authorization.authorization_fingerprint,
+                "approved_competitions_json": json.dumps(sorted(authorization.approved_competitions), separators=(",", ":")),
+                "permitted_purposes_json": json.dumps(sorted(authorization.permitted_purposes), separators=(",", ":")),
+            })
         canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         fingerprint = "sha256:" + hashlib.sha256(canonical.encode()).hexdigest()
         with self._lock:
             cur = self._db.execute(
                 """INSERT OR IGNORE INTO fixture_observations
-                (fixture_id,kickoff_utc,competition,home_team,away_team,status,source,
-                 retrieved_at_utc,fingerprint) VALUES (?,?,?,?,?,?,?,?,?)""",
-                (payload["fixture_id"],payload["kickoff_utc"],payload["competition"],
+                (fixture_id,sport_id,kickoff_utc,competition,home_team,away_team,status,source,
+                 retrieved_at_utc,fingerprint,approval_reference,rights_review_reference,
+                 authorization_valid_from_utc,authorization_valid_until_utc,
+                 terms_version,reviewer_id,reviewed_at_utc,authorization_fingerprint,
+                 approved_competitions_json,permitted_purposes_json)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (payload["fixture_id"],payload["sport_id"],payload["kickoff_utc"],payload["competition"],
                  payload["home_team"],payload["away_team"],payload["status"],payload["source"],
-                 payload["retrieved_at_utc"],fingerprint),
+                 payload["retrieved_at_utc"],fingerprint,payload.get("approval_reference"),
+                 payload.get("rights_review_reference"),payload.get("authorization_valid_from_utc"),
+                 payload.get("authorization_valid_until_utc"),payload.get("terms_version"),
+                 payload.get("reviewer_id"),payload.get("reviewed_at_utc"),
+                 payload.get("authorization_fingerprint"),payload.get("approved_competitions_json"),
+                 payload.get("permitted_purposes_json")),
             )
             row = self._db.execute(
                 "SELECT observation_id FROM fixture_observations WHERE fingerprint=?",
@@ -112,11 +162,12 @@ class CanonicalFixtureStore:
             "fingerprint": fingerprint,
         }
 
-    def observations_for_fixture(self, fixture_id: str) -> list[dict[str, object]]:
+    def observations_for_fixture(self, fixture_id: str, *, sport_id: str = "football") -> list[dict[str, object]]:
+        get_sport(sport_id)
         with self._lock:
             rows = self._db.execute(
-                "SELECT * FROM fixture_observations WHERE fixture_id=? ORDER BY retrieved_at_utc, observation_id",
-                (fixture_id,),
+                "SELECT * FROM fixture_observations WHERE fixture_id=? AND sport_id=? ORDER BY retrieved_at_utc, observation_id",
+                (fixture_id, sport_id),
             ).fetchall()
         return [dict(row) for row in rows]
 
@@ -124,7 +175,7 @@ class CanonicalFixtureStore:
         """Return a stable snapshot of all observations for read-only auditing."""
         with self._lock:
             rows = self._db.execute(
-                "SELECT * FROM fixture_observations ORDER BY fixture_id, retrieved_at_utc, observation_id"
+                "SELECT * FROM fixture_observations ORDER BY sport_id, fixture_id, retrieved_at_utc, observation_id"
             ).fetchall()
         return [dict(row) for row in rows]
 

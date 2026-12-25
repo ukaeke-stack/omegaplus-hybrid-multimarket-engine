@@ -14,6 +14,7 @@ import sqlite3
 import threading
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.provider_authorization import ProviderAuthorization
 
 
 def _utc_iso(value, name: str) -> str:
@@ -80,6 +81,16 @@ class CanonicalMatchStore:
                 source TEXT NOT NULL,
                 retrieved_at_utc TEXT NOT NULL,
                 observation_fingerprint TEXT NOT NULL UNIQUE,
+                approval_reference TEXT,
+                rights_review_reference TEXT,
+                authorization_valid_from_utc TEXT,
+                authorization_valid_until_utc TEXT,
+                terms_version TEXT,
+                reviewer_id TEXT,
+                reviewed_at_utc TEXT,
+                authorization_fingerprint TEXT,
+                approved_competitions_json TEXT,
+                permitted_purposes_json TEXT,
                 inserted_at_utc TEXT NOT NULL DEFAULT
                     (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
             );
@@ -92,19 +103,50 @@ class CanonicalMatchStore:
                 BEFORE DELETE ON match_observations
                 BEGIN SELECT RAISE(ABORT, 'match observations are append-only'); END;
         """)
+        columns = {row[1] for row in self._connection.execute("PRAGMA table_info(match_observations)").fetchall()}
+        for name in ("approval_reference", "rights_review_reference", "authorization_valid_from_utc", "authorization_valid_until_utc", "terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint", "approved_competitions_json", "permitted_purposes_json"):
+            if name not in columns:
+                self._connection.execute("ALTER TABLE match_observations ADD COLUMN " + name + " TEXT")
 
     def close(self) -> None:
         with self._lock:
             self._connection.close()
 
-    def record_observation(self, record: MatchRecord) -> dict[str, object]:
+    def record_observation(self, record: MatchRecord, *, authorization: ProviderAuthorization | None = None, authorized_at_utc=None) -> dict[str, object]:
         payload = _payload(record)
+        if authorization is not None:
+            if not isinstance(authorization, ProviderAuthorization):
+                raise PermissionError("provider rights authorization is required")
+            from datetime import datetime
+            authorization_time = datetime.now(timezone.utc) if authorized_at_utc is None else authorized_at_utc
+            if authorization_time.tzinfo is None or authorization_time.utcoffset() is None:
+                raise ValueError("authorized_at_utc must be timezone-aware")
+            authorization.authorize(source_name=record.source, competition=record.competition, purpose="collection", at_utc=authorization_time)
+            authorization.authorize(source_name=record.source, competition=record.competition, purpose="retention", at_utc=authorization_time)
+            payload.update({
+                "approval_reference": authorization.approval_reference,
+                "rights_review_reference": authorization.rights_review_reference,
+                "authorization_valid_from_utc": _utc_iso(authorization.effective_from_utc, "effective_from_utc"),
+                "authorization_valid_until_utc": _utc_iso(authorization.effective_until_utc, "effective_until_utc"),
+                "terms_version": authorization.terms_version,
+                "reviewer_id": authorization.reviewer_id,
+                "reviewed_at_utc": _utc_iso(authorization.reviewed_at_utc, "reviewed_at_utc"),
+                "authorization_fingerprint": authorization.authorization_fingerprint,
+                "approved_competitions_json": json.dumps(sorted(authorization.approved_competitions), separators=(",", ":")),
+                "permitted_purposes_json": json.dumps(sorted(authorization.permitted_purposes), separators=(",", ":")),
+            })
         fingerprint = _fingerprint(payload)
         values = (
             payload["match_id"], payload["kickoff_utc"], payload["competition"],
             payload["home_team"], payload["away_team"], payload["home_goals"],
             payload["away_goals"], payload["source"], payload["retrieved_at_utc"],
-            fingerprint,
+            fingerprint, payload.get("approval_reference"),
+            payload.get("rights_review_reference"),
+            payload.get("authorization_valid_from_utc"),
+            payload.get("authorization_valid_until_utc"),
+            payload.get("terms_version"), payload.get("reviewer_id"),
+            payload.get("reviewed_at_utc"), payload.get("authorization_fingerprint"),
+            payload.get("approved_competitions_json"), payload.get("permitted_purposes_json"),
         )
         with self._lock:
             self._connection.execute("BEGIN IMMEDIATE")
@@ -125,8 +167,11 @@ class CanonicalMatchStore:
                     """INSERT INTO match_observations (
                         match_id, kickoff_utc, competition, home_team, away_team,
                         home_goals, away_goals, source, retrieved_at_utc,
-                        observation_fingerprint
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        observation_fingerprint, approval_reference, rights_review_reference,
+                        authorization_valid_from_utc, authorization_valid_until_utc,
+                        terms_version, reviewer_id, reviewed_at_utc, authorization_fingerprint,
+                        approved_competitions_json, permitted_purposes_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     values,
                 )
                 observation_id = cursor.lastrowid
@@ -147,7 +192,11 @@ class CanonicalMatchStore:
             rows = self._connection.execute(
                 """SELECT match_id, kickoff_utc, competition, home_team, away_team,
                           home_goals, away_goals, source, retrieved_at_utc,
-                          observation_fingerprint, inserted_at_utc
+                          observation_fingerprint, inserted_at_utc, approval_reference,
+                          rights_review_reference, authorization_valid_from_utc,
+                          authorization_valid_until_utc, terms_version, reviewer_id,
+                          reviewed_at_utc, authorization_fingerprint,
+                          approved_competitions_json, permitted_purposes_json
                    FROM match_observations
                    WHERE match_id = ?
                    ORDER BY retrieved_at_utc, observation_id""",
@@ -161,7 +210,11 @@ class CanonicalMatchStore:
             rows = self._connection.execute(
                 """SELECT match_id, kickoff_utc, competition, home_team, away_team,
                           home_goals, away_goals, source, retrieved_at_utc,
-                          observation_fingerprint, inserted_at_utc
+                          observation_fingerprint, inserted_at_utc, approval_reference,
+                          rights_review_reference, authorization_valid_from_utc,
+                          authorization_valid_until_utc, terms_version, reviewer_id,
+                          reviewed_at_utc, authorization_fingerprint,
+                          approved_competitions_json, permitted_purposes_json
                    FROM match_observations
                    ORDER BY match_id, retrieved_at_utc, observation_id"""
             ).fetchall()
