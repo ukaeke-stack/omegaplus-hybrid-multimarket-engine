@@ -23,6 +23,7 @@ omegaplus-api-football-statistics = "omegaplus_engine.data.fixture_statistics_cl
 omegaplus-statistics-worker = "omegaplus_engine.data.statistics_worker:main"
 omegaplus-results-backfill-worker = "omegaplus_engine.data.results_backfill_worker:main"
 omegaplus-data-acquisition-worker = "omegaplus_engine.data.data_acquisition_worker:main"
+omegaplus-prospective-results-worker = "omegaplus_engine.data.prospective_result_worker:main"
 omegaplus-serve = "omegaplus_engine.serve:main"
 
 [tool.setuptools.packages.find]

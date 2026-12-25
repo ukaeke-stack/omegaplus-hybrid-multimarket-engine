@@ -1,0 +1,123 @@
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+from omegaplus_engine.data.fixture_binding_registry import FixtureBindingRegistry
+from omegaplus_engine.data.prospective_result_worker import ProspectiveResultPollWorker
+from omegaplus_engine.data.api_football_result_poller import PROVIDER_ID
+
+
+BASE = datetime(2026, 12, 21, 8, 0, tzinfo=timezone.utc)
+
+
+class Clock:
+    def __init__(self):
+        self.value = BASE
+
+    def __call__(self):
+        return self.value
+
+    def advance(self, seconds):
+        self.value += timedelta(seconds=seconds)
+
+
+class FakePoller:
+    def __init__(self, ledger, calls):
+        self.ledger = ledger
+        self.calls = calls
+
+    def poll_fixture(self, provider_fixture_id, *, canonical_fixture_id=None):
+        self.calls.append((provider_fixture_id, canonical_fixture_id))
+        return SimpleNamespace(result_state="completed", attempts=1)
+
+
+def approve(registry, provider_fixture_id, canonical_fixture_id):
+    registry.record_decision(
+        provider_id=PROVIDER_ID,
+        provider_fixture_id=provider_fixture_id,
+        canonical_fixture_id=canonical_fixture_id,
+        decision="approved",
+        reviewer="reviewer",
+        provenance="verified_official_fixture",
+        rationale="Exact provider fixture ID reviewed",
+        decided_at=BASE,
+    )
+
+
+def make_worker(tmp_path, clock, calls, *, enabled=True):
+    return ProspectiveResultPollWorker(
+        binding_database=tmp_path / "bindings.sqlite",
+        ledger_database=tmp_path / "polls.sqlite",
+        scheduler_database=tmp_path / "scheduler.sqlite",
+        interval_seconds=60,
+        lease_seconds=120,
+        enabled=enabled,
+        clock=clock,
+        poller_factory=lambda ledger: FakePoller(ledger, calls),
+    )
+
+
+def test_worker_disabled_by_default_does_not_poll(tmp_path):
+    clock, calls = Clock(), []
+    worker = make_worker(tmp_path, clock, calls, enabled=False)
+    result = worker.run_once()
+    assert result.status == "disabled_by_configuration"
+    assert calls == []
+
+
+def test_worker_polls_only_explicitly_approved_binding(tmp_path):
+    clock, calls = Clock(), []
+    registry = FixtureBindingRegistry(tmp_path / "bindings.sqlite")
+    approve(registry, "123", "canonical-123")
+    registry.record_decision(
+        provider_id=PROVIDER_ID,
+        provider_fixture_id="456",
+        canonical_fixture_id="canonical-456",
+        decision="rejected",
+        reviewer="reviewer",
+        provenance="verified_official_fixture",
+        rationale="Conflicting identity",
+        decided_at=BASE,
+    )
+    worker = make_worker(tmp_path, clock, calls)
+    result = worker.run_once()
+    assert result.status == "polled"
+    assert result.provider_fixture_id == "123"
+    assert result.canonical_fixture_id == "canonical-123"
+    assert calls == [("123", "canonical-123")]
+
+
+def test_worker_rotates_across_approved_bindings(tmp_path):
+    clock, calls = Clock(), []
+    registry = FixtureBindingRegistry(tmp_path / "bindings.sqlite")
+    approve(registry, "123", "canonical-123")
+    approve(registry, "456", "canonical-456")
+    worker = make_worker(tmp_path, clock, calls)
+    first = worker.run_once()
+    clock.advance(60)
+    second = worker.run_once()
+    assert first.status == second.status == "polled"
+    assert {first.provider_fixture_id, second.provider_fixture_id} == {"123", "456"}
+    assert len(calls) == 2
+
+
+def test_revoked_binding_is_not_selected_on_next_run(tmp_path):
+    clock, calls = Clock(), []
+    registry = FixtureBindingRegistry(tmp_path / "bindings.sqlite")
+    approve(registry, "123", "canonical-123")
+    worker = make_worker(tmp_path, clock, calls)
+    first = worker.run_once()
+    assert first.status == "polled"
+    clock.advance(60)
+    registry.record_decision(
+        provider_id=PROVIDER_ID,
+        provider_fixture_id="123",
+        canonical_fixture_id="canonical-123",
+        decision="revoked",
+        reviewer="reviewer-2",
+        provenance="manual_recheck",
+        rationale="Binding withdrawn",
+        decided_at=clock(),
+    )
+    second = worker.run_once()
+    assert second.status == "no_approved_bindings"
+    assert calls == [("123", "canonical-123")]
