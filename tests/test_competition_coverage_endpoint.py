@@ -444,3 +444,22 @@ def test_admin_console_provider_access_table_uses_text_content():
     access_script = access_script.split('async function loadPolicies()', 1)[0]
     assert 'td.textContent=String(values[i]??"—")' in access_script
     assert "innerHTML" not in access_script
+
+
+def test_admin_console_renders_provider_polling_state_panel():
+    html = render_competition_admin_console("polling-nonce")
+    assert 'aria-label="Provider polling lease and scheduler state"' in html
+    assert 'id="polling-state-provider"' in html
+    assert 'id="polling-state-rows"' in html
+    assert 'fetch("/api/v1/admin/provider-polling-state?' in html
+    assert "not worker-process liveness or provider health" in html
+    assert "never exposes lease tokens" in html
+
+
+def test_admin_console_provider_polling_table_uses_text_content():
+    html = render_competition_admin_console("polling-nonce")
+    script = html.split('async function loadProviderPollingState()', 1)[1]
+    script = script.split('async function load()', 1)[0]
+    assert 'td.textContent=String(values[i]??"—")' in script
+    assert "lease_token" not in script
+    assert "innerHTML" not in script
