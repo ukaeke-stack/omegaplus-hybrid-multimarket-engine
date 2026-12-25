@@ -256,6 +256,7 @@ class ApiFootballFixtureResultPoller:
                     endpoint=endpoint, started=started, received=received,
                     append_started=append_started, elapsed=elapsed, status=None,
                     body=None, state="poll_error", error_code=error, headers={}, poll_id=poll_id,
+                    provenance=provenance,
                 )
                 last_state = "poll_error"
                 if attempt_index < self.max_retries:
@@ -293,6 +294,7 @@ class ApiFootballFixtureResultPoller:
                 body=response.body if status_valid else None,
                 state=state, error_code=error,
                 headers=response.headers, poll_id=poll_id,
+                provenance=provenance,
             )
             last_state = state
             if status_valid and response.status in (429, 500, 502, 503, 504) and attempt_index < self.max_retries:
