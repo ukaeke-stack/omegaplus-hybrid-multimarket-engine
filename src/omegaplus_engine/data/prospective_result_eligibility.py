@@ -88,3 +88,46 @@ def evaluate_observed_result_cutoff(
         cutoff,
         observed,
     )
+
+
+def evaluate_ledger_observed_result_cutoff(
+    ledger,
+    *,
+    provider_id: str,
+    provider_fixture_id: str,
+    cutoff_utc: datetime,
+) -> ObservedResultCutoffDecision:
+    """Evaluate cutoff evidence directly from the append-only poll ledger.
+
+    The ledger's availability query is prospective-only. Historical backfill
+    rows are inspected only to report an explicit exclusion when no prospective
+    attempts exist; they are never passed into the timing evaluator or mixed
+    into its interval.
+    """
+    from omegaplus_engine.data.result_poll_ledger import ResultPollLedger
+
+    if not isinstance(ledger, ResultPollLedger):
+        raise TypeError("ledger must be a ResultPollLedger")
+    attempts = ledger.attempts(provider_id, provider_fixture_id)
+    prospective_attempts = [
+        row for row in attempts if row.get("collection_kind") == "prospective"
+    ]
+    if not prospective_attempts and any(
+        row.get("collection_kind") == "historical_backfill" for row in attempts
+    ):
+        if not isinstance(cutoff_utc, datetime):
+            raise TypeError("cutoff_utc must be a datetime")
+        if cutoff_utc.tzinfo is None or cutoff_utc.utcoffset() is None:
+            raise ValueError("cutoff_utc must be timezone-aware")
+        return ObservedResultCutoffDecision(
+            False,
+            "historical_backfill_excluded",
+            cutoff_utc.astimezone(timezone.utc),
+            None,
+        )
+    interval = ledger.availability_interval(provider_id, provider_fixture_id)
+    return evaluate_observed_result_cutoff(
+        interval,
+        cutoff_utc=cutoff_utc,
+        collection_kind="prospective",
+    )
