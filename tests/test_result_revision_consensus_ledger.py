@@ -132,7 +132,7 @@ def test_verified_prospective_gate_is_required_before_revision_ledger_append(tmp
 
     now = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
     secret = b"test-only-secret-material-at-least-32-bytes"
-    body = b'{"fixture_id":"provider-fixture-1","status":"completed","score":{"home":2,"away":1}}'
+    body = b'{"fixture_id":"provider-fixture-1","status":"completed","competition":"Premier Division","home_team":"Home FC","away_team":"Away FC","kickoff_utc":"2026-12-20T15:00:00Z","score":{"home":2,"away":1}}'
     timestamp = str(int(now.timestamp()))
     signature = hmac.new(secret, timestamp.encode() + b"." + body, hashlib.sha256).hexdigest()
     payload = HMACResultEvidenceVerifier({("source-a", "key-1"): secret}).verify(
@@ -189,4 +189,20 @@ def test_verified_prospective_gate_is_required_before_revision_ledger_append(tmp
     )
     assert rejected.reason_code == "signed_payload_score_record_mismatch"
     assert rejected.observation_receipt is None
+    assert len(ledger.history("canonical-fixture-1")) == 1
+
+    forged_identity_record = MatchRecord(
+        match_id="canonical-fixture-1", kickoff_utc=KICKOFF,
+        competition="Premier Division", home_team="Forged Home FC", away_team="Away FC",
+        home_goals=2, away_goals=1, source="source-a",
+        retrieved_at_utc=now,
+    )
+    identity_rejected = ingest_verified_result_observation(
+        poll_ledger=polls, binding_registry=bindings, consensus_ledger=ledger,
+        provider_id="source-a", provider_fixture_id="provider-fixture-1",
+        verified_payload=payload, cutoff_utc=now + timedelta(minutes=1),
+        record=forged_identity_record, trust_policy=policy(),
+    )
+    assert identity_rejected.reason_code == "signed_payload_fixture_identity_record_mismatch"
+    assert identity_rejected.observation_receipt is None
     assert len(ledger.history("canonical-fixture-1")) == 1
