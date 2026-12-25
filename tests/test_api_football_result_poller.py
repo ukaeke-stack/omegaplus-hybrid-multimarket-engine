@@ -406,12 +406,13 @@ def test_capture_failure_survives_restart_and_is_append_only(tmp_path):
     with reopened._connect() as db:
         with pytest.raises(Exception, match="append-only"):
             db.execute(
-                "UPDATE result_poll_capture_failures SET error_code='changed' WHERE poll_id=?",
+                "UPDATE result_poll_attempts SET error_code='changed' "
+                "WHERE poll_id=? AND result_state='poll_error'",
                 (identifier,),
             )
         with pytest.raises(Exception, match="append-only"):
             db.execute(
-                "DELETE FROM result_poll_capture_failures WHERE poll_id=?",
+                "DELETE FROM result_poll_attempts WHERE poll_id=? AND result_state='poll_error'",
                 (identifier,),
             )
 
