@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import sqlite3
@@ -85,10 +86,18 @@ class ResultRevisionConsensusLedger:
                     BEGIN SELECT RAISE(ABORT, 'result observations are append-only'); END;
             """)
 
+    @contextmanager
     def _connect(self):
         db = sqlite3.connect(self._database, timeout=10, uri=self._uri)
         db.row_factory = sqlite3.Row
-        return db
+        try:
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
 
     @staticmethod
     def _fingerprint(payload: dict[str, object]) -> str:
