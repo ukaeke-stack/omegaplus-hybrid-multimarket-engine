@@ -70,3 +70,70 @@ def test_invalid_interval_and_collection_kind_are_rejected():
         evaluate(object())
     with pytest.raises(ValueError, match="collection_kind"):
         evaluate(ResultAvailabilityInterval(None, OBSERVED.isoformat(), None), collection_kind="unknown")
+
+
+from omegaplus_engine.data.result_poll_ledger import ResultPollLedger
+from omegaplus_engine.data.prospective_result_eligibility import (
+    evaluate_ledger_observed_result_cutoff,
+)
+
+
+def append_completed(ledger, *, observed_at, collection_kind="prospective", fixture="fx-1"):
+    ledger.append(
+        provider_id="provider-a",
+        provider_fixture_id=fixture,
+        canonical_fixture_id="canonical-1",
+        request_started_at_utc=observed_at - timedelta(seconds=2),
+        response_received_at_utc=observed_at,
+        ledger_append_started_at_utc=observed_at + timedelta(seconds=1),
+        source_endpoint="https://provider.example/results",
+        http_status=200,
+        raw_payload=b'{"status":"completed"}',
+        result_state="completed",
+        provenance={"adapter": "test"},
+        collection_kind=collection_kind,
+    )
+
+
+def test_ledger_evaluator_reads_prospective_completion(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    append_completed(ledger, observed_at=OBSERVED)
+    decision = evaluate_ledger_observed_result_cutoff(
+        ledger, provider_id="provider-a", provider_fixture_id="fx-1", cutoff_utc=CUTOFF
+    )
+    assert decision.gate_passed is True
+    assert decision.reason_code == "observed_completed_by_cutoff"
+
+
+def test_ledger_evaluator_never_uses_historical_backfill_as_prospective(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    append_completed(ledger, observed_at=OBSERVED, collection_kind="historical_backfill")
+    decision = evaluate_ledger_observed_result_cutoff(
+        ledger, provider_id="provider-a", provider_fixture_id="fx-1", cutoff_utc=CUTOFF
+    )
+    assert decision.gate_passed is False
+    assert decision.reason_code == "historical_backfill_excluded"
+    assert decision.observed_completion_upper_bound_utc is None
+
+
+def test_ledger_evaluator_uses_prospective_rows_only_when_history_is_also_present(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    append_completed(
+        ledger, observed_at=OBSERVED - timedelta(days=10),
+        collection_kind="historical_backfill"
+    )
+    late_observation = CUTOFF + timedelta(minutes=1)
+    append_completed(ledger, observed_at=late_observation, collection_kind="prospective")
+    decision = evaluate_ledger_observed_result_cutoff(
+        ledger, provider_id="provider-a", provider_fixture_id="fx-1", cutoff_utc=CUTOFF
+    )
+    assert decision.gate_passed is False
+    assert decision.reason_code == "completion_after_cutoff"
+    assert decision.observed_completion_upper_bound_utc == late_observation
+
+
+def test_ledger_evaluator_rejects_non_ledger_input():
+    with pytest.raises(TypeError, match="ResultPollLedger"):
+        evaluate_ledger_observed_result_cutoff(
+            object(), provider_id="provider-a", provider_fixture_id="fx-1", cutoff_utc=CUTOFF
+        )
