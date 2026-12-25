@@ -98,6 +98,38 @@ def test_availability_interval_uses_last_pre_completion_observation(tmp_path):
     assert interval.first_completed_is_upper_bound is True
 
 
+def test_observed_completion_is_eligible_only_after_upper_bound(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    append(ledger, state="not_settled", minute=0)
+    append(ledger, state="completed", minute=8)
+    interval = ledger.availability_interval("provider-a", "fixture-a")
+    upper_bound = BASE + timedelta(minutes=8, seconds=2)
+
+    assert interval.is_observed_completed_by(upper_bound) is True
+    assert interval.is_observed_completed_by(upper_bound - timedelta(microseconds=1)) is False
+    assert interval.is_observed_completed_by(
+        upper_bound.astimezone(timezone(timedelta(hours=1)))
+    ) is True
+
+
+def test_missing_completion_evidence_fails_closed_at_any_cutoff(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    append(ledger, state="not_settled", minute=0)
+    interval = ledger.availability_interval("provider-a", "fixture-a")
+
+    assert interval.first_completed_at_utc is None
+    assert interval.is_observed_completed_by(BASE + timedelta(days=365)) is False
+
+
+def test_observed_completion_cutoff_requires_timezone_aware_datetime(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    append(ledger, state="completed", minute=0)
+    interval = ledger.availability_interval("provider-a", "fixture-a")
+
+    with pytest.raises(ValueError, match="timezone-aware"):
+        interval.is_observed_completed_by(datetime(2026, 12, 20, 9, 0))
+
+
 def test_historical_backfill_is_excluded_from_prospective_interval(tmp_path):
     ledger = ResultPollLedger(tmp_path / "polls.sqlite")
     append(ledger, state="completed", minute=0, collection_kind="historical_backfill")
