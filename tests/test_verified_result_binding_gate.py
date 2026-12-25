@@ -87,10 +87,11 @@ def test_payload_embedded_fixture_identity_must_match_returned_identity(tmp_path
     assert run(ledger, registry, payload=payload).reason_code == "payload_fixture_identity_mismatch"
 
 
-def test_matching_completed_poll_must_itself_be_before_cutoff(tmp_path):
+def test_completed_poll_received_after_cutoff_fails_observation_gate(tmp_path):
     ledger, registry = setup(tmp_path)
     decision = run(ledger, registry, cutoff=NOW - timedelta(seconds=1))
-    assert decision.reason_code == "prospective_payload_provenance_mismatch"
+    assert not decision.gate_passed
+    assert decision.reason_code == "prospective_observation_cutoff_failed"
 
 
 def test_missing_binding_fails_closed(tmp_path):
@@ -119,12 +120,6 @@ def test_ledger_payload_digest_and_bytes_must_match_verified_payload(tmp_path):
         signature_hex=signature, raw_body=altered, now=NOW,
     )
     assert run(ledger, registry, payload=payload).reason_code == "prospective_payload_provenance_mismatch"
-
-
-def test_cutoff_failure_prevents_verification_gate_pass(tmp_path):
-    ledger, registry = setup(tmp_path)
-    decision = run(ledger, registry, cutoff=NOW - timedelta(seconds=1))
-    assert decision.reason_code == "prospective_observation_cutoff_failed"
 
 
 def test_binding_history_is_append_only_and_latest_revision_controls_activity(tmp_path):
