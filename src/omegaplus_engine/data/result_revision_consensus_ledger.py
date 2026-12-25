@@ -1,0 +1,233 @@
+"""Append-only source observations and revision-aware result consensus.
+
+This ledger preserves every trusted provider observation, including corrected
+scores. Consensus is a current view over each source's latest observation; it
+never deletes or rewrites earlier evidence and is not training eligibility.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+import threading
+
+from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.results_verification import ResultSourceTrustPolicy
+
+
+def _utc(value: datetime, field: str) -> datetime:
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"{field} must be timezone-aware")
+    return value.astimezone(timezone.utc)
+
+
+@dataclass(frozen=True, slots=True)
+class ResultObservationReceipt:
+    observation_fingerprint: str
+    source_id: str
+    fixture_id: str
+    source_revision: int
+    duplicate: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ResultRevisionDecision:
+    status: str
+    reason_code: str
+    fixture_id: str
+    latest_source_ids: tuple[str, ...]
+    score: tuple[int, int] | None
+    consensus_fingerprint: str | None
+    policy_version: str
+    research_eligible: bool = False
+
+
+class ResultRevisionConsensusLedger:
+    """Persist source-level result revisions and compute fail-closed consensus."""
+
+    def __init__(self, database: str | Path = ":memory:") -> None:
+        self._database = str(database)
+        self._lock = threading.RLock()
+        with self._connect() as db:
+            if self._database != ":memory:":
+                db.execute("PRAGMA journal_mode=WAL")
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS result_observations (
+                    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                    observation_fingerprint TEXT NOT NULL UNIQUE,
+                    fixture_id TEXT NOT NULL,
+                    source_id TEXT NOT NULL,
+                    policy_version TEXT NOT NULL,
+                    independence_group TEXT NOT NULL,
+                    competition TEXT NOT NULL,
+                    home_team TEXT NOT NULL,
+                    away_team TEXT NOT NULL,
+                    kickoff_utc TEXT NOT NULL,
+                    home_goals INTEGER NOT NULL CHECK(home_goals >= 0),
+                    away_goals INTEGER NOT NULL CHECK(away_goals >= 0),
+                    retrieved_at_utc TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS result_observations_fixture_idx
+                    ON result_observations(fixture_id, policy_version, source_id, sequence);
+                CREATE TRIGGER IF NOT EXISTS result_observations_no_update
+                    BEFORE UPDATE ON result_observations
+                    BEGIN SELECT RAISE(ABORT, 'result observations are append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS result_observations_no_delete
+                    BEFORE DELETE ON result_observations
+                    BEGIN SELECT RAISE(ABORT, 'result observations are append-only'); END;
+            """)
+
+    def _connect(self):
+        db = sqlite3.connect(self._database, timeout=10)
+        db.row_factory = sqlite3.Row
+        return db
+
+    @staticmethod
+    def _fingerprint(payload: dict[str, object]) -> str:
+        encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        return "sha256:" + hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+    def append(self, record: MatchRecord, policy: ResultSourceTrustPolicy) -> ResultObservationReceipt:
+        if not isinstance(record, MatchRecord):
+            raise TypeError("record must be a MatchRecord")
+        if not isinstance(policy, ResultSourceTrustPolicy):
+            raise TypeError("policy must be a ResultSourceTrustPolicy")
+        for name in ("match_id", "competition", "home_team", "away_team", "source"):
+            value = getattr(record, name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be a non-empty string")
+        source = record.source.strip()
+        if source not in policy.trusted_source_ids:
+            raise ValueError(f"untrusted result source: {source}")
+        if isinstance(record.home_goals, bool) or not isinstance(record.home_goals, int) or record.home_goals < 0:
+            raise ValueError("home_goals must be a non-negative integer")
+        if isinstance(record.away_goals, bool) or not isinstance(record.away_goals, int) or record.away_goals < 0:
+            raise ValueError("away_goals must be a non-negative integer")
+        kickoff = _utc(record.kickoff_utc, "kickoff_utc")
+        retrieved = _utc(record.retrieved_at_utc, "retrieved_at_utc")
+        if retrieved < kickoff:
+            raise ValueError("retrieved_at_utc cannot precede kickoff_utc")
+        group = (
+            policy.source_independence_groups[source]
+            if policy.source_independence_groups is not None else source
+        )
+        payload = {
+            "fixture_id": record.match_id.strip(),
+            "source_id": source,
+            "policy_version": policy.policy_version,
+            "independence_group": group,
+            "competition": record.competition.strip(),
+            "home_team": record.home_team.strip(),
+            "away_team": record.away_team.strip(),
+            "kickoff_utc": kickoff.isoformat(),
+            "home_goals": record.home_goals,
+            "away_goals": record.away_goals,
+            "retrieved_at_utc": retrieved.isoformat(),
+        }
+        fingerprint = self._fingerprint(payload)
+        with self._lock, self._connect() as db:
+            prior = db.execute(
+                "SELECT sequence FROM result_observations WHERE observation_fingerprint=?",
+                (fingerprint,),
+            ).fetchone()
+            if prior:
+                revision = db.execute(
+                    """SELECT COUNT(*) AS n FROM result_observations
+                       WHERE fixture_id=? AND source_id=? AND policy_version=?
+                         AND sequence<=?""",
+                    (payload["fixture_id"], source, policy.policy_version, prior["sequence"]),
+                ).fetchone()["n"]
+                return ResultObservationReceipt(fingerprint, source, payload["fixture_id"], revision, True)
+            revision = db.execute(
+                """SELECT COUNT(*) AS n FROM result_observations
+                   WHERE fixture_id=? AND source_id=? AND policy_version=?""",
+                (payload["fixture_id"], source, policy.policy_version),
+            ).fetchone()["n"] + 1
+            db.execute(
+                """INSERT INTO result_observations
+                   (observation_fingerprint,fixture_id,source_id,policy_version,
+                    independence_group,competition,home_team,away_team,kickoff_utc,
+                    home_goals,away_goals,retrieved_at_utc)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (fingerprint, payload["fixture_id"], source, policy.policy_version,
+                 group, payload["competition"], payload["home_team"], payload["away_team"],
+                 payload["kickoff_utc"], record.home_goals, record.away_goals,
+                 payload["retrieved_at_utc"]),
+            )
+        return ResultObservationReceipt(fingerprint, source, payload["fixture_id"], revision, False)
+
+    def history(self, fixture_id: str, *, policy_version: str | None = None) -> list[dict[str, object]]:
+        if not isinstance(fixture_id, str) or not fixture_id.strip():
+            raise ValueError("fixture_id must be non-empty")
+        query = "SELECT * FROM result_observations WHERE fixture_id=?"
+        args: list[object] = [fixture_id.strip()]
+        if policy_version is not None:
+            query += " AND policy_version=?"
+            args.append(policy_version)
+        query += " ORDER BY sequence"
+        with self._lock, self._connect() as db:
+            rows = db.execute(query, args).fetchall()
+        return [dict(row) for row in rows]
+
+    def evaluate(self, fixture_id: str, policy: ResultSourceTrustPolicy) -> ResultRevisionDecision:
+        if not isinstance(policy, ResultSourceTrustPolicy):
+            raise TypeError("policy must be a ResultSourceTrustPolicy")
+        if not isinstance(fixture_id, str) or not fixture_id.strip():
+            raise ValueError("fixture_id must be non-empty")
+        rows = self.history(fixture_id, policy_version=policy.policy_version)
+        if not rows:
+            return ResultRevisionDecision(
+                "pending", "no_observations", fixture_id, (), None, None, policy.policy_version
+            )
+        latest: dict[str, dict[str, object]] = {}
+        for row in rows:
+            latest[str(row["source_id"])] = row
+        current = list(latest.values())
+        sources = tuple(sorted(latest))
+        groups = {str(row["independence_group"]) for row in current}
+        if len(groups) < policy.minimum_independent_sources:
+            return ResultRevisionDecision(
+                "pending", "insufficient_independent_sources", fixture_id,
+                sources, None, None, policy.policy_version,
+            )
+        identities = {
+            (row["competition"], row["home_team"], row["away_team"], row["kickoff_utc"])
+            for row in current
+        }
+        if len(identities) != 1:
+            return ResultRevisionDecision(
+                "conflict", "fixture_identity_conflict", fixture_id,
+                sources, None, None, policy.policy_version,
+            )
+        scores = {(int(row["home_goals"]), int(row["away_goals"])) for row in current}
+        if len(scores) != 1:
+            return ResultRevisionDecision(
+                "conflict", "score_conflict", fixture_id,
+                sources, None, None, policy.policy_version,
+            )
+        score = next(iter(scores))
+        identity = next(iter(identities))
+        consensus_payload = {
+            "fixture_id": fixture_id,
+            "policy_version": policy.policy_version,
+            "competition": identity[0],
+            "home_team": identity[1],
+            "away_team": identity[2],
+            "kickoff_utc": identity[3],
+            "score": {"home": score[0], "away": score[1]},
+            "sources": [
+                {
+                    "source_id": str(row["source_id"]),
+                    "observation_fingerprint": str(row["observation_fingerprint"]),
+                    "retrieved_at_utc": str(row["retrieved_at_utc"]),
+                }
+                for row in sorted(current, key=lambda item: str(item["source_id"]))
+            ],
+        }
+        return ResultRevisionDecision(
+            "consensus", "independent_sources_agree", fixture_id, sources,
+            score, self._fingerprint(consensus_payload), policy.policy_version,
+        )
