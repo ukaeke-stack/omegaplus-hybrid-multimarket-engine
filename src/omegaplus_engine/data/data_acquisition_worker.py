@@ -10,6 +10,10 @@ import time
 
 from omegaplus_engine.data.results_backfill_worker import ResultsBackfillWorker
 from omegaplus_engine.data.statistics_worker import StatisticsBackfillWorker
+from omegaplus_engine.operations.worker_heartbeat import (
+    WorkerHeartbeatEmitter,
+    WorkerHeartbeatStore,
+)
 
 
 def main() -> int:
@@ -70,32 +74,50 @@ def main() -> int:
     signal.signal(signal.SIGTERM, request_stop)
     signal.signal(signal.SIGINT, request_stop)
     sleep_seconds = min(results_interval, statistics_interval)
+    heartbeat_interval = int(os.getenv("OMEGAPLUS_WORKER_HEARTBEAT_INTERVAL_SECONDS", "30"))
+    heartbeat_store = WorkerHeartbeatStore(scheduler_database)
+    heartbeat = WorkerHeartbeatEmitter(
+        heartbeat_store,
+        worker_name="data-acquisition-supervisor",
+        heartbeat_interval_seconds=heartbeat_interval,
+        configuration={
+            "results_enabled": results_enabled,
+            "statistics_enabled": statistics_enabled,
+        },
+    )
 
-    while not stop.is_set():
-        results_result = results_worker.run_once()
-        statistics_result = statistics_worker.run_once()
-        print(json.dumps({
-            "service": "omegaplus-data-acquisition-worker",
-            "results": {
-                "status": results_result.status,
-                "requested_date": results_result.requested_date,
-                "page": results_result.page,
-                "pages_total": results_result.pages_total,
-                "new": results_result.completed_results_new,
-                "reused": results_result.completed_results_reused,
-                "skipped": results_result.non_final_or_unsettled_skipped,
-                "error_code": results_result.error_code,
-            },
-            "statistics": {
-                "status": statistics_result.status,
-                "fixture_id": statistics_result.fixture_id,
-                "new": statistics_result.observations_new,
-                "reused": statistics_result.observations_reused,
-                "error_code": statistics_result.error_code,
-            },
-        }, sort_keys=True), flush=True)
-        stop.wait(sleep_seconds)
-    return 0
+    try:
+        heartbeat.start()
+        while not stop.is_set():
+            results_result = results_worker.run_once()
+            statistics_result = statistics_worker.run_once()
+            print(json.dumps({
+                "service": "omegaplus-data-acquisition-worker",
+                "results": {
+                    "status": results_result.status,
+                    "requested_date": results_result.requested_date,
+                    "page": results_result.page,
+                    "pages_total": results_result.pages_total,
+                    "new": results_result.completed_results_new,
+                    "reused": results_result.completed_results_reused,
+                    "skipped": results_result.non_final_or_unsettled_skipped,
+                    "error_code": results_result.error_code,
+                },
+                "statistics": {
+                    "status": statistics_result.status,
+                    "fixture_id": statistics_result.fixture_id,
+                    "new": statistics_result.observations_new,
+                    "reused": statistics_result.observations_reused,
+                    "error_code": statistics_result.error_code,
+                },
+            }, sort_keys=True), flush=True)
+            stop.wait(sleep_seconds)
+        return 0
+    finally:
+        try:
+            heartbeat.stop()
+        finally:
+            heartbeat_store.close()
 
 
 if __name__ == "__main__":
