@@ -50,9 +50,14 @@ class ResultRevisionConsensusLedger:
 
     def __init__(self, database: str | Path = ":memory:") -> None:
         self._database = str(database)
+        self._uri = self._database == ":memory:"
+        self._anchor = None
+        if self._uri:
+            self._database = f"file:result-revision-ledger-{id(self)}?mode=memory&cache=shared"
+            self._anchor = sqlite3.connect(self._database, uri=True, timeout=10)
         self._lock = threading.RLock()
         with self._connect() as db:
-            if self._database != ":memory:":
+            if not self._uri:
                 db.execute("PRAGMA journal_mode=WAL")
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS result_observations (
@@ -81,7 +86,7 @@ class ResultRevisionConsensusLedger:
             """)
 
     def _connect(self):
-        db = sqlite3.connect(self._database, timeout=10)
+        db = sqlite3.connect(self._database, timeout=10, uri=self._uri)
         db.row_factory = sqlite3.Row
         return db
 
