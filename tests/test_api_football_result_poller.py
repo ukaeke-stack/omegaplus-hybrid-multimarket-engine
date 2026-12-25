@@ -406,11 +406,91 @@ def test_capture_failure_survives_restart_and_is_append_only(tmp_path):
     with reopened._connect() as db:
         with pytest.raises(Exception, match="append-only"):
             db.execute(
-                "UPDATE result_poll_capture_failures SET error_code='changed' WHERE poll_id=?",
+                "UPDATE result_poll_attempts SET error_code='changed' "
+                "WHERE poll_id=? AND result_state='poll_error'",
                 (identifier,),
             )
         with pytest.raises(Exception, match="append-only"):
             db.execute(
-                "DELETE FROM result_poll_capture_failures WHERE poll_id=?",
+                "DELETE FROM result_poll_attempts WHERE poll_id=? AND result_state='poll_error'",
                 (identifier,),
             )
+
+
+def test_nullable_timestamp_migration_preserves_rows_indexes_and_triggers(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "legacy-result-polls.sqlite"
+    with sqlite3.connect(database) as db:
+        db.executescript("""
+            CREATE TABLE result_poll_attempts (
+                poll_id TEXT PRIMARY KEY,
+                schema_version INTEGER NOT NULL,
+                provider_id TEXT NOT NULL,
+                provider_fixture_id TEXT NOT NULL,
+                canonical_fixture_id TEXT,
+                request_started_at_utc TEXT NOT NULL,
+                response_received_at_utc TEXT NOT NULL,
+                ledger_append_started_at_utc TEXT NOT NULL,
+                source_endpoint TEXT NOT NULL,
+                http_status INTEGER,
+                raw_payload_sha256 TEXT,
+                raw_payload BLOB,
+                result_state TEXT NOT NULL,
+                provenance_json TEXT NOT NULL,
+                collection_kind TEXT NOT NULL,
+                error_code TEXT,
+                transport_elapsed_ns INTEGER,
+                response_headers_json TEXT NOT NULL DEFAULT '{}',
+                UNIQUE(provider_id, provider_fixture_id, poll_id)
+            );
+            CREATE INDEX idx_result_poll_fixture_time
+            ON result_poll_attempts(provider_id, provider_fixture_id, response_received_at_utc);
+            CREATE TRIGGER result_poll_no_update
+            BEFORE UPDATE ON result_poll_attempts BEGIN
+                SELECT RAISE(ABORT, 'result poll attempts are append-only');
+            END;
+            CREATE TRIGGER result_poll_no_delete
+            BEFORE DELETE ON result_poll_attempts BEGIN
+                SELECT RAISE(ABORT, 'result poll attempts are append-only');
+            END;
+            INSERT INTO result_poll_attempts VALUES (
+                'legacy-id', 2, 'provider', 'fixture', NULL,
+                '2026-12-20T08:00:00+00:00',
+                '2026-12-20T08:00:01+00:00',
+                '2026-12-20T08:00:02+00:00',
+                'https://example.com/results', 200, 'digest', X'7B7D',
+                'completed', '{}', 'prospective', NULL, 10, '{}'
+            );
+        """)
+
+    ledger = ResultPollLedger(database)
+    with sqlite3.connect(database) as db:
+        info = {row[1]: row for row in db.execute("PRAGMA table_info(result_poll_attempts)")}
+        assert info["response_received_at_utc"][3] == 0
+        assert info["ledger_append_started_at_utc"][3] == 0
+        assert db.execute("SELECT poll_id, raw_payload FROM result_poll_attempts").fetchone() == (
+            "legacy-id", b"{}"
+        )
+        assert db.execute(
+            "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_result_poll_fixture_time'"
+        ).fetchone() is not None
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            db.execute("UPDATE result_poll_attempts SET error_code='tampered' WHERE poll_id='legacy-id'")
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            db.execute("DELETE FROM result_poll_attempts WHERE poll_id='legacy-id'")
+
+    new_id = ledger.append_capture_failure(
+        provider_id="provider", provider_fixture_id="fixture",
+        canonical_fixture_id=None,
+        request_started_at_utc=BASE,
+        response_received_at_utc=None,
+        ledger_append_started_at_utc=None,
+        source_endpoint="https://example.com/results",
+        http_status=200, raw_payload=b'{"state":"FT"}',
+        response_headers={}, error_code="response_clock_unavailable",
+    )
+    row = next(row for row in ledger.attempts("provider", "fixture") if row["poll_id"] == new_id)
+    assert row["result_state"] == "poll_error"
+    assert row["response_received_at_utc"] is None
+    assert row["ledger_append_started_at_utc"] is None
