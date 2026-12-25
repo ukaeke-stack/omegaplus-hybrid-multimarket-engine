@@ -75,6 +75,24 @@ def test_provider_fixture_identity_mismatch_fails_closed(tmp_path):
     assert run(ledger, registry, returned_id="other-fixture").reason_code == "provider_fixture_identity_mismatch"
 
 
+def test_payload_embedded_fixture_identity_must_match_returned_identity(tmp_path):
+    ledger, registry = setup(tmp_path)
+    altered = b'{"fixture_id":"different-fixture","status":"completed","score":{"home":2,"away":1}}'
+    timestamp = str(int(NOW.timestamp()))
+    signature = hmac.new(SECRET, timestamp.encode() + b"." + altered, hashlib.sha256).hexdigest()
+    payload = HMACResultEvidenceVerifier({(PROVIDER, "key-1"): SECRET}).verify(
+        source_id=PROVIDER, key_id="key-1", timestamp=timestamp,
+        signature_hex=signature, raw_body=altered, now=NOW,
+    )
+    assert run(ledger, registry, payload=payload).reason_code == "payload_fixture_identity_mismatch"
+
+
+def test_matching_completed_poll_must_itself_be_before_cutoff(tmp_path):
+    ledger, registry = setup(tmp_path)
+    decision = run(ledger, registry, cutoff=NOW - timedelta(seconds=1))
+    assert decision.reason_code == "prospective_payload_provenance_mismatch"
+
+
 def test_missing_binding_fails_closed(tmp_path):
     ledger = ResultPollLedger(tmp_path / "polls.sqlite")
     registry = ProviderFixtureBindingRegistry(tmp_path / "bindings.sqlite")
