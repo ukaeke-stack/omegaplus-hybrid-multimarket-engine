@@ -5,7 +5,6 @@ infer provider publication time from collector timestamps.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import sqlite3
 from dataclasses import dataclass
@@ -136,6 +135,14 @@ def verify_prospective_result_binding(
         return reject("result_signature_not_verified")
     if verified_payload.source_id != provider_id:
         return reject("provider_source_identity_mismatch")
+    try:
+        payload_document = json.loads(verified_payload.raw_body)
+    except (TypeError, UnicodeDecodeError, json.JSONDecodeError):
+        return reject("provider_payload_not_parseable")
+    if not isinstance(payload_document, dict) or payload_document.get("fixture_id") != returned_provider_fixture_id:
+        return reject("payload_fixture_identity_mismatch")
+    if not isinstance(cutoff_utc, datetime) or cutoff_utc.tzinfo is None or cutoff_utc.utcoffset() is None:
+        return reject("invalid_cutoff_timestamp")
 
     binding = registry.get_current(provider_id, requested_provider_fixture_id)
     if binding is None:
@@ -153,6 +160,8 @@ def verify_prospective_result_binding(
         and row.get("canonical_fixture_id") == binding.canonical_fixture_id
         and row.get("raw_payload_sha256") == verified_payload.sha256
         and row.get("raw_payload") == verified_payload.raw_body
+        and datetime.fromisoformat(row["response_received_at_utc"].replace("Z", "+00:00"))
+            <= cutoff_utc.astimezone(timezone.utc)
     ]
     if not matching:
         return reject("prospective_payload_provenance_mismatch", binding.canonical_fixture_id)
