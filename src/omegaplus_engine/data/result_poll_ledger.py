@@ -51,6 +51,32 @@ CREATE TRIGGER IF NOT EXISTS result_poll_no_delete
 BEFORE DELETE ON result_poll_attempts BEGIN
     SELECT RAISE(ABORT, 'result poll attempts are append-only');
 END;
+CREATE TABLE IF NOT EXISTS result_poll_capture_failures (
+    poll_id TEXT PRIMARY KEY,
+    schema_version INTEGER NOT NULL,
+    provider_id TEXT NOT NULL,
+    provider_fixture_id TEXT NOT NULL,
+    canonical_fixture_id TEXT,
+    request_started_at_utc TEXT NOT NULL,
+    response_received_at_utc TEXT,
+    ledger_append_started_at_utc TEXT,
+    transport_elapsed_ns INTEGER,
+    source_endpoint TEXT NOT NULL,
+    http_status INTEGER,
+    raw_payload_sha256 TEXT,
+    raw_payload BLOB,
+    response_headers_json TEXT NOT NULL DEFAULT '{}',
+    error_code TEXT NOT NULL,
+    collection_kind TEXT NOT NULL CHECK(collection_kind='prospective')
+);
+CREATE TRIGGER IF NOT EXISTS result_poll_capture_no_update
+BEFORE UPDATE ON result_poll_capture_failures BEGIN
+    SELECT RAISE(ABORT, 'result poll capture failures are append-only');
+END;
+CREATE TRIGGER IF NOT EXISTS result_poll_capture_no_delete
+BEFORE DELETE ON result_poll_capture_failures BEGIN
+    SELECT RAISE(ABORT, 'result poll capture failures are append-only');
+END;
 """
 
 
@@ -205,6 +231,86 @@ class ResultPollLedger:
                  collection_kind, error_code, transport_elapsed_ns, headers_json),
             )
         return identifier
+
+    def append_capture_failure(
+        self, *, provider_id: str, provider_fixture_id: str,
+        canonical_fixture_id: str | None, request_started_at_utc: datetime,
+        response_received_at_utc: datetime | None,
+        ledger_append_started_at_utc: datetime | None,
+        source_endpoint: str, http_status: int | None,
+        raw_payload: bytes | None, response_headers: Mapping[str, str] | None,
+        error_code: str, transport_elapsed_ns: int | None = None,
+        poll_id: str | None = None,
+    ) -> str:
+        """Persist an attempt whose wall-clock capture was incomplete.
+
+        Missing timestamps remain NULL; no substitute timestamps are invented.
+        Raw response bytes, when available, remain failed-attempt evidence only.
+        """
+        started = _utc(request_started_at_utc, "request_started_at_utc")
+        received = (
+            _utc(response_received_at_utc, "response_received_at_utc")
+            if response_received_at_utc is not None else None
+        )
+        append_started = (
+            _utc(ledger_append_started_at_utc, "ledger_append_started_at_utc")
+            if ledger_append_started_at_utc is not None else None
+        )
+        _endpoint(source_endpoint)
+        if not isinstance(error_code, str) or not error_code.strip():
+            raise ValueError("capture failure requires an error_code")
+        if http_status is not None and (
+            isinstance(http_status, bool) or not isinstance(http_status, int)
+            or not 100 <= http_status <= 599
+        ):
+            raise ValueError("http_status must be an integer between 100 and 599")
+        if raw_payload is not None and not isinstance(raw_payload, bytes):
+            raise TypeError("raw_payload must be bytes or None")
+        if transport_elapsed_ns is not None and (
+            isinstance(transport_elapsed_ns, bool) or not isinstance(transport_elapsed_ns, int)
+            or transport_elapsed_ns < 0
+        ):
+            raise ValueError("transport_elapsed_ns must be a non-negative integer or None")
+        safe_headers = {}
+        allowed = {"content-type", "date", "etag", "last-modified", "cache-control",
+                   "expires", "x-request-id", "x-provider-revision"}
+        for name, value in (response_headers or {}).items():
+            if isinstance(name, str) and isinstance(value, str):
+                normalized = name.strip().lower()
+                if normalized in allowed and "\r" not in value and "\n" not in value:
+                    safe_headers[normalized] = value
+        identifier = poll_id or str(uuid.uuid4())
+        try:
+            uuid.UUID(identifier)
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise ValueError("poll_id must be a UUID") from exc
+        digest = hashlib.sha256(raw_payload).hexdigest() if raw_payload is not None else None
+        with self._connect() as db:
+            db.execute(
+                """INSERT INTO result_poll_capture_failures (
+                    poll_id, schema_version, provider_id, provider_fixture_id,
+                    canonical_fixture_id, request_started_at_utc,
+                    response_received_at_utc, ledger_append_started_at_utc,
+                    transport_elapsed_ns, source_endpoint, http_status,
+                    raw_payload_sha256, raw_payload, response_headers_json,
+                    error_code, collection_kind
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'prospective')""",
+                (identifier, _SCHEMA_VERSION, provider_id, provider_fixture_id,
+                 canonical_fixture_id, started, received, append_started,
+                 transport_elapsed_ns, source_endpoint, http_status, digest,
+                 sqlite3.Binary(raw_payload) if raw_payload is not None else None,
+                 json.dumps(safe_headers, sort_keys=True, separators=(",", ":")), error_code),
+            )
+        return identifier
+
+    def capture_failures(self, provider_id: str, provider_fixture_id: str) -> tuple[dict, ...]:
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT * FROM result_poll_capture_failures
+                   WHERE provider_id=? AND provider_fixture_id=? ORDER BY rowid""",
+                (provider_id, provider_fixture_id),
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
 
     def availability_interval(
         self, provider_id: str, provider_fixture_id: str

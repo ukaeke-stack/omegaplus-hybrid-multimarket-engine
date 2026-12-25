@@ -227,3 +227,190 @@ def test_response_header_allowlist_rejects_line_breaks(tmp_path):
             provenance={"adapter": "test"},
             response_headers={"etag": "bad\r\nheader"},
         )
+
+
+class BrokenReadResponse(FakeResponse):
+    def read(self):
+        raise OSError("response stream interrupted")
+
+
+class BrokenBody:
+    def read(self):
+        raise OSError("error body stream interrupted")
+
+
+def test_success_response_body_read_failure_is_preserved_without_payload(tmp_path):
+    poller, ledger, _ = make_poller(
+        tmp_path, [BrokenReadResponse(200, b"ignored", {"content-type": "application/json"})]
+    )
+    result = poller.poll_fixture("123")
+    row = ledger.attempts(PROVIDER_ID, "123")[0]
+    assert result.result_state == "poll_error"
+    assert row["error_code"] == "response_body_OSError"
+    assert row["http_status"] == 200
+    assert row["raw_payload"] is None
+    assert row["response_headers_json"] == '{"content-type":"application/json"}'
+
+
+def test_http_error_body_read_failure_preserves_status_without_payload(tmp_path):
+    headers = {"content-type": "application/json", "x-request-id": "req-503"}
+    error = HTTPError(
+        "https://v3.football.api-sports.io/fixtures?id=123",
+        503, "service unavailable", headers, BrokenBody(),
+    )
+    poller, ledger, _ = make_poller(
+        tmp_path, [error], max_retries=0,
+    )
+    result = poller.poll_fixture("123")
+    row = ledger.attempts(PROVIDER_ID, "123")[0]
+    assert result.result_state == "poll_error"
+    assert row["error_code"] == "http_error_body_OSError"
+    assert row["http_status"] == 503
+    assert row["raw_payload"] is None
+    assert row["response_headers_json"] == '{"content-type":"application/json","x-request-id":"req-503"}'
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "http://v3.football.api-sports.io",
+        "https://evil.example",
+        "https://user:pass@v3.football.api-sports.io",
+        "https://v3.football.api-sports.io/other",
+        "https://v3.football.api-sports.io?next=evil",
+        "https://v3.football.api-sports.io#fragment",
+        "https://v3.football.api-sports.io:444",
+    ],
+)
+def test_poller_rejects_unapproved_base_url_before_transport(tmp_path, base_url):
+    ledger = ResultPollLedger(tmp_path / "result-polls.sqlite")
+    with pytest.raises(ValueError, match="official API-Football"):
+        ApiFootballFixtureResultPoller(
+            ledger, api_key="test-secret", base_url=base_url,
+            opener=lambda *_args, **_kwargs: pytest.fail("transport must not run"),
+        )
+
+
+
+def _clock_raising_on(call_number):
+    calls = {"n": 0}
+    def clock():
+        calls["n"] += 1
+        if calls["n"] == call_number:
+            raise OSError("wall clock unavailable")
+        return BASE + timedelta(seconds=calls["n"])
+    return clock
+
+
+def test_response_clock_failure_preserves_raw_response_as_failed_capture(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "result-polls.sqlite")
+    response = FakeResponse(200, fixture_payload(), {"content-type": "application/json"})
+    poller = ApiFootballFixtureResultPoller(
+        ledger, api_key="test-secret", opener=lambda *_a, **_k: response,
+        clock=_clock_raising_on(2), monotonic_clock=monotonic_for(1),
+    )
+    result = poller.poll_fixture("123")
+    failures = ledger.capture_failures(PROVIDER_ID, "123")
+    assert result.result_state == "poll_error"
+    assert len(failures) == 1
+    assert failures[0]["error_code"] == "response_clock_unavailable"
+    assert failures[0]["request_started_at_utc"] is not None
+    assert failures[0]["response_received_at_utc"] is None
+    assert failures[0]["ledger_append_started_at_utc"] is None
+    assert failures[0]["http_status"] == 200
+    assert failures[0]["raw_payload"] == fixture_payload()
+    assert result.attempts == 1
+    assert result.poll_ids == (failures[0]["poll_id"],)
+
+
+def test_append_clock_failure_preserves_response_time_but_not_append_time(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "result-polls.sqlite")
+    response = FakeResponse(200, fixture_payload(), {"etag": "etag-1"})
+    poller = ApiFootballFixtureResultPoller(
+        ledger, api_key="test-secret", opener=lambda *_a, **_k: response,
+        clock=_clock_raising_on(3), monotonic_clock=monotonic_for(1),
+    )
+    result = poller.poll_fixture("123")
+    failures = ledger.capture_failures(PROVIDER_ID, "123")
+    assert result.result_state == "poll_error"
+    assert len(failures) == 1
+    assert failures[0]["error_code"] == "append_clock_unavailable"
+    assert failures[0]["response_received_at_utc"] is not None
+    assert failures[0]["ledger_append_started_at_utc"] is None
+    assert failures[0]["raw_payload"] == fixture_payload()
+    assert result.attempts == 1
+    assert result.poll_ids == (failures[0]["poll_id"],)
+
+
+def test_request_clock_failure_prevents_transport_and_records_nothing(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "result-polls.sqlite")
+    calls = []
+    def broken_clock():
+        calls.append("clock")
+        raise OSError("clock unavailable")
+    poller = ApiFootballFixtureResultPoller(
+        ledger, api_key="test-secret",
+        opener=lambda *_a, **_k: calls.append("transport"),
+        clock=broken_clock,
+    )
+    with pytest.raises(OSError, match="clock unavailable"):
+        poller.poll_fixture("123")
+    assert calls == ["clock"]
+    assert ledger.attempts(PROVIDER_ID, "123") == ()
+    assert ledger.capture_failures(PROVIDER_ID, "123") == ()
+
+
+def test_clock_capture_failure_is_excluded_from_availability_interval(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "result-polls.sqlite")
+    ledger.append(
+        provider_id=PROVIDER_ID, provider_fixture_id="123",
+        canonical_fixture_id=None,
+        request_started_at_utc=BASE,
+        response_received_at_utc=BASE + timedelta(seconds=1),
+        ledger_append_started_at_utc=BASE + timedelta(seconds=2),
+        source_endpoint="https://v3.football.api-sports.io/fixtures?id=123",
+        http_status=200, raw_payload=fixture_payload(status="NS"),
+        result_state="not_settled", provenance={"test": "true"},
+    )
+    ledger.append_capture_failure(
+        provider_id=PROVIDER_ID, provider_fixture_id="123",
+        canonical_fixture_id=None, request_started_at_utc=BASE + timedelta(minutes=1),
+        response_received_at_utc=None, ledger_append_started_at_utc=None,
+        source_endpoint="https://v3.football.api-sports.io/fixtures?id=123",
+        http_status=200, raw_payload=fixture_payload(status="FT"),
+        response_headers={}, error_code="response_clock_unavailable",
+    )
+    interval = ledger.availability_interval(PROVIDER_ID, "123")
+    assert interval.last_not_settled_at_utc is not None
+    assert interval.first_completed_at_utc is None
+
+
+
+def test_capture_failure_survives_restart_and_is_append_only(tmp_path):
+    database = tmp_path / "result-polls.sqlite"
+    ledger = ResultPollLedger(database)
+    identifier = ledger.append_capture_failure(
+        provider_id=PROVIDER_ID, provider_fixture_id="123",
+        canonical_fixture_id=None, request_started_at_utc=BASE,
+        response_received_at_utc=None, ledger_append_started_at_utc=None,
+        source_endpoint="https://v3.football.api-sports.io/fixtures?id=123",
+        http_status=200, raw_payload=fixture_payload(),
+        response_headers={"content-type": "application/json"},
+        error_code="response_clock_unavailable",
+    )
+    reopened = ResultPollLedger(database)
+    rows = reopened.capture_failures(PROVIDER_ID, "123")
+    assert len(rows) == 1
+    assert rows[0]["poll_id"] == identifier
+    assert rows[0]["raw_payload"] == fixture_payload()
+    with reopened._connect() as db:
+        with pytest.raises(Exception, match="append-only"):
+            db.execute(
+                "UPDATE result_poll_capture_failures SET error_code='changed' WHERE poll_id=?",
+                (identifier,),
+            )
+        with pytest.raises(Exception, match="append-only"):
+            db.execute(
+                "DELETE FROM result_poll_capture_failures WHERE poll_id=?",
+                (identifier,),
+            )
