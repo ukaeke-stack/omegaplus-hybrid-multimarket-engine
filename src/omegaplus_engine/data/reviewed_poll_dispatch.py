@@ -7,7 +7,7 @@ provider fixture must have an exact, current approved binding.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterable, Protocol
+from typing import Iterable, Mapping, Protocol
 
 from .api_football_result_poller import (
     PROVIDER_ID,
@@ -21,6 +21,9 @@ from .fixture_binding_registry import FixtureBindingRegistry
 class DiscoveredProviderFixture:
     provider_id: str
     provider_fixture_id: str
+    discovery_snapshot_id: str | None = None
+    fixture_observation_id: int | None = None
+    observation_fingerprint: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,7 +41,8 @@ class _BindingLookup(Protocol):
 
 class _FixturePoller(Protocol):
     def poll_fixture(
-        self, provider_fixture_id: str, *, canonical_fixture_id: str | None = None
+        self, provider_fixture_id: str, *, canonical_fixture_id: str | None = None,
+        provenance: dict[str, str] | None = None
     ) -> FixturePollResult: ...
 
 
@@ -91,9 +95,17 @@ def dispatch_approved_fixture_polls(
         if binding is None:
             outcomes.append(PollDispatchOutcome(candidate.provider_fixture_id, "unreviewed_or_revoked"))
             continue
+        provenance = {}
+        if candidate.discovery_snapshot_id is not None:
+            provenance["discovery_snapshot_id"] = candidate.discovery_snapshot_id
+        if candidate.fixture_observation_id is not None:
+            provenance["fixture_observation_id"] = str(candidate.fixture_observation_id)
+        if candidate.observation_fingerprint is not None:
+            provenance["observation_fingerprint"] = candidate.observation_fingerprint
         result = poller.poll_fixture(
             candidate.provider_fixture_id,
             canonical_fixture_id=binding.canonical_fixture_id,
+            provenance=provenance,
         )
         outcomes.append(PollDispatchOutcome(candidate.provider_fixture_id, "polled", result))
     return tuple(outcomes)

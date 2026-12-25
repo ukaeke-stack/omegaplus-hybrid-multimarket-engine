@@ -142,6 +142,7 @@ class ApiFootballFixtureResultPoller:
         append_started: datetime, elapsed: int | None,
         status: int | None, body: bytes | None, state: str,
         error_code: str | None, headers: Mapping[str, str], poll_id: str,
+        provenance: Mapping[str, str] | None = None,
     ) -> None:
         self.ledger.append(
             provider_id=self.provider_id,
@@ -154,7 +155,11 @@ class ApiFootballFixtureResultPoller:
             http_status=status,
             raw_payload=body,
             result_state=state,
-            provenance={"adapter": "api-football-fixture-poller-v1", "transport": "urllib"},
+            provenance={
+                **dict(provenance or {}),
+                "adapter": "api-football-fixture-poller-v1",
+                "transport": "urllib",
+            },
             error_code=error_code,
             poll_id=poll_id,
             transport_elapsed_ns=elapsed,
@@ -164,6 +169,7 @@ class ApiFootballFixtureResultPoller:
 
     def poll_fixture(
         self, provider_fixture_id: str, *, canonical_fixture_id: str | None = None,
+        provenance: Mapping[str, str] | None = None,
     ) -> FixturePollResult:
         if not isinstance(provider_fixture_id, str) or not provider_fixture_id.isdigit():
             raise ValueError("provider_fixture_id must be a positive numeric provider ID")
@@ -171,6 +177,22 @@ class ApiFootballFixtureResultPoller:
             raise ValueError("provider_fixture_id must be positive")
         if canonical_fixture_id is not None and not canonical_fixture_id.strip():
             raise ValueError("canonical_fixture_id must be non-empty when supplied")
+        allowed_provenance = {
+            "discovery_snapshot_id", "fixture_observation_id", "observation_fingerprint",
+        }
+        if provenance is not None:
+            if not isinstance(provenance, Mapping):
+                raise ValueError("provenance must be a mapping")
+            if set(provenance) - allowed_provenance:
+                raise ValueError("provenance contains unsupported fields")
+            if any(
+                not isinstance(k, str) or not isinstance(v, str) or not v or len(v) > 256
+                for k, v in provenance.items()
+            ):
+                raise ValueError("provenance values must be non-empty bounded strings")
+            fingerprint = provenance.get("observation_fingerprint")
+            if fingerprint is not None and not fingerprint.startswith("sha256:"):
+                raise ValueError("observation_fingerprint must be a SHA-256 fingerprint")
 
         query = urlencode({"id": provider_fixture_id})
         endpoint = f"{self.base_url}/fixtures?{query}"
@@ -234,6 +256,7 @@ class ApiFootballFixtureResultPoller:
                     endpoint=endpoint, started=started, received=received,
                     append_started=append_started, elapsed=elapsed, status=None,
                     body=None, state="poll_error", error_code=error, headers={}, poll_id=poll_id,
+                    provenance=provenance,
                 )
                 last_state = "poll_error"
                 if attempt_index < self.max_retries:
@@ -271,6 +294,7 @@ class ApiFootballFixtureResultPoller:
                 body=response.body if status_valid else None,
                 state=state, error_code=error,
                 headers=response.headers, poll_id=poll_id,
+                provenance=provenance,
             )
             last_state = state
             if status_valid and response.status in (429, 500, 502, 503, 504) and attempt_index < self.max_retries:

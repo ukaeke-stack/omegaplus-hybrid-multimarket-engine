@@ -83,7 +83,14 @@ def test_completed_fixture_poll_preserves_raw_bytes_and_allowlisted_headers(tmp_
         "x-apisports-key": "must-not-be-stored",
     })
     poller, ledger, requests = make_poller(tmp_path, [response])
-    result = poller.poll_fixture("123", canonical_fixture_id="canonical-1")
+    result = poller.poll_fixture(
+        "123", canonical_fixture_id="canonical-1",
+        provenance={
+            "discovery_snapshot_id": "snapshot-abc",
+            "fixture_observation_id": "42",
+            "observation_fingerprint": "sha256:" + "a" * 64,
+        },
+    )
     row = ledger.attempts(PROVIDER_ID, "123")[0]
 
     assert result.result_state == "completed"
@@ -93,6 +100,10 @@ def test_completed_fixture_poll_preserves_raw_bytes_and_allowlisted_headers(tmp_
     assert row["response_headers_json"] == '{"content-type":"application/json","x-request-id":"req-123"}'
     assert row["canonical_fixture_id"] == "canonical-1"
     assert row["collection_kind"] == "prospective"
+    provenance = __import__("json").loads(row["provenance_json"])
+    assert provenance["adapter"] == "api-football-fixture-poller-v1"
+    assert provenance["discovery_snapshot_id"] == "snapshot-abc"
+    assert provenance["fixture_observation_id"] == "42"
     assert row["schema_version"] == 3
     assert "test-secret" not in requests[0][0].full_url
     assert requests[0][0].get_header("X-apisports-key") == "test-secret"
