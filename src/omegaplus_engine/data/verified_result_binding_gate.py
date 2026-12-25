@@ -163,6 +163,13 @@ def verify_prospective_result_binding(
     ]
     if not matching:
         return reject("prospective_payload_provenance_mismatch", binding.canonical_fixture_id)
+    cutoff_time = cutoff_utc.astimezone(timezone.utc)
+    matching_by_cutoff = [
+        row for row in matching
+        if datetime.fromisoformat(
+            row["response_received_at_utc"].replace("Z", "+00:00")
+        ).astimezone(timezone.utc) <= cutoff_time
+    ]
     provenance_ok = False
     for row in matching:
         try:
@@ -179,7 +186,7 @@ def verify_prospective_result_binding(
         ledger, provider_id=provider_id,
         provider_fixture_id=requested_provider_fixture_id, cutoff_utc=cutoff_utc,
     )
-    if not cutoff.gate_passed:
+    if not cutoff.gate_passed or not matching_by_cutoff:
         return reject("prospective_observation_cutoff_failed", binding.canonical_fixture_id,
                       verified_payload.sha256, verified_payload.verified_at_utc)
     return VerifiedResultGateDecision(
