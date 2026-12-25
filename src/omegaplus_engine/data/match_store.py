@@ -1,0 +1,175 @@
+"""Append-only SQLite store for canonical match observations.
+
+The store preserves source-level observations rather than silently overwriting a
+match result when a provider later corrects it. It does not decide which source
+is authoritative; reconciliation belongs to the verification layer.
+"""
+from __future__ import annotations
+
+from datetime import timezone
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+import threading
+
+from omegaplus_engine.data.ingest import MatchRecord
+
+
+def _utc_iso(value, name: str) -> str:
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"{name} must be timezone-aware")
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _payload(record: MatchRecord) -> dict[str, object]:
+    if not isinstance(record, MatchRecord):
+        raise ValueError("record must be a canonical MatchRecord")
+    for name in ("match_id", "competition", "home_team", "away_team", "source"):
+        value = getattr(record, name)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{name} must be non-empty")
+    for name in ("home_goals", "away_goals"):
+        value = getattr(record, name)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(f"{name} must be a non-negative integer")
+    kickoff = _utc_iso(record.kickoff_utc, "kickoff_utc")
+    retrieved = _utc_iso(record.retrieved_at_utc, "retrieved_at_utc")
+    if retrieved < kickoff:
+        raise ValueError("retrieved_at_utc cannot precede kickoff_utc")
+    return {
+        "match_id": record.match_id.strip(),
+        "kickoff_utc": kickoff,
+        "competition": record.competition.strip(),
+        "home_team": record.home_team.strip(),
+        "away_team": record.away_team.strip(),
+        "home_goals": record.home_goals,
+        "away_goals": record.away_goals,
+        "source": record.source.strip(),
+        "retrieved_at_utc": retrieved,
+    }
+
+
+def _fingerprint(payload: dict[str, object]) -> str:
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return "sha256:" + hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+class CanonicalMatchStore:
+    """Thread-safe append-only observations backed by SQLite."""
+
+    def __init__(self, database: str | Path = ":memory:") -> None:
+        self._connection = sqlite3.connect(
+            str(database), check_same_thread=False, isolation_level=None
+        )
+        self._connection.row_factory = sqlite3.Row
+        self._connection.execute("PRAGMA foreign_keys = ON")
+        if str(database) != ":memory:":
+            self._connection.execute("PRAGMA journal_mode = WAL")
+        self._lock = threading.RLock()
+        self._connection.executescript("""
+            CREATE TABLE IF NOT EXISTS match_observations (
+                observation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                match_id TEXT NOT NULL,
+                kickoff_utc TEXT NOT NULL,
+                competition TEXT NOT NULL,
+                home_team TEXT NOT NULL,
+                away_team TEXT NOT NULL,
+                home_goals INTEGER NOT NULL CHECK(home_goals >= 0),
+                away_goals INTEGER NOT NULL CHECK(away_goals >= 0),
+                source TEXT NOT NULL,
+                retrieved_at_utc TEXT NOT NULL,
+                observation_fingerprint TEXT NOT NULL UNIQUE,
+                inserted_at_utc TEXT NOT NULL DEFAULT
+                    (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_match_observations_match_source
+                ON match_observations(match_id, source, retrieved_at_utc);
+            CREATE TRIGGER IF NOT EXISTS match_observations_no_update
+                BEFORE UPDATE ON match_observations
+                BEGIN SELECT RAISE(ABORT, 'match observations are append-only'); END;
+            CREATE TRIGGER IF NOT EXISTS match_observations_no_delete
+                BEFORE DELETE ON match_observations
+                BEGIN SELECT RAISE(ABORT, 'match observations are append-only'); END;
+        """)
+
+    def close(self) -> None:
+        with self._lock:
+            self._connection.close()
+
+    def record_observation(self, record: MatchRecord) -> dict[str, object]:
+        payload = _payload(record)
+        fingerprint = _fingerprint(payload)
+        values = (
+            payload["match_id"], payload["kickoff_utc"], payload["competition"],
+            payload["home_team"], payload["away_team"], payload["home_goals"],
+            payload["away_goals"], payload["source"], payload["retrieved_at_utc"],
+            fingerprint,
+        )
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                existing = self._connection.execute(
+                    "SELECT observation_id FROM match_observations "
+                    "WHERE observation_fingerprint = ?",
+                    (fingerprint,),
+                ).fetchone()
+                if existing is not None:
+                    self._connection.execute("COMMIT")
+                    return {
+                        "status": "existing_observation_reused",
+                        "observation_id": existing["observation_id"],
+                        "observation_fingerprint": fingerprint,
+                    }
+                cursor = self._connection.execute(
+                    """INSERT INTO match_observations (
+                        match_id, kickoff_utc, competition, home_team, away_team,
+                        home_goals, away_goals, source, retrieved_at_utc,
+                        observation_fingerprint
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    values,
+                )
+                observation_id = cursor.lastrowid
+                self._connection.execute("COMMIT")
+                return {
+                    "status": "observation_recorded",
+                    "observation_id": observation_id,
+                    "observation_fingerprint": fingerprint,
+                }
+            except Exception:
+                self._connection.execute("ROLLBACK")
+                raise
+
+    def observations_for_match(self, match_id: str) -> list[dict[str, object]]:
+        if not isinstance(match_id, str) or not match_id.strip():
+            raise ValueError("match_id must be non-empty")
+        with self._lock:
+            rows = self._connection.execute(
+                """SELECT match_id, kickoff_utc, competition, home_team, away_team,
+                          home_goals, away_goals, source, retrieved_at_utc,
+                          observation_fingerprint, inserted_at_utc
+                   FROM match_observations
+                   WHERE match_id = ?
+                   ORDER BY retrieved_at_utc, observation_id""",
+                (match_id.strip(),),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def all_observations(self) -> list[dict[str, object]]:
+        """Return a stable snapshot for read-only results quality auditing."""
+        with self._lock:
+            rows = self._connection.execute(
+                """SELECT match_id, kickoff_utc, competition, home_team, away_team,
+                          home_goals, away_goals, source, retrieved_at_utc,
+                          observation_fingerprint, inserted_at_utc
+                   FROM match_observations
+                   ORDER BY match_id, retrieved_at_utc, observation_id"""
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def observation_count(self) -> int:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT COUNT(*) AS count FROM match_observations"
+            ).fetchone()
+        return int(row["count"])
