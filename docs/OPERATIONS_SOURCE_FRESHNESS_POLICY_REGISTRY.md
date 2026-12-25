@@ -4,7 +4,7 @@
 
 The registry stores explicit, versioned policy definitions for interpreting telemetry recency. It is not a telemetry collector, scheduler, provider connector, worker monitor, or prediction authorization service.
 
-Each policy binds a unique policy ID/version to an exact source, operation, non-empty scope mapping, positive freshness threshold, timezone-aware validity window, and evidence reference. Policies are provisional by default. Approved policies require both an approval actor and approval evidence reference; the implementation does not manufacture approvals or infer SLOs from request cadence.
+Each policy binds a unique policy ID/version to an exact source, operation, non-empty scope mapping, positive freshness threshold, timezone-aware validity window, and evidence reference. Policies are provisional by default. An `approved` policy record requires both an approval actor and approval evidence reference. These are caller-supplied attestations: the registry does not authenticate the approver, verify the referenced approval, or independently establish governance approval. Admin views must therefore present this as declared approval metadata, not verified authorization. The implementation does not manufacture approvals or infer SLOs from request cadence.
 
 ## Persistence and integrity
 
@@ -50,6 +50,7 @@ The threshold is illustrative, not an approved operational SLO. A real policy re
 - No scheduler or collector is activated.
 - No default threshold is assigned when a policy is missing.
 - Provisional policy resolution is not approval.
+- An `approved` status is an assertion recorded by the caller, not an independently verified authorization decision.
 - This is a local SQLite persistence primitive. Multi-instance production storage, backup/restore, retention, authorization roles, audit export, and deployment configuration remain separate work.
 - The registry does not authorize fixture completeness, result availability, chronological training, model serving, or prediction publication.
 
