@@ -463,3 +463,23 @@ def test_admin_console_provider_polling_table_uses_text_content():
     assert 'td.textContent=String(values[i]??"—")' in script
     assert "lease_token" not in script
     assert "innerHTML" not in script
+
+
+def test_admin_console_renders_worker_process_heartbeat_panel():
+    html = render_competition_admin_console("heartbeat-nonce")
+    assert 'aria-label="Worker process heartbeats"' in html
+    assert 'id="heartbeat-worker"' in html
+    assert 'id="heartbeat-threshold"' in html
+    assert 'id="heartbeat-rows"' in html
+    assert 'fetch("/api/v1/admin/worker-heartbeats?' in html
+    assert "does not prove the supervisor main loop is progressing" in html
+    assert "child task completion" in html
+    assert "not definitive proof that the process is dead" in html
+
+
+def test_admin_console_worker_heartbeat_table_uses_text_content():
+    html = render_competition_admin_console("heartbeat-nonce")
+    script = html.split('async function loadWorkerHeartbeats()', 1)[1]
+    script = script.split('async function load()', 1)[0]
+    assert 'td.textContent=String(values[i]??"—")' in script
+    assert "innerHTML" not in script

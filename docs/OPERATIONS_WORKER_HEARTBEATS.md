@@ -31,7 +31,7 @@ For the latest event per instance:
 - `clock_skew`: the observation timestamp is in the future relative to evaluation;
 - `terminal`: stopping or stopped lifecycle state.
 
-A fresh heartbeat proves only that the supervisor emitted a recent event and the event was persisted. It does not prove that a child worker completed its task, a provider is reachable, the process is not deadlocked between heartbeats, or data is complete. A stale heartbeat is a monitoring signal, not definitive proof that the process is dead.
+A fresh heartbeat proves only that the independent heartbeat thread in the supervisor process emitted a recent event and the event was persisted. It does not prove that the supervisor's main loop is progressing, a child worker completed its task, a provider is reachable, the process is not deadlocked between heartbeats, or data is complete. A stale heartbeat is a monitoring signal, not definitive proof that the process is dead.
 
 ## Integrity and access
 
