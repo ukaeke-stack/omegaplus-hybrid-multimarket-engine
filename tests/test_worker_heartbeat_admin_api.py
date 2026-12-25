@@ -162,3 +162,26 @@ def test_worker_heartbeat_endpoint_supports_pagination(tmp_path):
     assert body["total"] == 2
     assert body["returned"] == 1
     assert body["offset"] == 1
+
+
+def test_worker_heartbeat_endpoint_incompatible_database_fails_closed_without_mutation(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "incompatible.sqlite"
+    with sqlite3.connect(path) as database:
+        database.execute("CREATE TABLE unrelated_records (value TEXT NOT NULL)")
+        database.execute("INSERT INTO unrelated_records VALUES ('preserve-me')")
+    before = path.read_bytes()
+
+    status, _, body = _request(_app(path), authorization=_auth())
+
+    assert status == "503 Service Unavailable"
+    assert body == {"error": "worker_heartbeat_database_unavailable"}
+    assert path.read_bytes() == before
+    with sqlite3.connect(path) as database:
+        assert database.execute(
+            "SELECT value FROM unrelated_records"
+        ).fetchone() == ("preserve-me",)
+        assert database.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+        ).fetchall() == [("unrelated_records",)]
