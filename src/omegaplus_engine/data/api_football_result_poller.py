@@ -228,9 +228,90 @@ class ApiFootballFixtureResultPoller:
             except Exception as exc:
                 transport_error = f"transport_{type(exc).__name__}"
 
-            received = self.clock()
-            mono_end = self.monotonic_clock()
-            append_started = self.clock()
+            try:
+                received = self.clock()
+            except Exception:
+                try:
+                    mono_end = self.monotonic_clock()
+                except Exception:
+                    mono_end = None
+                elapsed = (
+                    mono_end - mono_start
+                    if isinstance(mono_end, int) and not isinstance(mono_end, bool)
+                    and mono_end >= mono_start else None
+                )
+                safe_status = (
+                    response.status if response is not None
+                    and isinstance(response.status, int)
+                    and not isinstance(response.status, bool)
+                    and 100 <= response.status <= 599 else None
+                )
+                safe_body = (
+                    response.body if response is not None and isinstance(response.body, bytes)
+                    else None
+                )
+                capture_poll_id = str(uuid.uuid4())
+                self.ledger.append_capture_failure(
+                    provider_id=self.provider_id,
+                    provider_fixture_id=provider_fixture_id,
+                    canonical_fixture_id=canonical_fixture_id,
+                    request_started_at_utc=started,
+                    response_received_at_utc=None,
+                    ledger_append_started_at_utc=None,
+                    source_endpoint=endpoint,
+                    http_status=safe_status,
+                    raw_payload=safe_body,
+                    response_headers=response.headers if response is not None else {},
+                    error_code="response_clock_unavailable",
+                    transport_elapsed_ns=elapsed,
+                    poll_id=capture_poll_id,
+                )
+                poll_ids.append(capture_poll_id)
+                last_state = "poll_error"
+                break
+
+            try:
+                mono_end = self.monotonic_clock()
+            except Exception:
+                mono_end = None
+            try:
+                append_started = self.clock()
+            except Exception:
+                elapsed = (
+                    mono_end - mono_start
+                    if isinstance(mono_end, int) and not isinstance(mono_end, bool)
+                    and mono_end >= mono_start else None
+                )
+                safe_status = (
+                    response.status if response is not None
+                    and isinstance(response.status, int)
+                    and not isinstance(response.status, bool)
+                    and 100 <= response.status <= 599 else None
+                )
+                safe_body = (
+                    response.body if response is not None and isinstance(response.body, bytes)
+                    else None
+                )
+                capture_poll_id = str(uuid.uuid4())
+                self.ledger.append_capture_failure(
+                    provider_id=self.provider_id,
+                    provider_fixture_id=provider_fixture_id,
+                    canonical_fixture_id=canonical_fixture_id,
+                    request_started_at_utc=started,
+                    response_received_at_utc=received,
+                    ledger_append_started_at_utc=None,
+                    source_endpoint=endpoint,
+                    http_status=safe_status,
+                    raw_payload=safe_body,
+                    response_headers=response.headers if response is not None else {},
+                    error_code="append_clock_unavailable",
+                    transport_elapsed_ns=elapsed,
+                    poll_id=capture_poll_id,
+                )
+                poll_ids.append(capture_poll_id)
+                last_state = "poll_error"
+                break
+
             mono_valid = (
                 isinstance(mono_end, int) and not isinstance(mono_end, bool)
                 and mono_end >= mono_start
