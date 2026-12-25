@@ -95,6 +95,29 @@ class ResultAvailabilityInterval:
     interval_seconds: float | None
     first_completed_is_upper_bound: bool = True
 
+    def is_observed_completed_by(self, cutoff: datetime) -> bool:
+        """Return true only when a prospective completed response predates cutoff.
+
+        The first observed completion is an evidence-backed upper bound on when
+        the result was knowable to this collector. It is not a publication
+        timestamp. Missing or invalid evidence fails closed.
+        """
+        if not isinstance(cutoff, datetime):
+            raise TypeError("cutoff must be a datetime")
+        if cutoff.tzinfo is None or cutoff.utcoffset() is None:
+            raise ValueError("cutoff must be timezone-aware")
+        if not self.first_completed_is_upper_bound or not self.first_completed_at_utc:
+            return False
+        try:
+            observed = datetime.fromisoformat(
+                self.first_completed_at_utc.replace("Z", "+00:00")
+            )
+        except (TypeError, ValueError):
+            return False
+        if observed.tzinfo is None or observed.utcoffset() is None:
+            return False
+        return observed.astimezone(timezone.utc) <= cutoff.astimezone(timezone.utc)
+
 
 class ResultPollLedger:
     """SQLite append-only ledger for prospective poll attempts and state changes."""
