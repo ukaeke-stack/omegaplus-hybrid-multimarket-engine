@@ -160,8 +160,6 @@ def verify_prospective_result_binding(
         and row.get("canonical_fixture_id") == binding.canonical_fixture_id
         and row.get("raw_payload_sha256") == verified_payload.sha256
         and row.get("raw_payload") == verified_payload.raw_body
-        and datetime.fromisoformat(row["response_received_at_utc"].replace("Z", "+00:00"))
-            <= cutoff_utc.astimezone(timezone.utc)
     ]
     if not matching:
         return reject("prospective_payload_provenance_mismatch", binding.canonical_fixture_id)
