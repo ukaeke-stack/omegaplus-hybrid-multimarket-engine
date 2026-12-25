@@ -120,3 +120,73 @@ def test_new_policy_version_does_not_mix_old_observations(tmp_path):
     )
     ledger.append(record("source-a"), old)
     assert ledger.evaluate("canonical-fixture-1", new).reason_code == "no_observations"
+
+
+def test_verified_prospective_gate_is_required_before_revision_ledger_append(tmp_path):
+    import hashlib
+    import hmac
+    from omegaplus_engine.data.result_evidence import HMACResultEvidenceVerifier
+    from omegaplus_engine.data.result_poll_ledger import ResultPollLedger
+    from omegaplus_engine.data.verified_result_binding_gate import ProviderFixtureBindingRegistry
+    from omegaplus_engine.data.result_revision_consensus_ledger import ingest_verified_result_observation
+
+    now = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
+    secret = b"test-only-secret-material-at-least-32-bytes"
+    body = b'{"fixture_id":"provider-fixture-1","status":"completed","score":{"home":2,"away":1}}'
+    timestamp = str(int(now.timestamp()))
+    signature = hmac.new(secret, timestamp.encode() + b"." + body, hashlib.sha256).hexdigest()
+    payload = HMACResultEvidenceVerifier({("source-a", "key-1"): secret}).verify(
+        source_id="source-a", key_id="key-1", timestamp=timestamp,
+        signature_hex=signature, raw_body=body, now=now,
+    )
+    polls = ResultPollLedger(tmp_path / "polls.sqlite")
+    polls.append(
+        provider_id="source-a", provider_fixture_id="provider-fixture-1",
+        canonical_fixture_id="canonical-fixture-1",
+        request_started_at_utc=now - timedelta(seconds=2),
+        response_received_at_utc=now,
+        ledger_append_started_at_utc=now + timedelta(seconds=1),
+        source_endpoint="https://provider.example/results", http_status=200,
+        raw_payload=body, result_state="completed",
+        provenance={"adapter": "test", "schema": "v1"}, collection_kind="prospective",
+    )
+    bindings = ProviderFixtureBindingRegistry(tmp_path / "bindings.sqlite")
+    bindings.review(
+        provider_id="source-a", provider_fixture_id="provider-fixture-1",
+        canonical_fixture_id="canonical-fixture-1", status="active",
+        reviewed_by="reviewer", reviewed_at_utc=now,
+    )
+    ledger = ResultRevisionConsensusLedger(tmp_path / "consensus.sqlite")
+    record = MatchRecord(
+        match_id="canonical-fixture-1", kickoff_utc=KICKOFF,
+        competition="Premier Division", home_team="Home FC", away_team="Away FC",
+        home_goals=2, away_goals=1, source="source-a",
+        retrieved_at_utc=now,
+    )
+    result = ingest_verified_result_observation(
+        poll_ledger=polls, binding_registry=bindings, consensus_ledger=ledger,
+        provider_id="source-a", provider_fixture_id="provider-fixture-1",
+        verified_payload=payload, cutoff_utc=now + timedelta(minutes=1),
+        record=record, trust_policy=policy(),
+    )
+    assert result.reason_code == "verified_observation_appended"
+    assert result.observation_receipt is not None
+    assert result.gate_decision.gate_passed
+    assert result.observation_receipt.fixture_id == "canonical-fixture-1"
+    assert result.observation_receipt.source_id == "source-a"
+
+    mismatched_record = MatchRecord(
+        match_id="canonical-fixture-1", kickoff_utc=KICKOFF,
+        competition="Premier Division", home_team="Home FC", away_team="Away FC",
+        home_goals=3, away_goals=1, source="source-a",
+        retrieved_at_utc=now,
+    )
+    rejected = ingest_verified_result_observation(
+        poll_ledger=polls, binding_registry=bindings, consensus_ledger=ledger,
+        provider_id="source-a", provider_fixture_id="provider-fixture-1",
+        verified_payload=payload, cutoff_utc=now + timedelta(minutes=1),
+        record=mismatched_record, trust_policy=policy(),
+    )
+    assert rejected.reason_code == "signed_payload_score_record_mismatch"
+    assert rejected.observation_receipt is None
+    assert len(ledger.history("canonical-fixture-1")) == 1
