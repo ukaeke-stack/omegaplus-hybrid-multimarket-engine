@@ -206,3 +206,27 @@ def test_verified_prospective_gate_is_required_before_revision_ledger_append(tmp
     assert identity_rejected.reason_code == "signed_payload_fixture_identity_record_mismatch"
     assert identity_rejected.observation_receipt is None
     assert len(ledger.history("canonical-fixture-1")) == 1
+
+
+def test_policy_configuration_is_immutable_within_a_policy_version(tmp_path):
+    ledger = ResultRevisionConsensusLedger(tmp_path / "results.sqlite")
+    original = policy()
+    ledger.append(record("source-a"), original)
+    changed = ResultSourceTrustPolicy(
+        frozenset({"source-a", "source-b", "source-c"}),
+        minimum_independent_sources=3,
+        policy_version=original.policy_version,
+    )
+    with pytest.raises(ValueError, match="without a policy_version increment"):
+        ledger.evaluate("canonical-fixture-1", changed)
+    with pytest.raises(ValueError, match="without a policy_version increment"):
+        ledger.append(record("source-b"), changed)
+
+
+def test_boolean_normalized_score_is_rejected(tmp_path):
+    from dataclasses import replace
+
+    ledger = ResultRevisionConsensusLedger(tmp_path / "results.sqlite")
+    forged = replace(record("source-a", home=1), home_goals=True)
+    with pytest.raises(ValueError, match="home_goals must be a non-negative integer"):
+        ledger.append(forged, policy())
