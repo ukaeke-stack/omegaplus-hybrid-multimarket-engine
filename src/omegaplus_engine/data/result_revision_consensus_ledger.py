@@ -245,3 +245,68 @@ class ResultRevisionConsensusLedger:
             "consensus", "independent_sources_agree", fixture_id, sources,
             score, self._fingerprint(consensus_payload), policy.policy_version,
         )
+
+
+
+@dataclass(frozen=True, slots=True)
+class VerifiedObservationIngestion:
+    gate_decision: object
+    observation_receipt: ResultObservationReceipt | None
+    reason_code: str
+
+
+def ingest_verified_result_observation(
+    *,
+    poll_ledger,
+    binding_registry,
+    consensus_ledger: ResultRevisionConsensusLedger,
+    provider_id: str,
+    provider_fixture_id: str,
+    verified_payload,
+    cutoff_utc: datetime,
+    record: MatchRecord,
+    trust_policy: ResultSourceTrustPolicy,
+) -> VerifiedObservationIngestion:
+    """Bridge one authenticated prospective payload into the revision ledger.
+
+    The caller supplies the normalized record, but its canonical fixture,
+    provider source, and score must exactly match the signed payload and the
+    reviewed binding. Passing this gate still does not establish training
+    eligibility or prove that the provider's result is factually true.
+    """
+    from omegaplus_engine.data.verified_result_binding_gate import (
+        verify_prospective_result_binding,
+    )
+
+    gate = verify_prospective_result_binding(
+        ledger=poll_ledger,
+        registry=binding_registry,
+        provider_id=provider_id,
+        requested_provider_fixture_id=provider_fixture_id,
+        returned_provider_fixture_id=provider_fixture_id,
+        verified_payload=verified_payload,
+        cutoff_utc=cutoff_utc,
+    )
+    if not gate.gate_passed:
+        return VerifiedObservationIngestion(gate, None, gate.reason_code)
+    try:
+        payload = json.loads(verified_payload.raw_body)
+        score = payload["score"]
+        home_goals, away_goals = score["home"], score["away"]
+    except (TypeError, UnicodeDecodeError, json.JSONDecodeError, KeyError):
+        return VerifiedObservationIngestion(gate, None, "signed_payload_score_missing")
+    if (
+        isinstance(home_goals, bool) or not isinstance(home_goals, int) or home_goals < 0
+        or isinstance(away_goals, bool) or not isinstance(away_goals, int) or away_goals < 0
+    ):
+        return VerifiedObservationIngestion(gate, None, "signed_payload_score_invalid")
+    if not isinstance(record, MatchRecord):
+        return VerifiedObservationIngestion(gate, None, "normalized_match_record_invalid")
+    if record.match_id != gate.canonical_fixture_id:
+        return VerifiedObservationIngestion(gate, None, "canonical_fixture_record_mismatch")
+    if record.source != provider_id:
+        return VerifiedObservationIngestion(gate, None, "provider_source_record_mismatch")
+    if (record.home_goals, record.away_goals) != (home_goals, away_goals):
+        return VerifiedObservationIngestion(gate, None, "signed_payload_score_record_mismatch")
+    receipt = consensus_ledger.append(record, trust_policy)
+    return VerifiedObservationIngestion(gate, receipt, "verified_observation_appended")
