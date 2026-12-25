@@ -306,6 +306,37 @@ def ingest_verified_result_observation(
         return VerifiedObservationIngestion(gate, None, "canonical_fixture_record_mismatch")
     if record.source != provider_id:
         return VerifiedObservationIngestion(gate, None, "provider_source_record_mismatch")
+    # A signed provider fixture ID alone does not authenticate the normalized
+    # teams, competition or kickoff. Require those identity claims in the same
+    # signed body before allowing them into cross-source identity consensus.
+    try:
+        signed_kickoff = datetime.fromisoformat(
+            payload["kickoff_utc"].replace("Z", "+00:00")
+        )
+        if signed_kickoff.tzinfo is None or signed_kickoff.utcoffset() is None:
+            raise ValueError("signed kickoff must be timezone-aware")
+        signed_kickoff = _utc(signed_kickoff, "signed kickoff")
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return VerifiedObservationIngestion(gate, None, "signed_payload_fixture_identity_missing_or_invalid")
+    signed_identity = (
+        payload.get("competition"), payload.get("home_team"),
+        payload.get("away_team"), signed_kickoff,
+    )
+    try:
+        record_identity = (
+            record.competition.strip(), record.home_team.strip(),
+            record.away_team.strip(), _utc(record.kickoff_utc, "kickoff_utc"),
+        )
+    except (AttributeError, TypeError, ValueError):
+        return VerifiedObservationIngestion(gate, None, "normalized_fixture_identity_invalid")
+    if any(not isinstance(value, str) or not value.strip() for value in signed_identity[:3]):
+        return VerifiedObservationIngestion(gate, None, "signed_payload_fixture_identity_missing_or_invalid")
+    normalized_signed_identity = (
+        signed_identity[0].strip(), signed_identity[1].strip(),
+        signed_identity[2].strip(), signed_identity[3],
+    )
+    if record_identity != normalized_signed_identity:
+        return VerifiedObservationIngestion(gate, None, "signed_payload_fixture_identity_record_mismatch")
     if (record.home_goals, record.away_goals) != (home_goals, away_goals):
         return VerifiedObservationIngestion(gate, None, "signed_payload_score_record_mismatch")
     receipt = consensus_ledger.append(record, trust_policy)
