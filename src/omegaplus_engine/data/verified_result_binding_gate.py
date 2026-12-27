@@ -164,12 +164,29 @@ def verify_prospective_result_binding(
     if not matching:
         return reject("prospective_payload_provenance_mismatch", binding.canonical_fixture_id)
     cutoff_time = cutoff_utc.astimezone(timezone.utc)
-    matching_by_cutoff = [
-        row for row in matching
-        if datetime.fromisoformat(
-            row["response_received_at_utc"].replace("Z", "+00:00")
-        ).astimezone(timezone.utc) <= cutoff_time
-    ]
+    try:
+        reviewed_at = datetime.fromisoformat(
+            binding.reviewed_at_utc.replace("Z", "+00:00")
+        )
+        if reviewed_at.tzinfo is None or reviewed_at.utcoffset() is None:
+            raise ValueError("binding review timestamp must be timezone-aware")
+        reviewed_at = reviewed_at.astimezone(timezone.utc)
+        matching_by_cutoff = [
+            row for row in matching
+            if datetime.fromisoformat(
+                row["response_received_at_utc"].replace("Z", "+00:00")
+            ).astimezone(timezone.utc) <= cutoff_time
+        ]
+        matching_after_review = [
+            row for row in matching_by_cutoff
+            if datetime.fromisoformat(
+                row["response_received_at_utc"].replace("Z", "+00:00")
+            ).astimezone(timezone.utc) >= reviewed_at
+        ]
+    except (TypeError, ValueError, AttributeError):
+        return reject("canonical_binding_review_timestamp_invalid", binding.canonical_fixture_id)
+    if matching_by_cutoff and not matching_after_review:
+        return reject("canonical_binding_review_postdates_observation", binding.canonical_fixture_id)
     provenance_ok = False
     for row in matching:
         try:
@@ -186,7 +203,7 @@ def verify_prospective_result_binding(
         ledger, provider_id=provider_id,
         provider_fixture_id=requested_provider_fixture_id, cutoff_utc=cutoff_utc,
     )
-    if not cutoff.gate_passed or not matching_by_cutoff:
+    if not cutoff.gate_passed or not matching_after_review:
         return reject("prospective_observation_cutoff_failed", binding.canonical_fixture_id,
                       verified_payload.sha256, verified_payload.verified_at_utc)
     return VerifiedResultGateDecision(
