@@ -209,4 +209,4 @@ def test_provenance_must_belong_to_cutoff_eligible_observation(tmp_path):
     )
     decision = run(ledger, registry, cutoff=NOW + timedelta(seconds=1))
     assert not decision.gate_passed
-    assert decision.reason_code == "prospective_observation_cutoff_failed"
+    assert decision.reason_code == "poll_provenance_missing"
