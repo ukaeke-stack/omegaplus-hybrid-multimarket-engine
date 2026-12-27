@@ -29,7 +29,7 @@ def signed_payload():
     )
 
 
-def setup(tmp_path, *, binding_status="active", completed_at=NOW):
+def setup(tmp_path, *, binding_status="active", completed_at=NOW, provenance=None):
     ledger = ResultPollLedger(tmp_path / "polls.sqlite")
     ledger.append(
         provider_id=PROVIDER, provider_fixture_id=FIXTURE,
@@ -39,7 +39,7 @@ def setup(tmp_path, *, binding_status="active", completed_at=NOW):
         ledger_append_started_at_utc=completed_at + timedelta(seconds=1),
         source_endpoint="https://provider.example/results", http_status=200,
         raw_payload=BODY, result_state="completed",
-        provenance={"adapter": "fixture-test", "schema": "v1"},
+        provenance=provenance if provenance is not None else {"adapter": "fixture-test", "schema": "v1"},
         collection_kind="prospective",
     )
     registry = ProviderFixtureBindingRegistry(tmp_path / "bindings.sqlite")
@@ -181,3 +181,23 @@ def test_binding_review_timestamp_must_be_timezone_aware(tmp_path):
     decision = run(ledger, registry)
     assert not decision.gate_passed
     assert decision.reason_code == "canonical_binding_review_timestamp_invalid"
+
+
+def test_provenance_must_belong_to_cutoff_eligible_observation(tmp_path):
+    ledger, registry = setup(tmp_path, provenance={})
+    # A later observation of the same payload has provenance, but is outside
+    # the decision cutoff and cannot repair the earlier record.
+    ledger.append(
+        provider_id=PROVIDER, provider_fixture_id=FIXTURE,
+        canonical_fixture_id=CANONICAL,
+        request_started_at_utc=NOW + timedelta(seconds=2),
+        response_received_at_utc=NOW + timedelta(seconds=3),
+        ledger_append_started_at_utc=NOW + timedelta(seconds=4),
+        source_endpoint="https://provider.example/results", http_status=200,
+        raw_payload=BODY, result_state="completed",
+        provenance={"adapter": "fixture-test", "schema": "v1"},
+        collection_kind="prospective",
+    )
+    decision = run(ledger, registry, cutoff=NOW + timedelta(seconds=1))
+    assert not decision.gate_passed
+    assert decision.reason_code == "poll_provenance_missing"
