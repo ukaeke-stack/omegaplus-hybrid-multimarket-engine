@@ -139,3 +139,45 @@ def test_binding_history_is_append_only_and_latest_revision_controls_activity(tm
     with registry._connect() as db:
         with pytest.raises(Exception):
             db.execute("UPDATE provider_fixture_bindings SET status='active' WHERE revision=1")
+
+
+
+def test_binding_review_must_precede_or_equal_observed_result(tmp_path):
+    ledger, registry = setup(tmp_path, completed_at=NOW)
+    registry.review(
+        provider_id=PROVIDER, provider_fixture_id=FIXTURE,
+        canonical_fixture_id=CANONICAL, status="active",
+        reviewed_by="reviewer-2", reviewed_at_utc=NOW + timedelta(seconds=1),
+    )
+    decision = run(ledger, registry, cutoff=NOW + timedelta(minutes=1))
+    assert not decision.gate_passed
+    assert decision.reason_code == "canonical_binding_review_postdates_observation"
+
+
+def test_binding_review_at_observation_time_is_accepted(tmp_path):
+    ledger, registry = setup(tmp_path, completed_at=NOW)
+    decision = run(ledger, registry, cutoff=NOW + timedelta(minutes=1))
+    assert decision.gate_passed
+    assert decision.reason_code == "verified_result_bound_to_reviewed_fixture"
+
+
+def test_binding_review_timestamp_must_be_timezone_aware(tmp_path):
+    ledger, registry = setup(tmp_path)
+    registry.review(
+        provider_id=PROVIDER, provider_fixture_id=FIXTURE,
+        canonical_fixture_id=CANONICAL, status="active",
+        reviewed_by="reviewer-2",
+        reviewed_at_utc=NOW + timedelta(seconds=2),
+    )
+    # Corrupt the append-only store through direct fixture setup to model legacy data.
+    with registry._connect() as db:
+        db.execute(
+            "DROP TRIGGER provider_fixture_bindings_no_update"
+        )
+        db.execute(
+            "UPDATE provider_fixture_bindings SET reviewed_at_utc=? WHERE revision=2",
+            ("2026-12-25T12:00:02",),
+        )
+    decision = run(ledger, registry)
+    assert not decision.gate_passed
+    assert decision.reason_code == "canonical_binding_review_timestamp_invalid"
