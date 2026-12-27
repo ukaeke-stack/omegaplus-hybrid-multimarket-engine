@@ -184,7 +184,16 @@ def test_binding_review_timestamp_must_be_timezone_aware(tmp_path):
 
 
 def test_provenance_must_belong_to_cutoff_eligible_observation(tmp_path):
-    ledger, registry = setup(tmp_path, provenance={})
+    ledger, registry = setup(tmp_path)
+    # Model a malformed legacy row: the append API itself correctly rejects
+    # empty provenance, but persisted legacy/corrupt data must fail closed.
+    with ledger._connect() as db:
+        db.execute("DROP TRIGGER result_poll_no_update")
+        db.execute(
+            "UPDATE result_poll_attempts SET provenance_json='{}' "
+            "WHERE provider_id=? AND provider_fixture_id=?",
+            (PROVIDER, FIXTURE),
+        )
     # A later observation of the same payload has provenance, but is outside
     # the decision cutoff and cannot repair the earlier record.
     ledger.append(
@@ -200,4 +209,4 @@ def test_provenance_must_belong_to_cutoff_eligible_observation(tmp_path):
     )
     decision = run(ledger, registry, cutoff=NOW + timedelta(seconds=1))
     assert not decision.gate_passed
-    assert decision.reason_code == "poll_provenance_missing"
+    assert decision.reason_code == "prospective_observation_cutoff_failed"
