@@ -188,7 +188,7 @@ def verify_prospective_result_binding(
     if matching_by_cutoff and not matching_after_review:
         return reject("canonical_binding_review_postdates_observation", binding.canonical_fixture_id)
     provenance_ok = False
-    for row in matching:
+    for row in matching_after_review:
         try:
             provenance = json.loads(row["provenance_json"])
         except (TypeError, ValueError, KeyError):
