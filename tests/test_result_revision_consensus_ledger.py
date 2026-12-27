@@ -230,3 +230,146 @@ def test_boolean_normalized_score_is_rejected(tmp_path):
     forged = replace(record("source-a", home=1), home_goals=True)
     with pytest.raises(ValueError, match="home_goals must be a non-negative integer"):
         ledger.append(forged, policy())
+
+
+def _ingest_provider_result_for_consensus(
+    *, source, home_score, now, polls, bindings, consensus, trust,
+    tmp_path, home_team="Home FC",
+):
+    import hashlib
+    import hmac
+    import json
+    from omegaplus_engine.data.result_evidence import HMACResultEvidenceVerifier
+    from omegaplus_engine.data.result_revision_consensus_ledger import ingest_verified_result_observation
+
+    provider_fixture = f"provider-{source}"
+    secret = (f"test-secret-for-{source}-must-be-longer-than-32-bytes").encode()
+    body = json.dumps({
+        "fixture_id": provider_fixture,
+        "status": "completed",
+        "competition": "Premier Division",
+        "home_team": home_team,
+        "away_team": "Away FC",
+        "kickoff_utc": "2026-12-20T15:00:00Z",
+        "score": {"home": home_score, "away": 1},
+    }, separators=(",", ":")).encode()
+    timestamp = str(int(now.timestamp()))
+    signature = hmac.new(secret, timestamp.encode() + b"." + body, hashlib.sha256).hexdigest()
+    payload = HMACResultEvidenceVerifier({(source, "key-1"): secret}).verify(
+        source_id=source, key_id="key-1", timestamp=timestamp,
+        signature_hex=signature, raw_body=body, now=now,
+    )
+    polls.append(
+        provider_id=source, provider_fixture_id=provider_fixture,
+        canonical_fixture_id="canonical-fixture-1",
+        request_started_at_utc=now - timedelta(seconds=2),
+        response_received_at_utc=now,
+        ledger_append_started_at_utc=now + timedelta(seconds=1),
+        source_endpoint=f"https://{source}.example/results", http_status=200,
+        raw_payload=body, result_state="completed",
+        provenance={"adapter": "integration-test", "schema": "v1"},
+        collection_kind="prospective",
+    )
+    bindings.review(
+        provider_id=source, provider_fixture_id=provider_fixture,
+        canonical_fixture_id="canonical-fixture-1", status="active",
+        reviewed_by="test-reviewer", reviewed_at_utc=now,
+    )
+    normalized = MatchRecord(
+        match_id="canonical-fixture-1", kickoff_utc=KICKOFF,
+        competition="Premier Division", home_team=home_team, away_team="Away FC",
+        home_goals=home_score, away_goals=1, source=source,
+        retrieved_at_utc=now + timedelta(seconds=1),
+    )
+    return ingest_verified_result_observation(
+        poll_ledger=polls, binding_registry=bindings,
+        consensus_ledger=consensus, provider_id=source,
+        provider_fixture_id=provider_fixture, verified_payload=payload,
+        cutoff_utc=now + timedelta(seconds=3), record=normalized,
+        trust_policy=trust,
+    )
+
+
+def test_two_verified_independent_provider_ingestions_create_consensus(tmp_path):
+    from omegaplus_engine.data.result_poll_ledger import ResultPollLedger
+    from omegaplus_engine.data.verified_result_binding_gate import ProviderFixtureBindingRegistry
+    from omegaplus_engine.data.result_revision_consensus_ledger import ingest_verified_result_observation
+
+    now = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
+    polls = ResultPollLedger(tmp_path / "polls.sqlite")
+    bindings = ProviderFixtureBindingRegistry(tmp_path / "bindings.sqlite")
+    consensus = ResultRevisionConsensusLedger(tmp_path / "consensus.sqlite")
+    trust = policy()
+    first = _ingest_provider_result_for_consensus(
+        source="source-a", home_score=2, now=now, polls=polls,
+        bindings=bindings, consensus=consensus, trust=trust, tmp_path=tmp_path,
+    )
+    second = _ingest_provider_result_for_consensus(
+        source="source-b", home_score=2, now=now + timedelta(minutes=1),
+        polls=polls, bindings=bindings, consensus=consensus, trust=trust, tmp_path=tmp_path,
+    )
+    decision = consensus.evaluate("canonical-fixture-1", trust)
+    assert first.reason_code == second.reason_code == "verified_observation_appended"
+    assert decision.status == "consensus"
+    assert decision.latest_source_ids == ("source-a", "source-b")
+    assert decision.score == (2, 1)
+    assert decision.research_eligible is False
+
+
+def test_verified_provider_conflict_and_later_correction_preserve_history(tmp_path):
+    from omegaplus_engine.data.result_poll_ledger import ResultPollLedger
+    from omegaplus_engine.data.verified_result_binding_gate import ProviderFixtureBindingRegistry
+
+    now = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
+    polls = ResultPollLedger(tmp_path / "polls.sqlite")
+    bindings = ProviderFixtureBindingRegistry(tmp_path / "bindings.sqlite")
+    consensus = ResultRevisionConsensusLedger(tmp_path / "consensus.sqlite")
+    trust = policy()
+    _ingest_provider_result_for_consensus(
+        source="source-a", home_score=2, now=now, polls=polls,
+        bindings=bindings, consensus=consensus, trust=trust, tmp_path=tmp_path,
+    )
+    _ingest_provider_result_for_consensus(
+        source="source-b", home_score=1, now=now + timedelta(minutes=1),
+        polls=polls, bindings=bindings, consensus=consensus, trust=trust, tmp_path=tmp_path,
+    )
+    conflict = consensus.evaluate("canonical-fixture-1", trust)
+    correction = _ingest_provider_result_for_consensus(
+        source="source-b", home_score=2, now=now + timedelta(minutes=2),
+        polls=polls, bindings=bindings, consensus=consensus, trust=trust, tmp_path=tmp_path,
+    )
+    resolved = consensus.evaluate("canonical-fixture-1", trust)
+    assert conflict.reason_code == "score_conflict"
+    assert correction.reason_code == "verified_observation_appended"
+    assert resolved.status == "consensus"
+    assert resolved.score == (2, 1)
+    history = consensus.history("canonical-fixture-1")
+    assert len(history) == 3
+    assert [row["home_goals"] for row in history] == [2, 1, 2]
+
+
+def test_verified_sources_in_same_independence_group_do_not_create_consensus(tmp_path):
+    from omegaplus_engine.data.result_poll_ledger import ResultPollLedger
+    from omegaplus_engine.data.verified_result_binding_gate import ProviderFixtureBindingRegistry
+
+    now = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
+    polls = ResultPollLedger(tmp_path / "polls.sqlite")
+    bindings = ProviderFixtureBindingRegistry(tmp_path / "bindings.sqlite")
+    consensus = ResultRevisionConsensusLedger(tmp_path / "consensus.sqlite")
+    trust = policy({
+        "source-a": "shared-upstream",
+        "source-b": "shared-upstream",
+        "source-c": "independent",
+    })
+    _ingest_provider_result_for_consensus(
+        source="source-a", home_score=2, now=now, polls=polls,
+        bindings=bindings, consensus=consensus, trust=trust, tmp_path=tmp_path,
+    )
+    _ingest_provider_result_for_consensus(
+        source="source-b", home_score=2, now=now + timedelta(minutes=1),
+        polls=polls, bindings=bindings, consensus=consensus, trust=trust, tmp_path=tmp_path,
+    )
+    decision = consensus.evaluate("canonical-fixture-1", trust)
+    assert decision.status == "pending"
+    assert decision.reason_code == "insufficient_independent_sources"
+    assert decision.research_eligible is False
