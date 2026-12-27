@@ -146,10 +146,14 @@ def test_probability_and_value_rankings_are_distinct_and_deterministic():
         decimal_odds="3.0"), forecast(fixture_id="fx-high", probability=0.5,
         lower_probability=0.45, upper_probability=0.55), as_of_utc=NOW, evidence_quality=0.9,
     )
+    # The low-odds selection has zero point-estimate EV but negative
+    # conservative EV, so the default publication policy correctly rejects it.
+    assert low_odds.expected_value_per_unit == pytest.approx(0.0)
+    assert not low_odds.eligible
     ranked = rank_opportunities((low_odds, high_value))
-    assert ranked["by_probability"][0].fixture_id == "fx-low"
+    assert ranked["by_probability"][0].fixture_id == "fx-high"
     assert ranked["by_value"][0].fixture_id == "fx-high"
-    assert ranked["rejected"] == ()
+    assert {row.fixture_id for row in ranked["rejected"]} == {"fx-low"}
 
 
 def test_decimal_odds_must_be_valid_and_greater_than_one():
