@@ -341,6 +341,17 @@ def ingest_verified_result_observation(
         return VerifiedObservationIngestion(gate, None, "normalized_match_record_invalid")
     if record.match_id != gate.canonical_fixture_id:
         return VerifiedObservationIngestion(gate, None, "canonical_fixture_record_mismatch")
+    try:
+        normalized_retrieved_at = _utc(record.retrieved_at_utc, "retrieved_at_utc")
+    except (TypeError, ValueError):
+        return VerifiedObservationIngestion(gate, None, "normalized_retrieval_timestamp_invalid")
+    if (
+        gate.observed_response_received_at_utc is None
+        or normalized_retrieved_at != gate.observed_response_received_at_utc
+    ):
+        return VerifiedObservationIngestion(
+            gate, None, "normalized_retrieval_timestamp_poll_mismatch"
+        )
     if record.source != provider_id:
         return VerifiedObservationIngestion(gate, None, "provider_source_record_mismatch")
     # A signed provider fixture ID alone does not authenticate the normalized
