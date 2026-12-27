@@ -54,6 +54,8 @@ class FixtureSnapshot:
                 raise ValueError(f"{field} must be non-empty")
         kickoff = _utc(self.kickoff_utc, "kickoff_utc")
         observed = _utc(self.observed_at_utc, "observed_at_utc")
+        if not isinstance(self.identity_verified, bool):
+            raise ValueError("identity_verified must be a boolean")
         if observed > kickoff:
             raise ValueError("fixture observation cannot occur after kickoff")
         object.__setattr__(self, "kickoff_utc", kickoff)
@@ -93,6 +95,8 @@ class MarketOfferSnapshot:
         object.__setattr__(self, "decimal_odds", odds)
         quoted = _utc(self.quoted_at_utc, "quoted_at_utc")
         retrieved = _utc(self.retrieved_at_utc, "retrieved_at_utc")
+        if not isinstance(self.source_authorized, bool) or not isinstance(self.available, bool):
+            raise ValueError("source_authorized and available must be booleans")
         if quoted > retrieved:
             raise ValueError("quote timestamp cannot be after retrieval timestamp")
         object.__setattr__(self, "quoted_at_utc", quoted)
@@ -154,14 +158,17 @@ class OpportunityPolicy:
     require_calibrated_probability: bool = True
 
     def __post_init__(self) -> None:
-        if isinstance(self.maximum_quote_age_seconds, bool) or self.maximum_quote_age_seconds < 0:
+        if (isinstance(self.maximum_quote_age_seconds, bool)
+                or not isinstance(self.maximum_quote_age_seconds, int)
+                or self.maximum_quote_age_seconds < 0):
             raise ValueError("maximum_quote_age_seconds must be a non-negative integer")
         for field in ("minimum_probability",):
             _probability(getattr(self, field), field)
         for field in ("minimum_expected_value", "minimum_conservative_expected_value"):
             value = getattr(self, field)
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
-                raise ValueError(f"{field} must be numeric")
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not __import__("math").isfinite(value)):
+                raise ValueError(f"{field} must be finite numeric")
 
 
 @dataclass(frozen=True, slots=True)
