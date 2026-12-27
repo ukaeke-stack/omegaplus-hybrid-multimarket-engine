@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from math import isfinite
 from decimal import Decimal, InvalidOperation
 from typing import Iterable
 
@@ -167,7 +168,7 @@ class OpportunityPolicy:
         for field in ("minimum_expected_value", "minimum_conservative_expected_value"):
             value = getattr(self, field)
             if (isinstance(value, bool) or not isinstance(value, (int, float))
-                    or not __import__("math").isfinite(value)):
+                    or not isfinite(value)):
                 raise ValueError(f"{field} must be finite numeric")
 
 
