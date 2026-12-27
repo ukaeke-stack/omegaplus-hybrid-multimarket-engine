@@ -179,13 +179,62 @@ def test_cli_invokes_bounded_statistics_import_for_selected_completed_fixture(tm
             return []
 
     monkeypatch.setattr(fixture_statistics_cli, "ApiFootballClient", FakeClient)
+    authorization_file = tmp_path / "authorization.json"
+    write_authorization(authorization_file)
     code = fixture_statistics_cli.main([
         "--date", "2026-12-19",
         "--match-database", str(database),
         "--statistics-database", str(tmp_path / "stats.sqlite"),
+        "--authorization-file", str(authorization_file),
         "--limit", "1",
     ])
     report = json.loads(capsys.readouterr().out)
     assert code == 0
     assert report["statistics_import"]["provider_requests"] == 1
     assert report["statistics_import"]["fixtures_without_statistics"] == 1
+
+
+def write_authorization(path, competitions=None):
+    path.write_text(json.dumps({
+        "source_name": "api-football",
+        "approval_reference": "synthetic-test-approval",
+        "rights_review_reference": "synthetic-test-review",
+        "terms_version": "synthetic-test-terms",
+        "effective_from_utc": "2026-12-01T00:00:00Z",
+        "effective_until_utc": "2027-12-01T00:00:00Z",
+        "approved_competitions": competitions or ["Example League"],
+        "permitted_purposes": ["collection", "retention"],
+        "reviewer_id": "test-reviewer",
+        "reviewed_at_utc": "2026-11-30T00:00:00Z",
+    }), encoding="utf-8")
+
+
+
+def test_cli_refuses_unauthorized_competition_before_provider_call(tmp_path, monkeypatch, capsys):
+    database = tmp_path / "matches.sqlite"
+    create_match_db(database, [record("api-football:101", "2026-12-19T00:30:00+00:00")])
+    authorization_file = tmp_path / "authorization.json"
+    write_authorization(authorization_file, competitions=["Different League"])
+
+    def forbidden_client():
+        raise AssertionError("unauthorized fixture must not call provider")
+
+    monkeypatch.setattr(fixture_statistics_cli, "ApiFootballClient", forbidden_client)
+    code = fixture_statistics_cli.main([
+        "--date", "2026-12-19", "--match-database", str(database),
+        "--statistics-database", str(tmp_path / "stats.sqlite"),
+        "--authorization-file", str(authorization_file), "--limit", "1",
+    ])
+    assert code == 2
+    assert "outside the approved rights scope" in capsys.readouterr().err
+
+
+def test_cli_requires_authorization_for_non_dry_run_collection(tmp_path, monkeypatch, capsys):
+    database = tmp_path / "matches.sqlite"
+    create_match_db(database, [record("api-football:101", "2026-12-19T00:30:00+00:00")])
+    code = fixture_statistics_cli.main([
+        "--date", "2026-12-19", "--match-database", str(database),
+        "--statistics-database", str(tmp_path / "stats.sqlite"), "--limit", "1",
+    ])
+    assert code == 2
+    assert "authorization-file is required" in capsys.readouterr().err

@@ -154,14 +154,28 @@ def test_historical_season_audit_validates_required_years():
         audit_historical_season_coverage([], required_seasons=(2025, True))
 
 
-def test_cli_can_emit_historical_season_audit(monkeypatch, capsys):
+def test_cli_can_emit_historical_season_audit(monkeypatch, capsys, tmp_path):
     import json
     from omegaplus_engine.data import competition_cli
 
     sample = Competition(55, "Nigeria Premier League", "League", "Nigeria", "NG", (2024, 2025), 2025)
     monkeypatch.setattr(competition_cli, "ApiFootballClient", lambda: object())
     monkeypatch.setattr(competition_cli, "discover_competitions", lambda *a, **k: [sample])
+    authorization_file = tmp_path / "rights.json"
+    authorization_file.write_text(json.dumps({
+        "source_name": "api-football",
+        "approval_reference": "synthetic-test-approval",
+        "rights_review_reference": "synthetic-test-review",
+        "terms_version": "synthetic-test-terms",
+        "effective_from_utc": "2026-12-01T00:00:00Z",
+        "effective_until_utc": "2027-12-01T00:00:00Z",
+        "approved_competitions": ["*"],
+        "permitted_purposes": ["collection"],
+        "reviewer_id": "test-reviewer",
+        "reviewed_at_utc": "2026-11-30T00:00:00Z",
+    }), encoding="utf-8")
     result = competition_cli.main([
+        "--authorization-file", str(authorization_file),
         "--country", "Nigeria",
         "--required-seasons", "2023,2024,2025",
         "--target-country", "Nigeria",

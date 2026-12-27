@@ -32,6 +32,7 @@ class MatchRecord:
     away_goals: int
     source: str
     retrieved_at_utc: datetime
+    season: str | None = None
 
     @property
     def over_2_5(self) -> bool:
@@ -100,6 +101,7 @@ def parse_match_rows(rows: Iterable[dict[str, str]]) -> list[MatchRecord]:
                 away_goals=_parse_score(values["away_goals"], "away_goals", line_number),
                 source=values["source"],
                 retrieved_at_utc=retrieved,
+                season=(row.get("season") or "").strip() or None,
             )
         )
     return records

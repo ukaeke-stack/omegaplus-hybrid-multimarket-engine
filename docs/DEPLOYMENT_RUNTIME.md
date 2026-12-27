@@ -25,9 +25,12 @@ Configure these as hosting-platform secrets, never as committed repository value
 - `OMEGAPLUS_ACCESS_USER`
 - `OMEGAPLUS_ACCESS_PASSWORD`
 
-The process refuses to start if either is absent. Use a long, unique password and
-restrict access to the hosting service. Basic authentication must be carried only
-over HTTPS.
+The process refuses to start if either is absent, if the username is outside 2–64
+characters, or if the password is outside 14–1024 characters. Use a randomly
+generated, unique password rather than a memorable phrase. Restrict access to the
+hosting service. Basic authentication must be carried only over HTTPS; terminate
+TLS at the hosting platform and ensure its proxy-to-application trust boundary is
+configured correctly. The built-in WSGI server does not itself provide TLS.
 
 ## Health checks
 

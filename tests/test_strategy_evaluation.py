@@ -5,8 +5,31 @@ import pytest
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.contracts import StrategyCandidate
 from omegaplus_engine.strategy.evaluation import (
-    EvaluationFold, evaluate_candidate_cohort, evaluate_rolling_origin,
+    EvaluationFold, evaluate_candidate_cohort as _evaluate_candidate_cohort,
+    evaluate_rolling_origin as _evaluate_rolling_origin,
 )
+
+
+
+def _availability(rows):
+    # Synthetic fixture metadata is explicitly designated as availability evidence here.
+    return {row.match_id: row.retrieved_at_utc for row in rows}
+
+
+def evaluate_rolling_origin(candidate, matches, folds, **kwargs):
+    rows = tuple(matches)
+    return _evaluate_rolling_origin(
+        candidate, rows, folds,
+        result_available_at_utc_by_match_id=_availability(rows), **kwargs,
+    )
+
+
+def evaluate_candidate_cohort(candidates, matches, folds, **kwargs):
+    rows = tuple(matches)
+    return _evaluate_candidate_cohort(
+        candidates, rows, folds,
+        result_available_at_utc_by_match_id=_availability(rows), **kwargs,
+    )
 
 UTC = timezone.utc
 BASE = datetime(2025, 1, 1, tzinfo=UTC)
@@ -179,3 +202,24 @@ def test_prevalence_baseline_uses_competition_history_not_global_pool():
     )
     baseline = result["forecast_rows"][0]["league_prevalence"]
     assert baseline == 0.0
+
+def test_evaluator_fits_each_model_once_per_fold(monkeypatch):
+    import omegaplus_engine.strategy.evaluation as evaluation_module
+
+    original_fit = evaluation_module.fit_decayed_goal_rate_model
+    calls = []
+
+    def counted_fit(*args, **kwargs):
+        calls.append(kwargs["fit_cutoff_utc"])
+        return original_fit(*args, **kwargs)
+
+    monkeypatch.setattr(evaluation_module, "fit_decayed_goal_rate_model", counted_fit)
+    result = evaluate_rolling_origin(
+        candidate(), dataset(), folds(),
+        champion=candidate("dixon_coles_decay"),
+    )
+
+    # Two models (candidate and champion) are fitted once for each of two folds,
+    # rather than being refitted for every evaluation fixture.
+    assert len(calls) == 4
+    assert result["sample_size"] == 13

@@ -10,7 +10,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import math
-from typing import Iterable
+from typing import Iterable, Mapping
 
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.markets.goal_distribution import goal_market_probabilities
@@ -82,10 +82,17 @@ def fit_decayed_goal_rate_model(
     *,
     fit_cutoff_utc: datetime,
     half_life_days: float,
+    result_available_at_utc_by_match_id: Mapping[str, datetime],
     prior_strength: float = 8.0,
     rho: float = 0.0,
 ) -> DecayedGoalRateModel:
-    """Fit exponential-decay rates using only results available before cutoff."""
+    """Fit rates using explicit, independently evidenced first-availability times.
+
+    MatchRecord.retrieved_at_utc is an ingestion timestamp, not proof of when a
+    result first became public. It is deliberately never used for eligibility.
+    """
+    if not isinstance(result_available_at_utc_by_match_id, Mapping):
+        raise ValueError("result_available_at_utc_by_match_id must be an explicit mapping")
     if not isinstance(fit_cutoff_utc, datetime) or fit_cutoff_utc.tzinfo is None or fit_cutoff_utc.utcoffset() is None:
         raise ValueError("fit_cutoff_utc must be timezone-aware")
     for name, value, lower, upper in (
@@ -109,12 +116,25 @@ def fit_decayed_goal_rate_model(
             rho = number
 
     cutoff = fit_cutoff_utc.astimezone(timezone.utc)
+    rows = tuple(history)
+    known_ids = {row.match_id for row in rows}
+    unknown_ids = set(result_available_at_utc_by_match_id) - known_ids
+    if unknown_ids:
+        raise ValueError("result availability evidence contains unknown match IDs")
     selected = []
-    for row in history:
+    for row in rows:
         if row.kickoff_utc.tzinfo is None or row.retrieved_at_utc.tzinfo is None:
             raise ValueError("historical timestamps must be timezone-aware")
         kickoff = row.kickoff_utc.astimezone(timezone.utc)
-        available = row.retrieved_at_utc.astimezone(timezone.utc)
+        available_raw = result_available_at_utc_by_match_id.get(row.match_id)
+        if available_raw is None:
+            continue
+        if (not isinstance(available_raw, datetime) or available_raw.tzinfo is None
+                or available_raw.utcoffset() is None):
+            raise ValueError("result availability evidence timestamps must be timezone-aware")
+        available = available_raw.astimezone(timezone.utc)
+        if available < kickoff:
+            raise ValueError("result availability evidence cannot precede fixture kickoff")
         if kickoff < cutoff and available < cutoff:
             age_days = (cutoff - kickoff).total_seconds() / 86400
             selected.append((row, math.exp(-math.log(2) * age_days / half_life_days)))
@@ -162,6 +182,7 @@ def run_strategy_candidate(
     history: Iterable[MatchRecord],
     *,
     fit_cutoff_utc: datetime,
+    result_available_at_utc_by_match_id: Mapping[str, datetime],
     home_team: str,
     away_team: str,
     competition: str,
@@ -182,6 +203,7 @@ def run_strategy_candidate(
     model = fit_decayed_goal_rate_model(
         history, fit_cutoff_utc=fit_cutoff_utc,
         half_life_days=parameters["half_life_days"],
+        result_available_at_utc_by_match_id=result_available_at_utc_by_match_id,
         prior_strength=parameters["prior_strength"], rho=parameters.get("rho", 0.0),
     )
     prediction = model.predict(home_team=home_team, away_team=away_team, competition=competition)

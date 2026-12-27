@@ -27,6 +27,11 @@ def candidate(half_life=90, code_version="git:runtime-test"):
     )
 
 
+def availability(rows):
+    # Explicit synthetic test evidence; never inferred from ingestion retrieval time.
+    return {row.match_id: row.kickoff_utc + timedelta(hours=2) for row in rows}
+
+
 def records():
     teams = (("A", "B"), ("B", "C"), ("C", "A"))
     scores = ((2, 1), (0, 0), (1, 2), (3, 1), (1, 1), (2, 2), (0, 1), (4, 0))
@@ -96,6 +101,7 @@ def test_registered_champion_runs_as_version_checked_shadow_forecast(monkeypatch
     registry, item = register_champion(monkeypatch)
     result = run_champion_shadow_forecast(
         registry, "over_2_5", records(),
+        result_available_at_utc_by_match_id=availability(records()),
         fit_cutoff_utc=NOW - timedelta(days=1),
         forecast_at_utc=NOW + timedelta(days=1),
         expected_code_version="git:runtime-test",
@@ -116,6 +122,7 @@ def test_shadow_runtime_rejects_missing_champion_and_wrong_code_version(monkeypa
     with pytest.raises(LookupError, match="no registered champion"):
         run_champion_shadow_forecast(
             registry, "over_2_5", records(),
+            result_available_at_utc_by_match_id=availability(records()),
             fit_cutoff_utc=NOW - timedelta(days=1),
             forecast_at_utc=NOW + timedelta(days=1),
             expected_code_version="git:runtime-test",
@@ -127,6 +134,7 @@ def test_shadow_runtime_rejects_missing_champion_and_wrong_code_version(monkeypa
     with pytest.raises(RuntimeError, match="code version"):
         run_champion_shadow_forecast(
             registry, "over_2_5", records(),
+            result_available_at_utc_by_match_id=availability(records()),
             fit_cutoff_utc=NOW - timedelta(days=1),
             forecast_at_utc=NOW + timedelta(days=1),
             expected_code_version="git:wrong-version",
@@ -140,6 +148,7 @@ def test_shadow_runtime_rejects_cutoff_at_or_after_forecast_time(monkeypatch):
     with pytest.raises(ValueError, match="earlier than forecast_at_utc"):
         run_champion_shadow_forecast(
             registry, "over_2_5", records(),
+            result_available_at_utc_by_match_id=availability(records()),
             fit_cutoff_utc=NOW + timedelta(days=1),
             forecast_at_utc=NOW + timedelta(days=1),
             expected_code_version="git:runtime-test",
@@ -153,6 +162,7 @@ def test_shadow_runtime_rejects_market_mismatch(monkeypatch):
     with pytest.raises(LookupError, match="no registered champion"):
         run_champion_shadow_forecast(
             registry, "btts", records(),
+            result_available_at_utc_by_match_id=availability(records()),
             fit_cutoff_utc=NOW - timedelta(days=1),
             forecast_at_utc=NOW + timedelta(days=1),
             expected_code_version="git:runtime-test",
@@ -167,6 +177,7 @@ def test_shadow_runtime_rejects_forecasts_before_champion_activation(monkeypatch
     with pytest.raises(ValueError, match="cannot precede champion activation"):
         run_champion_shadow_forecast(
             registry, "over_2_5", records(),
+            result_available_at_utc_by_match_id=availability(records()),
             fit_cutoff_utc=NOW - timedelta(days=2),
             forecast_at_utc=NOW - timedelta(hours=1),
             expected_code_version="git:runtime-test",
@@ -182,6 +193,7 @@ def test_research_candidate_is_shadowed_against_active_champion_and_persisted(mo
     ledger = ShadowForecastLedger()
     result = run_candidate_shadow_forecast(
         registry, research_candidate, active_champion, records(),
+        result_available_at_utc_by_match_id=availability(records()),
         ledger=ledger,
         match_id="prospective-fixture-001",
         competition="League",
@@ -219,6 +231,7 @@ def test_research_candidate_shadow_rejects_non_active_benchmark(monkeypatch):
     with pytest.raises(ValueError, match="does not match the active market champion"):
         run_candidate_shadow_forecast(
             registry, research_candidate, wrong_benchmark, records(),
+            result_available_at_utc_by_match_id=availability(records()),
             ledger=ShadowForecastLedger(),
             match_id="wrong-benchmark-fixture",
             competition="League",
@@ -294,6 +307,7 @@ def test_active_champion_health_shadow_runs_against_previous_champion(monkeypatc
     ledger = ShadowForecastLedger()
     forecast = run_active_champion_health_shadow_forecast(
         registry, "over_2_5", records(),
+        result_available_at_utc_by_match_id=availability(records()),
         ledger=ledger, match_id="post-promotion-fixture",
         competition="League", kickoff_utc=NOW + timedelta(days=4),
         fit_cutoff_utc=NOW + timedelta(days=1),

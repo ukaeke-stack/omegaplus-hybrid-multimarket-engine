@@ -18,6 +18,7 @@ from urllib.request import Request, urlopen
 
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.data.match_store import CanonicalMatchStore
+from omegaplus_engine.data.provider_authorization import ProviderAuthorization
 
 DEFAULT_BASE_URL = "https://v3.football.api-sports.io"
 COMPLETED_STATUSES = frozenset({"FT", "AET", "PEN"})
@@ -314,29 +315,63 @@ def completed_fixture_to_match_record(
     )
 
 
+def _read_utc_clock(clock: Callable[[], datetime]) -> datetime:
+    """Read and normalize a timezone-aware observation clock."""
+    value = clock()
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("clock must return a timezone-aware datetime")
+    return value.astimezone(timezone.utc)
+
+
 def import_completed_fixtures(
     client: ApiFootballClient,
     store: CanonicalMatchStore,
     date: str,
     *,
-    retrieved_at_utc: datetime | None = None,
     run_ledger=None,
     timezone_name: str = "Africa/Lagos",
+    authorization: ProviderAuthorization | None = None,
+    clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
 ) -> dict[str, object]:
-    """Fetch completed results for an explicit timezone and optionally append an ingestion-run summary."""
+    """Fetch completed results only under explicit provider collection/retention rights."""
     if not isinstance(timezone_name, str) or not timezone_name.strip():
         raise ValueError("timezone_name must be a non-empty IANA timezone name")
-    started = datetime.now(timezone.utc)
+    if not isinstance(authorization, ProviderAuthorization):
+        raise PermissionError("provider rights authorization is required")
+    started = _read_utc_clock(clock)
+    authorization.authorize(
+        source_name="api-football", competition="*", purpose="collection", at_utc=started
+    )
     fixtures = client.fetch_completed_fixtures(date, timezone_name=timezone_name)
-    imported = skipped = new_count = reused_count = 0
+    fetched_at = _read_utc_clock(clock)
+    if fetched_at < started:
+        raise ValueError("fetch clock cannot move backwards")
+    prepared = []
     for fixture in fixtures:
-        record = completed_fixture_to_match_record(
-            fixture, retrieved_at_utc=retrieved_at_utc
+        record = completed_fixture_to_match_record(fixture, retrieved_at_utc=fetched_at)
+        if not isinstance(fixture.get("league"), dict):
+            raise ApiFootballError("API-Football fixture has no competition metadata.")
+        competition = fixture["league"].get("name")
+        if not isinstance(competition, str) or not competition.strip():
+            raise ApiFootballError("API-Football fixture has no valid competition name.")
+        authorization.authorize(
+            source_name="api-football", competition=competition.strip(),
+            purpose="collection", at_utc=fetched_at,
         )
+        if record is not None:
+            authorization.authorize(
+                source_name="api-football", competition=competition.strip(),
+                purpose="retention", at_utc=fetched_at,
+            )
+        prepared.append(record)
+    imported = skipped = new_count = reused_count = 0
+    for record in prepared:
         if record is None:
             skipped += 1
             continue
-        persisted = store.record_observation(record)
+        persisted = store.record_observation(
+            record, authorization=authorization, authorized_at_utc=fetched_at,
+        )
         imported += 1
         if persisted.get("status") == "observation_recorded":
             new_count += 1
@@ -449,15 +484,60 @@ def import_fixture_observations(
     date: str,
     *,
     timezone_name: str = "Africa/Lagos",
-    retrieved_at_utc: datetime | None = None,
+    authorization: ProviderAuthorization | None = None,
+    clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    entity_candidate_store=None,
+    entity_mapping_store=None,
 ) -> dict[str, int]:
-    """Persist every fixture status for a Nigeria-local calendar date."""
-    started = datetime.now(timezone.utc)
+    """Persist authorized observations and report verified fixture identity coverage."""
+    if entity_mapping_store is not None and entity_candidate_store is None:
+        raise ValueError("entity candidate store is required for identity resolution")
+    if not isinstance(authorization, ProviderAuthorization):
+        raise PermissionError("provider rights authorization is required")
+    started = _read_utc_clock(clock)
+    authorization.authorize(
+        source_name="api-football", competition="*", purpose="collection", at_utc=started
+    )
     fixtures = client.fetch_fixtures(date, timezone_name=timezone_name)
-    new_count = reused_count = 0
+    fetched_at = _read_utc_clock(clock)
+    if fetched_at < started:
+        raise ValueError("fetch clock cannot move backwards")
+    prepared = []
     for fixture in fixtures:
+        record = fixture_to_record(fixture, retrieved_at_utc=fetched_at)
+        authorization.authorize(
+            source_name="api-football", competition=record.competition,
+            purpose="collection", at_utc=fetched_at,
+        )
+        authorization.authorize(
+            source_name="api-football", competition=record.competition,
+            purpose="retention", at_utc=fetched_at,
+        )
+        prepared.append(record)
+    new_count = reused_count = 0
+    candidate_new = candidate_reused = 0
+    identity_fully_resolved = identity_unresolved = 0
+    identity_evaluated = entity_mapping_store is not None
+    if entity_candidate_store is not None:
+        from omegaplus_engine.data.api_football_identity import record_api_football_fixture_candidates
+        from omegaplus_engine.data.api_football_identity_resolution import resolve_api_football_fixture_identity
+        for fixture in fixtures:
+            candidate_counts = record_api_football_fixture_candidates(
+                fixture, entity_candidate_store, observed_at_utc=fetched_at
+            )
+            candidate_new += candidate_counts["provider_entity_candidates_new"]
+            candidate_reused += candidate_counts["provider_entity_candidates_reused"]
+            if entity_mapping_store is not None:
+                identity = resolve_api_football_fixture_identity(
+                    fixture, entity_candidate_store, entity_mapping_store
+                )
+                if identity["canonical_identity_eligible"]:
+                    identity_fully_resolved += 1
+                else:
+                    identity_unresolved += 1
+    for record in prepared:
         result = store.record_observation(
-            fixture_to_record(fixture, retrieved_at_utc=retrieved_at_utc)
+            record, authorization=authorization, authorized_at_utc=fetched_at,
         )
         if result.get("status") == "observation_recorded":
             new_count += 1
@@ -494,6 +574,9 @@ def import_fixture_observations(
             "quality_finding_codes": sorted({
                 item["code"] for item in quality["findings"]
             }),
+            "identity_resolution_evaluated": identity_evaluated,
+            "identity_fixtures_fully_resolved": identity_fully_resolved,
+            "identity_fixtures_unresolved": identity_unresolved,
         },
     }
     ledger_result = store.record_ingestion_run(run)
@@ -502,6 +585,11 @@ def import_fixture_observations(
         "fixture_observations_persisted_or_reused": new_count + reused_count,
         "fixture_observations_new": new_count,
         "fixture_observations_reused": reused_count,
+        "provider_entity_candidates_new": candidate_new,
+        "provider_entity_candidates_reused": candidate_reused,
+        "identity_resolution_evaluated": identity_evaluated,
+        "identity_fixtures_fully_resolved": identity_fully_resolved,
+        "identity_fixtures_unresolved": identity_unresolved,
         "quality_findings": int(quality["finding_count"]),
         "ingestion_run": {**run, **ledger_result},
     }

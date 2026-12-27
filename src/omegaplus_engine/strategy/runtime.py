@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Iterable
+from typing import Iterable, Mapping
 
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.champion import ChampionRegistry
@@ -17,6 +17,7 @@ def run_champion_shadow_forecast(
     history: Iterable[MatchRecord],
     *,
     fit_cutoff_utc: datetime,
+    result_available_at_utc_by_match_id: Mapping[str, datetime],
     forecast_at_utc: datetime,
     expected_code_version: str,
     home_team: str,
@@ -74,6 +75,7 @@ def run_champion_shadow_forecast(
         candidate,
         tuple(history),
         fit_cutoff_utc=cutoff,
+        result_available_at_utc_by_match_id=result_available_at_utc_by_match_id,
         home_team=home_team,
         away_team=away_team,
         competition=competition,
@@ -104,6 +106,7 @@ def run_candidate_shadow_forecast(
     competition: str,
     kickoff_utc: datetime,
     fit_cutoff_utc: datetime,
+    result_available_at_utc_by_match_id: Mapping[str, datetime],
     forecast_at_utc: datetime,
     candidate_frozen_at_utc: datetime,
     research_dataset_fingerprint: str,
@@ -168,10 +171,12 @@ def run_candidate_shadow_forecast(
     rows = tuple(history)
     candidate_result = run_strategy_candidate(
         candidate, rows, fit_cutoff_utc=cutoff,
+        result_available_at_utc_by_match_id=result_available_at_utc_by_match_id,
         home_team=home_team, away_team=away_team, competition=competition,
     )
     benchmark_result = run_strategy_candidate(
         benchmark, rows, fit_cutoff_utc=cutoff,
+        result_available_at_utc_by_match_id=result_available_at_utc_by_match_id,
         home_team=home_team, away_team=away_team, competition=competition,
     )
     recorded = ledger.record_paired_forecast(
@@ -215,6 +220,7 @@ def run_active_champion_health_shadow_forecast(
     competition: str,
     kickoff_utc: datetime,
     fit_cutoff_utc: datetime,
+    result_available_at_utc_by_match_id: Mapping[str, datetime],
     forecast_at_utc: datetime,
     research_dataset_fingerprint: str,
     expected_current_code_version: str,
@@ -293,10 +299,12 @@ def run_active_champion_health_shadow_forecast(
     rows = tuple(history)
     active_result = run_strategy_candidate(
         current, rows, fit_cutoff_utc=cutoff,
+        result_available_at_utc_by_match_id=result_available_at_utc_by_match_id,
         home_team=home_team, away_team=away_team, competition=competition,
     )
     previous_result = run_strategy_candidate(
         previous, rows, fit_cutoff_utc=cutoff,
+        result_available_at_utc_by_match_id=result_available_at_utc_by_match_id,
         home_team=home_team, away_team=away_team, competition=competition,
     )
     recorded = ledger.record_paired_forecast(

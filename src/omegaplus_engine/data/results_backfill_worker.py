@@ -17,6 +17,8 @@ from omegaplus_engine.data.api_football import (
     completed_fixture_to_match_record,
 )
 from omegaplus_engine.data.match_store import CanonicalMatchStore
+from omegaplus_engine.data.provider_authorization import ProviderAuthorization
+from omegaplus_engine.data.provider_authorization import load_provider_authorization
 from omegaplus_engine.markets.polling import ProviderPollingRegistry
 from omegaplus_engine.markets.provider_sources import (
     FailureDisposition,
@@ -224,6 +226,7 @@ class ResultsBackfillWorker:
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
         heartbeat_interval_seconds: float = 20.0,
         enabled: bool = False,
+        authorization: ProviderAuthorization | None = None,
     ) -> None:
         if not isinstance(enabled, bool):
             raise ValueError("enabled must be a boolean")
@@ -250,6 +253,7 @@ class ResultsBackfillWorker:
         self.clock = clock
         self.heartbeat_interval_seconds = float(heartbeat_interval_seconds)
         self.enabled = enabled
+        self.authorization = authorization
         self.polling = ProviderPollingRegistry(
             self.scheduler_database, lease_seconds=lease_seconds
         )
@@ -257,6 +261,16 @@ class ResultsBackfillWorker:
 
     def _heartbeat_fetch(self, client: ApiFootballClient, requested_date: str, page: int, token: str):
         """Renew the provider lease while a potentially slow page request is in flight."""
+        # Recheck broad endpoint rights at the last possible point before I/O.
+        request_at = _utc(self.clock())
+        self.authorization.authorize(
+            source_name="api-football", competition="*",
+            purpose="collection", at_utc=request_at,
+        )
+        self.authorization.authorize(
+            source_name="api-football", competition="*",
+            purpose="retention", at_utc=request_at,
+        )
         stop = threading.Event()
         failures: list[BaseException] = []
 
@@ -290,12 +304,27 @@ class ResultsBackfillWorker:
             raise RuntimeError("results worker lease heartbeat failed") from failures[0]
         if fetch_error is not None:
             raise fetch_error
-        return response
+        return response, request_at
 
     def run_once(self) -> ResultsBackfillResult:
         if not self.enabled:
             return ResultsBackfillResult("disabled_by_configuration")
+        if not isinstance(self.authorization, ProviderAuthorization):
+            return ResultsBackfillResult("rights_authorization_required")
         now = _utc(self.clock())
+        try:
+            # The provider endpoint is date-wide and cannot filter by competition.
+            # Require explicit wildcard approval before requesting any page.
+            self.authorization.authorize(
+                source_name="api-football", competition="*",
+                purpose="collection", at_utc=now,
+            )
+            self.authorization.authorize(
+                source_name="api-football", competition="*",
+                purpose="retention", at_utc=now,
+            )
+        except PermissionError:
+            return ResultsBackfillResult("rights_scope_denied")
         local_today = now.astimezone(ZoneInfo(self.timezone_name)).date()
         self.cursor.initialize(
             start_date=self.start_date, today=local_today, now=now
@@ -325,10 +354,25 @@ class ResultsBackfillWorker:
             page = int(cursor["current_page"])
             stage = "provider_fetch"
             client = self.client_factory()
-            fixtures, pages_total = self._heartbeat_fetch(
+            (fixtures, pages_total), request_at = self._heartbeat_fetch(
                 client, requested_date, page, token
             )
             fetched_at = _utc(self.clock())
+            if fetched_at < request_at:
+                raise ValueError("results worker fetch clock cannot move backwards")
+            for fixture in fixtures:
+                league = fixture.get("league") if isinstance(fixture, dict) else None
+                competition = league.get("name") if isinstance(league, dict) else None
+                if not isinstance(competition, str) or not competition.strip():
+                    raise PermissionError("fixture competition missing; result persistence refused")
+                self.authorization.authorize(
+                    source_name="api-football", competition=competition.strip(),
+                    purpose="collection", at_utc=fetched_at,
+                )
+                self.authorization.authorize(
+                    source_name="api-football", competition=competition.strip(),
+                    purpose="retention", at_utc=fetched_at,
+                )
             if not self.polling.owns_active_lease(
                 PROVIDER_ID, lease_token=token, now=fetched_at
             ):
@@ -348,12 +392,15 @@ class ResultsBackfillWorker:
                     PROVIDER_ID, lease_token=token, now=_utc(self.clock())
                 )
                 record = completed_fixture_to_match_record(
-                    fixture, retrieved_at_utc=_utc(self.clock())
+                    fixture, retrieved_at_utc=fetched_at
                 )
                 if record is None:
                     skipped_count += 1
                     continue
-                persisted = match_store.record_observation(record)
+                persisted = match_store.record_observation(
+                    record, authorization=self.authorization,
+                    authorized_at_utc=fetched_at,
+                )
                 if persisted["status"] == "observation_recorded":
                     new_count += 1
                 elif persisted["status"] == "existing_observation_reused":
@@ -440,6 +487,11 @@ class ResultsBackfillWorker:
 
 
 def main() -> int:
+    authorization_path = os.getenv("OMEGAPLUS_RESULTS_AUTHORIZATION_FILE")
+    authorization = (
+        load_provider_authorization(authorization_path, expected_source_name="api-football")
+        if authorization_path else None
+    )
     start_date = os.getenv("OMEGAPLUS_RESULTS_BACKFILL_START_DATE", "").strip()
     enabled = (
         os.getenv("OMEGAPLUS_API_FOOTBALL_RESULTS_BACKFILL_ENABLED", "false")
@@ -461,6 +513,7 @@ def main() -> int:
         lease_seconds=int(os.getenv("OMEGAPLUS_RESULTS_BACKFILL_LEASE_SECONDS", str(DEFAULT_LEASE_SECONDS))),
         timezone_name=os.getenv("OMEGAPLUS_RESULTS_BACKFILL_TIMEZONE", DEFAULT_TIMEZONE),
         enabled=enabled,
+        authorization=authorization,
     )
     import time
     while True:

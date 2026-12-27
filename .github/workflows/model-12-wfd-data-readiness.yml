@@ -2,7 +2,7 @@ name: MODEL-12 WFD chronological data-readiness audit
 
 on:
   push:
-    branches: ["feature/model-12-data-readiness-audit"]
+    branches: ["feature/model-12-data-readiness-audit", "architecture/next-gen-rebuild"]
   pull_request:
     branches: ["**"]
     types: [opened, synchronize, reopened, ready_for_review]
@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   data-readiness:
-    if: github.ref == 'refs/heads/feature/model-12-data-readiness-audit' || github.event.pull_request.head.ref == 'feature/model-12-data-readiness-audit'
+    if: github.ref == 'refs/heads/feature/model-12-data-readiness-audit' || github.ref == 'refs/heads/architecture/next-gen-rebuild' || github.event.pull_request.head.ref == 'feature/model-12-data-readiness-audit' || github.event.pull_request.head.ref == 'architecture/next-gen-rebuild'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

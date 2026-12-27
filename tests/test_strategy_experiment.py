@@ -5,8 +5,33 @@ import pytest
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.contracts import ExperimentManifest, StrategyCandidate
 from omegaplus_engine.strategy.evaluation import EvaluationFold
-from omegaplus_engine.strategy.experiment import evaluate_registered_cohort, evaluate_registered_experiment
+from omegaplus_engine.strategy.experiment import (
+    evaluate_registered_cohort as _evaluate_registered_cohort,
+    evaluate_registered_experiment as _evaluate_registered_experiment,
+)
 from omegaplus_engine.strategy.registry import ExperimentRegistry
+
+
+
+def _availability(rows):
+    # Explicit synthetic availability evidence for these deterministic test fixtures.
+    return {row.match_id: row.retrieved_at_utc for row in rows}
+
+
+def evaluate_registered_experiment(registry, manifest, matches, folds, **kwargs):
+    rows = tuple(matches)
+    return _evaluate_registered_experiment(
+        registry, manifest, rows, folds,
+        result_available_at_utc_by_match_id=_availability(rows), **kwargs,
+    )
+
+
+def evaluate_registered_cohort(registry, candidates, matches, folds, **kwargs):
+    rows = tuple(matches)
+    return _evaluate_registered_cohort(
+        registry, candidates, rows, folds,
+        result_available_at_utc_by_match_id=_availability(rows), **kwargs,
+    )
 
 UTC = timezone.utc
 BASE = datetime(2025, 1, 1, tzinfo=UTC)

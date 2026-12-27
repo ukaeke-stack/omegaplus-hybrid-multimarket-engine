@@ -20,6 +20,7 @@ PRIMARY_REASON_ORDER = (
     "date_only_no_kickoff_order",
     "unapproved_row_level_training_licence",
     "incomplete_or_invalid_source_attribution",
+    "cross_season_fixture_date_collision",
     "duplicate_fixture_identity",
     "duplicate_match_id",
     "invalid_score",
@@ -56,7 +57,19 @@ def _nonnegative_integer(value: str) -> bool:
         return False
 
 
-def _fixture_key(row: dict[str, str]) -> tuple[str, str, str, str]:
+def _fixture_key(row: dict[str, str]) -> tuple[str, str, str, str, str]:
+    """Identify a fixture within its competition season, not across seasons."""
+    return (
+        _normalise(row.get("competition_id", "")),
+        _normalise(row.get("season", "")),
+        (row.get("match_date") or "").strip(),
+        _normalise(row.get("home_team", "")),
+        _normalise(row.get("away_team", "")),
+    )
+
+
+def _cross_season_date_key(row: dict[str, str]) -> tuple[str, str, str, str]:
+    """Find suspicious same-date/team collisions whose season labels differ."""
     return (
         _normalise(row.get("competition_id", "")),
         (row.get("match_date") or "").strip(),
@@ -94,16 +107,25 @@ def build_report(
     team_id_fields_present = "home_team_id" in fields and "away_team_id" in fields
 
     id_counts = Counter((row.get("match_id") or "").strip() for row in rows)
-    fixture_groups: dict[tuple[str, str, str, str], list[int]] = defaultdict(list)
+    fixture_groups: dict[tuple[str, str, str, str, str], list[int]] = defaultdict(list)
+    cross_season_groups: dict[tuple[str, str, str, str], list[int]] = defaultdict(list)
     date_groups: dict[str, list[int]] = defaultdict(list)
     for index, row in enumerate(rows):
         fixture_groups[_fixture_key(row)].append(index)
+        cross_season_groups[_cross_season_date_key(row)].append(index)
         match_date = (row.get("match_date") or "").strip()
         if match_date:
             date_groups[match_date].append(index)
 
     duplicate_fixture_indices = {
         index for group in fixture_groups.values() if len(group) > 1 for index in group
+    }
+    cross_season_collision_groups = {
+        key: indices for key, indices in cross_season_groups.items()
+        if len({(rows[i].get("season") or "").strip() for i in indices}) > 1
+    }
+    cross_season_collision_indices = {
+        index for indices in cross_season_collision_groups.values() for index in indices
     }
     duplicate_id_indices = {
         index for index, row in enumerate(rows)
@@ -163,6 +185,8 @@ def build_report(
         ):
             reasons.append("incomplete_or_invalid_source_attribution")
 
+        if index in cross_season_collision_indices:
+            reasons.append("cross_season_fixture_date_collision")
         if index in duplicate_id_indices:
             reasons.append("duplicate_match_id")
         if index in duplicate_fixture_indices:
@@ -202,10 +226,25 @@ def build_report(
             if len(scores) > 1:
                 conflict_groups.append({
                     "competition_id": rows[indices[0]].get("competition_id", ""),
+                    "season": rows[indices[0]].get("season", ""),
                     "match_date": rows[indices[0]].get("match_date", ""),
                     "match_ids": sorted((rows[i].get("match_id") or "") for i in indices),
                     "distinct_scorelines": [list(x) for x in sorted(scores)],
                 })
+
+    cross_season_collision_report = []
+    for key, indices in cross_season_collision_groups.items():
+        cross_season_collision_report.append({
+            "competition_id": rows[indices[0]].get("competition_id", ""),
+            "match_date": rows[indices[0]].get("match_date", ""),
+            "home_team": rows[indices[0]].get("home_team", ""),
+            "away_team": rows[indices[0]].get("away_team", ""),
+            "seasons": sorted({(rows[i].get("season") or "").strip() for i in indices}),
+            "match_ids": sorted((rows[i].get("match_id") or "") for i in indices),
+            "scorelines": sorted({
+                (rows[i].get("home_goals"), rows[i].get("away_goals")) for i in indices
+            }),
+        })
 
     ambiguous_date_rows = {
         index for indices in date_groups.values() if len(indices) > 1 for index in indices
@@ -219,7 +258,7 @@ def build_report(
         for (competition, season), counts in sorted(season_counts.items())
     ]
     return {
-        "analysis_schema": "model-12-wfd-data-readiness-v1",
+        "analysis_schema": "model-12-wfd-data-readiness-v2",
         "source": {
             "canonical_snapshot_sha256": actual_digest,
             "source_archive_sha256": archive_digest,
@@ -234,6 +273,7 @@ def build_report(
             "required_valid_score_and_fixture_identity": True,
             "required_complete_https_source_attribution": True,
             "duplicate_match_ids_or_fixture_identities_excluded": True,
+            "cross_season_same_date_team_collisions_excluded_pending_review": True,
             "retrieved_at_utc_is_not_a_substitute_for_result_publication_time": True,
             "criteria_note": (
                 "Publication availability must be independently evidenced. "
@@ -273,6 +313,8 @@ def build_report(
             "duplicate_match_id_records": len(duplicate_id_indices),
             "duplicate_fixture_identity_records": len(duplicate_fixture_indices),
             "conflicting_duplicate_fixture_groups": conflict_groups,
+            "cross_season_fixture_date_collision_records": len(cross_season_collision_indices),
+            "cross_season_fixture_date_collision_groups": cross_season_collision_report,
             "invalid_score_records": reason_counts["invalid_score"],
         },
         "eligibility": {

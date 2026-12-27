@@ -1,0 +1,53 @@
+name: OpenFootball NPFL source audit
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [architecture/next-gen-rebuild]
+    paths:
+      - "scripts/audit_openfootball_npfl.py"
+      - "tests/test_openfootball_npfl_audit.py"
+      - ".github/workflows/openfootball-npfl-audit.yml"
+      - "docs/OPENFOOTBALL_NPFL_SOURCE_AUDIT_2026-12-23.md"
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out OMEGAPLUS
+        uses: actions/checkout@v4
+      - name: Check out pinned CC0 OpenFootball source
+        uses: actions/checkout@v4
+        with:
+          repository: openfootball/world
+          ref: 93418aaeb775b5c038a92c7c234bf4672de69c32
+          path: external/openfootball-world
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run NPFL source audit
+        run: |
+          SOURCE_COMMIT="$(git -C external/openfootball-world rev-parse HEAD)"
+          python scripts/audit_openfootball_npfl.py \
+            --directory external/openfootball-world/africa/nigeria \
+            --source-commit "$SOURCE_COMMIT" \
+            --output artifacts/openfootball-npfl-audit.json
+      - name: Run focused regression tests
+        run: |
+          python -m pip install -e ".[dev]"
+          python -m pytest tests/test_openfootball_npfl_audit.py -q
+      - name: Preserve pinned source snapshot and audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openfootball-npfl-source-audit
+          path: |
+            external/openfootball-world/africa/nigeria/*_ng1.txt
+            artifacts/openfootball-npfl-audit.json
+          if-no-files-found: warn
+          retention-days: 30

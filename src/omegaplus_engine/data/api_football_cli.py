@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import json
 import os
 import sys
@@ -13,6 +14,7 @@ from omegaplus_engine.data.api_football import (
 )
 from omegaplus_engine.data.match_store import CanonicalMatchStore
 from omegaplus_engine.data.results_ingestion_ledger import ResultsIngestionRunLedger
+from omegaplus_engine.data.provider_authorization import load_provider_authorization
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -21,6 +23,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Import completed API-Football results for one calendar date in a selected timezone.",
     )
     parser.add_argument("--date", required=True, help="Fixture date in YYYY-MM-DD format")
+    parser.add_argument("--authorization-file", help="Human-reviewed provider rights authorization JSON file")
     parser.add_argument(
         "--timezone", default="Africa/Lagos",
         help="IANA timezone used to interpret the requested date (default: Africa/Lagos)",
@@ -37,11 +40,20 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     store = ledger = None
     try:
+        if not args.authorization_file:
+            raise ValueError("authorization-file is required for provider collection")
+        authorization = load_provider_authorization(
+            args.authorization_file, expected_source_name="api-football"
+        )
+        now = datetime.now(timezone.utc)
+        authorization.authorize(source_name="api-football", competition="*", purpose="collection", at_utc=now)
+        authorization.authorize(source_name="api-football", competition="*", purpose="retention", at_utc=now)
         client = ApiFootballClient()
         store = CanonicalMatchStore(args.database)
         ledger = ResultsIngestionRunLedger(args.database)
         report = import_completed_fixtures(
-            client, store, args.date, timezone_name=args.timezone, run_ledger=ledger
+            client, store, args.date, timezone_name=args.timezone, run_ledger=ledger,
+            authorization=authorization,
         )
     except (ApiFootballError, OSError, ValueError) as exc:
         print(f"API-Football import failed: {exc}", file=sys.stderr)

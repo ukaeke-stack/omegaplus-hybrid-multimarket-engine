@@ -63,6 +63,7 @@ class ProviderMarketOffer:
     resource_cost: float
     # Timestamp supplied by the provider adapter from source metadata; never synthesize it.
     source_observed_at: datetime | None = None
+    competition: str | None = None
 
     def __post_init__(self) -> None:
         if self.source_observed_at is not None and (
@@ -71,6 +72,10 @@ class ProviderMarketOffer:
             or self.source_observed_at.utcoffset() is None
         ):
             raise ValueError("source_observed_at must be timezone-aware")
+        if self.competition is not None and (
+            not isinstance(self.competition, str) or not self.competition.strip()
+        ):
+            raise ValueError("competition must be None or a non-empty string")
         for name in ("provider", "external_market_id", "event_scope", "family", "period", "settlement_rules"):
             if not getattr(self, name).strip():
                 raise ValueError(f"{name} must be non-empty")

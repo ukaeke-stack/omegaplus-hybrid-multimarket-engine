@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import datetime
 import hashlib
 import json
-from typing import Iterable, Sequence
+from typing import Iterable, Mapping, Sequence
 
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.strategy.contracts import ExperimentManifest, StrategyCandidate
@@ -32,6 +32,7 @@ def run_registered_candidate_cohort(
     holdout_id: str,
     policy_version: str,
     evaluated_at_utc: datetime,
+    result_available_at_utc_by_match_id: Mapping[str, datetime],
     champion: StrategyCandidate | None = None,
     minimum_total_samples: int = 1,
     minimum_samples_per_fold: int = 1,
@@ -103,6 +104,7 @@ def run_registered_candidate_cohort(
             registry, manifest, records, windows,
             benchmark_id_map=benchmark_map,
             evaluated_at_utc=evaluated_at_utc,
+            result_available_at_utc_by_match_id=result_available_at_utc_by_match_id,
             champion=champion,
             minimum_total_samples=minimum_total_samples,
             minimum_samples_per_fold=minimum_samples_per_fold,
@@ -170,6 +172,7 @@ def generate_and_evaluate_registered_cohort(
     holdout_id: str,
     policy_version: str,
     evaluated_at_utc: datetime,
+    result_available_at_utc_by_match_id: Mapping[str, datetime],
     parent_strategy_id: str | None = None,
     strategy_families: Sequence[str] | None = None,
     parameter_overrides: dict | None = None,
@@ -222,6 +225,7 @@ def generate_and_evaluate_registered_cohort(
         policy_version=policy_version,
         benchmark_id_map=benchmark_id_map,
         evaluated_at_utc=evaluated_at_utc,
+        result_available_at_utc_by_match_id=result_available_at_utc_by_match_id,
         champion=champion,
         minimum_total_samples=minimum_total_samples,
         minimum_samples_per_fold=minimum_samples_per_fold,

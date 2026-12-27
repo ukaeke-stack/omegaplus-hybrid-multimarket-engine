@@ -1,0 +1,57 @@
+name: Football Charts historical archive acquisition audit
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - architecture/next-gen-rebuild
+    paths:
+      - "scripts/validate_football_charts_archive.py"
+      - "scripts/profile_football_charts_archive.py"
+      - ".github/workflows/football-charts-archive-audit.yml"
+      - "docs/HISTORICAL_DATA_SOURCE_REPLACEMENT_PLAN.md"
+
+permissions:
+  contents: read
+
+jobs:
+  acquire-and-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download pinned open archive from Zenodo
+        run: |
+          curl --fail --location --retry 3 --retry-delay 2 \
+            --output football_charts_matches.csv \
+            "https://zenodo.org/records/23348754/files/football_charts_matches.csv?download=1"
+
+      - name: Validate checksum, schema, timestamps and labels
+        run: |
+          python scripts/validate_football_charts_archive.py \
+            football_charts_matches.csv \
+            --report football_charts_validation.json
+
+      - name: Profile competition coverage and descriptive goal labels
+        run: |
+          python scripts/profile_football_charts_archive.py \
+            football_charts_matches.csv \
+            --report football_charts_coverage_profile.json
+
+      - name: Preserve validated source snapshot and audit report
+        uses: actions/upload-artifact@v4
+        with:
+          name: football-charts-zenodo-2026.10
+          path: |
+            football_charts_matches.csv
+            football_charts_validation.json
+            football_charts_coverage_profile.json
+          if-no-files-found: error
+          retention-days: 30

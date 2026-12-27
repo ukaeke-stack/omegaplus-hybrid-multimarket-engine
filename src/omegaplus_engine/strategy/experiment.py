@@ -18,6 +18,7 @@ def evaluate_registered_experiment(
     registry: ExperimentRegistry, manifest: ExperimentManifest,
     matches: Iterable[MatchRecord], folds: Sequence[EvaluationFold], *,
     benchmark_id_map: Mapping[str, str], evaluated_at_utc: datetime,
+    result_available_at_utc_by_match_id: Mapping[str, datetime],
     champion: StrategyCandidate | None = None, minimum_total_samples: int = 1,
     minimum_samples_per_fold: int = 1, bootstrap_iterations: int = 2000,
     confidence_level: float = 0.95, bootstrap_seed: int = 1729,
@@ -61,7 +62,8 @@ def evaluate_registered_experiment(
     if registry.get(manifest.experiment_id)["manifest"] != manifest.to_dict():
         raise ValueError("registered manifest differs from the supplied experiment")
     evidence = evaluate_rolling_origin(
-        manifest.candidate, tuple(matches), normalized_folds, champion=champion,
+        manifest.candidate, tuple(matches), normalized_folds,
+        result_available_at_utc_by_match_id=result_available_at_utc_by_match_id, champion=champion,
         minimum_total_samples=minimum_total_samples, minimum_samples_per_fold=minimum_samples_per_fold,
         bootstrap_iterations=bootstrap_iterations, confidence_level=confidence_level, bootstrap_seed=bootstrap_seed,
     )
@@ -104,6 +106,7 @@ def evaluate_registered_cohort(
     policy_version: str,
     benchmark_id_map: Mapping[str, str],
     evaluated_at_utc: datetime,
+    result_available_at_utc_by_match_id: Mapping[str, datetime],
     champion: StrategyCandidate | None = None,
     minimum_total_samples: int = 1,
     minimum_samples_per_fold: int = 1,
@@ -178,7 +181,8 @@ def evaluate_registered_cohort(
             raise ValueError("evaluation timestamp precedes experiment registration")
 
     cohort_evidence = evaluate_candidate_cohort(
-        cohort, records, normalized_folds, champion=champion,
+        cohort, records, normalized_folds,
+        result_available_at_utc_by_match_id=result_available_at_utc_by_match_id, champion=champion,
         minimum_total_samples=minimum_total_samples,
         minimum_samples_per_fold=minimum_samples_per_fold,
         bootstrap_iterations=bootstrap_iterations,
