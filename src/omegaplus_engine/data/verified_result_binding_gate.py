@@ -34,6 +34,7 @@ class VerifiedResultGateDecision:
     payload_sha256: str | None
     verified_at_utc: datetime | None
     research_eligible: bool = False
+    observed_response_received_at_utc: datetime | None = None
 
 
 class ProviderFixtureBindingRegistry:
@@ -195,19 +196,25 @@ def verify_prospective_result_binding(
         return reject("prospective_observation_cutoff_failed", binding.canonical_fixture_id,
                       verified_payload.sha256, verified_payload.verified_at_utc)
 
-    provenance_ok = False
+    selected_observation_at = None
     for row in matching_after_review:
         try:
             provenance = json.loads(row["provenance_json"])
-        except (TypeError, ValueError, KeyError):
+            observed_at = datetime.fromisoformat(
+                row["response_received_at_utc"].replace("Z", "+00:00")
+            )
+        except (TypeError, ValueError, KeyError, AttributeError):
             continue
-        if isinstance(provenance, dict) and provenance:
-            provenance_ok = True
+        if (
+            isinstance(provenance, dict) and provenance
+            and observed_at.tzinfo is not None and observed_at.utcoffset() is not None
+        ):
+            selected_observation_at = observed_at.astimezone(timezone.utc)
             break
-    if not provenance_ok:
+    if selected_observation_at is None:
         return reject("poll_provenance_missing", binding.canonical_fixture_id)
     return VerifiedResultGateDecision(
         True, "verified_result_bound_to_reviewed_fixture",
         binding.canonical_fixture_id, verified_payload.sha256,
-        verified_payload.verified_at_utc, False,
+        verified_payload.verified_at_utc, False, selected_observation_at,
     )
