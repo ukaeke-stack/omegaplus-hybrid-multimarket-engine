@@ -187,6 +187,14 @@ def verify_prospective_result_binding(
         return reject("canonical_binding_review_timestamp_invalid", binding.canonical_fixture_id)
     if matching_by_cutoff and not matching_after_review:
         return reject("canonical_binding_review_postdates_observation", binding.canonical_fixture_id)
+    cutoff = evaluate_ledger_observed_result_cutoff(
+        ledger, provider_id=provider_id,
+        provider_fixture_id=requested_provider_fixture_id, cutoff_utc=cutoff_utc,
+    )
+    if not cutoff.gate_passed or not matching_after_review:
+        return reject("prospective_observation_cutoff_failed", binding.canonical_fixture_id,
+                      verified_payload.sha256, verified_payload.verified_at_utc)
+
     provenance_ok = False
     for row in matching_after_review:
         try:
@@ -198,14 +206,6 @@ def verify_prospective_result_binding(
             break
     if not provenance_ok:
         return reject("poll_provenance_missing", binding.canonical_fixture_id)
-
-    cutoff = evaluate_ledger_observed_result_cutoff(
-        ledger, provider_id=provider_id,
-        provider_fixture_id=requested_provider_fixture_id, cutoff_utc=cutoff_utc,
-    )
-    if not cutoff.gate_passed or not matching_after_review:
-        return reject("prospective_observation_cutoff_failed", binding.canonical_fixture_id,
-                      verified_payload.sha256, verified_payload.verified_at_utc)
     return VerifiedResultGateDecision(
         True, "verified_result_bound_to_reviewed_fixture",
         binding.canonical_fixture_id, verified_payload.sha256,
