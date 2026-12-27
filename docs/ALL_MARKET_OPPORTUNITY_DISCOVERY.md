@@ -265,3 +265,22 @@ The restructuring is complete only when:
 - every published selection is immutable and independently settleable;
 - coverage, omissions, source rights, freshness and blockers are visible;
 - tests demonstrate temporal integrity, market/line correctness, settlement correctness and reproducibility.
+
+
+## 16. Implementation increment — fixture-level evaluation and search orchestration
+
+**Status:** Implemented on the architecture branch; exact-head CI rerun required after a test correction.
+
+Added:
+- `src/omegaplus_engine/markets/opportunity.py`: immutable fixture, exact market-offer and selection-forecast snapshots; timezone/chronology checks; exact offer/forecast matching; quote freshness; source authorization; validated-model and calibration gates; binary-settlement-only expected-value calculations; conservative expected value using the lower probability bound; separate probability, value and evidence-quality rankings.
+- `src/omegaplus_engine/markets/search.py`: fixture-first orchestration that joins all supplied fixture offers to exact forecast contracts without a preferred market; reports fixture and offer counts, scored/unscored offers, market-family coverage, per-fixture best candidates and separate global rankings.
+- `tests/test_market_opportunity.py` and `tests/test_market_search.py`: regression tests for exact line handling, stale prices, chronology, source rights, model/calibration gates, unsupported settlement types, ranking separation, multiple market families, unmatched offers and ambiguous forecasts.
+
+Important v1 boundary:
+- The service consumes snapshots supplied by provider adapters; it is not itself a live global fixture or bookmaker feed.
+- Binary win/loss settlement is supported for expected-value calculation. Push, half-win, half-loss, void and dead-heat contracts are rejected until a payout-vector contract is implemented.
+- Research/un-calibrated model outputs remain inspectable but cannot pass the default publication policy.
+- Provider completeness and global schedule coverage are not inferred from the supplied batch.
+- The service does not train a model, create odds, place bets or override provider rights.
+
+CI on intermediate commit `036c314e30706c01bc892acb94716019f3a5a5c0` exposed one incorrect test expectation: the test expected a selection with zero point-estimate EV and negative conservative EV to remain eligible under the default policy. The policy correctly rejected it. The test fixture was corrected to use a positive conservative edge, and stricter validation was added for boolean authorization fields, integer quote-age limits and finite EV thresholds. A fresh exact-head CI run is required before treating this increment as tested.
