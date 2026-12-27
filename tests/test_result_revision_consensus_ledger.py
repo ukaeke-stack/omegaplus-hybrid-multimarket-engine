@@ -279,7 +279,7 @@ def _ingest_provider_result_for_consensus(
         match_id="canonical-fixture-1", kickoff_utc=KICKOFF,
         competition="Premier Division", home_team=home_team, away_team="Away FC",
         home_goals=home_score, away_goals=1, source=source,
-        retrieved_at_utc=now + timedelta(seconds=1),
+        retrieved_at_utc=now,
     )
     return ingest_verified_result_observation(
         poll_ledger=polls, binding_registry=bindings,
@@ -373,3 +373,64 @@ def test_verified_sources_in_same_independence_group_do_not_create_consensus(tmp
     assert decision.status == "pending"
     assert decision.reason_code == "insufficient_independent_sources"
     assert decision.research_eligible is False
+
+
+def test_verified_ingestion_rejects_normalized_retrieval_time_not_in_poll_ledger(tmp_path):
+    from omegaplus_engine.data.result_poll_ledger import ResultPollLedger
+    from omegaplus_engine.data.verified_result_binding_gate import ProviderFixtureBindingRegistry
+    from omegaplus_engine.data.result_revision_consensus_ledger import ingest_verified_result_observation
+
+    now = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
+    polls = ResultPollLedger(tmp_path / "polls.sqlite")
+    bindings = ProviderFixtureBindingRegistry(tmp_path / "bindings.sqlite")
+    consensus = ResultRevisionConsensusLedger(tmp_path / "consensus.sqlite")
+    trust = policy()
+    provider_fixture = "provider-source-a"
+    secret = b"test-secret-for-source-a-must-be-longer-than-32-bytes"
+    body = __import__("json").dumps({
+        "fixture_id": provider_fixture,
+        "status": "completed",
+        "competition": "Premier Division",
+        "home_team": "Home FC",
+        "away_team": "Away FC",
+        "kickoff_utc": "2026-12-20T15:00:00Z",
+        "score": {"home": 2, "away": 1},
+    }, separators=(",", ":")).encode()
+    timestamp = str(int(now.timestamp()))
+    signature = hmac.new(secret, timestamp.encode() + b"." + body, hashlib.sha256).hexdigest()
+    payload = HMACResultEvidenceVerifier({("source-a", "key-1"): secret}).verify(
+        source_id="source-a", key_id="key-1", timestamp=timestamp,
+        signature_hex=signature, raw_body=body, now=now,
+    )
+    polls.append(
+        provider_id="source-a", provider_fixture_id=provider_fixture,
+        canonical_fixture_id="canonical-fixture-1",
+        request_started_at_utc=now - timedelta(seconds=2),
+        response_received_at_utc=now,
+        ledger_append_started_at_utc=now + timedelta(seconds=1),
+        source_endpoint="https://source-a.example/results", http_status=200,
+        raw_payload=body, result_state="completed",
+        provenance={"adapter": "integration-test", "schema": "v1"},
+        collection_kind="prospective",
+    )
+    bindings.review(
+        provider_id="source-a", provider_fixture_id=provider_fixture,
+        canonical_fixture_id="canonical-fixture-1", status="active",
+        reviewed_by="reviewer", reviewed_at_utc=now,
+    )
+    forged_time = now + timedelta(days=365)
+    normalized = MatchRecord(
+        match_id="canonical-fixture-1", kickoff_utc=KICKOFF,
+        competition="Premier Division", home_team="Home FC", away_team="Away FC",
+        home_goals=2, away_goals=1, source="source-a",
+        retrieved_at_utc=forged_time,
+    )
+    result = ingest_verified_result_observation(
+        poll_ledger=polls, binding_registry=bindings, consensus_ledger=consensus,
+        provider_id="source-a", provider_fixture_id=provider_fixture,
+        verified_payload=payload, cutoff_utc=now + timedelta(minutes=1),
+        record=normalized, trust_policy=trust,
+    )
+    assert result.reason_code == "normalized_retrieval_timestamp_poll_mismatch"
+    assert result.observation_receipt is None
+    assert consensus.history("canonical-fixture-1") == []
