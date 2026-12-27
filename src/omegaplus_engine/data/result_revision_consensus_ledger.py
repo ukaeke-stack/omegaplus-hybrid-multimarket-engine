@@ -78,6 +78,10 @@ class ResultRevisionConsensusLedger:
                 );
                 CREATE INDEX IF NOT EXISTS result_observations_fixture_idx
                     ON result_observations(fixture_id, policy_version, source_id, sequence);
+                CREATE TABLE IF NOT EXISTS result_trust_policy_snapshots (
+                    policy_version TEXT PRIMARY KEY,
+                    policy_fingerprint TEXT NOT NULL
+                );
                 CREATE TRIGGER IF NOT EXISTS result_observations_no_update
                     BEFORE UPDATE ON result_observations
                     BEGIN SELECT RAISE(ABORT, 'result observations are append-only'); END;
@@ -103,6 +107,36 @@ class ResultRevisionConsensusLedger:
     def _fingerprint(payload: dict[str, object]) -> str:
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
         return "sha256:" + hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _policy_fingerprint(policy: ResultSourceTrustPolicy) -> str:
+        payload = {
+            "policy_version": policy.policy_version,
+            "trusted_source_ids": sorted(policy.trusted_source_ids),
+            "minimum_independent_sources": policy.minimum_independent_sources,
+            "source_independence_groups": (
+                dict(sorted(policy.source_independence_groups.items()))
+                if policy.source_independence_groups is not None else None
+            ),
+        }
+        return ResultRevisionConsensusLedger._fingerprint(payload)
+
+    @staticmethod
+    def _ensure_policy_snapshot(db: sqlite3.Connection, policy: ResultSourceTrustPolicy) -> None:
+        fingerprint = ResultRevisionConsensusLedger._policy_fingerprint(policy)
+        existing = db.execute(
+            "SELECT policy_fingerprint FROM result_trust_policy_snapshots WHERE policy_version=?",
+            (policy.policy_version,),
+        ).fetchone()
+        if existing is not None and existing["policy_fingerprint"] != fingerprint:
+            raise ValueError(
+                "trust policy configuration changed without a policy_version increment"
+            )
+        if existing is None:
+            db.execute(
+                "INSERT INTO result_trust_policy_snapshots(policy_version,policy_fingerprint) VALUES (?,?)",
+                (policy.policy_version, fingerprint),
+            )
 
     def append(self, record: MatchRecord, policy: ResultSourceTrustPolicy) -> ResultObservationReceipt:
         if not isinstance(record, MatchRecord):
@@ -143,6 +177,7 @@ class ResultRevisionConsensusLedger:
         }
         fingerprint = self._fingerprint(payload)
         with self._lock, self._connect() as db:
+            self._ensure_policy_snapshot(db, policy)
             prior = db.execute(
                 "SELECT sequence FROM result_observations WHERE observation_fingerprint=?",
                 (fingerprint,),
@@ -191,6 +226,8 @@ class ResultRevisionConsensusLedger:
             raise TypeError("policy must be a ResultSourceTrustPolicy")
         if not isinstance(fixture_id, str) or not fixture_id.strip():
             raise ValueError("fixture_id must be non-empty")
+        with self._lock, self._connect() as db:
+            self._ensure_policy_snapshot(db, policy)
         rows = self.history(fixture_id, policy_version=policy.policy_version)
         if not rows:
             return ResultRevisionDecision(
@@ -337,7 +374,11 @@ def ingest_verified_result_observation(
     )
     if record_identity != normalized_signed_identity:
         return VerifiedObservationIngestion(gate, None, "signed_payload_fixture_identity_record_mismatch")
-    if (record.home_goals, record.away_goals) != (home_goals, away_goals):
+    if (
+        isinstance(record.home_goals, bool) or not isinstance(record.home_goals, int)
+        or isinstance(record.away_goals, bool) or not isinstance(record.away_goals, int)
+        or (record.home_goals, record.away_goals) != (home_goals, away_goals)
+    ):
         return VerifiedObservationIngestion(gate, None, "signed_payload_score_record_mismatch")
     receipt = consensus_ledger.append(record, trust_policy)
     return VerifiedObservationIngestion(gate, receipt, "verified_observation_appended")
