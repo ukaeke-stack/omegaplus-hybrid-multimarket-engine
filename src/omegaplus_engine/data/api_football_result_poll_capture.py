@@ -126,21 +126,20 @@ class ApiFootballResultPollCapture:
                 )
             prepared.append((provider_id, self._result_state(fixture, index), canonical_id))
 
-        recorded_ids: list[str] = []
+        observations: list[dict[str, object]] = []
         for provider_id, state, canonical_id in prepared:
-            recorded_at = self.clock()
-            recorded_ids.append(self.result_ledger.append(
-                provider_id="api-football",
-                provider_fixture_id=provider_id,
-                canonical_fixture_id=canonical_id,
-                request_started_at_utc=datetime.fromisoformat(response["request_started_at_utc"]),
-                response_received_at_utc=datetime.fromisoformat(response["response_received_at_utc"]),
-                ledger_recorded_at_utc=recorded_at,
-                source_endpoint=response["source_endpoint"],
-                http_status=response["http_status"],
-                raw_payload=response["raw_payload"],
-                result_state=state,
-                provenance={
+            observations.append({
+                "provider_id": "api-football",
+                "provider_fixture_id": provider_id,
+                "canonical_fixture_id": canonical_id,
+                "request_started_at_utc": datetime.fromisoformat(response["request_started_at_utc"]),
+                "response_received_at_utc": datetime.fromisoformat(response["response_received_at_utc"]),
+                "ledger_recorded_at_utc": self.clock(),
+                "source_endpoint": response["source_endpoint"],
+                "http_status": response["http_status"],
+                "raw_payload": response["raw_payload"],
+                "result_state": state,
+                "provenance": {
                     "authentication_mode": "api_key_header",
                     "authentication_header": "x-apisports-key",
                     "transport_evidence": "provider_transport_attempt_ledger",
@@ -151,6 +150,6 @@ class ApiFootballResultPollCapture:
                     "publication_time_status": "not_observed",
                     "research_eligible": "false",
                 },
-                collection_kind="prospective",
-            ))
-        return tuple(recorded_ids)
+                "collection_kind": "prospective",
+            })
+        return self.result_ledger.append_many(observations)
