@@ -59,7 +59,14 @@ def _utc(value: datetime, field: str) -> str:
 
 def _endpoint(value: str) -> None:
     from urllib.parse import urlparse
-    parsed = urlparse(value)
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("source_endpoint must be a non-empty HTTPS URL")
+    try:
+        parsed = urlparse(value)
+        # Accessing .port validates malformed and out-of-range ports.
+        _ = parsed.port
+    except ValueError as exc:
+        raise ValueError("source_endpoint must be a valid HTTPS URL") from exc
     if (
         parsed.scheme != "https"
         or not parsed.hostname
@@ -67,6 +74,7 @@ def _endpoint(value: str) -> None:
         or parsed.password is not None
         or parsed.query
         or parsed.fragment
+        or any(character.isspace() for character in value)
     ):
         raise ValueError(
             "source_endpoint must be an HTTPS endpoint URL without credentials, query or fragment"
@@ -137,8 +145,12 @@ class ResultPollLedger:
             "prospective", "historical_backfill"
         }:
             raise ValueError("collection_kind must be prospective or historical_backfill")
-        if http_status is not None and (isinstance(http_status, bool) or not 100 <= http_status <= 599):
-            raise ValueError("http_status must be between 100 and 599")
+        if http_status is not None and (
+            isinstance(http_status, bool)
+            or not isinstance(http_status, int)
+            or not 100 <= http_status <= 599
+        ):
+            raise ValueError("http_status must be an integer between 100 and 599")
         if raw_payload is not None and not isinstance(raw_payload, bytes):
             raise TypeError("raw_payload must be exact response bytes or None")
         if result_state == "poll_error":
@@ -258,7 +270,12 @@ def execute_result_poll(
         raise
     received = clock()
     recorded = clock()
-    if not isinstance(response, ResultPollResponse):
+    if not isinstance(response, ResultPollResponse) or (
+        isinstance(response.http_status, bool)
+        or not isinstance(response.http_status, int)
+        or not 100 <= response.http_status <= 599
+        or not isinstance(response.raw_payload, bytes)
+    ):
         ledger.append(
             provider_id=provider_id, provider_fixture_id=provider_fixture_id,
             canonical_fixture_id=canonical_fixture_id,
@@ -267,7 +284,7 @@ def execute_result_poll(
             http_status=None, raw_payload=None, result_state="poll_error",
             provenance=provenance, error_code="invalid_transport_response",
         )
-        raise TypeError("transport must return ResultPollResponse")
+        raise TypeError("transport must return ResultPollResponse with an integer HTTP status and exact response bytes")
     if not 200 <= response.http_status < 300:
         return ledger.append(
             provider_id=provider_id, provider_fixture_id=provider_fixture_id,
