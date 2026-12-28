@@ -8,7 +8,7 @@ A standalone, evidence-first football modelling platform. The first engineering 
 - Strict CSV ingestion with row-level validation.
 - Chronological train/validation/test splitting.
 - Automated tests for the validation split.
-- No historical dataset has been imported or independently verified yet.
+- Historical source audits exist, but no candidate dataset has passed strict point-in-time training eligibility; an audit record is not evidence that historical result availability is known.
 - No model has been trained, calibrated, or approved for live use.
 
 ## Development sequence
