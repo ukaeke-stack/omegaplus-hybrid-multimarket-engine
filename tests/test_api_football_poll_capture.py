@@ -158,3 +158,43 @@ def test_shared_capture_adapter_keeps_concurrent_response_evidence_thread_local(
     assert len(first) == len(second) == 1
     assert b'"id": 123' in first[0]["raw_payload"]
     assert b'"id": 124' in second[0]["raw_payload"]
+
+
+def test_failed_http_response_is_captured_after_retries_without_fixture_attribution(tmp_path):
+    from io import BytesIO
+    from urllib.error import HTTPError
+
+    ticks = iter([
+        BASE, BASE + timedelta(seconds=1),
+        BASE + timedelta(seconds=2), BASE + timedelta(seconds=3),
+    ])
+    calls = []
+
+    def opener(request, timeout):
+        calls.append(request.full_url)
+        raise HTTPError(
+            request.full_url, 503, "service unavailable", Message(),
+            BytesIO(b'{"error":"temporary outage"}'),
+        )
+
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    capture = ApiFootballResultPollCapture(
+        ledger, api_key="test-key", opener=opener,
+        max_retries=1, clock=lambda: next(ticks),
+    )
+    try:
+        capture.fetch_and_record_page("2026-12-28")
+    except ApiFootballError as exc:
+        assert "HTTP 503" in str(exc)
+    else:
+        raise AssertionError("final HTTP 503 must remain a provider error")
+
+    evidence = capture.last_transport_capture
+    assert len(calls) == 2
+    assert evidence is not None
+    assert evidence.http_status == 503
+    assert evidence.raw_payload == b'{"error":"temporary outage"}'
+    assert evidence.request_started_at_utc == BASE + timedelta(seconds=2)
+    assert evidence.response_received_at_utc == BASE + timedelta(seconds=3)
+    # The failed date-level request cannot be attributed to any fixture ID.
+    assert ledger.attempts("api-football", "123") == ()
