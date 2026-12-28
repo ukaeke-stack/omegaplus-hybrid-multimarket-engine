@@ -166,8 +166,24 @@ def verify_prospective_result_binding(
     ]
     if not payload_matches:
         return reject("prospective_payload_provenance_mismatch", binding.canonical_fixture_id)
+    signature_bound_matches = []
+    for row in payload_matches:
+        try:
+            provenance = json.loads(row["provenance_json"])
+        except (TypeError, ValueError, KeyError):
+            continue
+        if (
+            isinstance(provenance, dict)
+            and provenance.get("signature_key_id") == verified_payload.key_id
+            and provenance.get("signature_timestamp") == verified_payload.timestamp
+            and provenance.get("signature_sha256") == verified_payload.signature_sha256
+        ):
+            signature_bound_matches.append(row)
+    if not signature_bound_matches:
+        return reject("verified_signature_provenance_mismatch", binding.canonical_fixture_id,
+                      verified_payload.sha256, verified_payload.verified_at_utc)
     matching = [
-        row for row in payload_matches
+        row for row in signature_bound_matches
         if row.get("result_state") == payload_status
         and isinstance(row.get("http_status"), int)
         and not isinstance(row.get("http_status"), bool)
