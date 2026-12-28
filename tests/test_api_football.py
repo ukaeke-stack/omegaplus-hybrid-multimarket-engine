@@ -663,3 +663,31 @@ def test_api_football_persists_non_retryable_auth_response_once(tmp_path):
     assert rows[0]["raw_payload"] == b'{"error":"not authorized"}'
     assert rows[0]["error_code"] == "http_401"
     assert "private-api-key" not in rows[0]["provenance_json"]
+
+
+def test_api_football_distinguishes_http_body_read_failure_from_connection_failure(tmp_path):
+    base = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
+    ticks = iter([base, base + timedelta(seconds=1), base + timedelta(seconds=2)])
+
+    class BrokenBodyResponse(FakeResponse):
+        status = 200
+
+        def read(self):
+            raise TimeoutError("response body stream interrupted")
+
+    transport_ledger = ProviderTransportAttemptLedger(tmp_path / "transport.sqlite")
+    client = ApiFootballClient(
+        "private-api-key",
+        opener=lambda request, timeout: BrokenBodyResponse({}),
+        max_retries=0,
+        transport_attempt_ledger=transport_ledger,
+        transport_clock=lambda: next(ticks),
+    )
+    with pytest.raises(ApiFootballError, match="Could not read API-Football response"):
+        client.fetch_completed_fixtures("2026-12-28")
+    row = transport_ledger.recent()[0]
+    assert row["outcome"] == "response_read_error"
+    assert row["http_status"] == 200
+    assert row["response_received_at_utc"] == (base + timedelta(seconds=1)).isoformat()
+    assert row["raw_payload"] is None
+    assert row["error_code"] == "response_read_TimeoutError"
