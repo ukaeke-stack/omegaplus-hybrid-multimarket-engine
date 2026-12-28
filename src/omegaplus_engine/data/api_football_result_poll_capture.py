@@ -148,6 +148,8 @@ class ApiFootballResultPollCapture:
                     "transport_attempt_id": response["attempt_id"],
                     "payload_scope": "api_football_fixture_page",
                     "signature_status": "not_provided_by_adapter",
+                    "publication_time_status": "not_observed",
+                    "research_eligible": "false",
                 },
                 collection_kind="prospective",
             ))
