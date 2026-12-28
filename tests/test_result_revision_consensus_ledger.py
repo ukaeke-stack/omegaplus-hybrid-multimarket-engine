@@ -151,7 +151,12 @@ def test_verified_prospective_gate_is_required_before_revision_ledger_append(tmp
         ledger_append_started_at_utc=now + timedelta(seconds=1),
         source_endpoint="https://provider.example/results", http_status=200,
         raw_payload=body, result_state="completed",
-        provenance={"adapter": "test", "schema": "v1"}, collection_kind="prospective",
+        provenance={
+            "adapter": "test", "schema": "v1",
+            "signature_key_id": payload.key_id,
+            "signature_timestamp": payload.timestamp,
+            "signature_sha256": payload.signature_sha256,
+        }, collection_kind="prospective",
     )
     bindings = ProviderFixtureBindingRegistry(tmp_path / "bindings.sqlite")
     bindings.review(
@@ -270,7 +275,12 @@ def _ingest_provider_result_for_consensus(
         ledger_append_started_at_utc=now + timedelta(seconds=1),
         source_endpoint=f"https://{source}.example/results", http_status=200,
         raw_payload=body, result_state="completed",
-        provenance={"adapter": "integration-test", "schema": "v1"},
+        provenance={
+            "adapter": "integration-test", "schema": "v1",
+            "signature_key_id": payload.key_id,
+            "signature_timestamp": payload.timestamp,
+            "signature_sha256": payload.signature_sha256,
+        },
         collection_kind="prospective",
     )
     bindings.review(
