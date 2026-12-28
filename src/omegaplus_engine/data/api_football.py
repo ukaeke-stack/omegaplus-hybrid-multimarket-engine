@@ -7,17 +7,25 @@ and per-fixture team statistics through explicit endpoint methods.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from http.client import HTTPException
+from threading import local
+from hashlib import sha256
+from io import BytesIO
 import json
 import os
 import time
 import uuid
 from typing import Callable
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.data.match_store import CanonicalMatchStore
+from omegaplus_engine.data.provider_transport_attempt_ledger import (
+    ProviderTransportAttempt,
+    ProviderTransportAttemptLedger,
+)
 
 DEFAULT_BASE_URL = "https://v3.football.api-sports.io"
 COMPLETED_STATUSES = frozenset({"FT", "AET", "PEN"})
@@ -41,6 +49,8 @@ class ApiFootballClient:
         max_retries: int = 2,
         opener: Callable = urlopen,
         sleep: Callable[[float], None] = time.sleep,
+        transport_attempt_ledger: ProviderTransportAttemptLedger | None = None,
+        transport_clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     ) -> None:
         key = api_key if api_key is not None else os.getenv("APIFOOTBALL_KEY")
         if not isinstance(key, str) or not key.strip():
@@ -51,16 +61,49 @@ class ApiFootballClient:
             raise ValueError("timeout must be positive and max_retries cannot be negative")
         self._api_key = key.strip()
         self._base_url = base_url.rstrip("/")
+        if not callable(transport_clock):
+            raise TypeError("transport_clock must be callable")
         self._timeout = timeout
         self._max_retries = max_retries
         self._opener = opener
         self._sleep = sleep
+        if transport_attempt_ledger is not None and not isinstance(
+            transport_attempt_ledger, ProviderTransportAttemptLedger
+        ):
+            raise TypeError("transport_attempt_ledger must be a ProviderTransportAttemptLedger")
+        self._transport_attempt_ledger = transport_attempt_ledger
+        self._transport_clock = transport_clock
+        self._transport_local = local()
+        if transport_attempt_ledger is not None:
+            try:
+                base_parts = urlsplit(self._base_url)
+                base_hostname = base_parts.hostname
+                _ = base_parts.port
+            except ValueError as exc:
+                raise ValueError("base_url must be a valid HTTPS URL when transport capture is enabled") from exc
+            if (
+                base_parts.scheme != "https" or not base_hostname
+                or base_parts.username is not None or base_parts.password is not None
+                or base_parts.query or base_parts.fragment
+                or any(character.isspace() for character in self._base_url)
+            ):
+                raise ValueError("base_url must be a safe HTTPS URL when transport capture is enabled")
         self._last_quota: dict[str, str] = {}
 
     @property
     def last_quota(self) -> dict[str, str]:
         """Return the latest allowlisted provider quota headers, if supplied."""
         return dict(self._last_quota)
+
+    @property
+    def transport_attempt_ledger(self) -> ProviderTransportAttemptLedger | None:
+        """Return the configured request-level evidence store, if enabled."""
+        return self._transport_attempt_ledger
+
+    @property
+    def last_transport_request_id(self) -> str | None:
+        """Return this thread's most recent request ID for evidence correlation."""
+        return getattr(self._transport_local, "request_id", None)
 
     def _get_json(self, path: str, params: dict[str, str | int]) -> dict:
         url = f"{self._base_url}/{path.lstrip('/')}?{urlencode(params)}"
@@ -73,11 +116,70 @@ class ApiFootballClient:
             },
             method="GET",
         )
+        request_id = str(uuid.uuid4())
+        self._transport_local.request_id = request_id
+        parsed_url = urlsplit(url)
+        safe_endpoint = urlunsplit((
+            parsed_url.scheme, parsed_url.netloc, parsed_url.path, "", ""
+        ))
+        query_fingerprint = sha256(parsed_url.query.encode("utf-8")).hexdigest()
+
+        def record_attempt(
+            retry_index: int, started: datetime, *,
+            status: int | None = None, raw: bytes | None = None,
+            received: datetime | None = None, error_code: str | None = None,
+        ) -> None:
+            if self._transport_attempt_ledger is None:
+                return
+            recorded = self._transport_clock()
+            self._transport_attempt_ledger.append(ProviderTransportAttempt(
+                request_id=request_id,
+                retry_index=retry_index,
+                provider_id="api-football",
+                request_started_at_utc=started,
+                response_received_at_utc=received,
+                ledger_recorded_at_utc=recorded,
+                source_endpoint=safe_endpoint,
+                http_status=status,
+                raw_payload=raw,
+                error_code=error_code,
+                provenance={
+                    "request_method": "GET",
+                    "request_query_sha256": query_fingerprint,
+                    "request_query_keys": ",".join(sorted(params)),
+                    "transport_capture": "api_football_client_boundary",
+                },
+            ))
+
         for attempt in range(self._max_retries + 1):
+            started = self._transport_clock() if self._transport_attempt_ledger else None
             try:
                 with self._opener(request, timeout=self._timeout) as response:
                     status = getattr(response, "status", 200)
-                    raw = response.read()
+                    try:
+                        raw = response.read()
+                    except (URLError, OSError, HTTPException) as read_exc:
+                        if self._transport_attempt_ledger:
+                            received = self._transport_clock()
+                            record_attempt(
+                                attempt, started, status=status, raw=None,
+                                received=received,
+                                error_code=f"response_read_{type(read_exc).__name__}",
+                            )
+                        if attempt < self._max_retries:
+                            self._sleep(min(2 ** attempt, 8))
+                            continue
+                        raise ApiFootballError(
+                            "Could not read API-Football response after retrying.",
+                            status_code=status,
+                        ) from None
+                    received = self._transport_clock() if self._transport_attempt_ledger else None
+                    if self._transport_attempt_ledger:
+                        record_attempt(
+                            attempt, started, status=status, raw=raw,
+                            received=received,
+                            error_code=f"http_{status}" if status >= 400 else None,
+                        )
                     headers = getattr(response, "headers", None)
                     allowed_quota_headers = (
                         "x-ratelimit-requests-limit",
@@ -110,6 +212,24 @@ class ApiFootballClient:
                 return payload
             except HTTPError as exc:
                 code = exc.code
+                if self._transport_attempt_ledger:
+                    try:
+                        body = exc.read()
+                    except (URLError, OSError, HTTPException) as read_exc:
+                        received = self._transport_clock()
+                        record_attempt(
+                            attempt, started, status=code, raw=None,
+                            received=received,
+                            error_code=f"response_read_{type(read_exc).__name__}",
+                        )
+                    else:
+                        received = self._transport_clock()
+                        record_attempt(
+                            attempt, started, status=code, raw=body,
+                            received=received, error_code=f"http_{code}",
+                        )
+                        # Preserve the body for any downstream HTTPError handling.
+                        exc.fp = BytesIO(body)
                 if code in (401, 403):
                     raise ApiFootballError(
                         f"API-Football authentication/permission failed (HTTP {code}); verify the key and subscription.",
@@ -130,9 +250,13 @@ class ApiFootballClient:
                     f"API-Football request failed with HTTP {code}.",
                     status_code=code,
                 ) from None
-            except (URLError, OSError):
+            except (URLError, OSError) as exc:
                 # urlopen may raise socket.timeout, ConnectionResetError, or other
                 # OSError subclasses directly rather than wrapping them in URLError.
+                if self._transport_attempt_ledger:
+                    record_attempt(
+                        attempt, started, error_code=type(exc).__name__
+                    )
                 if attempt < self._max_retries:
                     self._sleep(min(2 ** attempt, 8))
                     continue

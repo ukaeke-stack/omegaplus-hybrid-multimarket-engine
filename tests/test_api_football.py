@@ -1,5 +1,6 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
+import hashlib
 from urllib.error import HTTPError
 from io import BytesIO
 
@@ -13,6 +14,7 @@ from omegaplus_engine.data.api_football import (
     fixture_to_record,
 )
 from omegaplus_engine.data.match_store import CanonicalMatchStore
+from omegaplus_engine.data.provider_transport_attempt_ledger import ProviderTransportAttemptLedger
 
 
 NOW = datetime(2026, 12, 18, 20, tzinfo=timezone.utc)
@@ -528,3 +530,189 @@ def test_http_provider_errors_retain_status_code_for_retry_policy(status_code):
     assert error.value.status_code == status_code
     assert "private body" not in str(error.value)
     assert "private-key" not in str(error.value)
+
+
+def test_api_football_persists_each_http_retry_without_storing_query_or_key(tmp_path):
+    from email.message import Message
+
+    base = datetime(2026, 12, 28, 8, 0, tzinfo=timezone.utc)
+    ticks = iter([base, base + timedelta(seconds=1), base + timedelta(seconds=2),
+                  base + timedelta(seconds=3), base + timedelta(seconds=4),
+                  base + timedelta(seconds=5)])
+    calls = []
+
+    def opener(request, timeout):
+        calls.append(request)
+        if len(calls) == 1:
+            raise HTTPError(
+                request.full_url, 503, "temporary failure", Message(),
+                BytesIO(b'{"error":"retry"}'),
+            )
+        return FakeResponse({
+            "errors": [], "response": [],
+            "paging": {"current": 1, "total": 1},
+        })
+
+    transport_ledger = ProviderTransportAttemptLedger(tmp_path / "transport.sqlite")
+    client = ApiFootballClient(
+        "private-api-key", opener=opener, sleep=lambda _: None, max_retries=1,
+        transport_attempt_ledger=transport_ledger,
+        transport_clock=lambda: next(ticks),
+    )
+    assert client.fetch_completed_fixtures("2026-12-28") == []
+    rows = sorted(transport_ledger.recent(), key=lambda row: row["retry_index"])
+    assert len(rows) == 2
+    assert [row["retry_index"] for row in rows] == [0, 1]
+    assert [row["http_status"] for row in rows] == [503, 200]
+    assert [row["raw_payload"] for row in rows] == [
+        b'{"error":"retry"}',
+        b'{"errors": [], "response": [], "paging": {"current": 1, "total": 1}}',
+    ]
+    assert rows[0]["request_id"] == rows[1]["request_id"]
+    assert all(row["source_endpoint"] == "https://v3.football.api-sports.io/fixtures" for row in rows)
+    assert all("private-api-key" not in row["provenance_json"] for row in rows)
+    assert all("2026-12-28" not in row["provenance_json"] for row in rows)
+    assert all(len(row["provenance_json"]) > 0 for row in rows)
+
+
+def test_api_football_persists_connection_failure_then_success(tmp_path):
+    base = datetime(2026, 12, 28, 9, 0, tzinfo=timezone.utc)
+    ticks = iter([base, base + timedelta(seconds=1), base + timedelta(seconds=2),
+                  base + timedelta(seconds=3), base + timedelta(seconds=4)])
+    calls = []
+
+    def opener(request, timeout):
+        calls.append(request)
+        if len(calls) == 1:
+            raise TimeoutError("private socket detail")
+        return FakeResponse({
+            "errors": [], "response": [],
+            "paging": {"current": 1, "total": 1},
+        })
+
+    transport_ledger = ProviderTransportAttemptLedger(tmp_path / "transport.sqlite")
+    client = ApiFootballClient(
+        "private-api-key", opener=opener, sleep=lambda _: None, max_retries=1,
+        transport_attempt_ledger=transport_ledger,
+        transport_clock=lambda: next(ticks),
+    )
+    assert client.fetch_completed_fixtures("2026-12-28") == []
+    rows = sorted(transport_ledger.recent(), key=lambda row: row["retry_index"])
+    assert len(rows) == 2
+    assert [row["retry_index"] for row in rows] == [0, 1]
+    assert [row["outcome"] for row in rows] == ["transport_error", "http_response"]
+    assert rows[0]["error_code"] == "TimeoutError"
+    assert rows[0]["http_status"] is None
+    assert rows[0]["response_received_at_utc"] is None
+    assert rows[0]["raw_payload"] is None
+    assert rows[1]["http_status"] == 200
+    assert "private socket detail" not in rows[0]["provenance_json"]
+
+
+def test_api_football_persists_empty_204_response_as_real_http_evidence(tmp_path):
+    base = datetime(2026, 12, 28, 10, 0, tzinfo=timezone.utc)
+    ticks = iter([base, base + timedelta(seconds=1), base + timedelta(seconds=2)])
+
+    class NoContentResponse(FakeResponse):
+        status = 204
+
+        def read(self):
+            return b""
+
+    transport_ledger = ProviderTransportAttemptLedger(tmp_path / "transport.sqlite")
+    client = ApiFootballClient(
+        "private-api-key",
+        opener=lambda request, timeout: NoContentResponse({}),
+        transport_attempt_ledger=transport_ledger,
+        transport_clock=lambda: next(ticks),
+    )
+    assert client.fetch_completed_fixtures("2026-12-28") == []
+    row = transport_ledger.recent()[0]
+    assert row["outcome"] == "http_response"
+    assert row["http_status"] == 204
+    assert row["raw_payload"] == b""
+    assert row["raw_payload_sha256"] == hashlib.sha256(b"").hexdigest()
+
+
+def test_api_football_persists_non_retryable_auth_response_once(tmp_path):
+    from email.message import Message
+
+    base = datetime(2026, 12, 28, 11, 0, tzinfo=timezone.utc)
+    ticks = iter([base, base + timedelta(seconds=1), base + timedelta(seconds=2)])
+    calls = []
+
+    def opener(request, timeout):
+        calls.append(request)
+        raise HTTPError(
+            request.full_url, 401, "unauthorized", Message(),
+            BytesIO(b'{"error":"not authorized"}'),
+        )
+
+    transport_ledger = ProviderTransportAttemptLedger(tmp_path / "transport.sqlite")
+    client = ApiFootballClient(
+        "private-api-key", opener=opener, max_retries=2,
+        transport_attempt_ledger=transport_ledger,
+        transport_clock=lambda: next(ticks),
+    )
+    with pytest.raises(ApiFootballError, match="HTTP 401"):
+        client.fetch_completed_fixtures("2026-12-28")
+    rows = transport_ledger.recent()
+    assert len(calls) == len(rows) == 1
+    assert rows[0]["retry_index"] == 0
+    assert rows[0]["http_status"] == 401
+    assert rows[0]["raw_payload"] == b'{"error":"not authorized"}'
+    assert rows[0]["error_code"] == "http_401"
+    assert "private-api-key" not in rows[0]["provenance_json"]
+
+
+def test_api_football_distinguishes_http_body_read_failure_from_connection_failure(tmp_path):
+    base = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
+    ticks = iter([base, base + timedelta(seconds=1), base + timedelta(seconds=2)])
+
+    class BrokenBodyResponse(FakeResponse):
+        status = 200
+
+        def read(self):
+            raise TimeoutError("response body stream interrupted")
+
+    transport_ledger = ProviderTransportAttemptLedger(tmp_path / "transport.sqlite")
+    client = ApiFootballClient(
+        "private-api-key",
+        opener=lambda request, timeout: BrokenBodyResponse({}),
+        max_retries=0,
+        transport_attempt_ledger=transport_ledger,
+        transport_clock=lambda: next(ticks),
+    )
+    with pytest.raises(ApiFootballError, match="Could not read API-Football response"):
+        client.fetch_completed_fixtures("2026-12-28")
+    row = transport_ledger.recent()[0]
+    assert row["outcome"] == "response_read_error"
+    assert row["http_status"] == 200
+    assert row["response_received_at_utc"] == (base + timedelta(seconds=1)).isoformat()
+    assert row["raw_payload"] is None
+    assert row["error_code"] == "response_read_TimeoutError"
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "http://provider.example/v3",
+        "https://user:pass@provider.example/v3",
+        "https://provider.example/v3?token=secret",
+        "https://[::1/v3",
+    ],
+)
+def test_transport_capture_rejects_unsafe_base_url_before_request(tmp_path, base_url):
+    transport_ledger = ProviderTransportAttemptLedger(tmp_path / "transport.sqlite")
+    called = []
+
+    def opener(request, timeout):
+        called.append(request)
+        raise AssertionError("unsafe base URL must be rejected before network access")
+
+    with pytest.raises(ValueError, match="base_url"):
+        ApiFootballClient(
+            "private-api-key", base_url=base_url, opener=opener,
+            transport_attempt_ledger=transport_ledger,
+        )
+    assert called == []

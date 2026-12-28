@@ -13,7 +13,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Mapping
+from typing import Callable, Mapping, Sequence
 
 
 _SCHEMA_VERSION = 1
@@ -101,6 +101,7 @@ class ResultPollLedger:
         http_status: int | None, raw_payload: bytes | None, result_state: str,
         provenance: Mapping[str, str], collection_kind: str = "prospective",
         error_code: str | None = None, poll_id: str | None = None,
+        _connection: sqlite3.Connection | None = None,
     ) -> str:
         for value, field in ((provider_id, "provider_id"),
                              (provider_fixture_id, "provider_fixture_id")):
@@ -151,22 +152,45 @@ class ResultPollLedger:
             uuid.UUID(identifier)
         except (ValueError, TypeError, AttributeError) as exc:
             raise ValueError("poll_id must be a UUID") from exc
-        with self._connect() as db:
-            db.execute(
-                """INSERT INTO result_poll_attempts (
-                    poll_id, schema_version, provider_id, provider_fixture_id,
-                    canonical_fixture_id, request_started_at_utc,
-                    response_received_at_utc, ledger_recorded_at_utc,
-                    source_endpoint, http_status, raw_payload_sha256, raw_payload,
-                    result_state, provenance_json, collection_kind, error_code
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (identifier, _SCHEMA_VERSION, provider_id, provider_fixture_id,
-                 canonical_fixture_id, started, received, recorded, source_endpoint,
-                 http_status, digest, sqlite3.Binary(payload) if payload is not None else None,
-                 result_state, json.dumps(dict(provenance), sort_keys=True, separators=(",", ":")),
-                 collection_kind, error_code),
-            )
+        parameters = (
+            identifier, _SCHEMA_VERSION, provider_id, provider_fixture_id,
+            canonical_fixture_id, started, received, recorded, source_endpoint,
+            http_status, digest, sqlite3.Binary(payload) if payload is not None else None,
+            result_state, json.dumps(dict(provenance), sort_keys=True, separators=(",", ":")),
+            collection_kind, error_code,
+        )
+        statement = """INSERT INTO result_poll_attempts (
+            poll_id, schema_version, provider_id, provider_fixture_id,
+            canonical_fixture_id, request_started_at_utc,
+            response_received_at_utc, ledger_recorded_at_utc,
+            source_endpoint, http_status, raw_payload_sha256, raw_payload,
+            result_state, provenance_json, collection_kind, error_code
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
+        if _connection is None:
+            with self._connect() as db:
+                db.execute(statement, parameters)
+        else:
+            _connection.execute(statement, parameters)
         return identifier
+
+    def append_many(
+        self, observations: Sequence[Mapping[str, object]]
+    ) -> tuple[str, ...]:
+        """Append a page's fixture observations atomically or write none."""
+        if not isinstance(observations, Sequence) or isinstance(observations, (str, bytes)):
+            raise TypeError("observations must be a sequence of keyword-argument mappings")
+        if not observations:
+            return ()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            identifiers = tuple(
+                self.append(**dict(observation), _connection=db)
+                for observation in observations
+                if isinstance(observation, Mapping)
+            )
+            if len(identifiers) != len(observations):
+                raise TypeError("each observation must be a mapping")
+        return identifiers
 
     def availability_interval(
         self, provider_id: str, provider_fixture_id: str

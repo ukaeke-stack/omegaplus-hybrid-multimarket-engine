@@ -8,7 +8,7 @@ A standalone, evidence-first football modelling platform. The first engineering 
 - Strict CSV ingestion with row-level validation.
 - Chronological train/validation/test splitting.
 - Automated tests for the validation split.
-- No historical dataset has been imported or independently verified yet.
+- Historical source audits exist, but no candidate dataset has passed strict point-in-time training eligibility; an audit record is not evidence that historical result availability is known.
 - No model has been trained, calibrated, or approved for live use.
 
 ## Development sequence
@@ -51,4 +51,4 @@ Timestamps must be ISO-8601 and include a timezone. Scores must be non-negative 
 - Do not silently fill missing results, odds, lineups, or team identities.
 - Store credentials in deployment secrets, never in Git.
 
-See [the architecture and validation plan](docs/ENGINE_ARCHITECTURE.md), the [multimarket catalogue and release gates](docs/MULTIMARKET_CATALOG_AND_GATES.md), and the [market definitions in code](src/omegaplus_engine/markets/catalog.py).
+See [the architecture and validation plan](docs/ENGINE_ARCHITECTURE.md), the [multimarket catalogue and release gates](docs/MULTIMARKET_CATALOG_AND_GATES.md), the [API-Football transport evidence guide](docs/API_FOOTBALL_TRANSPORT_EVIDENCE.md), and the [market definitions in code](src/omegaplus_engine/markets/catalog.py).
