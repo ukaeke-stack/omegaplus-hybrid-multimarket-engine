@@ -439,3 +439,21 @@ def test_transport_clock_rejects_non_datetime_values(tmp_path, clock_value):
             clock=lambda: clock_value, provenance=PROVENANCE,
         )
     assert ledger.attempts("provider-a", "fixture-a") == ()
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    ["https://[::1/api/fixtures", "https://provider.example:99999/api"],
+)
+def test_endpoint_rejects_malformed_authority_syntax(tmp_path, endpoint):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    with pytest.raises(ValueError, match="source_endpoint"):
+        ledger.append(
+            provider_id="provider-a", provider_fixture_id="fixture-a",
+            canonical_fixture_id=None, request_started_at_utc=BASE,
+            response_received_at_utc=BASE + timedelta(seconds=1),
+            ledger_recorded_at_utc=BASE + timedelta(seconds=2),
+            source_endpoint=endpoint, http_status=200, raw_payload=b"{}",
+            result_state="unknown", provenance=PROVENANCE,
+        )
+    assert ledger.attempts("provider-a", "fixture-a") == ()
