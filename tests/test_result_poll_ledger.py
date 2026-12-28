@@ -283,3 +283,26 @@ def test_invalid_enum_and_canonical_id_types_fail_with_value_error(tmp_path, fie
     with pytest.raises(ValueError):
         ledger.append(**values)
     assert ledger.attempts("provider-a", "fixture-a") == ()
+
+
+@pytest.mark.parametrize("poll_id", ["", "   ", 123, True, []])
+def test_explicit_malformed_poll_id_is_rejected_instead_of_replaced(tmp_path, poll_id):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    with pytest.raises(ValueError, match="poll_id"):
+        ledger.append(
+            provider_id="provider-a", provider_fixture_id="fixture-a",
+            canonical_fixture_id=None, request_started_at_utc=BASE,
+            response_received_at_utc=BASE + timedelta(seconds=1),
+            ledger_recorded_at_utc=BASE + timedelta(seconds=2),
+            source_endpoint=ENDPOINT, http_status=200, raw_payload=b"{}",
+            result_state="unknown", provenance=PROVENANCE, poll_id=poll_id,
+        )
+    assert ledger.attempts("provider-a", "fixture-a") == ()
+
+
+def test_omitted_poll_id_still_generates_a_valid_uuid(tmp_path):
+    import uuid
+
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    poll_id = append(ledger, state="unknown", minute=0)
+    assert str(uuid.UUID(poll_id)) == poll_id
