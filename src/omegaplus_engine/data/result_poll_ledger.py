@@ -120,9 +120,13 @@ class ResultPollLedger:
                 raise ValueError("response receipt cannot precede request start")
             if response_received_at_utc.astimezone(timezone.utc) > ledger_recorded_at_utc.astimezone(timezone.utc):
                 raise ValueError("ledger recording cannot precede response receipt")
-        if result_state not in _STATES and result_state != "poll_error":
+        if not isinstance(result_state, str) or (
+            result_state not in _STATES and result_state != "poll_error"
+        ):
             raise ValueError("unsupported result_state")
-        if collection_kind not in {"prospective", "historical_backfill"}:
+        if not isinstance(collection_kind, str) or collection_kind not in {
+            "prospective", "historical_backfill"
+        }:
             raise ValueError("collection_kind must be prospective or historical_backfill")
         if http_status is not None and (isinstance(http_status, bool) or not 100 <= http_status <= 599):
             raise ValueError("http_status must be between 100 and 599")
@@ -137,8 +141,10 @@ class ResultPollLedger:
                 raise ValueError("HTTP failures require a response receipt timestamp")
         elif error_code is not None or http_status is None or not 200 <= http_status < 300 or not raw_payload:
             raise ValueError("successful observations require a 2xx status and non-empty raw payload")
-        if canonical_fixture_id is not None and not canonical_fixture_id.strip():
-            raise ValueError("canonical_fixture_id must be non-empty when supplied")
+        if canonical_fixture_id is not None and (
+            not isinstance(canonical_fixture_id, str) or not canonical_fixture_id.strip()
+        ):
+            raise ValueError("canonical_fixture_id must be a non-empty string when supplied")
         if not isinstance(provenance, Mapping) or any(
             not isinstance(k, str) or not isinstance(v, str) or not k.strip()
             for k, v in provenance.items()
