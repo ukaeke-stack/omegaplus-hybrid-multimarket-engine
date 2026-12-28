@@ -126,3 +126,21 @@ def test_successful_http_response_requires_exact_bytes_and_receipt_time(tmp_path
     with pytest.raises(ValueError, match="response_received_at_utc"):
         ledger.append(attempt(response_received_at_utc=None))
     assert ledger.attempts(REQUEST_ID) == ()
+
+
+def test_retry_indexes_must_be_appended_in_sequence(tmp_path):
+    ledger = ProviderTransportAttemptLedger(tmp_path / "transport.sqlite")
+    with pytest.raises(ValueError, match="next sequential index"):
+        ledger.append(attempt(retry_index=1))
+    assert ledger.attempts(REQUEST_ID) == ()
+    ledger.append(attempt(retry_index=0))
+    with pytest.raises(ValueError, match="next sequential index"):
+        ledger.append(attempt(retry_index=2))
+    assert [row["retry_index"] for row in ledger.attempts(REQUEST_ID)] == [0]
+
+
+def test_explicit_empty_attempt_id_is_not_replaced(tmp_path):
+    ledger = ProviderTransportAttemptLedger(tmp_path / "transport.sqlite")
+    with pytest.raises(ValueError, match="attempt_id"):
+        ledger.append(attempt(attempt_id=""))
+    assert ledger.attempts(REQUEST_ID) == ()
