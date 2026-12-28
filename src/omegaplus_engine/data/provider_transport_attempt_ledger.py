@@ -216,3 +216,16 @@ class ProviderTransportAttemptLedger:
                 (identifier,),
             ).fetchall()
         return tuple(dict(row) for row in rows)
+
+    def recent(self, limit: int = 100) -> tuple[dict, ...]:
+        """Return the newest request attempts for operational diagnostics."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise ValueError("limit must be an integer between 1 and 1000")
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT * FROM provider_transport_attempts
+                   ORDER BY ledger_recorded_at_utc DESC, request_id, retry_index
+                   LIMIT ?""",
+                (limit,),
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
