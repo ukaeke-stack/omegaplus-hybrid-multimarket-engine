@@ -227,6 +227,22 @@ def test_signed_result_state_must_match_successful_poll_state(tmp_path):
         source_id=PROVIDER, key_id="key-1", timestamp=timestamp,
         signature_hex=signature, raw_body=altered, now=NOW,
     )
+    with ledger._connect() as db:
+        db.execute("DROP TRIGGER result_poll_no_update")
+        db.execute(
+            "UPDATE result_poll_attempts SET raw_payload=?, raw_payload_sha256=?, provenance_json=? "
+            "WHERE provider_id=? AND provider_fixture_id=?",
+            (
+                altered, hashlib.sha256(altered).hexdigest(),
+                json.dumps({
+                    "adapter": "fixture-test", "schema": "v1",
+                    "signature_key_id": payload.key_id,
+                    "signature_timestamp": payload.timestamp,
+                    "signature_sha256": payload.signature_sha256,
+                }, sort_keys=True, separators=(",", ":")),
+                PROVIDER, FIXTURE,
+            ),
+        )
 
     decision = run(ledger, registry, payload=payload)
 
