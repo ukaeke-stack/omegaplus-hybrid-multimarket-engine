@@ -175,3 +175,39 @@ def test_capture_requires_shared_transport_ledger(tmp_path):
     client = ApiFootballClient("test-api-key", transport_attempt_ledger=transport)
     with pytest.raises(ValueError, match="supplied transport_attempt_ledger"):
         ApiFootballResultPollCapture(client, other, results)
+
+
+def test_shared_capture_isolates_concurrent_page_request_evidence(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from urllib.parse import parse_qs, urlsplit
+
+    barrier = Barrier(2)
+    transport = ProviderTransportAttemptLedger(tmp_path / "transport.sqlite")
+    results = ResultPollLedger(tmp_path / "results.sqlite")
+
+    def opener(request, timeout):
+        requested_date = parse_qs(urlsplit(request.full_url).query)["date"][0]
+        fixture_id = 123 if requested_date == "2026-12-28" else 124
+        raw = body_for([fixture(fixture_id, "FT")])
+        barrier.wait(timeout=5)
+        return FakeResponse(raw)
+
+    client = ApiFootballClient(
+        "test-api-key", opener=opener, transport_attempt_ledger=transport
+    )
+    capture = ApiFootballResultPollCapture(client, transport, results)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [
+            pool.submit(capture.fetch_and_record_page, "2026-12-28"),
+            pool.submit(capture.fetch_and_record_page, "2026-12-29"),
+        ]
+        results_by_call = [future.result(timeout=10) for future in futures]
+
+    assert all(len(ids) == 1 for ids in results_by_call)
+    first = results.attempts("api-football", "123")
+    second = results.attempts("api-football", "124")
+    assert len(first) == len(second) == 1
+    assert b'"id": 123' in first[0]["raw_payload"]
+    assert b'"id": 124' in second[0]["raw_payload"]
+    assert first[0]["provenance_json"] != second[0]["provenance_json"]
