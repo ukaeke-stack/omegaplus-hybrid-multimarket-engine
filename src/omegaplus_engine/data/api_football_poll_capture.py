@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from typing import Callable
 from urllib.request import Request, urlopen
 
-from omegaplus_engine.data.api_football import ApiFootballClient
+from omegaplus_engine.data.api_football import ApiFootballClient, ApiFootballError
 from omegaplus_engine.data.result_poll_ledger import ResultPollLedger
 
 
@@ -115,24 +115,50 @@ class ApiFootballResultPollCapture:
         if capture is None:
             raise RuntimeError("API-Football response was not captured at the transport boundary")
 
-        recorded: list[str] = []
-        for fixture in fixtures:
-            try:
-                fixture_id = fixture["fixture"]["id"]
-                status = fixture["fixture"]["status"]["short"]
-            except (KeyError, TypeError):
-                continue
-            if isinstance(fixture_id, bool) or not isinstance(fixture_id, int) or fixture_id <= 0:
-                continue
+        # Validate the complete page before writing any fixture rows. Silently
+        # skipping malformed entries would turn a partial page into an apparently
+        # successful evidence capture and could hide provider schema drift.
+        prepared: list[tuple[str, str, str | None]] = []
+        seen_fixture_ids: set[str] = set()
+        for index, fixture in enumerate(fixtures):
+            if not isinstance(fixture, dict):
+                raise ApiFootballError(
+                    f"API-Football fixture page contains a malformed entry at index {index}."
+                )
+            fixture_data = fixture.get("fixture")
+            if not isinstance(fixture_data, dict):
+                raise ApiFootballError(
+                    f"API-Football fixture page has no valid fixture object at index {index}."
+                )
+            fixture_id = fixture_data.get("id")
+            if (
+                isinstance(fixture_id, bool)
+                or not isinstance(fixture_id, int)
+                or fixture_id <= 0
+            ):
+                raise ApiFootballError(
+                    f"API-Football fixture page has an invalid fixture ID at index {index}."
+                )
+            provider_fixture_id = str(fixture_id)
+            if provider_fixture_id in seen_fixture_ids:
+                raise ApiFootballError(
+                    "API-Football fixture page contains a duplicate fixture ID."
+                )
+            seen_fixture_ids.add(provider_fixture_id)
+            status_data = fixture_data.get("status")
+            status = status_data.get("short") if isinstance(status_data, dict) else None
             if not isinstance(status, str) or not status.strip():
                 state = "unknown"
             else:
                 state = "completed" if status.strip() in {"FT", "AET", "PEN"} else "not_settled"
-            provider_fixture_id = str(fixture_id)
             canonical_id = (
                 canonical_fixture_id(provider_fixture_id)
                 if canonical_fixture_id is not None else None
             )
+            prepared.append((provider_fixture_id, state, canonical_id))
+
+        recorded: list[str] = []
+        for provider_fixture_id, state, canonical_id in prepared:
             recorded.append(self.ledger.append(
                 provider_id="api-football",
                 provider_fixture_id=provider_fixture_id,
