@@ -60,8 +60,17 @@ def _utc(value: datetime, field: str) -> str:
 def _endpoint(value: str) -> None:
     from urllib.parse import urlparse
     parsed = urlparse(value)
-    if parsed.scheme != "https" or not parsed.netloc:
-        raise ValueError("source_endpoint must be an HTTPS URL")
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError(
+            "source_endpoint must be an HTTPS endpoint URL without credentials, query or fragment"
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,8 +142,8 @@ class ResultPollLedger:
         if raw_payload is not None and not isinstance(raw_payload, bytes):
             raise TypeError("raw_payload must be exact response bytes or None")
         if result_state == "poll_error":
-            if not error_code:
-                raise ValueError("failed polls require an error_code")
+            if not isinstance(error_code, str) or not error_code.strip():
+                raise ValueError("failed polls require a non-empty string error_code")
             if http_status is None and (raw_payload is not None or response_received_at_utc is not None):
                 raise ValueError("transport failures cannot claim a response receipt or payload")
             if http_status is not None and response_received_at_utc is None:
