@@ -6,9 +6,11 @@ authentication mode and never labels the response as HMAC-signed.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from io import BytesIO
 from datetime import datetime, timezone
 from threading import local
 from typing import Callable
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from omegaplus_engine.data.api_football import ApiFootballClient, ApiFootballError
@@ -89,7 +91,24 @@ class ApiFootballResultPollCapture:
 
         def capturing_opener(request: Request, *, timeout: float):
             started = self.clock()
-            response = opener(request, timeout=timeout)
+            try:
+                response = opener(request, timeout=timeout)
+            except HTTPError as exc:
+                # HTTPError is still a real HTTP response. Preserve its exact
+                # body/status as transport evidence while leaving the exception
+                # readable to ApiFootballClient's retry and status policy.
+                body = exc.read()
+                received = self.clock()
+                if isinstance(body, bytes):
+                    self._set_capture(CapturedHttpResponse(
+                        request_started_at_utc=started,
+                        response_received_at_utc=received,
+                        source_endpoint=request.full_url,
+                        http_status=exc.code,
+                        raw_payload=body,
+                    ))
+                    exc.fp = BytesIO(body)
+                raise
             return _CapturingResponse(
                 response, started, request.full_url, self._set_capture, self.clock
             )
@@ -101,6 +120,16 @@ class ApiFootballResultPollCapture:
 
     def _set_capture(self, capture: CapturedHttpResponse) -> None:
         self._capture_local.capture = capture
+
+    @property
+    def last_transport_capture(self) -> CapturedHttpResponse | None:
+        """Return the last HTTP response observed by this calling thread.
+
+        This includes non-2xx HTTPError responses, but not connection failures
+        that produced no HTTP response. It is diagnostic evidence only; failed
+        date/page requests are not assigned to individual fixtures.
+        """
+        return getattr(self._capture_local, "capture", None)
 
     def fetch_and_record_page(
         self,
