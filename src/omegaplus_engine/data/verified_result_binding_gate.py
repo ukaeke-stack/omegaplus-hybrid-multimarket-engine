@@ -154,16 +154,28 @@ def verify_prospective_result_binding(
         return reject("canonical_binding_not_reviewed", binding.canonical_fixture_id)
 
     attempts = ledger.attempts(provider_id, requested_provider_fixture_id)
-    matching = [
+    payload_status = payload_document.get("status")
+    if payload_status not in {"completed", "corrected"}:
+        return reject("signed_payload_result_state_invalid", binding.canonical_fixture_id)
+    payload_matches = [
         row for row in attempts
         if row.get("collection_kind") == "prospective"
-        and row.get("result_state") == "completed"
         and row.get("canonical_fixture_id") == binding.canonical_fixture_id
         and row.get("raw_payload_sha256") == verified_payload.sha256
         and row.get("raw_payload") == verified_payload.raw_body
     ]
-    if not matching:
+    if not payload_matches:
         return reject("prospective_payload_provenance_mismatch", binding.canonical_fixture_id)
+    matching = [
+        row for row in payload_matches
+        if row.get("result_state") == payload_status
+        and isinstance(row.get("http_status"), int)
+        and not isinstance(row.get("http_status"), bool)
+        and 200 <= row["http_status"] <= 299
+    ]
+    if not matching:
+        return reject("signed_payload_poll_state_mismatch", binding.canonical_fixture_id,
+                      verified_payload.sha256, verified_payload.verified_at_utc)
     cutoff_time = cutoff_utc.astimezone(timezone.utc)
     try:
         reviewed_at = datetime.fromisoformat(
