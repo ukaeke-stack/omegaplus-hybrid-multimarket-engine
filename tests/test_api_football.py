@@ -606,3 +606,59 @@ def test_api_football_persists_connection_failure_then_success(tmp_path):
     assert rows[0]["raw_payload"] is None
     assert rows[1]["http_status"] == 200
     assert "private socket detail" not in rows[0]["provenance_json"]
+
+
+def test_api_football_persists_empty_204_response_as_real_http_evidence(tmp_path):
+    base = datetime(2026, 12, 28, 10, 0, tzinfo=timezone.utc)
+    ticks = iter([base, base + timedelta(seconds=1), base + timedelta(seconds=2)])
+
+    class NoContentResponse(FakeResponse):
+        status = 204
+
+        def read(self):
+            return b""
+
+    transport_ledger = ProviderTransportAttemptLedger(tmp_path / "transport.sqlite")
+    client = ApiFootballClient(
+        "private-api-key",
+        opener=lambda request, timeout: NoContentResponse({}),
+        transport_attempt_ledger=transport_ledger,
+        transport_clock=lambda: next(ticks),
+    )
+    assert client.fetch_completed_fixtures("2026-12-28") == []
+    row = transport_ledger.recent()[0]
+    assert row["outcome"] == "http_response"
+    assert row["http_status"] == 204
+    assert row["raw_payload"] == b""
+    assert row["raw_payload_sha256"] == hashlib.sha256(b"").hexdigest()
+
+
+def test_api_football_persists_non_retryable_auth_response_once(tmp_path):
+    from email.message import Message
+
+    base = datetime(2026, 12, 28, 11, 0, tzinfo=timezone.utc)
+    ticks = iter([base, base + timedelta(seconds=1), base + timedelta(seconds=2)])
+    calls = []
+
+    def opener(request, timeout):
+        calls.append(request)
+        raise HTTPError(
+            request.full_url, 401, "unauthorized", Message(),
+            BytesIO(b'{"error":"not authorized"}'),
+        )
+
+    transport_ledger = ProviderTransportAttemptLedger(tmp_path / "transport.sqlite")
+    client = ApiFootballClient(
+        "private-api-key", opener=opener, max_retries=2,
+        transport_attempt_ledger=transport_ledger,
+        transport_clock=lambda: next(ticks),
+    )
+    with pytest.raises(ApiFootballError, match="HTTP 401"):
+        client.fetch_completed_fixtures("2026-12-28")
+    rows = transport_ledger.recent()
+    assert len(calls) == len(rows) == 1
+    assert rows[0]["retry_index"] == 0
+    assert rows[0]["http_status"] == 401
+    assert rows[0]["raw_payload"] == b'{"error":"not authorized"}'
+    assert rows[0]["error_code"] == "http_401"
+    assert "private-api-key" not in rows[0]["provenance_json"]
