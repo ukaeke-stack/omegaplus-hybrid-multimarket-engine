@@ -34,6 +34,7 @@ class VerifiedResultGateDecision:
     payload_sha256: str | None
     verified_at_utc: datetime | None
     research_eligible: bool = False
+    observed_response_received_at_utc: datetime | None = None
 
 
 class ProviderFixtureBindingRegistry:
@@ -153,44 +154,95 @@ def verify_prospective_result_binding(
         return reject("canonical_binding_not_reviewed", binding.canonical_fixture_id)
 
     attempts = ledger.attempts(provider_id, requested_provider_fixture_id)
-    matching = [
+    payload_status = payload_document.get("status")
+    if payload_status not in {"completed", "corrected"}:
+        return reject("signed_payload_result_state_invalid", binding.canonical_fixture_id)
+    payload_matches = [
         row for row in attempts
         if row.get("collection_kind") == "prospective"
-        and row.get("result_state") == "completed"
         and row.get("canonical_fixture_id") == binding.canonical_fixture_id
         and row.get("raw_payload_sha256") == verified_payload.sha256
         and row.get("raw_payload") == verified_payload.raw_body
     ]
-    if not matching:
+    if not payload_matches:
         return reject("prospective_payload_provenance_mismatch", binding.canonical_fixture_id)
-    cutoff_time = cutoff_utc.astimezone(timezone.utc)
-    matching_by_cutoff = [
-        row for row in matching
-        if datetime.fromisoformat(
-            row["response_received_at_utc"].replace("Z", "+00:00")
-        ).astimezone(timezone.utc) <= cutoff_time
-    ]
-    provenance_ok = False
-    for row in matching:
+    signature_bound_matches = []
+    for row in payload_matches:
         try:
             provenance = json.loads(row["provenance_json"])
         except (TypeError, ValueError, KeyError):
             continue
-        if isinstance(provenance, dict) and provenance:
-            provenance_ok = True
-            break
-    if not provenance_ok:
-        return reject("poll_provenance_missing", binding.canonical_fixture_id)
-
+        if (
+            isinstance(provenance, dict)
+            and provenance.get("signature_key_id") == verified_payload.key_id
+            and provenance.get("signature_timestamp") == verified_payload.timestamp
+            and provenance.get("signature_sha256") == verified_payload.signature_sha256
+        ):
+            signature_bound_matches.append(row)
+    if not signature_bound_matches:
+        return reject("verified_signature_provenance_mismatch", binding.canonical_fixture_id,
+                      verified_payload.sha256, verified_payload.verified_at_utc)
+    matching = [
+        row for row in signature_bound_matches
+        if row.get("result_state") == payload_status
+        and isinstance(row.get("http_status"), int)
+        and not isinstance(row.get("http_status"), bool)
+        and 200 <= row["http_status"] <= 299
+    ]
+    if not matching:
+        return reject("signed_payload_poll_state_mismatch", binding.canonical_fixture_id,
+                      verified_payload.sha256, verified_payload.verified_at_utc)
+    cutoff_time = cutoff_utc.astimezone(timezone.utc)
+    try:
+        reviewed_at = datetime.fromisoformat(
+            binding.reviewed_at_utc.replace("Z", "+00:00")
+        )
+        if reviewed_at.tzinfo is None or reviewed_at.utcoffset() is None:
+            raise ValueError("binding review timestamp must be timezone-aware")
+        reviewed_at = reviewed_at.astimezone(timezone.utc)
+        matching_by_cutoff = [
+            row for row in matching
+            if datetime.fromisoformat(
+                row["response_received_at_utc"].replace("Z", "+00:00")
+            ).astimezone(timezone.utc) <= cutoff_time
+        ]
+        matching_after_review = [
+            row for row in matching_by_cutoff
+            if datetime.fromisoformat(
+                row["response_received_at_utc"].replace("Z", "+00:00")
+            ).astimezone(timezone.utc) >= reviewed_at
+        ]
+    except (TypeError, ValueError, AttributeError):
+        return reject("canonical_binding_review_timestamp_invalid", binding.canonical_fixture_id)
+    if matching_by_cutoff and not matching_after_review:
+        return reject("canonical_binding_review_postdates_observation", binding.canonical_fixture_id)
     cutoff = evaluate_ledger_observed_result_cutoff(
         ledger, provider_id=provider_id,
         provider_fixture_id=requested_provider_fixture_id, cutoff_utc=cutoff_utc,
     )
-    if not cutoff.gate_passed or not matching_by_cutoff:
+    if not cutoff.gate_passed or not matching_after_review:
         return reject("prospective_observation_cutoff_failed", binding.canonical_fixture_id,
                       verified_payload.sha256, verified_payload.verified_at_utc)
+
+    selected_observation_at = None
+    for row in matching_after_review:
+        try:
+            provenance = json.loads(row["provenance_json"])
+            observed_at = datetime.fromisoformat(
+                row["response_received_at_utc"].replace("Z", "+00:00")
+            )
+        except (TypeError, ValueError, KeyError, AttributeError):
+            continue
+        if (
+            isinstance(provenance, dict) and provenance
+            and observed_at.tzinfo is not None and observed_at.utcoffset() is not None
+        ):
+            selected_observation_at = observed_at.astimezone(timezone.utc)
+            break
+    if selected_observation_at is None:
+        return reject("poll_provenance_missing", binding.canonical_fixture_id)
     return VerifiedResultGateDecision(
         True, "verified_result_bound_to_reviewed_fixture",
         binding.canonical_fixture_id, verified_payload.sha256,
-        verified_payload.verified_at_utc, False,
+        verified_payload.verified_at_utc, False, selected_observation_at,
     )

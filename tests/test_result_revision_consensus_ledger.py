@@ -1,8 +1,11 @@
 from datetime import datetime, timedelta, timezone
+import hashlib
+import hmac
 
 import pytest
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.result_evidence import HMACResultEvidenceVerifier
 from omegaplus_engine.data.results_verification import ResultSourceTrustPolicy
 from omegaplus_engine.data.result_revision_consensus_ledger import ResultRevisionConsensusLedger
 
@@ -148,7 +151,12 @@ def test_verified_prospective_gate_is_required_before_revision_ledger_append(tmp
         ledger_append_started_at_utc=now + timedelta(seconds=1),
         source_endpoint="https://provider.example/results", http_status=200,
         raw_payload=body, result_state="completed",
-        provenance={"adapter": "test", "schema": "v1"}, collection_kind="prospective",
+        provenance={
+            "adapter": "test", "schema": "v1",
+            "signature_key_id": payload.key_id,
+            "signature_timestamp": payload.timestamp,
+            "signature_sha256": payload.signature_sha256,
+        }, collection_kind="prospective",
     )
     bindings = ProviderFixtureBindingRegistry(tmp_path / "bindings.sqlite")
     bindings.review(
@@ -267,7 +275,12 @@ def _ingest_provider_result_for_consensus(
         ledger_append_started_at_utc=now + timedelta(seconds=1),
         source_endpoint=f"https://{source}.example/results", http_status=200,
         raw_payload=body, result_state="completed",
-        provenance={"adapter": "integration-test", "schema": "v1"},
+        provenance={
+            "adapter": "integration-test", "schema": "v1",
+            "signature_key_id": payload.key_id,
+            "signature_timestamp": payload.timestamp,
+            "signature_sha256": payload.signature_sha256,
+        },
         collection_kind="prospective",
     )
     bindings.review(
@@ -279,7 +292,7 @@ def _ingest_provider_result_for_consensus(
         match_id="canonical-fixture-1", kickoff_utc=KICKOFF,
         competition="Premier Division", home_team=home_team, away_team="Away FC",
         home_goals=home_score, away_goals=1, source=source,
-        retrieved_at_utc=now + timedelta(seconds=1),
+        retrieved_at_utc=now,
     )
     return ingest_verified_result_observation(
         poll_ledger=polls, binding_registry=bindings,
@@ -373,3 +386,100 @@ def test_verified_sources_in_same_independence_group_do_not_create_consensus(tmp
     assert decision.status == "pending"
     assert decision.reason_code == "insufficient_independent_sources"
     assert decision.research_eligible is False
+
+
+def test_verified_ingestion_rejects_normalized_retrieval_time_not_in_poll_ledger(tmp_path):
+    from omegaplus_engine.data.result_poll_ledger import ResultPollLedger
+    from omegaplus_engine.data.verified_result_binding_gate import ProviderFixtureBindingRegistry
+    from omegaplus_engine.data.result_revision_consensus_ledger import ingest_verified_result_observation
+
+    now = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
+    polls = ResultPollLedger(tmp_path / "polls.sqlite")
+    bindings = ProviderFixtureBindingRegistry(tmp_path / "bindings.sqlite")
+    consensus = ResultRevisionConsensusLedger(tmp_path / "consensus.sqlite")
+    trust = policy()
+    provider_fixture = "provider-source-a"
+    secret = b"test-secret-for-source-a-must-be-longer-than-32-bytes"
+    body = __import__("json").dumps({
+        "fixture_id": provider_fixture,
+        "status": "completed",
+        "competition": "Premier Division",
+        "home_team": "Home FC",
+        "away_team": "Away FC",
+        "kickoff_utc": "2026-12-20T15:00:00Z",
+        "score": {"home": 2, "away": 1},
+    }, separators=(",", ":")).encode()
+    timestamp = str(int(now.timestamp()))
+    signature = hmac.new(secret, timestamp.encode() + b"." + body, hashlib.sha256).hexdigest()
+    payload = HMACResultEvidenceVerifier({("source-a", "key-1"): secret}).verify(
+        source_id="source-a", key_id="key-1", timestamp=timestamp,
+        signature_hex=signature, raw_body=body, now=now,
+    )
+    polls.append(
+        provider_id="source-a", provider_fixture_id=provider_fixture,
+        canonical_fixture_id="canonical-fixture-1",
+        request_started_at_utc=now - timedelta(seconds=2),
+        response_received_at_utc=now,
+        ledger_append_started_at_utc=now + timedelta(seconds=1),
+        source_endpoint="https://source-a.example/results", http_status=200,
+        raw_payload=body, result_state="completed",
+        provenance={
+            "adapter": "integration-test", "schema": "v1",
+            "signature_key_id": payload.key_id,
+            "signature_timestamp": payload.timestamp,
+            "signature_sha256": payload.signature_sha256,
+        },
+        collection_kind="prospective",
+    )
+    bindings.review(
+        provider_id="source-a", provider_fixture_id=provider_fixture,
+        canonical_fixture_id="canonical-fixture-1", status="active",
+        reviewed_by="reviewer", reviewed_at_utc=now,
+    )
+    forged_time = now + timedelta(days=365)
+    normalized = MatchRecord(
+        match_id="canonical-fixture-1", kickoff_utc=KICKOFF,
+        competition="Premier Division", home_team="Home FC", away_team="Away FC",
+        home_goals=2, away_goals=1, source="source-a",
+        retrieved_at_utc=forged_time,
+    )
+    result = ingest_verified_result_observation(
+        poll_ledger=polls, binding_registry=bindings, consensus_ledger=consensus,
+        provider_id="source-a", provider_fixture_id=provider_fixture,
+        verified_payload=payload, cutoff_utc=now + timedelta(minutes=1),
+        record=normalized, trust_policy=trust,
+    )
+    assert result.reason_code == "normalized_retrieval_timestamp_poll_mismatch"
+    assert result.observation_receipt is None
+    assert consensus.history("canonical-fixture-1") == []
+
+
+def test_late_arriving_older_source_observation_does_not_supersede_newer_revision(tmp_path):
+    ledger = ResultRevisionConsensusLedger(tmp_path / "results.sqlite")
+    trust = policy()
+    newer_time = KICKOFF + timedelta(hours=5)
+    older_time = KICKOFF + timedelta(hours=4)
+    ledger.append(record("source-a", home=3, away=1, retrieved=newer_time), trust)
+    ledger.append(record("source-a", home=1, away=0, retrieved=older_time), trust)
+    ledger.append(record("source-b", home=3, away=1, retrieved=newer_time), trust)
+
+    decision = ledger.evaluate("canonical-fixture-1", trust)
+
+    assert decision.status == "consensus"
+    assert decision.score == (3, 1)
+    assert decision.reason_code == "independent_sources_agree"
+
+
+def test_distinct_source_revisions_with_same_latest_timestamp_fail_closed(tmp_path):
+    ledger = ResultRevisionConsensusLedger(tmp_path / "results.sqlite")
+    trust = policy()
+    observed_at = KICKOFF + timedelta(hours=5)
+    ledger.append(record("source-a", home=2, away=1, retrieved=observed_at), trust)
+    ledger.append(record("source-a", home=3, away=1, retrieved=observed_at), trust)
+    ledger.append(record("source-b", home=2, away=1, retrieved=observed_at), trust)
+
+    decision = ledger.evaluate("canonical-fixture-1", trust)
+
+    assert decision.status == "conflict"
+    assert decision.reason_code == "source_revision_timestamp_conflict"
+    assert decision.score is None

@@ -233,9 +233,25 @@ class ResultRevisionConsensusLedger:
             return ResultRevisionDecision(
                 "pending", "no_observations", fixture_id, (), None, None, policy.policy_version
             )
-        latest: dict[str, dict[str, object]] = {}
+        by_source: dict[str, list[dict[str, object]]] = {}
         for row in rows:
-            latest[str(row["source_id"])] = row
+            by_source.setdefault(str(row["source_id"]), []).append(row)
+        latest: dict[str, dict[str, object]] = {}
+        for source_id, observations in by_source.items():
+            newest_timestamp = max(str(row["retrieved_at_utc"]) for row in observations)
+            newest = [
+                row for row in observations
+                if str(row["retrieved_at_utc"]) == newest_timestamp
+            ]
+            # Multiple distinct revisions claiming the same latest observation
+            # time have no defensible ordering. Do not break the tie by insert
+            # sequence: delayed ingestion order is not source revision order.
+            if len({str(row["observation_fingerprint"]) for row in newest}) > 1:
+                return ResultRevisionDecision(
+                    "conflict", "source_revision_timestamp_conflict", fixture_id,
+                    tuple(sorted(by_source)), None, None, policy.policy_version,
+                )
+            latest[source_id] = newest[0]
         current = list(latest.values())
         sources = tuple(sorted(latest))
         groups = {str(row["independence_group"]) for row in current}
@@ -341,6 +357,17 @@ def ingest_verified_result_observation(
         return VerifiedObservationIngestion(gate, None, "normalized_match_record_invalid")
     if record.match_id != gate.canonical_fixture_id:
         return VerifiedObservationIngestion(gate, None, "canonical_fixture_record_mismatch")
+    try:
+        normalized_retrieved_at = _utc(record.retrieved_at_utc, "retrieved_at_utc")
+    except (TypeError, ValueError):
+        return VerifiedObservationIngestion(gate, None, "normalized_retrieval_timestamp_invalid")
+    if (
+        gate.observed_response_received_at_utc is None
+        or normalized_retrieved_at != gate.observed_response_received_at_utc
+    ):
+        return VerifiedObservationIngestion(
+            gate, None, "normalized_retrieval_timestamp_poll_mismatch"
+        )
     if record.source != provider_id:
         return VerifiedObservationIngestion(gate, None, "provider_source_record_mismatch")
     # A signed provider fixture ID alone does not authenticate the normalized

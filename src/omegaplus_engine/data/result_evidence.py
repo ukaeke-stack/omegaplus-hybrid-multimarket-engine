@@ -20,6 +20,7 @@ class VerifiedResultPayload:
     timestamp: str
     raw_body: bytes
     sha256: str
+    signature_sha256: str
     verified_at_utc: datetime
     verification_method: str = "hmac-sha256"
 
@@ -104,5 +105,6 @@ class HMACResultEvidenceVerifier:
             timestamp=timestamp,
             raw_body=raw_body,
             sha256=hashlib.sha256(raw_body).hexdigest(),
+            signature_sha256=hashlib.sha256(supplied).hexdigest(),
             verified_at_utc=current,
         )
