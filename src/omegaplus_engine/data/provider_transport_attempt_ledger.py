@@ -119,7 +119,10 @@ class ProviderTransportAttemptLedger:
         if not isinstance(attempt, ProviderTransportAttempt):
             raise TypeError("attempt must be a ProviderTransportAttempt")
         request_id = _uuid(attempt.request_id, "request_id")
-        attempt_id = _uuid(attempt.attempt_id, "attempt_id") if attempt.attempt_id else str(uuid.uuid4())
+        attempt_id = (
+            _uuid(attempt.attempt_id, "attempt_id")
+            if attempt.attempt_id is not None else str(uuid.uuid4())
+        )
         if isinstance(attempt.retry_index, bool) or not isinstance(attempt.retry_index, int) or attempt.retry_index < 0:
             raise ValueError("retry_index must be a non-negative integer")
         if not isinstance(attempt.provider_id, str) or not attempt.provider_id.strip():
@@ -175,6 +178,18 @@ class ProviderTransportAttemptLedger:
         digest = hashlib.sha256(payload).hexdigest() if payload is not None else None
         provenance_json = json.dumps(dict(provenance), sort_keys=True, separators=(",", ":"))
         with self._connect() as db:
+            # Serialize sequence validation and insertion so concurrent writers
+            # cannot create duplicate or out-of-order retry indexes.
+            db.execute("BEGIN IMMEDIATE")
+            previous = db.execute(
+                "SELECT MAX(retry_index) FROM provider_transport_attempts WHERE request_id=?",
+                (request_id,),
+            ).fetchone()[0]
+            expected_index = 0 if previous is None else previous + 1
+            if attempt.retry_index != expected_index:
+                raise ValueError(
+                    f"retry_index must be the next sequential index ({expected_index})"
+                )
             db.execute(
                 """INSERT INTO provider_transport_attempts (
                     attempt_id, request_id, retry_index, provider_id,
