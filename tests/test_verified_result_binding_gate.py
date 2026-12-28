@@ -214,7 +214,7 @@ def test_provenance_must_belong_to_cutoff_eligible_observation(tmp_path):
     )
     decision = run(ledger, registry, cutoff=NOW + timedelta(seconds=1))
     assert not decision.gate_passed
-    assert decision.reason_code == "poll_provenance_missing"
+    assert decision.reason_code == "verified_signature_provenance_mismatch"
 
 
 
