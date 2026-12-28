@@ -60,6 +60,8 @@ class ApiFootballClient:
             raise ValueError("timeout must be positive and max_retries cannot be negative")
         self._api_key = key.strip()
         self._base_url = base_url.rstrip("/")
+        if not callable(transport_clock):
+            raise TypeError("transport_clock must be callable")
         self._timeout = timeout
         self._max_retries = max_retries
         self._opener = opener
@@ -70,6 +72,20 @@ class ApiFootballClient:
             raise TypeError("transport_attempt_ledger must be a ProviderTransportAttemptLedger")
         self._transport_attempt_ledger = transport_attempt_ledger
         self._transport_clock = transport_clock
+        if transport_attempt_ledger is not None:
+            try:
+                base_parts = urlsplit(self._base_url)
+                base_hostname = base_parts.hostname
+                _ = base_parts.port
+            except ValueError as exc:
+                raise ValueError("base_url must be a valid HTTPS URL when transport capture is enabled") from exc
+            if (
+                base_parts.scheme != "https" or not base_hostname
+                or base_parts.username is not None or base_parts.password is not None
+                or base_parts.query or base_parts.fragment
+                or any(character.isspace() for character in self._base_url)
+            ):
+                raise ValueError("base_url must be a safe HTTPS URL when transport capture is enabled")
         self._last_quota: dict[str, str] = {}
 
     @property
