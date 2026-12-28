@@ -65,13 +65,15 @@ def _endpoint(value: str) -> None:
         raise ValueError("source_endpoint must be a non-empty HTTPS URL")
     try:
         parsed = urlparse(value)
-        # Accessing .port validates malformed and out-of-range ports.
+        # Accessing hostname and port validates malformed authority syntax,
+        # including unmatched IPv6 brackets and out-of-range ports.
+        hostname = parsed.hostname
         _ = parsed.port
     except ValueError as exc:
         raise ValueError("source_endpoint must be a valid HTTPS URL") from exc
     if (
         parsed.scheme != "https"
-        or not parsed.hostname
+        or not hostname
         or parsed.username is not None
         or parsed.password is not None
         or parsed.query
