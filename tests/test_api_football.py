@@ -691,3 +691,28 @@ def test_api_football_distinguishes_http_body_read_failure_from_connection_failu
     assert row["response_received_at_utc"] == (base + timedelta(seconds=1)).isoformat()
     assert row["raw_payload"] is None
     assert row["error_code"] == "response_read_TimeoutError"
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "http://provider.example/v3",
+        "https://user:pass@provider.example/v3",
+        "https://provider.example/v3?token=secret",
+        "https://[::1/v3",
+    ],
+)
+def test_transport_capture_rejects_unsafe_base_url_before_request(tmp_path, base_url):
+    transport_ledger = ProviderTransportAttemptLedger(tmp_path / "transport.sqlite")
+    called = []
+
+    def opener(request, timeout):
+        called.append(request)
+        raise AssertionError("unsafe base URL must be rejected before network access")
+
+    with pytest.raises(ValueError, match="base_url"):
+        ApiFootballClient(
+            "private-api-key", base_url=base_url, opener=opener,
+            transport_attempt_ledger=transport_ledger,
+        )
+    assert called == []
