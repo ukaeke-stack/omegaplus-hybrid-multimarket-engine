@@ -37,6 +37,8 @@ class ApiFootballResultPollCapture:
     ) -> None:
         if not isinstance(client, ApiFootballClient):
             raise TypeError("client must be an ApiFootballClient")
+        if not isinstance(transport_ledger, ProviderTransportAttemptLedger):
+            raise TypeError("transport_ledger must be a ProviderTransportAttemptLedger")
         if client.transport_attempt_ledger is not transport_ledger:
             raise ValueError("client must use the supplied transport_attempt_ledger")
         if not isinstance(result_ledger, ResultPollLedger):
