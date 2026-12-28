@@ -155,6 +155,12 @@ class ApiFootballResultPollCapture:
                 canonical_fixture_id(provider_fixture_id)
                 if canonical_fixture_id is not None else None
             )
+            if canonical_id is not None and (
+                not isinstance(canonical_id, str) or not canonical_id.strip()
+            ):
+                raise ApiFootballError(
+                    f"API-Football fixture page resolved an invalid canonical fixture ID at index {index}."
+                )
             prepared.append((provider_fixture_id, state, canonical_id))
 
         recorded: list[str] = []
