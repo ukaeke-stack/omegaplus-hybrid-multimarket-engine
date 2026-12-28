@@ -78,7 +78,7 @@ def test_append_only_and_duplicate_retry_index_are_enforced(tmp_path):
     path = tmp_path / "transport.sqlite"
     ledger = ProviderTransportAttemptLedger(path)
     ledger.append(attempt())
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(ValueError, match="next sequential index"):
         ledger.append(attempt(attempt_id=str(uuid.uuid4())))
     with sqlite3.connect(path) as db:
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
