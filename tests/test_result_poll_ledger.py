@@ -255,3 +255,31 @@ def test_unrecognized_provider_state_is_preserved_as_unknown(tmp_path, provider_
     assert row["raw_payload"] == raw
     assert row["provenance_json"].find("unrecognized_provider_state_to_unknown") >= 0
     assert ledger.availability_interval("provider-a", "fixture-a").first_completed_at_utc is None
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("canonical_fixture_id", 123),
+        ("canonical_fixture_id", True),
+        ("canonical_fixture_id", ""),
+        ("result_state", []),
+        ("result_state", {}),
+        ("collection_kind", []),
+        ("collection_kind", {}),
+    ],
+)
+def test_invalid_enum_and_canonical_id_types_fail_with_value_error(tmp_path, field, value):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    values = dict(
+        provider_id="provider-a", provider_fixture_id="fixture-a",
+        canonical_fixture_id=None, request_started_at_utc=BASE,
+        response_received_at_utc=BASE + timedelta(seconds=1),
+        ledger_recorded_at_utc=BASE + timedelta(seconds=2),
+        source_endpoint=ENDPOINT, http_status=200, raw_payload=b"{}",
+        result_state="unknown", provenance=PROVENANCE,
+    )
+    values[field] = value
+    with pytest.raises(ValueError):
+        ledger.append(**values)
+    assert ledger.attempts("provider-a", "fixture-a") == ()
