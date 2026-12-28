@@ -120,3 +120,41 @@ def test_invalid_later_canonical_mapping_rejects_page_before_any_ledger_writes(t
         raise AssertionError("invalid canonical mapping must reject the complete page")
     assert ledger.attempts("api-football", "123") == ()
     assert ledger.attempts("api-football", "124") == ()
+
+
+def test_shared_capture_adapter_keeps_concurrent_response_evidence_thread_local(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    import json
+
+    barrier = Barrier(2)
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+
+    def opener(request, timeout):
+        from urllib.parse import parse_qs, urlparse
+        requested_date = parse_qs(urlparse(request.full_url).query)["date"][0]
+        fixture_id = 123 if requested_date == "2026-12-28" else 124
+        body = json.dumps({
+            "errors": [],
+            "response": [{"fixture": {"id": fixture_id, "status": {"short": "FT"}}}],
+            "paging": {"current": 1, "total": 1},
+        }).encode()
+        barrier.wait(timeout=5)
+        return FakeResponse(body)
+
+    capture = ApiFootballResultPollCapture(
+        ledger, api_key="test-key", opener=opener
+    )
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [
+            pool.submit(capture.fetch_and_record_page, "2026-12-28"),
+            pool.submit(capture.fetch_and_record_page, "2026-12-29"),
+        ]
+        results = [future.result(timeout=10) for future in futures]
+
+    assert all(len(result) == 1 for result in results)
+    first = ledger.attempts("api-football", "123")
+    second = ledger.attempts("api-football", "124")
+    assert len(first) == len(second) == 1
+    assert b'"id": 123' in first[0]["raw_payload"]
+    assert b'"id": 124' in second[0]["raw_payload"]
