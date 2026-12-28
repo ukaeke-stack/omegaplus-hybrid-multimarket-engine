@@ -39,7 +39,12 @@ def setup(tmp_path, *, binding_status="active", completed_at=NOW, provenance=Non
         ledger_append_started_at_utc=completed_at + timedelta(seconds=1),
         source_endpoint="https://provider.example/results", http_status=200,
         raw_payload=BODY, result_state="completed",
-        provenance=provenance if provenance is not None else {"adapter": "fixture-test", "schema": "v1"},
+        provenance=provenance if provenance is not None else {
+            "adapter": "fixture-test", "schema": "v1",
+            "signature_key_id": signed_payload().key_id,
+            "signature_timestamp": signed_payload().timestamp,
+            "signature_sha256": signed_payload().signature_sha256,
+        },
         collection_kind="prospective",
     )
     registry = ProviderFixtureBindingRegistry(tmp_path / "bindings.sqlite")
@@ -227,3 +232,29 @@ def test_signed_result_state_must_match_successful_poll_state(tmp_path):
 
     assert not decision.gate_passed
     assert decision.reason_code == "signed_payload_poll_state_mismatch"
+
+
+
+def test_verified_payload_signature_must_be_bound_to_same_poll_provenance(tmp_path):
+    ledger, registry = setup(tmp_path)
+    altered = b'{"fixture_id":"provider-fixture-1","status":"completed","score":{"home":3,"away":1}}'
+    timestamp = str(int(NOW.timestamp()))
+    signature = hmac.new(SECRET, timestamp.encode() + b"." + altered, hashlib.sha256).hexdigest()
+    payload = HMACResultEvidenceVerifier({(PROVIDER, "key-1"): SECRET}).verify(
+        source_id=PROVIDER, key_id="key-1", timestamp=timestamp,
+        signature_hex=signature, raw_body=altered, now=NOW,
+    )
+    # The gate must reject a valid signature envelope that was not captured
+    # alongside this exact poll response, even if provider identity matches.
+    with ledger._connect() as db:
+        db.execute("DROP TRIGGER result_poll_no_update")
+        db.execute(
+            "UPDATE result_poll_attempts SET raw_payload=?, raw_payload_sha256=? "
+            "WHERE provider_id=? AND provider_fixture_id=?",
+            (altered, hashlib.sha256(altered).hexdigest(), PROVIDER, FIXTURE),
+        )
+
+    decision = run(ledger, registry, payload=payload)
+
+    assert not decision.gate_passed
+    assert decision.reason_code == "verified_signature_provenance_mismatch"
