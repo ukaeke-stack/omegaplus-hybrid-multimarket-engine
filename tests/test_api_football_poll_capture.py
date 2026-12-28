@@ -1,9 +1,9 @@
 from datetime import datetime, timedelta, timezone
 from email.message import Message
-from io import BytesIO
 from urllib.request import Request
 
 from omegaplus_engine.data.result_poll_ledger import ResultPollLedger
+from omegaplus_engine.data.api_football import ApiFootballError
 from omegaplus_engine.data.api_football_poll_capture import ApiFootballResultPollCapture
 
 
@@ -57,8 +57,8 @@ def test_api_football_page_is_captured_and_each_fixture_is_bound_to_exact_bytes(
     assert "hmac" not in completed["provenance_json"].lower()
 
 
-def test_invalid_fixture_entries_are_not_given_invented_ids(tmp_path):
-    body = b'{"errors":[],"response":[{"fixture":{"id":false,"status":{"short":"FT"}}}],"paging":{"current":1,"total":1}}'
+def test_invalid_fixture_id_rejects_entire_page_without_partial_ledger_writes(tmp_path):
+    body = b'{"errors":[],"response":[{"fixture":{"id":123,"status":{"short":"FT"}}},{"fixture":{"id":false,"status":{"short":"FT"}}}],"paging":{"current":1,"total":1}}'
     ticks = iter([BASE, BASE + timedelta(seconds=1)])
     ledger = ResultPollLedger(tmp_path / "polls.sqlite")
     capture = ApiFootballResultPollCapture(
@@ -67,4 +67,29 @@ def test_invalid_fixture_entries_are_not_given_invented_ids(tmp_path):
         opener=lambda request, timeout: FakeResponse(body),
         clock=lambda: next(ticks),
     )
-    assert capture.fetch_and_record_page("2026-12-28") == ()
+    try:
+        capture.fetch_and_record_page("2026-12-28")
+    except ApiFootballError as exc:
+        assert "invalid fixture ID" in str(exc)
+    else:
+        raise AssertionError("malformed fixture ID must reject the complete page")
+    assert ledger.attempts("api-football", "123") == []
+
+
+def test_duplicate_fixture_ids_reject_entire_page_without_partial_ledger_writes(tmp_path):
+    body = b'{"errors":[],"response":[{"fixture":{"id":123,"status":{"short":"FT"}}},{"fixture":{"id":123,"status":{"short":"AET"}}}],"paging":{"current":1,"total":1}}'
+    ticks = iter([BASE, BASE + timedelta(seconds=1)])
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    capture = ApiFootballResultPollCapture(
+        ledger,
+        api_key="test-key",
+        opener=lambda request, timeout: FakeResponse(body),
+        clock=lambda: next(ticks),
+    )
+    try:
+        capture.fetch_and_record_page("2026-12-28")
+    except ApiFootballError as exc:
+        assert "duplicate fixture ID" in str(exc)
+    else:
+        raise AssertionError("duplicate fixture IDs must reject the complete page")
+    assert ledger.attempts("api-football", "123") == []
