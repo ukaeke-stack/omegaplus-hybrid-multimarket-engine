@@ -52,6 +52,8 @@ END;
 
 
 def _utc(value: datetime, field: str) -> str:
+    if not isinstance(value, datetime):
+        raise ValueError(f"{field} must be a timezone-aware datetime")
     if value.tzinfo is None or value.utcoffset() is None:
         raise ValueError(f"{field} must be timezone-aware")
     return value.astimezone(timezone.utc).isoformat()
@@ -251,14 +253,16 @@ def execute_result_poll(
     re-raised after the failure record is durable.
     """
     started = clock()
-    if started.tzinfo is None or started.utcoffset() is None:
-        raise ValueError("request clock must return timezone-aware timestamps")
+    if not isinstance(started, datetime) or started.tzinfo is None or started.utcoffset() is None:
+        raise ValueError("request clock must return timezone-aware datetime values")
     try:
         response = transport()
     except Exception as exc:
         # A transport exception means no HTTP response was received. Record only
         # when the failed attempt was durably entered in the ledger.
         recorded = clock()
+        if not isinstance(recorded, datetime) or recorded.tzinfo is None or recorded.utcoffset() is None:
+            raise ValueError("request clock must return timezone-aware datetime values")
         ledger.append(
             provider_id=provider_id, provider_fixture_id=provider_fixture_id,
             canonical_fixture_id=canonical_fixture_id,
@@ -270,6 +274,11 @@ def execute_result_poll(
         raise
     received = clock()
     recorded = clock()
+    if any(
+        not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None
+        for value in (received, recorded)
+    ):
+        raise ValueError("request clock must return timezone-aware datetime values")
     if not isinstance(response, ResultPollResponse) or (
         isinstance(response.http_status, bool)
         or not isinstance(response.http_status, int)
