@@ -120,7 +120,7 @@ def test_connection_error_requires_error_code(tmp_path):
 
 def test_successful_http_response_requires_exact_bytes_and_receipt_time(tmp_path):
     ledger = ProviderTransportAttemptLedger(tmp_path / "transport.sqlite")
-    with pytest.raises(ValueError, match="exact response bytes"):
+    with pytest.raises(ValueError, match="response_read_error code"):
         ledger.append(attempt(raw_payload=None))
     assert ledger.attempts(REQUEST_ID) == ()
     with pytest.raises(ValueError, match="response_received_at_utc"):
