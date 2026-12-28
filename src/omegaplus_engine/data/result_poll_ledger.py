@@ -152,7 +152,11 @@ class ResultPollLedger:
             raise ValueError("provenance must be a string-to-string mapping")
         payload = raw_payload
         digest = hashlib.sha256(payload).hexdigest() if payload is not None else None
-        identifier = poll_id or str(uuid.uuid4())
+        if poll_id is not None and (
+            not isinstance(poll_id, str) or not poll_id.strip()
+        ):
+            raise ValueError("poll_id must be a non-empty UUID string when supplied")
+        identifier = poll_id if poll_id is not None else str(uuid.uuid4())
         try:
             uuid.UUID(identifier)
         except (ValueError, TypeError, AttributeError) as exc:
