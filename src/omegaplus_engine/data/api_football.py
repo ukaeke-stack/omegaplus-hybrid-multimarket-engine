@@ -72,6 +72,7 @@ class ApiFootballClient:
             raise TypeError("transport_attempt_ledger must be a ProviderTransportAttemptLedger")
         self._transport_attempt_ledger = transport_attempt_ledger
         self._transport_clock = transport_clock
+        self._transport_local = local()
         if transport_attempt_ledger is not None:
             try:
                 base_parts = urlsplit(self._base_url)
@@ -93,6 +94,16 @@ class ApiFootballClient:
         """Return the latest allowlisted provider quota headers, if supplied."""
         return dict(self._last_quota)
 
+    @property
+    def transport_attempt_ledger(self) -> ProviderTransportAttemptLedger | None:
+        """Return the configured request-level evidence store, if enabled."""
+        return self._transport_attempt_ledger
+
+    @property
+    def last_transport_request_id(self) -> str | None:
+        """Return this thread's most recent request ID for evidence correlation."""
+        return getattr(self._transport_local, "request_id", None)
+
     def _get_json(self, path: str, params: dict[str, str | int]) -> dict:
         url = f"{self._base_url}/{path.lstrip('/')}?{urlencode(params)}"
         request = Request(
@@ -105,6 +116,7 @@ class ApiFootballClient:
             method="GET",
         )
         request_id = str(uuid.uuid4())
+        self._transport_local.request_id = request_id
         parsed_url = urlsplit(url)
         safe_endpoint = urlunsplit((
             parsed_url.scheme, parsed_url.netloc, parsed_url.path, "", ""
