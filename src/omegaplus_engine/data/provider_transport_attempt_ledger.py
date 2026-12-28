@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS provider_transport_attempts (
     response_received_at_utc TEXT,
     ledger_recorded_at_utc TEXT NOT NULL,
     source_endpoint TEXT NOT NULL,
-    outcome TEXT NOT NULL CHECK(outcome IN ('http_response', 'transport_error')),
+    outcome TEXT NOT NULL CHECK(outcome IN ('http_response', 'transport_error', 'response_read_error')),
     http_status INTEGER,
     raw_payload_sha256 TEXT,
     raw_payload BLOB,
@@ -163,9 +163,13 @@ class ProviderTransportAttemptLedger:
             if not isinstance(attempt.error_code, str) or not attempt.error_code.strip():
                 raise ValueError("transport errors require a non-empty error_code")
             outcome = "transport_error"
+        elif received is None:
+            raise ValueError("HTTP responses require response_received_at_utc")
+        elif attempt.raw_payload is None:
+            if not isinstance(attempt.error_code, str) or not attempt.error_code.startswith("response_read_"):
+                raise ValueError("missing HTTP response bytes require a response_read_error code")
+            outcome = "response_read_error"
         else:
-            if received is None:
-                raise ValueError("HTTP responses require response_received_at_utc")
             if not isinstance(attempt.raw_payload, bytes):
                 raise ValueError("HTTP responses require exact response bytes")
             if status >= 400 and (
