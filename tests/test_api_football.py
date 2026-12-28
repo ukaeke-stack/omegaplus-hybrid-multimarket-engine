@@ -559,7 +559,7 @@ def test_api_football_persists_each_http_retry_without_storing_query_or_key(tmp_
         transport_clock=lambda: next(ticks),
     )
     assert client.fetch_completed_fixtures("2026-12-28") == []
-    rows = transport_ledger.recent()
+    rows = sorted(transport_ledger.recent(), key=lambda row: row["retry_index"])
     assert len(rows) == 2
     assert [row["retry_index"] for row in rows] == [0, 1]
     assert [row["http_status"] for row in rows] == [503, 200]
@@ -596,7 +596,7 @@ def test_api_football_persists_connection_failure_then_success(tmp_path):
         transport_clock=lambda: next(ticks),
     )
     assert client.fetch_completed_fixtures("2026-12-28") == []
-    rows = transport_ledger.recent()
+    rows = sorted(transport_ledger.recent(), key=lambda row: row["retry_index"])
     assert len(rows) == 2
     assert [row["retry_index"] for row in rows] == [0, 1]
     assert [row["outcome"] for row in rows] == ["transport_error", "http_response"]
