@@ -80,6 +80,8 @@ def test_successful_page_binds_exact_transport_bytes_to_each_fixture(tmp_path):
     assert first["response_received_at_utc"] == (BASE + timedelta(seconds=1)).isoformat()
     assert '"test-api-key"' not in first["provenance_json"]
     assert "not_provided_by_adapter" in first["provenance_json"]
+    assert '"research_eligible":"false"' in first["provenance_json"]
+    assert '"publication_time_status":"not_observed"' in first["provenance_json"]
     request_id = capture.client.last_transport_request_id
     assert len(transport.attempts(request_id)) == 1
 
