@@ -93,3 +93,30 @@ def test_duplicate_fixture_ids_reject_entire_page_without_partial_ledger_writes(
     else:
         raise AssertionError("duplicate fixture IDs must reject the complete page")
     assert ledger.attempts("api-football", "123") == ()
+
+
+
+def test_invalid_later_canonical_mapping_rejects_page_before_any_ledger_writes(tmp_path):
+    body = BODY
+    ticks = iter([BASE, BASE + timedelta(seconds=1)])
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    capture = ApiFootballResultPollCapture(
+        ledger,
+        api_key="test-key",
+        opener=lambda request, timeout: FakeResponse(body),
+        clock=lambda: next(ticks),
+    )
+
+    def resolve(provider_fixture_id):
+        return "canonical:123" if provider_fixture_id == "123" else ""
+
+    try:
+        capture.fetch_and_record_page(
+            "2026-12-28", canonical_fixture_id=resolve
+        )
+    except ApiFootballError as exc:
+        assert "invalid canonical fixture ID" in str(exc)
+    else:
+        raise AssertionError("invalid canonical mapping must reject the complete page")
+    assert ledger.attempts("api-football", "123") == ()
+    assert ledger.attempts("api-football", "124") == ()
