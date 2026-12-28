@@ -127,7 +127,7 @@ def test_page_retry_uses_final_success_response_not_failed_retry_payload(tmp_pat
     [
         ([fixture(123, "FT"), fixture(False, "FT")], "invalid fixture ID"),
         ([fixture(123, "FT"), fixture(123, "NS")], "duplicate fixture ID"),
-        ([fixture(123, "FT"), "malformed"], "malformed entry"),
+        ([fixture(123, "FT"), "malformed"], "malformed fixture entry"),
     ],
 )
 def test_invalid_page_is_rejected_before_any_fixture_result_rows(tmp_path, fixtures, expected):
