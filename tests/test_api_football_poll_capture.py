@@ -190,10 +190,12 @@ def test_failed_http_response_is_captured_after_retries_without_fixture_attribut
         raise AssertionError("final HTTP 503 must remain a provider error")
 
     evidence = capture.last_transport_capture
+    attempts = capture.last_transport_captures
     assert len(calls) == 2
-    assert evidence is not None
-    assert evidence.http_status == 503
-    assert evidence.raw_payload == b'{"error":"temporary outage"}'
+    assert len(attempts) == 2
+    assert [attempt.http_status for attempt in attempts] == [503, 503]
+    assert all(attempt.raw_payload == b'{"error":"temporary outage"}' for attempt in attempts)
+    assert evidence is attempts[-1]
     assert evidence.request_started_at_utc == BASE + timedelta(seconds=2)
     assert evidence.response_received_at_utc == BASE + timedelta(seconds=3)
     # The failed date-level request cannot be attributed to any fixture ID.
