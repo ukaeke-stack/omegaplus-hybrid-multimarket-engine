@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from threading import local
 from typing import Callable
 from urllib.request import Request, urlopen
 
@@ -82,7 +83,9 @@ class ApiFootballResultPollCapture:
     ):
         self.ledger = ledger
         self.clock = clock
-        self._capture: CapturedHttpResponse | None = None
+        # A client may be shared by concurrent collector tasks. Keep transport
+        # evidence scoped to the calling thread so responses cannot cross-bind.
+        self._capture_local = local()
 
         def capturing_opener(request: Request, *, timeout: float):
             started = self.clock()
@@ -97,7 +100,7 @@ class ApiFootballResultPollCapture:
         )
 
     def _set_capture(self, capture: CapturedHttpResponse) -> None:
-        self._capture = capture
+        self._capture_local.capture = capture
 
     def fetch_and_record_page(
         self,
@@ -107,11 +110,11 @@ class ApiFootballResultPollCapture:
         timezone_name: str = "Africa/Lagos",
         canonical_fixture_id: Callable[[str], str | None] | None = None,
     ) -> tuple[str, ...]:
-        self._capture = None
+        self._capture_local.capture = None
         fixtures, _ = self.client.fetch_completed_fixtures_page(
             date, page=page, timezone_name=timezone_name
         )
-        capture = self._capture
+        capture = getattr(self._capture_local, "capture", None)
         if capture is None:
             raise RuntimeError("API-Football response was not captured at the transport boundary")
 
