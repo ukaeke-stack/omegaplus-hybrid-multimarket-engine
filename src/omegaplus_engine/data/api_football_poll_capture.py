@@ -119,17 +119,27 @@ class ApiFootballResultPollCapture:
         )
 
     def _set_capture(self, capture: CapturedHttpResponse) -> None:
-        self._capture_local.capture = capture
+        attempts = getattr(self._capture_local, "captures", None)
+        if attempts is None:
+            attempts = []
+            self._capture_local.captures = attempts
+        attempts.append(capture)
+
+    @property
+    def last_transport_captures(self) -> tuple[CapturedHttpResponse, ...]:
+        """Return every HTTP response attempt observed by this calling thread.
+
+        Includes retryable and final non-2xx HTTPError responses, but excludes
+        connection failures that produced no HTTP response. This is diagnostic
+        evidence only; failed date/page requests are not assigned to fixtures.
+        """
+        return tuple(getattr(self._capture_local, "captures", ()))
 
     @property
     def last_transport_capture(self) -> CapturedHttpResponse | None:
-        """Return the last HTTP response observed by this calling thread.
-
-        This includes non-2xx HTTPError responses, but not connection failures
-        that produced no HTTP response. It is diagnostic evidence only; failed
-        date/page requests are not assigned to individual fixtures.
-        """
-        return getattr(self._capture_local, "capture", None)
+        """Return the final HTTP response attempt, if one was received."""
+        attempts = self.last_transport_captures
+        return attempts[-1] if attempts else None
 
     def fetch_and_record_page(
         self,
@@ -139,11 +149,11 @@ class ApiFootballResultPollCapture:
         timezone_name: str = "Africa/Lagos",
         canonical_fixture_id: Callable[[str], str | None] | None = None,
     ) -> tuple[str, ...]:
-        self._capture_local.capture = None
+        self._capture_local.captures = []
         fixtures, _ = self.client.fetch_completed_fixtures_page(
             date, page=page, timezone_name=timezone_name
         )
-        capture = getattr(self._capture_local, "capture", None)
+        capture = self.last_transport_capture
         if capture is None:
             raise RuntimeError("API-Football response was not captured at the transport boundary")
 
