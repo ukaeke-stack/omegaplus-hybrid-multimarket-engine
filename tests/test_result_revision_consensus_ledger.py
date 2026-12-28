@@ -423,7 +423,12 @@ def test_verified_ingestion_rejects_normalized_retrieval_time_not_in_poll_ledger
         ledger_append_started_at_utc=now + timedelta(seconds=1),
         source_endpoint="https://source-a.example/results", http_status=200,
         raw_payload=body, result_state="completed",
-        provenance={"adapter": "integration-test", "schema": "v1"},
+        provenance={
+            "adapter": "integration-test", "schema": "v1",
+            "signature_key_id": payload.key_id,
+            "signature_timestamp": payload.timestamp,
+            "signature_sha256": payload.signature_sha256,
+        },
         collection_kind="prospective",
     )
     bindings.review(
