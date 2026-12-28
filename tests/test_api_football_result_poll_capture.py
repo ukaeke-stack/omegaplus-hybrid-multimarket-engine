@@ -211,3 +211,10 @@ def test_shared_capture_isolates_concurrent_page_request_evidence(tmp_path):
     assert b'"id": 123' in first[0]["raw_payload"]
     assert b'"id": 124' in second[0]["raw_payload"]
     assert first[0]["provenance_json"] != second[0]["provenance_json"]
+
+
+def test_capture_rejects_missing_transport_ledger(tmp_path):
+    results = ResultPollLedger(tmp_path / "results.sqlite")
+    client = ApiFootballClient("test-api-key")
+    with pytest.raises(TypeError, match="transport_ledger"):
+        ApiFootballResultPollCapture(client, None, results)
