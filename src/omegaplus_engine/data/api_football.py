@@ -7,6 +7,7 @@ and per-fixture team statistics through explicit endpoint methods.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from http.client import HTTPException
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -126,7 +127,23 @@ class ApiFootballClient:
             try:
                 with self._opener(request, timeout=self._timeout) as response:
                     status = getattr(response, "status", 200)
-                    raw = response.read()
+                    try:
+                        raw = response.read()
+                    except (URLError, OSError, HTTPException) as read_exc:
+                        if self._transport_attempt_ledger:
+                            received = self._transport_clock()
+                            record_attempt(
+                                attempt, started, status=status, raw=None,
+                                received=received,
+                                error_code=f"response_read_{type(read_exc).__name__}",
+                            )
+                        if attempt < self._max_retries:
+                            self._sleep(min(2 ** attempt, 8))
+                            continue
+                        raise ApiFootballError(
+                            "Could not read API-Football response after retrying.",
+                            status_code=status,
+                        ) from None
                     received = self._transport_clock() if self._transport_attempt_ledger else None
                     if self._transport_attempt_ledger:
                         record_attempt(
@@ -167,14 +184,23 @@ class ApiFootballClient:
             except HTTPError as exc:
                 code = exc.code
                 if self._transport_attempt_ledger:
-                    body = exc.read()
-                    received = self._transport_clock()
-                    record_attempt(
-                        attempt, started, status=code, raw=body,
-                        received=received, error_code=f"http_{code}",
-                    )
-                    # Preserve the body for any downstream HTTPError handling.
-                    exc.fp = BytesIO(body)
+                    try:
+                        body = exc.read()
+                    except (URLError, OSError, HTTPException) as read_exc:
+                        received = self._transport_clock()
+                        record_attempt(
+                            attempt, started, status=code, raw=None,
+                            received=received,
+                            error_code=f"response_read_{type(read_exc).__name__}",
+                        )
+                    else:
+                        received = self._transport_clock()
+                        record_attempt(
+                            attempt, started, status=code, raw=body,
+                            received=received, error_code=f"http_{code}",
+                        )
+                        # Preserve the body for any downstream HTTPError handling.
+                        exc.fp = BytesIO(body)
                 if code in (401, 403):
                     raise ApiFootballError(
                         f"API-Football authentication/permission failed (HTTP {code}); verify the key and subscription.",
