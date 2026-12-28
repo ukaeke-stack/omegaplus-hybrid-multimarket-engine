@@ -210,3 +210,20 @@ def test_provenance_must_belong_to_cutoff_eligible_observation(tmp_path):
     decision = run(ledger, registry, cutoff=NOW + timedelta(seconds=1))
     assert not decision.gate_passed
     assert decision.reason_code == "poll_provenance_missing"
+
+
+
+def test_signed_result_state_must_match_successful_poll_state(tmp_path):
+    ledger, registry = setup(tmp_path)
+    altered = b'{"fixture_id":"provider-fixture-1","status":"corrected","score":{"home":2,"away":1}}'
+    timestamp = str(int(NOW.timestamp()))
+    signature = hmac.new(SECRET, timestamp.encode() + b"." + altered, hashlib.sha256).hexdigest()
+    payload = HMACResultEvidenceVerifier({(PROVIDER, "key-1"): SECRET}).verify(
+        source_id=PROVIDER, key_id="key-1", timestamp=timestamp,
+        signature_hex=signature, raw_body=altered, now=NOW,
+    )
+
+    decision = run(ledger, registry, payload=payload)
+
+    assert not decision.gate_passed
+    assert decision.reason_code == "signed_payload_poll_state_mismatch"
