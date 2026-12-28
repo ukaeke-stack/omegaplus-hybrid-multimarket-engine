@@ -437,3 +437,34 @@ def test_verified_ingestion_rejects_normalized_retrieval_time_not_in_poll_ledger
     assert result.reason_code == "normalized_retrieval_timestamp_poll_mismatch"
     assert result.observation_receipt is None
     assert consensus.history("canonical-fixture-1") == []
+
+
+def test_late_arriving_older_source_observation_does_not_supersede_newer_revision(tmp_path):
+    ledger = ResultRevisionConsensusLedger(tmp_path / "results.sqlite")
+    trust = policy()
+    newer_time = KICKOFF + timedelta(hours=5)
+    older_time = KICKOFF + timedelta(hours=4)
+    ledger.append(record("source-a", home=3, away=1, retrieved=newer_time), trust)
+    ledger.append(record("source-a", home=1, away=0, retrieved=older_time), trust)
+    ledger.append(record("source-b", home=3, away=1, retrieved=newer_time), trust)
+
+    decision = ledger.evaluate("canonical-fixture-1", trust)
+
+    assert decision.status == "consensus"
+    assert decision.score == (3, 1)
+    assert decision.reason_code == "independent_sources_agree"
+
+
+def test_distinct_source_revisions_with_same_latest_timestamp_fail_closed(tmp_path):
+    ledger = ResultRevisionConsensusLedger(tmp_path / "results.sqlite")
+    trust = policy()
+    observed_at = KICKOFF + timedelta(hours=5)
+    ledger.append(record("source-a", home=2, away=1, retrieved=observed_at), trust)
+    ledger.append(record("source-a", home=3, away=1, retrieved=observed_at), trust)
+    ledger.append(record("source-b", home=2, away=1, retrieved=observed_at), trust)
+
+    decision = ledger.evaluate("canonical-fixture-1", trust)
+
+    assert decision.status == "conflict"
+    assert decision.reason_code == "source_revision_timestamp_conflict"
+    assert decision.score is None
