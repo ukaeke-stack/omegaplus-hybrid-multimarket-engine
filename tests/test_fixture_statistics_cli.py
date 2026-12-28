@@ -17,6 +17,7 @@ def record(match_id, kickoff, retrieved=None):
         away_goals=1,
         source="api-football",
         retrieved_at_utc=datetime.fromisoformat(retrieved or "2026-12-20T00:00:00+00:00"),
+        sport_id="football",
     )
 
 

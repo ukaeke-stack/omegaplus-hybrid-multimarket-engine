@@ -85,3 +85,37 @@ def test_persistent_store_reopens(tmp_path):
     reopened = EntityMappingStore(path)
     assert reopened.decisions_for_provider(ref)[0]["status"] == "quarantined"
     reopened.close()
+
+
+
+def test_same_provider_external_id_is_isolated_across_sports():
+    store = EntityMappingStore()
+    football_ref = ProviderEntityReference(
+        "shared-provider", "football", "participant", "entity-17", "global"
+    )
+    basketball_ref = ProviderEntityReference(
+        "shared-provider", "basketball", "participant", "entity-17", "global"
+    )
+    football_mapping = EntityMapping(
+        football_ref,
+        CanonicalEntityIdentity("football", "participant", "football-club-17"),
+        "v1",
+    )
+    basketball_mapping = EntityMapping(
+        basketball_ref,
+        CanonicalEntityIdentity("basketball", "participant", "basketball-team-17"),
+        "v1",
+    )
+    review = {
+        "status": "verified",
+        "evidence_reference": "source-record-17",
+        "reviewer_id": "reviewer-1",
+        "reviewed_at_utc": datetime(2026, 12, 23, tzinfo=timezone.utc),
+    }
+
+    assert store.record(football_mapping, **review)["status"] == "verified"
+    assert store.record(basketball_mapping, **review)["status"] == "verified"
+    assert store.verified_mapping(football_ref) == "football:participant:football-club-17"
+    assert store.verified_mapping(basketball_ref) == "basketball:participant:basketball-team-17"
+    assert football_ref.key != basketball_ref.key
+    store.close()

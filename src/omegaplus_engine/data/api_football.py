@@ -312,6 +312,7 @@ def completed_fixture_to_match_record(
         away_goals=away_goals,
         source="api-football",
         retrieved_at_utc=retrieved,
+        sport_id="football",
     )
 
 
@@ -475,6 +476,7 @@ def fixture_to_record(
         status=status.strip(),
         source="api-football",
         retrieved_at_utc=retrieved,
+        sport_id="football",
     )
 
 

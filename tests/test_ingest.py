@@ -95,3 +95,24 @@ def test_csv_ingestion_preserves_unknown_season_and_does_not_guess_it():
     assert result.matched == ()
     assert result.unmatched_left_ids == ("csv-unknown-season",)
     assert result.unmatched_right_ids == ("csv-known-season",)
+
+
+
+def test_csv_ingestion_preserves_and_validates_explicit_sport_scope():
+    match = parse_match_rows([row(sport_id="football")])[0]
+    assert match.sport_id == "football"
+    with pytest.raises(ValueError, match="unknown sport_id"):
+        parse_match_rows([row(sport_id="rugby_union")])
+
+
+def test_provider_match_ids_can_repeat_across_sports_but_not_within_one_sport():
+    football = row(match_id="shared-provider-id", sport_id="football")
+    basketball = row(
+        match_id="shared-provider-id", sport_id="basketball",
+        competition="Example Basketball League",
+    )
+    parsed = parse_match_rows([football, basketball])
+    assert [match.sport_id for match in parsed] == ["football", "basketball"]
+
+    with pytest.raises(ValueError, match="duplicate match_id"):
+        parse_match_rows([football, football])

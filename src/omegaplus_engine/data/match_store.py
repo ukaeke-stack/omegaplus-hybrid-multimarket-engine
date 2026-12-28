@@ -15,6 +15,7 @@ import threading
 
 from omegaplus_engine.data.ingest import MatchRecord
 from omegaplus_engine.data.provider_authorization import ProviderAuthorization
+from omegaplus_engine.sports.catalog import SPORTS
 
 
 def _utc_iso(value, name: str) -> str:
@@ -38,7 +39,15 @@ def _payload(record: MatchRecord) -> dict[str, object]:
     retrieved = _utc_iso(record.retrieved_at_utc, "retrieved_at_utc")
     if retrieved < kickoff:
         raise ValueError("retrieved_at_utc cannot precede kickoff_utc")
-    return {
+    sport_id = record.sport_id
+    if sport_id is not None:
+        if not isinstance(sport_id, str) or not sport_id.strip():
+            raise ValueError("sport_id must be a registered non-empty identifier")
+        try:
+            SPORTS.get(sport_id.strip())
+        except KeyError as exc:
+            raise ValueError(f"unknown sport_id: {sport_id!r}") from exc
+    payload = {
         "match_id": record.match_id.strip(),
         "kickoff_utc": kickoff,
         "competition": record.competition.strip(),
@@ -49,6 +58,9 @@ def _payload(record: MatchRecord) -> dict[str, object]:
         "source": record.source.strip(),
         "retrieved_at_utc": retrieved,
     }
+    if sport_id is not None:
+        payload["sport_id"] = sport_id.strip()
+    return payload
 
 
 def _fingerprint(payload: dict[str, object]) -> str:
@@ -72,6 +84,7 @@ class CanonicalMatchStore:
             CREATE TABLE IF NOT EXISTS match_observations (
                 observation_id INTEGER PRIMARY KEY AUTOINCREMENT,
                 match_id TEXT NOT NULL,
+                sport_id TEXT,
                 kickoff_utc TEXT NOT NULL,
                 competition TEXT NOT NULL,
                 home_team TEXT NOT NULL,
@@ -104,6 +117,12 @@ class CanonicalMatchStore:
                 BEGIN SELECT RAISE(ABORT, 'match observations are append-only'); END;
         """)
         columns = {row[1] for row in self._connection.execute("PRAGMA table_info(match_observations)").fetchall()}
+        if "sport_id" not in columns:
+            self._connection.execute("ALTER TABLE match_observations ADD COLUMN sport_id TEXT")
+        self._connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_match_observations_sport_match "
+            "ON match_observations(sport_id, match_id, source, retrieved_at_utc)"
+        )
         for name in ("approval_reference", "rights_review_reference", "authorization_valid_from_utc", "authorization_valid_until_utc", "terms_version", "reviewer_id", "reviewed_at_utc", "authorization_fingerprint", "approved_competitions_json", "permitted_purposes_json"):
             if name not in columns:
                 self._connection.execute("ALTER TABLE match_observations ADD COLUMN " + name + " TEXT")
@@ -137,7 +156,7 @@ class CanonicalMatchStore:
             })
         fingerprint = _fingerprint(payload)
         values = (
-            payload["match_id"], payload["kickoff_utc"], payload["competition"],
+            payload["match_id"], payload.get("sport_id"), payload["kickoff_utc"], payload["competition"],
             payload["home_team"], payload["away_team"], payload["home_goals"],
             payload["away_goals"], payload["source"], payload["retrieved_at_utc"],
             fingerprint, payload.get("approval_reference"),
@@ -163,15 +182,17 @@ class CanonicalMatchStore:
                         "observation_id": existing["observation_id"],
                         "observation_fingerprint": fingerprint,
                     }
+                if not payload.get("sport_id"):
+                    raise ValueError("sport_id is required for new persisted observations")
                 cursor = self._connection.execute(
                     """INSERT INTO match_observations (
-                        match_id, kickoff_utc, competition, home_team, away_team,
+                        match_id, sport_id, kickoff_utc, competition, home_team, away_team,
                         home_goals, away_goals, source, retrieved_at_utc,
                         observation_fingerprint, approval_reference, rights_review_reference,
                         authorization_valid_from_utc, authorization_valid_until_utc,
                         terms_version, reviewer_id, reviewed_at_utc, authorization_fingerprint,
                         approved_competitions_json, permitted_purposes_json
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     values,
                 )
                 observation_id = cursor.lastrowid
@@ -185,12 +206,16 @@ class CanonicalMatchStore:
                 self._connection.execute("ROLLBACK")
                 raise
 
-    def observations_for_match(self, match_id: str) -> list[dict[str, object]]:
+    def observations_for_match(self, match_id: str, *, sport_id: str | None = None) -> list[dict[str, object]]:
         if not isinstance(match_id, str) or not match_id.strip():
             raise ValueError("match_id must be non-empty")
+        if sport_id is not None:
+            try:
+                SPORTS.get(sport_id)
+            except KeyError as exc:
+                raise ValueError(f"unknown sport_id: {sport_id!r}") from exc
         with self._lock:
-            rows = self._connection.execute(
-                """SELECT match_id, kickoff_utc, competition, home_team, away_team,
+            query = """SELECT match_id, sport_id, kickoff_utc, competition, home_team, away_team,
                           home_goals, away_goals, source, retrieved_at_utc,
                           observation_fingerprint, inserted_at_utc, approval_reference,
                           rights_review_reference, authorization_valid_from_utc,
@@ -198,17 +223,20 @@ class CanonicalMatchStore:
                           reviewed_at_utc, authorization_fingerprint,
                           approved_competitions_json, permitted_purposes_json
                    FROM match_observations
-                   WHERE match_id = ?
-                   ORDER BY retrieved_at_utc, observation_id""",
-                (match_id.strip(),),
-            ).fetchall()
+                   WHERE match_id = ?"""
+            parameters: tuple[object, ...] = (match_id.strip(),)
+            if sport_id is not None:
+                query += " AND sport_id = ?"
+                parameters += (sport_id,)
+            query += " ORDER BY sport_id, retrieved_at_utc, observation_id"
+            rows = self._connection.execute(query, parameters).fetchall()
         return [dict(row) for row in rows]
 
     def all_observations(self) -> list[dict[str, object]]:
         """Return a stable snapshot for read-only results quality auditing."""
         with self._lock:
             rows = self._connection.execute(
-                """SELECT match_id, kickoff_utc, competition, home_team, away_team,
+                """SELECT match_id, sport_id, kickoff_utc, competition, home_team, away_team,
                           home_goals, away_goals, source, retrieved_at_utc,
                           observation_fingerprint, inserted_at_utc, approval_reference,
                           rights_review_reference, authorization_valid_from_utc,
@@ -216,7 +244,7 @@ class CanonicalMatchStore:
                           reviewed_at_utc, authorization_fingerprint,
                           approved_competitions_json, permitted_purposes_json
                    FROM match_observations
-                   ORDER BY match_id, retrieved_at_utc, observation_id"""
+                   ORDER BY sport_id, match_id, retrieved_at_utc, observation_id"""
             ).fetchall()
         return [dict(row) for row in rows]
 
