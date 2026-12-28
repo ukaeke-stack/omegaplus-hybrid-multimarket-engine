@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 from urllib.error import HTTPError
 from io import BytesIO
@@ -13,6 +13,7 @@ from omegaplus_engine.data.api_football import (
     fixture_to_record,
 )
 from omegaplus_engine.data.match_store import CanonicalMatchStore
+from omegaplus_engine.data.provider_transport_attempt_ledger import ProviderTransportAttemptLedger
 
 
 NOW = datetime(2026, 12, 18, 20, tzinfo=timezone.utc)
@@ -528,3 +529,80 @@ def test_http_provider_errors_retain_status_code_for_retry_policy(status_code):
     assert error.value.status_code == status_code
     assert "private body" not in str(error.value)
     assert "private-key" not in str(error.value)
+
+
+def test_api_football_persists_each_http_retry_without_storing_query_or_key(tmp_path):
+    from email.message import Message
+
+    base = datetime(2026, 12, 28, 8, 0, tzinfo=timezone.utc)
+    ticks = iter([base, base + timedelta(seconds=1), base + timedelta(seconds=2),
+                  base + timedelta(seconds=3), base + timedelta(seconds=4),
+                  base + timedelta(seconds=5)])
+    calls = []
+
+    def opener(request, timeout):
+        calls.append(request)
+        if len(calls) == 1:
+            raise HTTPError(
+                request.full_url, 503, "temporary failure", Message(),
+                BytesIO(b'{"error":"retry"}'),
+            )
+        return FakeResponse({
+            "errors": [], "response": [],
+            "paging": {"current": 1, "total": 1},
+        })
+
+    transport_ledger = ProviderTransportAttemptLedger(tmp_path / "transport.sqlite")
+    client = ApiFootballClient(
+        "private-api-key", opener=opener, sleep=lambda _: None, max_retries=1,
+        transport_attempt_ledger=transport_ledger,
+        transport_clock=lambda: next(ticks),
+    )
+    assert client.fetch_completed_fixtures("2026-12-28") == []
+    rows = transport_ledger.recent()
+    assert len(rows) == 2
+    assert [row["retry_index"] for row in rows] == [0, 1]
+    assert [row["http_status"] for row in rows] == [503, 200]
+    assert [row["raw_payload"] for row in rows] == [
+        b'{"error":"retry"}',
+        b'{"errors": [], "response": [], "paging": {"current": 1, "total": 1}}',
+    ]
+    assert rows[0]["request_id"] == rows[1]["request_id"]
+    assert all(row["source_endpoint"] == "https://v3.football.api-sports.io/fixtures" for row in rows)
+    assert all("private-api-key" not in row["provenance_json"] for row in rows)
+    assert all("2026-12-28" not in row["provenance_json"] for row in rows)
+    assert all(len(row["provenance_json"]) > 0 for row in rows)
+
+
+def test_api_football_persists_connection_failure_then_success(tmp_path):
+    base = datetime(2026, 12, 28, 9, 0, tzinfo=timezone.utc)
+    ticks = iter([base, base + timedelta(seconds=1), base + timedelta(seconds=2),
+                  base + timedelta(seconds=3), base + timedelta(seconds=4)])
+    calls = []
+
+    def opener(request, timeout):
+        calls.append(request)
+        if len(calls) == 1:
+            raise TimeoutError("private socket detail")
+        return FakeResponse({
+            "errors": [], "response": [],
+            "paging": {"current": 1, "total": 1},
+        })
+
+    transport_ledger = ProviderTransportAttemptLedger(tmp_path / "transport.sqlite")
+    client = ApiFootballClient(
+        "private-api-key", opener=opener, sleep=lambda _: None, max_retries=1,
+        transport_attempt_ledger=transport_ledger,
+        transport_clock=lambda: next(ticks),
+    )
+    assert client.fetch_completed_fixtures("2026-12-28") == []
+    rows = transport_ledger.recent()
+    assert len(rows) == 2
+    assert [row["retry_index"] for row in rows] == [0, 1]
+    assert [row["outcome"] for row in rows] == ["transport_error", "http_response"]
+    assert rows[0]["error_code"] == "TimeoutError"
+    assert rows[0]["http_status"] is None
+    assert rows[0]["response_received_at_utc"] is None
+    assert rows[0]["raw_payload"] is None
+    assert rows[1]["http_status"] == 200
+    assert "private socket detail" not in rows[0]["provenance_json"]
