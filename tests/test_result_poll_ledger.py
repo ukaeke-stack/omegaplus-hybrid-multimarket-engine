@@ -402,3 +402,40 @@ def test_invalid_response_fields_are_recorded_as_transport_errors(tmp_path, resp
     assert row["result_state"] == "poll_error"
     assert row["error_code"] == "invalid_transport_response"
     assert row["raw_payload"] is None
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("request_started_at_utc", "2026-12-20T08:00:00+00:00"),
+        ("response_received_at_utc", "2026-12-20T08:00:01+00:00"),
+        ("ledger_recorded_at_utc", "2026-12-20T08:00:02+00:00"),
+    ],
+)
+def test_ledger_rejects_timestamp_strings_instead_of_crashing(tmp_path, field, value):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    values = dict(
+        provider_id="provider-a", provider_fixture_id="fixture-a",
+        canonical_fixture_id=None, request_started_at_utc=BASE,
+        response_received_at_utc=BASE + timedelta(seconds=1),
+        ledger_recorded_at_utc=BASE + timedelta(seconds=2),
+        source_endpoint=ENDPOINT, http_status=200, raw_payload=b"{}",
+        result_state="unknown", provenance=PROVENANCE,
+    )
+    values[field] = value
+    with pytest.raises(ValueError, match=field):
+        ledger.append(**values)
+    assert ledger.attempts("provider-a", "fixture-a") == ()
+
+
+@pytest.mark.parametrize("clock_value", ["2026-12-20T08:00:00+00:00", None, 123])
+def test_transport_clock_rejects_non_datetime_values(tmp_path, clock_value):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    with pytest.raises(ValueError, match="clock"):
+        execute_result_poll(
+            ledger, provider_id="provider-a", provider_fixture_id="fixture-a",
+            canonical_fixture_id=None, source_endpoint=ENDPOINT,
+            transport=lambda: ResultPollResponse(200, b"{}", "completed"),
+            clock=lambda: clock_value, provenance=PROVENANCE,
+        )
+    assert ledger.attempts("provider-a", "fixture-a") == ()
