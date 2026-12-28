@@ -52,6 +52,8 @@ END;
 
 
 def _utc(value: datetime, field: str) -> str:
+    if not isinstance(value, datetime):
+        raise ValueError(f"{field} must be a timezone-aware datetime")
     if value.tzinfo is None or value.utcoffset() is None:
         raise ValueError(f"{field} must be timezone-aware")
     return value.astimezone(timezone.utc).isoformat()
@@ -59,9 +61,28 @@ def _utc(value: datetime, field: str) -> str:
 
 def _endpoint(value: str) -> None:
     from urllib.parse import urlparse
-    parsed = urlparse(value)
-    if parsed.scheme != "https" or not parsed.netloc:
-        raise ValueError("source_endpoint must be an HTTPS URL")
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("source_endpoint must be a non-empty HTTPS URL")
+    try:
+        parsed = urlparse(value)
+        # Accessing hostname and port validates malformed authority syntax,
+        # including unmatched IPv6 brackets and out-of-range ports.
+        hostname = parsed.hostname
+        _ = parsed.port
+    except ValueError as exc:
+        raise ValueError("source_endpoint must be a valid HTTPS URL") from exc
+    if (
+        parsed.scheme != "https"
+        or not hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+        or any(character.isspace() for character in value)
+    ):
+        raise ValueError(
+            "source_endpoint must be an HTTPS endpoint URL without credentials, query or fragment"
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,25 +141,35 @@ class ResultPollLedger:
                 raise ValueError("response receipt cannot precede request start")
             if response_received_at_utc.astimezone(timezone.utc) > ledger_recorded_at_utc.astimezone(timezone.utc):
                 raise ValueError("ledger recording cannot precede response receipt")
-        if result_state not in _STATES and result_state != "poll_error":
+        if not isinstance(result_state, str) or (
+            result_state not in _STATES and result_state != "poll_error"
+        ):
             raise ValueError("unsupported result_state")
-        if collection_kind not in {"prospective", "historical_backfill"}:
+        if not isinstance(collection_kind, str) or collection_kind not in {
+            "prospective", "historical_backfill"
+        }:
             raise ValueError("collection_kind must be prospective or historical_backfill")
-        if http_status is not None and (isinstance(http_status, bool) or not 100 <= http_status <= 599):
-            raise ValueError("http_status must be between 100 and 599")
+        if http_status is not None and (
+            isinstance(http_status, bool)
+            or not isinstance(http_status, int)
+            or not 100 <= http_status <= 599
+        ):
+            raise ValueError("http_status must be an integer between 100 and 599")
         if raw_payload is not None and not isinstance(raw_payload, bytes):
             raise TypeError("raw_payload must be exact response bytes or None")
         if result_state == "poll_error":
-            if not error_code:
-                raise ValueError("failed polls require an error_code")
+            if not isinstance(error_code, str) or not error_code.strip():
+                raise ValueError("failed polls require a non-empty string error_code")
             if http_status is None and (raw_payload is not None or response_received_at_utc is not None):
                 raise ValueError("transport failures cannot claim a response receipt or payload")
             if http_status is not None and response_received_at_utc is None:
                 raise ValueError("HTTP failures require a response receipt timestamp")
         elif error_code is not None or http_status is None or not 200 <= http_status < 300 or not raw_payload:
             raise ValueError("successful observations require a 2xx status and non-empty raw payload")
-        if canonical_fixture_id is not None and not canonical_fixture_id.strip():
-            raise ValueError("canonical_fixture_id must be non-empty when supplied")
+        if canonical_fixture_id is not None and (
+            not isinstance(canonical_fixture_id, str) or not canonical_fixture_id.strip()
+        ):
+            raise ValueError("canonical_fixture_id must be a non-empty string when supplied")
         if not isinstance(provenance, Mapping) or any(
             not isinstance(k, str) or not isinstance(v, str) or not k.strip()
             for k, v in provenance.items()
@@ -146,7 +177,11 @@ class ResultPollLedger:
             raise ValueError("provenance must be a string-to-string mapping")
         payload = raw_payload
         digest = hashlib.sha256(payload).hexdigest() if payload is not None else None
-        identifier = poll_id or str(uuid.uuid4())
+        if poll_id is not None and (
+            not isinstance(poll_id, str) or not poll_id.strip()
+        ):
+            raise ValueError("poll_id must be a non-empty UUID string when supplied")
+        identifier = poll_id if poll_id is not None else str(uuid.uuid4())
         try:
             uuid.UUID(identifier)
         except (ValueError, TypeError, AttributeError) as exc:
@@ -220,14 +255,16 @@ def execute_result_poll(
     re-raised after the failure record is durable.
     """
     started = clock()
-    if started.tzinfo is None or started.utcoffset() is None:
-        raise ValueError("request clock must return timezone-aware timestamps")
+    if not isinstance(started, datetime) or started.tzinfo is None or started.utcoffset() is None:
+        raise ValueError("request clock must return timezone-aware datetime values")
     try:
         response = transport()
     except Exception as exc:
         # A transport exception means no HTTP response was received. Record only
         # when the failed attempt was durably entered in the ledger.
         recorded = clock()
+        if not isinstance(recorded, datetime) or recorded.tzinfo is None or recorded.utcoffset() is None:
+            raise ValueError("request clock must return timezone-aware datetime values")
         ledger.append(
             provider_id=provider_id, provider_fixture_id=provider_fixture_id,
             canonical_fixture_id=canonical_fixture_id,
@@ -239,7 +276,17 @@ def execute_result_poll(
         raise
     received = clock()
     recorded = clock()
-    if not isinstance(response, ResultPollResponse):
+    if any(
+        not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None
+        for value in (received, recorded)
+    ):
+        raise ValueError("request clock must return timezone-aware datetime values")
+    if not isinstance(response, ResultPollResponse) or (
+        isinstance(response.http_status, bool)
+        or not isinstance(response.http_status, int)
+        or not 100 <= response.http_status <= 599
+        or not isinstance(response.raw_payload, bytes)
+    ):
         ledger.append(
             provider_id=provider_id, provider_fixture_id=provider_fixture_id,
             canonical_fixture_id=canonical_fixture_id,
@@ -248,7 +295,7 @@ def execute_result_poll(
             http_status=None, raw_payload=None, result_state="poll_error",
             provenance=provenance, error_code="invalid_transport_response",
         )
-        raise TypeError("transport must return ResultPollResponse")
+        raise TypeError("transport must return ResultPollResponse with an integer HTTP status and exact response bytes")
     if not 200 <= response.http_status < 300:
         return ledger.append(
             provider_id=provider_id, provider_fixture_id=provider_fixture_id,

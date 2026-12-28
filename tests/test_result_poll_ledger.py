@@ -255,3 +255,205 @@ def test_unrecognized_provider_state_is_preserved_as_unknown(tmp_path, provider_
     assert row["raw_payload"] == raw
     assert row["provenance_json"].find("unrecognized_provider_state_to_unknown") >= 0
     assert ledger.availability_interval("provider-a", "fixture-a").first_completed_at_utc is None
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("canonical_fixture_id", 123),
+        ("canonical_fixture_id", True),
+        ("canonical_fixture_id", ""),
+        ("result_state", []),
+        ("result_state", {}),
+        ("collection_kind", []),
+        ("collection_kind", {}),
+    ],
+)
+def test_invalid_enum_and_canonical_id_types_fail_with_value_error(tmp_path, field, value):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    values = dict(
+        provider_id="provider-a", provider_fixture_id="fixture-a",
+        canonical_fixture_id=None, request_started_at_utc=BASE,
+        response_received_at_utc=BASE + timedelta(seconds=1),
+        ledger_recorded_at_utc=BASE + timedelta(seconds=2),
+        source_endpoint=ENDPOINT, http_status=200, raw_payload=b"{}",
+        result_state="unknown", provenance=PROVENANCE,
+    )
+    values[field] = value
+    with pytest.raises(ValueError):
+        ledger.append(**values)
+    assert ledger.attempts("provider-a", "fixture-a") == ()
+
+
+@pytest.mark.parametrize("poll_id", ["", "   ", 123, True, []])
+def test_explicit_malformed_poll_id_is_rejected_instead_of_replaced(tmp_path, poll_id):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    with pytest.raises(ValueError, match="poll_id"):
+        ledger.append(
+            provider_id="provider-a", provider_fixture_id="fixture-a",
+            canonical_fixture_id=None, request_started_at_utc=BASE,
+            response_received_at_utc=BASE + timedelta(seconds=1),
+            ledger_recorded_at_utc=BASE + timedelta(seconds=2),
+            source_endpoint=ENDPOINT, http_status=200, raw_payload=b"{}",
+            result_state="unknown", provenance=PROVENANCE, poll_id=poll_id,
+        )
+    assert ledger.attempts("provider-a", "fixture-a") == ()
+
+
+def test_omitted_poll_id_still_generates_a_valid_uuid(tmp_path):
+    import uuid
+
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    poll_id = append(ledger, state="unknown", minute=0)
+    assert str(uuid.UUID(poll_id)) == poll_id
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "http://provider.example/api/fixtures",
+        "https://user:secret@provider.example/api/fixtures",
+        "https://provider.example/api/fixtures?token=secret",
+        "https://provider.example/api/fixtures#fragment",
+    ],
+)
+def test_endpoint_rejects_non_tls_or_embedded_secret_material(tmp_path, endpoint):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    with pytest.raises(ValueError, match="source_endpoint"):
+        ledger.append(
+            provider_id="provider-a", provider_fixture_id="fixture-a",
+            canonical_fixture_id=None, request_started_at_utc=BASE,
+            response_received_at_utc=BASE + timedelta(seconds=1),
+            ledger_recorded_at_utc=BASE + timedelta(seconds=2),
+            source_endpoint=endpoint, http_status=200, raw_payload=b"{}",
+            result_state="unknown", provenance=PROVENANCE,
+        )
+    assert ledger.attempts("provider-a", "fixture-a") == ()
+
+
+@pytest.mark.parametrize("error_code", [0, True, [], {}, ""])
+def test_failed_poll_rejects_malformed_error_code(tmp_path, error_code):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    with pytest.raises(ValueError, match="error_code"):
+        ledger.append(
+            provider_id="provider-a", provider_fixture_id="fixture-a",
+            canonical_fixture_id=None, request_started_at_utc=BASE,
+            response_received_at_utc=None,
+            ledger_recorded_at_utc=BASE + timedelta(seconds=1),
+            source_endpoint=ENDPOINT, http_status=None, raw_payload=None,
+            result_state="poll_error", provenance=PROVENANCE,
+            error_code=error_code,
+        )
+    assert ledger.attempts("provider-a", "fixture-a") == ()
+
+
+@pytest.mark.parametrize("http_status", ["200", True, 99, 600, 200.0])
+def test_ledger_rejects_non_integer_or_out_of_range_http_status(tmp_path, http_status):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    with pytest.raises(ValueError, match="http_status"):
+        ledger.append(
+            provider_id="provider-a", provider_fixture_id="fixture-a",
+            canonical_fixture_id=None, request_started_at_utc=BASE,
+            response_received_at_utc=BASE + timedelta(seconds=1),
+            ledger_recorded_at_utc=BASE + timedelta(seconds=2),
+            source_endpoint=ENDPOINT, http_status=http_status, raw_payload=b"{}",
+            result_state="unknown", provenance=PROVENANCE,
+        )
+    assert ledger.attempts("provider-a", "fixture-a") == ()
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [None, 12, " ", "https://provider.example:99999/api", "https://provider.example/a b"],
+)
+def test_endpoint_rejects_malformed_types_ports_and_whitespace(tmp_path, endpoint):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    with pytest.raises(ValueError, match="source_endpoint"):
+        ledger.append(
+            provider_id="provider-a", provider_fixture_id="fixture-a",
+            canonical_fixture_id=None, request_started_at_utc=BASE,
+            response_received_at_utc=BASE + timedelta(seconds=1),
+            ledger_recorded_at_utc=BASE + timedelta(seconds=2),
+            source_endpoint=endpoint, http_status=200, raw_payload=b"{}",
+            result_state="unknown", provenance=PROVENANCE,
+        )
+    assert ledger.attempts("provider-a", "fixture-a") == ()
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        ResultPollResponse("200", b"{}", "completed"),
+        ResultPollResponse(True, b"{}", "completed"),
+        ResultPollResponse(200, "not-bytes", "completed"),
+    ],
+)
+def test_invalid_response_fields_are_recorded_as_transport_errors(tmp_path, response):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    with pytest.raises(TypeError, match="exact response bytes"):
+        execute_result_poll(
+            ledger, provider_id="provider-a", provider_fixture_id="fixture-a",
+            canonical_fixture_id=None, source_endpoint=ENDPOINT,
+            transport=lambda: response,
+            clock=clock_sequence(BASE, BASE + timedelta(seconds=2), BASE + timedelta(seconds=3)),
+            provenance=PROVENANCE,
+        )
+    row = ledger.attempts("provider-a", "fixture-a")[0]
+    assert row["result_state"] == "poll_error"
+    assert row["error_code"] == "invalid_transport_response"
+    assert row["raw_payload"] is None
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("request_started_at_utc", "2026-12-20T08:00:00+00:00"),
+        ("response_received_at_utc", "2026-12-20T08:00:01+00:00"),
+        ("ledger_recorded_at_utc", "2026-12-20T08:00:02+00:00"),
+    ],
+)
+def test_ledger_rejects_timestamp_strings_instead_of_crashing(tmp_path, field, value):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    values = dict(
+        provider_id="provider-a", provider_fixture_id="fixture-a",
+        canonical_fixture_id=None, request_started_at_utc=BASE,
+        response_received_at_utc=BASE + timedelta(seconds=1),
+        ledger_recorded_at_utc=BASE + timedelta(seconds=2),
+        source_endpoint=ENDPOINT, http_status=200, raw_payload=b"{}",
+        result_state="unknown", provenance=PROVENANCE,
+    )
+    values[field] = value
+    with pytest.raises(ValueError, match=field):
+        ledger.append(**values)
+    assert ledger.attempts("provider-a", "fixture-a") == ()
+
+
+@pytest.mark.parametrize("clock_value", ["2026-12-20T08:00:00+00:00", None, 123])
+def test_transport_clock_rejects_non_datetime_values(tmp_path, clock_value):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    with pytest.raises(ValueError, match="clock"):
+        execute_result_poll(
+            ledger, provider_id="provider-a", provider_fixture_id="fixture-a",
+            canonical_fixture_id=None, source_endpoint=ENDPOINT,
+            transport=lambda: ResultPollResponse(200, b"{}", "completed"),
+            clock=lambda: clock_value, provenance=PROVENANCE,
+        )
+    assert ledger.attempts("provider-a", "fixture-a") == ()
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    ["https://[::1/api/fixtures", "https://provider.example:99999/api"],
+)
+def test_endpoint_rejects_malformed_authority_syntax(tmp_path, endpoint):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    with pytest.raises(ValueError, match="source_endpoint"):
+        ledger.append(
+            provider_id="provider-a", provider_fixture_id="fixture-a",
+            canonical_fixture_id=None, request_started_at_utc=BASE,
+            response_received_at_utc=BASE + timedelta(seconds=1),
+            ledger_recorded_at_utc=BASE + timedelta(seconds=2),
+            source_endpoint=endpoint, http_status=200, raw_payload=b"{}",
+            result_state="unknown", provenance=PROVENANCE,
+        )
+    assert ledger.attempts("provider-a", "fixture-a") == ()
