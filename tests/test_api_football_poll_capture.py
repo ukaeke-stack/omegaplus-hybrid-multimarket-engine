@@ -73,7 +73,7 @@ def test_invalid_fixture_id_rejects_entire_page_without_partial_ledger_writes(tm
         assert "invalid fixture ID" in str(exc)
     else:
         raise AssertionError("malformed fixture ID must reject the complete page")
-    assert ledger.attempts("api-football", "123") == []
+    assert ledger.attempts("api-football", "123") == ()
 
 
 def test_duplicate_fixture_ids_reject_entire_page_without_partial_ledger_writes(tmp_path):
@@ -92,4 +92,4 @@ def test_duplicate_fixture_ids_reject_entire_page_without_partial_ledger_writes(
         assert "duplicate fixture ID" in str(exc)
     else:
         raise AssertionError("duplicate fixture IDs must reject the complete page")
-    assert ledger.attempts("api-football", "123") == []
+    assert ledger.attempts("api-football", "123") == ()
