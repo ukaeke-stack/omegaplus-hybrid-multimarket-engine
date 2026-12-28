@@ -1,8 +1,11 @@
 from datetime import datetime, timedelta, timezone
+import hashlib
+import hmac
 
 import pytest
 
 from omegaplus_engine.data.ingest import MatchRecord
+from omegaplus_engine.data.result_evidence import HMACResultEvidenceVerifier
 from omegaplus_engine.data.results_verification import ResultSourceTrustPolicy
 from omegaplus_engine.data.result_revision_consensus_ledger import ResultRevisionConsensusLedger
 
