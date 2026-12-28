@@ -306,3 +306,42 @@ def test_omitted_poll_id_still_generates_a_valid_uuid(tmp_path):
     ledger = ResultPollLedger(tmp_path / "polls.sqlite")
     poll_id = append(ledger, state="unknown", minute=0)
     assert str(uuid.UUID(poll_id)) == poll_id
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "http://provider.example/api/fixtures",
+        "https://user:secret@provider.example/api/fixtures",
+        "https://provider.example/api/fixtures?token=secret",
+        "https://provider.example/api/fixtures#fragment",
+    ],
+)
+def test_endpoint_rejects_non_tls_or_embedded_secret_material(tmp_path, endpoint):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    with pytest.raises(ValueError, match="source_endpoint"):
+        ledger.append(
+            provider_id="provider-a", provider_fixture_id="fixture-a",
+            canonical_fixture_id=None, request_started_at_utc=BASE,
+            response_received_at_utc=BASE + timedelta(seconds=1),
+            ledger_recorded_at_utc=BASE + timedelta(seconds=2),
+            source_endpoint=endpoint, http_status=200, raw_payload=b"{}",
+            result_state="unknown", provenance=PROVENANCE,
+        )
+    assert ledger.attempts("provider-a", "fixture-a") == ()
+
+
+@pytest.mark.parametrize("error_code", [0, True, [], {}, ""])
+def test_failed_poll_rejects_malformed_error_code(tmp_path, error_code):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    with pytest.raises(ValueError, match="error_code"):
+        ledger.append(
+            provider_id="provider-a", provider_fixture_id="fixture-a",
+            canonical_fixture_id=None, request_started_at_utc=BASE,
+            response_received_at_utc=None,
+            ledger_recorded_at_utc=BASE + timedelta(seconds=1),
+            source_endpoint=ENDPOINT, http_status=None, raw_payload=None,
+            result_state="poll_error", provenance=PROVENANCE,
+            error_code=error_code,
+        )
+    assert ledger.attempts("provider-a", "fixture-a") == ()
