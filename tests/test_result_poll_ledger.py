@@ -255,3 +255,52 @@ def test_unrecognized_provider_state_is_preserved_as_unknown(tmp_path, provider_
     assert row["raw_payload"] == raw
     assert row["provenance_json"].find("unrecognized_provider_state_to_unknown") >= 0
     assert ledger.availability_interval("provider-a", "fixture-a").first_completed_at_utc is None
+
+
+def _batch_observation(provider_fixture_id, *, canonical_fixture_id=None):
+    return {
+        "provider_id": "api-football",
+        "provider_fixture_id": provider_fixture_id,
+        "canonical_fixture_id": canonical_fixture_id,
+        "request_started_at_utc": BASE,
+        "response_received_at_utc": BASE + timedelta(seconds=1),
+        "ledger_recorded_at_utc": BASE + timedelta(seconds=2),
+        "source_endpoint": ENDPOINT,
+        "http_status": 200,
+        "raw_payload": b'{"response":[]}',
+        "result_state": "completed",
+        "provenance": PROVENANCE,
+        "collection_kind": "prospective",
+    }
+
+
+def test_append_many_commits_all_fixture_observations_together(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    ids = ledger.append_many([
+        _batch_observation("fixture-123", canonical_fixture_id="canonical-123"),
+        _batch_observation("fixture-124", canonical_fixture_id="canonical-124"),
+    ])
+    assert len(ids) == 2
+    assert len(ledger.attempts("api-football", "fixture-123")) == 1
+    assert len(ledger.attempts("api-football", "fixture-124")) == 1
+
+
+def test_append_many_rolls_back_every_fixture_when_later_observation_is_invalid(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    with pytest.raises(ValueError, match="canonical_fixture_id"):
+        ledger.append_many([
+            _batch_observation("fixture-123", canonical_fixture_id="canonical-123"),
+            _batch_observation("fixture-124", canonical_fixture_id=""),
+        ])
+    assert ledger.attempts("api-football", "fixture-123") == ()
+    assert ledger.attempts("api-football", "fixture-124") == ()
+
+
+def test_append_many_rejects_non_mapping_entries_atomically(tmp_path):
+    ledger = ResultPollLedger(tmp_path / "polls.sqlite")
+    with pytest.raises(TypeError, match="mapping"):
+        ledger.append_many([
+            _batch_observation("fixture-123", canonical_fixture_id="canonical-123"),
+            "not-a-mapping",
+        ])
+    assert ledger.attempts("api-football", "fixture-123") == ()
