@@ -1,0 +1,156 @@
+"""Capture API-Football result-page transport evidence without inventing signatures.
+
+API-Football uses an API-key request header; this adapter records that
+authentication mode and never labels the response as HMAC-signed.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Callable
+from urllib.request import Request, urlopen
+
+from omegaplus_engine.data.api_football import ApiFootballClient
+from omegaplus_engine.data.result_poll_ledger import ResultPollLedger
+
+
+@dataclass(frozen=True, slots=True)
+class CapturedHttpResponse:
+    request_started_at_utc: datetime
+    response_received_at_utc: datetime
+    source_endpoint: str
+    http_status: int
+    raw_payload: bytes
+
+
+class _CapturingResponse:
+    def __init__(self, response, request_started_at_utc, endpoint, on_capture, clock):
+        self._response = response
+        self._started = request_started_at_utc
+        self._endpoint = endpoint
+        self._on_capture = on_capture
+        self._clock = clock
+        self.status = getattr(response, "status", 200)
+        self.headers = getattr(response, "headers", None)
+
+    def __enter__(self):
+        enter = getattr(self._response, "__enter__", None)
+        if enter:
+            enter()
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        exit_method = getattr(self._response, "__exit__", None)
+        if exit_method:
+            return exit_method(exc_type, exc, tb)
+        close = getattr(self._response, "close", None)
+        if close:
+            close()
+        return False
+
+    def read(self, *args, **kwargs):
+        body = self._response.read(*args, **kwargs)
+        if isinstance(body, bytes):
+            self._on_capture(CapturedHttpResponse(
+                request_started_at_utc=self._started,
+                response_received_at_utc=self._clock(),
+                source_endpoint=self._endpoint,
+                http_status=self.status,
+                raw_payload=body,
+            ))
+        return body
+
+
+class ApiFootballResultPollCapture:
+    """Fetch one page and append one transport-bound observation per fixture.
+
+    The exact same page bytes are retained for each fixture represented in that
+    response. This is page-level provenance, not a claim that the provider
+    independently signed each fixture. Research eligibility remains false.
+    """
+
+    def __init__(
+        self,
+        ledger: ResultPollLedger,
+        *,
+        api_key: str | None = None,
+        base_url: str = "https://v3.football.api-sports.io",
+        timeout: float = 20.0,
+        max_retries: int = 2,
+        opener: Callable = urlopen,
+        clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    ):
+        self.ledger = ledger
+        self.clock = clock
+        self._capture: CapturedHttpResponse | None = None
+
+        def capturing_opener(request: Request, *, timeout: float):
+            started = self.clock()
+            response = opener(request, timeout=timeout)
+            return _CapturingResponse(
+                response, started, request.full_url, self._set_capture, self.clock
+            )
+
+        self.client = ApiFootballClient(
+            api_key, base_url=base_url, timeout=timeout,
+            max_retries=max_retries, opener=capturing_opener,
+        )
+
+    def _set_capture(self, capture: CapturedHttpResponse) -> None:
+        self._capture = capture
+
+    def fetch_and_record_page(
+        self,
+        date: str,
+        *,
+        page: int = 1,
+        timezone_name: str = "Africa/Lagos",
+        canonical_fixture_id: Callable[[str], str | None] | None = None,
+    ) -> tuple[str, ...]:
+        self._capture = None
+        fixtures, _ = self.client.fetch_completed_fixtures_page(
+            date, page=page, timezone_name=timezone_name
+        )
+        capture = self._capture
+        if capture is None:
+            raise RuntimeError("API-Football response was not captured at the transport boundary")
+
+        recorded: list[str] = []
+        for fixture in fixtures:
+            try:
+                fixture_id = fixture["fixture"]["id"]
+                status = fixture["fixture"]["status"]["short"]
+            except (KeyError, TypeError):
+                continue
+            if isinstance(fixture_id, bool) or not isinstance(fixture_id, int) or fixture_id <= 0:
+                continue
+            if not isinstance(status, str) or not status.strip():
+                state = "unknown"
+            else:
+                state = "completed" if status.strip() in {"FT", "AET", "PEN"} else "not_settled"
+            provider_fixture_id = str(fixture_id)
+            canonical_id = (
+                canonical_fixture_id(provider_fixture_id)
+                if canonical_fixture_id is not None else None
+            )
+            recorded.append(self.ledger.append(
+                provider_id="api-football",
+                provider_fixture_id=provider_fixture_id,
+                canonical_fixture_id=canonical_id,
+                request_started_at_utc=capture.request_started_at_utc,
+                response_received_at_utc=capture.response_received_at_utc,
+                ledger_append_started_at_utc=self.clock(),
+                source_endpoint=capture.source_endpoint,
+                http_status=capture.http_status,
+                raw_payload=capture.raw_payload,
+                result_state=state,
+                provenance={
+                    "authentication_mode": "api_key_header",
+                    "authentication_header": "x-apisports-key",
+                    "transport_evidence": "captured_http_response",
+                    "payload_scope": "api_football_fixture_page",
+                    "signature_status": "not_provided_by_adapter",
+                },
+                collection_kind="prospective",
+            ))
+        return tuple(recorded)
